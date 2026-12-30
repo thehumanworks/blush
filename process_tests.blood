@@ -1,0 +1,65 @@
+namespace blush
+
+// These tests exercise Blood's native process API. Only the fixture scripts use sh.
+priv fn fixture(script: str) -> std.sys.Command {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", script.clone()]
+    cmd.timeout_ns = 5_000_000_000
+    cmd
+}
+
+test "arguments arrive literally, including whitespace and shell syntax" {
+    provide { std.sys.SystemProcess } {
+        let cmd = std.sys.command("printf")
+        let value = "two words\n* ; $$(echo expanded)"
+        cmd.args = ["<%s>", "", value.clone()]
+        let result = std.sys.Process.run(cmd)?
+        assert result.stdout == "<><$value>"
+        assert result.stderr.is_empty()
+    }
+}
+
+test "a missing executable is distinguishable from a program exiting 127" {
+    provide { std.sys.SystemProcess } {
+        let cmd = std.sys.command("./no-such-blush-fixture")
+        let outcome = try std.sys.Process.run_status(cmd)
+        assert outcome is .Err(std.sys.IoError { kind: .NotFound, .. })
+        let result = std.sys.Process.run_status(fixture("exit 127"))?
+        assert result.status == std.sys.Exit.Code { code: 127 }
+    }
+}
+
+test "a small stdout preview leaves the command running through its final diagnostic" {
+    provide { std.sys.SystemProcess } {
+        let cmd = fixture("printf '%01048576d' 0; printf 'final diagnostic' >&2; exit 17")
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        child.close_stdin()
+        let chunk = std.bytes.Bytes.new()
+        let preview = std.bytes.Bytes.new()
+        let total: u64 = 0
+        let budget: u64 = 64
+        // The fixture has only one short stderr message. Blood buffers that for close().
+        let read_error: Option<std.sys.IoError> = try {
+            loop {
+                chunk.clear()
+                let n = child.read_stdout_some(mut chunk)?
+                if n == 0 { break }
+                total += n
+                let keep = std.num.min(n, budget - preview.len())
+                preview.push_bytes(chunk.view_of()[0..keep])
+            }
+            .None
+        } catch {
+            err => .Some(err),
+        }
+        if read_error is .Some(err) {
+            child.abort()
+            fail err
+        }
+        let result = child.close()?
+        assert total == 1_048_576
+        assert preview.len() == budget
+        assert result.stderr == "final diagnostic"
+        assert result.status == std.sys.Exit.Code { code: 17 }
+    }
+}

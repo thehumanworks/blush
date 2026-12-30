@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")/.."
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+
+blood pkg fetch
+blood --frozen check
+blood --frozen lint
+blood --frozen test --engine native
+blood --frozen build -o "$build_dir/blush"
+python3 tests/handoff.py "$build_dir/blush"

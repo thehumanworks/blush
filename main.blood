@@ -1,0 +1,125 @@
+namespace blush
+
+priv const HELP: str = """
+Blush  •  local mailboxes
+
+Set BLUSH_AS to your name. BLUSH_HOME optionally selects a private state directory.
+Use --json before a command for plain JSON even at a terminal.
+  blush home
+  blush send TO ID JSON
+  blush inbox
+  blush read ID
+  blush reply ORIGINAL_ID NEW_ID JSON
+  blush ack ID
+
+Choose a unique ID per message. Retry with the same ID and content.
+Reading keeps messages pending. Replying also acknowledges the original.
+"""
+
+priv fn label(value: str) -> str fails { Problem } {
+    if value.is_empty() || value.len() > 96 { fail Problem { error: "invalid_label" } }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' && b != '.' {
+            fail Problem { error: "invalid_label" }
+        }
+    }
+    value.clone()
+}
+
+priv fn payload(text: str) -> std.json.Value fails { Problem } {
+    if text.len() > 16_384 { fail Problem { error: "body_too_large" } }
+    std.json.decode_value_bytes(text, 32) catch { _ => fail Problem { error: "invalid_json" } }
+}
+
+priv fn dispatch(mut db: kv.KvDb, who: str, args: Vec<str>) -> str
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    match args[0] {
+        "home" if args.len() == 1 => std.json.encode(home_page(db, who)?),
+        "read" if args.len() == 2 => std.json.encode(read_message(mut db, who, label(args[1])?)?),
+        "inbox" if args.len() == 1 => std.json.encode(inbox(mut db, who)?),
+        "ack" if args.len() == 2 => std.json.encode(acknowledge(mut db, who, label(args[1])?)?),
+        "send" if args.len() == 4 => {
+            let to = label(args[1])?
+            std.json.encode(post(mut db, who, to, label(args[2])?, payload(args[3])?, .None)?)
+        }
+        "reply" if args.len() == 4 => {
+            let parent = addressed(mut db, who, label(args[1])?)?
+            let to = parent.message.sender.clone()
+            std.json.encode(post(mut db, who, to, label(args[2])?, payload(args[3])?, .Some(move parent))?)
+        }
+        _ => fail Problem { error: "usage" },
+    }
+}
+
+priv fn state_path() -> str needs { std.sys.Env } fails { Problem } {
+    if std.sys.Env.var("BLUSH_HOME") is .Some(path) { return path }
+    if std.sys.Env.var("XDG_STATE_HOME") is .Some(root) {
+        if std.path.is_abs(root) { return std.path.join(root, "blush") }
+    }
+    let .Some(user) = std.sys.Env.var("HOME") else { fail Problem { error: "missing_home" } }
+    std.path.join(user, ".local/state/blush")
+}
+
+priv fn execute(args: Vec<str>) -> str
+    needs { std.sys.Fs, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
+    let .Some(name) = std.sys.Env.var("BLUSH_AS") else { fail Problem { error: "missing_identity" } }
+    let who = label(name)?
+    let home = state_path()?
+    if !std.path.is_abs(home) { fail Problem { error: "absolute_home_required" } }
+    if !std.sys.Fs.exists(home)? {
+        let parent = std.path.parent(home) catch { _ => fail Problem { error: "invalid_home" } }
+        std.sys.Fs.make_dir_all(parent)?
+        let created = try {
+            std.sys.Fs.create_dir_mode(home, 0o700)?
+            true
+        } catch {
+            // Another shell may have opened this home in the meantime.
+            std.sys.IoError { kind: .Exists, .. } => false,
+            _ => ?,
+        }
+        if created { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))? }
+    }
+    let stat = std.sys.Fs.stat(home)?
+    if !(stat.kind is .Dir) || stat.mode & 0o077u16 != 0 { fail Problem { error: "private_home_required" } }
+
+    // Cross-process lock on a stable sibling of the database. The caller never
+    // holds it while writing to a potentially slow terminal or disconnected pipe.
+    let path = std.path.join(home, "mail-v1")
+    let lock = std.sys.Fs.lock_path(path)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let db = kv.KvDb.open(path)?
+    let result = dispatch(mut db, who, args) catch {
+        err => {
+            kv.KvDb.close_quiet(move db)
+            fail err
+        }
+    }
+    kv.KvDb.close(move db)?
+    result
+}
+
+priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(std.json.encode(problem))
+    1
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            let plain = !args.is_empty() && args[0] == "--json"
+            if plain { let _ = args.try_remove(0) }
+            let help = args.is_empty() || args[0] == "--help"
+            let output = if help { HELP } else { execute(args)? }
+            let shown = render(output, help, plain)
+            std.sys.Stdio.write_out("$shown\n")?
+            0
+        } catch {
+            Problem { error } => report(Problem { error }),
+            kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),
+            std.sys.IoError { .. } => report(Problem { error: "io_error" }),
+            other => report(Problem { error: "store_error: $other" }),
+        }
+    }
+}

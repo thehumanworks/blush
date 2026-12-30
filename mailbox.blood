@@ -1,0 +1,128 @@
+namespace blush
+
+// The immutable record is also the deduplication receipt. Only the recipient's
+// pending index is removed on acknowledgement. All writes use one stable batch.
+@derive(std.Json, Eq)
+priv struct Message {
+    id: str,
+    sender: str,
+    to: str,
+    reply_to: Option<str>,
+    body: std.json.Value,
+}
+
+@derive(std.Json)
+priv struct Stored { message: Message, position: u64 }
+
+@derive(std.Json)
+priv struct Inbox { messages: Vec<Message>, more: bool }
+
+@derive(std.Json)
+priv struct Home { identity: str, pending: Vec<str>, more: bool }
+
+@derive(std.Json)
+priv struct Letter { message: Message, pending: bool }
+
+@derive(std.Json)
+priv struct Receipt { id: str, duplicate: bool }
+
+@derive(std.Json)
+priv struct Problem { error: str }
+
+priv fn pending(record: Stored) -> str {
+    let key = "pending/${record.message.to}/"
+    std.text.push_u64_pad_start(mut key, record.position, 20, std.text.Char('0'))
+    key
+}
+
+priv fn lookup(mut db: kv.KvDb, id: str) -> Option<Stored> needs { std.sys.Fs } fails { kv.Error } {
+    let .Some(bytes) = db.get("message/$id")? else { return .None }
+    let record = std.json.decode_bytes<Stored>(bytes) catch { _ => fail kv.Error.Corrupt }
+    if record.message.id != id { fail kv.Error.Corrupt }
+    .Some(move record)
+}
+
+priv fn read_message(mut db: kv.KvDb, who: str, id: str) -> Letter
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let .Some(record) = lookup(mut db, id)? else { fail Problem { error: "not_found" } }
+    if record.message.to != who && record.message.sender != who {
+        fail Problem { error: "not_found" }
+    }
+    let open = db.contains(pending(record))?
+    Letter { message: move record.message, pending: open }
+}
+
+priv fn addressed(mut db: kv.KvDb, who: str, id: str) -> Stored
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let .Some(record) = lookup(mut db, id)? else { fail Problem { error: "not_in_inbox" } }
+    if record.message.to != who { fail Problem { error: "not_in_inbox" } }
+    move record
+}
+
+priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Value, parent: Option<Stored>)
+    -> Receipt needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let reply_to: Option<str> = match parent {
+        .Some(p) => .Some(p.message.id.clone()),
+        .None => .None,
+    }
+    let message = Message { id: id.clone(), sender: sender.clone(), to: to.clone(), reply_to, body: body.clone() }
+    // Check the receipt before the parent. After a successful reply the parent
+    // has left the inbox, but repeating that same reply must still succeed.
+    if lookup(mut db, id)? is .Some(previous) {
+        if previous.message != message { fail Problem { error: "id_conflict" } }
+        return Receipt { id: id.clone(), duplicate: true }
+    }
+    let batch = kv.WriteBatch.new()
+    if parent is .Some(original) {
+        let key = pending(original)
+        if !db.contains(key)? { fail Problem { error: "already_handled" } }
+        batch.delete(key)
+    }
+    let record = Stored { message, position: db.stats().next_seq }
+    batch.put("message/$id", std.json.encode(record))
+    batch.put(pending(record), id)
+    db.write_batch_with(batch, .Stable)?
+    Receipt { id: id.clone(), duplicate: false }
+}
+
+priv fn acknowledge(mut db: kv.KvDb, who: str, id: str) -> Receipt
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let record = addressed(mut db, who, id)?
+    let key = pending(record)
+    let duplicate = !db.contains(key)?
+    if !duplicate {
+        let batch = kv.WriteBatch.new()
+        batch.delete(key)
+        db.write_batch_with(batch, .Stable)?
+    }
+    Receipt { id: id.clone(), duplicate }
+}
+
+priv const PAGE_SIZE: u64 = 16
+
+// On entry, show what awaits the agent without expanding anybody else's text.
+priv fn home_page(db: kv.KvDb, who: str) -> Home needs { std.sys.Fs } fails { kv.Error } {
+    let ids: Vec<Vec<u8>> = []
+    let _ = db.scan_prefix_each_while("pending/$who/") { _, value =>
+        ids.push(value.to_vec())
+        ids.len() <= PAGE_SIZE
+    }?
+    let keys: Vec<str> = []
+    for raw in ids {
+        if keys.len() == PAGE_SIZE { break }
+        let id = std.text.from_utf8(raw) catch { _ => fail kv.Error.Corrupt }
+        keys.push(move id)
+    }
+    Home { identity: who.clone(), pending: keys, more: ids.len() > PAGE_SIZE }
+}
+
+priv fn inbox(mut db: kv.KvDb, who: str) -> Inbox needs { std.sys.Fs } fails { kv.Error } {
+    let page = home_page(db, who)?
+    let messages: Vec<Message> = []
+    for id in page.pending {
+        let .Some(record) = lookup(mut db, id)? else { fail kv.Error.Corrupt }
+        if record.message.to != who { fail kv.Error.Corrupt }
+        messages.push(move record.message)
+    }
+    Inbox { messages, more: page.more }
+}

@@ -1,0 +1,140 @@
+namespace blush
+
+// A single home serializes requests under a lock. Each action represents one
+// completed atomic batch or a refusal. Losing the response permits any retry.
+@derive(Copy, Eq, Hash, Show)
+priv enum Delivery { Absent, Pending, Acknowledged }
+
+@derive(Copy, Eq, Hash, Show)
+priv struct MailState {
+    request: Delivery = .Absent,
+    first: Delivery = .Absent,
+    second: Delivery = .Absent,
+}
+
+@derive(Copy, Eq, Show)
+priv enum MailAction { Send, Ack, ReplyA, ReplyB, AckA, AckB }
+
+priv fn mail_actions() -> Vec<MailAction> { [.Send, .Ack, .ReplyA, .ReplyB, .AckA, .AckB] }
+
+@derive(Copy)
+priv struct MailModel { ignore_ack: bool = false }
+
+priv fn advance(model: MailModel, before: MailState, action: MailAction) -> MailState {
+    let next = before
+    let can_reply = before.request == .Pending || (model.ignore_ack && before.request == .Acknowledged)
+    match action {
+        .Send if before.request == .Absent => next.request = .Pending,
+        .Ack if before.request == .Pending => next.request = .Acknowledged,
+        .ReplyA if can_reply && before.first == .Absent => {
+            next.request = .Acknowledged
+            next.first = .Pending
+        }
+        .ReplyB if can_reply && before.second == .Absent => {
+            next.request = .Acknowledged
+            next.second = .Pending
+        }
+        .AckA if before.first == .Pending => next.first = .Acknowledged,
+        .AckB if before.second == .Pending => next.second = .Acknowledged,
+        _ => (),
+    }
+    next
+}
+
+impl verify.Model<MailState, MailAction> for MailModel {
+    fn init(_m: Self, mut out: Vec<MailState>) { out.push(MailState {}) }
+    fn actions(_m: Self, _s: MailState, mut out: Vec<MailAction>) {
+        for a in mail_actions() { out.push(a) }
+    }
+    fn step(m: Self, s: MailState, a: MailAction) -> Option<MailState> {
+        .Some(advance(m, s, a))
+    }
+    fn check(_m: Self, s: MailState, mut broken: Vec<verify.FailureId>) {
+        let a = s.first != .Absent
+        let b = s.second != .Absent
+        if a && b { broken.push(verify.FailureId.invariant("reply", .Custom("two_winners"))) }
+        if (a || b) && s.request != .Acknowledged {
+            broken.push(verify.FailureId.invariant("reply", .Custom("parent_not_consumed")))
+        }
+    }
+}
+
+test "removing the pending check admits two replies" {
+    let spec = verify.spec<MailModel, MailState, MailAction>(MailModel { ignore_ack: true })
+    let verdict = spec.try_explore(.{ name: "mail" }).verdict
+    verify.breaks("missing pending check", verdict, op: .Some("reply"), kind: .Some(.Custom("two_winners"))).assert_caught()
+}
+
+// Replay a shortest path to each state and then each possible action using
+// the actual command dispatcher and KV engine on a fresh in-memory filesystem.
+priv fn observe(mut db: kv.KvDb, id: str) -> Delivery needs { std.sys.Fs } fails { kv.Error } {
+    let .Some(record) = lookup(mut db, id)? else { return .Absent }
+    if db.contains(pending(record))? { .Pending } else { .Acknowledged }
+}
+
+priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.Fs } fails { kv.Error } {
+    let who = match action {
+        .Send | .AckA | .AckB => "sender",
+        _ => "reader",
+    }
+    let args: Vec<str> = match action {
+        .Send => ["send", "reader", "request", "null"],
+        .Ack => ["ack", "request"],
+        .ReplyA => ["reply", "request", "a", "null"],
+        .ReplyB => ["reply", "request", "b", "null"],
+        .AckA => ["ack", "a"],
+        .AckB => ["ack", "b"],
+    }
+    let output = dispatch(mut db, who, args) catch {
+        Problem { error } => return error,
+        _ => ?,
+    }
+    let receipt = std.json.decode<Receipt>(output) catch { _ => fail kv.Error.Corrupt }
+    let expected_id = match action {
+        .Send | .Ack => "request",
+        .ReplyA | .AckA => "a",
+        .ReplyB | .AckB => "b",
+    }
+    if receipt.id != expected_id { return "wrong_receipt_id" }
+    if receipt.duplicate { "duplicate" } else { "accepted" }
+}
+
+priv fn expected_result(s: MailState, action: MailAction) -> str {
+    if advance(MailModel {}, s, action) != s { return "accepted" }
+    match action {
+        .AckA if s.first == .Absent => "not_in_inbox",
+        .AckB if s.second == .Absent => "not_in_inbox",
+        .Ack | .ReplyA | .ReplyB if s.request == .Absent => "not_in_inbox",
+        .ReplyA if s.first == .Absent => "already_handled",
+        .ReplyB if s.second == .Absent => "already_handled",
+        _ => "duplicate",
+    }
+}
+
+test "every mailbox transition agrees with the exhaustive delivery model" {
+    let model = MailModel {}
+    let graph = verify.spec<MailModel, MailState, MailAction>(model).explore(.{ name: "mail" })
+    // Unsent, open, acknowledged without reply, and each winner before/after ack.
+    assert graph.states_len() == 7
+    assert graph.generated_edges() == 42
+    for i in 0..graph.states_len() {
+        let id: verify.StateId = std.arena.Ordinal.of(i)
+        let path = graph.trace(id)
+        let .Some(before) = graph.get_cloned(i) else { fail kv.Error.Corrupt }
+        for action in mail_actions() {
+            provide { std.sys.MemFs } {
+                let db = kv.KvDb.open("/mail")?
+                defer kv.KvDb.close_quiet(move db)
+                for prior in path { let _ = apply_mail(mut db, prior)? }
+                let actual = apply_mail(mut db, action)?
+                assert actual == expected_result(before, action)
+                let state = MailState {
+                    request: observe(mut db, "request")?,
+                    first: observe(mut db, "a")?,
+                    second: observe(mut db, "b")?,
+                }
+                assert state == advance(model, before, action)
+            }
+        }
+    }
+}

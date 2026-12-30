@@ -1,0 +1,46 @@
+namespace blush
+
+priv const RED: str = "\x1b[1;38;5;203m"
+priv const KEY: str = "\x1b[38;5;110m"
+priv const SCALAR: str = "\x1b[38;5;179m"
+priv const RESET: str = "\x1b[0m"
+
+priv fn use_color() -> bool needs { std.sys.Stdio, std.sys.Env } {
+    std.sys.Stdio.is_tty(1)
+        && (std.sys.Env.var("NO_COLOR") ?? "").is_empty()
+        && (std.sys.Env.var("TERM") ?? "") != "dumb"
+}
+
+// Only color JSON produced by our own encoder. Reuse the standard lexer so
+// embedded quotes, escaped controls and non-ASCII text stay intact.
+priv fn highlight(text: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let start = std.json.skip_ws(text, at)
+        out.push(text[at..start])
+        let token = std.json.lex(text, mut at)
+        let next = std.json.skip_ws(text, at)
+        let color = match token {
+            .Str if next < text.len() && text.byte(next) == ':' => {
+                if text[start..at] == "\"id\"" { RED } else { KEY }
+            }
+            .True | .False | .Number | .Null => SCALAR,
+            .End => break,
+            .Other | .Missing => return text.clone(),
+            _ => "",
+        }
+        out.push(color)
+        out.push(text[start..at])
+        if !color.is_empty() { out.push(RESET) }
+    }
+    out
+}
+
+priv fn render(output: str, help: bool, plain: bool) -> str needs { std.sys.Stdio, std.sys.Env } {
+    if plain || !use_color() { return output.clone() }
+    if help {
+        return output.replace("Blush  •", "$RED❯ Blush$RESET ").replace("  blush ", "  $RED❯$RESET blush ")
+    }
+    highlight(std.json.format_pretty(output) ?? output.clone())
+}

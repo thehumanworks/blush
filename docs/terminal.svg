@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="516" viewBox="0 0 1060 516" role="img" aria-labelledby="title desc">
+  <title id="title">Blush prompt concept</title>
+  <desc id="desc">Yesterday's test output is piped to Lin in another terminal. Lin returns a patch with fifty passing tests. Typing inspect offers the patch as a completion.</desc>
+  <style>
+    text { font-family: "GeistMono Nerd Font", "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 20px; fill: #f3ecea; }
+    .muted { fill: #a49ba2 }
+    .faint { fill: #887e88 }
+    .red { fill: #ff636c }
+    .id { fill: #e7b474 }
+    .peer { fill: #88b8d8 }
+    .string { fill: #b6ceb2 }
+    .bold { font-weight: 600 }
+    .bar { font-size: 16px }
+  </style>
+  <rect width="1060" height="516" rx="14" fill="#171619"/>
+  <path d="M0 55H1060" stroke="#363035"/>
+  <g transform="translate(32,15)">
+    <path d="M10 0C8 5 0 12 0 17a10 10 0 0 0 20 0C20 12 12 5 10 0Z" fill="#ff636c"/>
+    <path d="m7.5 13 4 4-4 4" fill="none" stroke="#23171b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="65" y="35" class="bar bold">blush</text>
+  <text x="530" y="35" text-anchor="middle" class="bar muted">tomas@atlas · ~/src/forge</text>
+  <text x="1025" y="35" text-anchor="end" class="bar muted">09:10</text>
+  <g xml:space="preserve">
+    <text x="34" y="103"><tspan class="bold">~/src/forge</tspan><tspan class="muted">  main</tspan><tspan class="red">  ❯</tspan> jobs</text>
+    <text x="58" y="143"><tspan class="id">%41</tspan>   you    cargo test     <tspan class="red">failed</tspan>     <tspan class="muted">2 failures    yesterday</tspan></text>
+    <text x="58" y="176"><tspan class="id">%38</tspan>   <tspan class="peer">@lin</tspan>   docs preview   <tspan class="string">running</tspan>    <tspan class="muted">port 4000     2d</tspan></text>
+    <text x="34" y="231"><tspan class="red bold">❯</tspan> <tspan class="id">%41.out</tspan> <tspan class="red">|</tspan> <tspan class="peer">@lin</tspan> <tspan class="string">"Find the race. Send a patch and a regression test."</tspan> <tspan class="red">&amp;</tspan></text>
+    <text x="58" y="268"><tspan class="id">%42</tspan>   <tspan class="muted">delivered to</tspan> <tspan class="peer">@lin</tspan>    <tspan class="muted">base a7b312d</tspan></text>
+    <path d="M37 314V402" stroke="#ff636c" stroke-width="3" stroke-linecap="round"/>
+    <text x="58" y="329"><tspan class="peer bold">@lin</tspan>   <tspan class="muted">replied to</tspan> <tspan class="id">%42</tspan>                              <tspan class="muted">just now</tspan></text>
+    <text x="58" y="365">Cancellation could notify the same waiter twice.</text>
+    <text x="58" y="399"><tspan class="id">%44.patch</tspan>   <tspan class="muted">2 files</tspan>   <tspan class="string">+18</tspan> <tspan class="red">−4</tspan>    <tspan class="string">50/50 passed</tspan> <tspan class="muted">on a7b312d + patch</tspan></text>
+    <text x="34" y="466"><tspan class="red bold">❯</tspan> inspect <tspan class="faint">%44.patch</tspan></text>
+    <rect x="154" y="445" width="2.5" height="26" fill="#ff636c"/>
+  </g>
+</svg>
