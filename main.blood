@@ -21,6 +21,7 @@ Blush  •  a shell for people and agents
   blush script FILE                         one command per line
   blush jobs | inspect ID | wait ID | cancel ID
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
+  blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
   blush home [--cursor | --since N]         catch up from your own bookmark
   blush inbox | read ID | ack ID
   blush send TO ID JSON | reply ORIGINAL_ID NEW_ID JSON
@@ -186,6 +187,11 @@ priv fn cli(move args: Vec<str>) -> u8
     if !interactive && args[0] == "records" {
         if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
         return records(args)?
+    }
+    if !interactive && args[0] == "grant" {
+        if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+        if opts.ephemeral { fail Problem { error: "private_job_only" } }
+        return grant(state_path()?, args)?
     }
     // Discovery is independent of the home, even when invoked through -c.
     if !interactive && args[0] == "-c" && args.len() == 2 {

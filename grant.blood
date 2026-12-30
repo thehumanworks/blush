@@ -1,0 +1,82 @@
+namespace blush
+
+// The trusted owner chooses and materializes one contiguous extent before
+// a peer can speak. No consumer request can name a job, path or stream.
+priv fn grant_snapshot(home: str, id: u64, stream: str, offset: u64, length: u64) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    check_stream(stream)?
+    check_limit(length)?
+    let job = find_job(home, id)?
+    let path = stream_path(home, id, stream)?
+    let capture = capture_info(path, job, stream)?
+    if capture.state != "eof" && capture.state != "gap" { fail Problem { error: "stream_unavailable" } }
+    let data = std.bytes.Bytes.new()
+    let _ = window(home, job, stream, offset, length, false, mut data)?
+    // A partial read, including a race with eviction, never creates a grant.
+    if data.len() != length { fail Problem { error: "range_unavailable" } }
+    move data
+}
+
+@derive(std.Json)
+priv struct GrantRead { offset: u64, next: u64, base64: str }
+
+priv fn grant_number(word: str) -> u64 fails { Problem } {
+    if word.is_empty() { fail Problem { error: "invalid_request" } }
+    for i in 0..word.len() {
+        if !std.text.is_ascii_digit(word.byte(i)) { fail Problem { error: "invalid_request" } }
+    }
+    number(word) catch { _ => fail Problem { error: "invalid_request" } }
+}
+
+// Pure by construction. Bounds are checked before addition, even for u64.MAX.
+priv fn read_grant(data: [u8], request: str) -> GrantRead fails { Problem } {
+    let words = std.text.split(request, " ")
+    if words.len() != 3 || words[0] != "read" { fail Problem { error: "invalid_request" } }
+    let offset = grant_number(words[1])?
+    let length = grant_number(words[2])?
+    if offset > data.len || length == 0 || length > data.len - offset {
+        fail Problem { error: "outside_grant" }
+    }
+    let next = offset + length
+    GrantRead { offset, next, base64: std.enc.base64_str(data[offset..next], .Standard) }
+}
+
+priv fn grant_active(start: u64, ttl: u64) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    now >= start && (now - start) / 1_000_000 < ttl
+}
+
+// This loop has only a clock and stdio. The owner keeps stderr and process
+// control. Authorizations expire even if the peer was silent at the deadline.
+priv fn serve_grant(data: [u8], start: u64, ttl: u64) -> u8
+    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, Problem } {
+    let reader = std.io.StdinLineReader.new(std.io.Options.bounded(128))
+    loop {
+        let line = reader.next_line() catch {
+            _ => fail Problem { error: "invalid_request" },
+        }
+        let .Some(request) = line else { return 0 }
+        let part = read_grant(data, request)?
+        let encoded = std.json.encode(part)
+        if !grant_active(start, ttl) { fail Problem { error: "grant_expired" } }
+        std.sys.Stdio.write_err_bytes_no_sigpipe("{\"event\":\"read\",\"offset\":${part.offset},\"next\":${part.next}}\n")?
+        if !grant_active(start, ttl) { fail Problem { error: "grant_expired" } }
+        std.sys.Stdio.write_out_no_sigpipe("$encoded\n")?
+    }
+}
+
+priv fn grant(home: str, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { kv.Error, Problem, std.sys.IoError } {
+    if args.len() != 6 { fail Problem { error: "usage" } }
+    let id = job_number(args[1])?
+    let stream = args[2]
+    let offset = number(args[3])?
+    let length = number(args[4])?
+    let ttl = number(args[5])?
+    if ttl == 0 { fail Problem { error: "invalid_timeout" } }
+    ensure_home(home)?
+    let data = grant_snapshot(home, id, stream, offset, length)?
+    let start = std.sys.Clock.now()
+    std.sys.Stdio.write_err_bytes_no_sigpipe("{\"event\":\"grant\",\"job\":$id,\"stream\":\"$stream\",\"offset\":$offset,\"length\":$length,\"ttl_ms\":$ttl}\n")?
+    serve_grant(data.view_of(), start, ttl)?
+}

@@ -1,0 +1,46 @@
+namespace blush
+
+test "grant checks expiry at the deadline using monotonic elapsed time" {
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.millis(123))
+        let start = std.sys.Clock.now()
+        assert !grant_active(start + 1, 5)
+        assert grant_active(start, 5)
+        std.sys.Clock.Test.advance(std.time.millis(4))
+        assert grant_active(start, 5)
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        assert !grant_active(start, 5)
+    }
+}
+
+test "the peer sees only the selected slice and uses relative offsets" {
+    let data: [u8] = "outside\x00a雪outside"
+    let excerpt = data[7..12]
+    // Exhaust every pair in a small universe including zero and both ends.
+    for offset in 0..8u64 {
+        for length in 0..8u64 {
+            let valid = length > 0 && offset + length <= 5
+            let row = read_grant(excerpt, "read $offset $length") catch {
+                Problem { error } => {
+                    assert error == "outside_grant" && !valid
+                    continue
+                }
+            }
+            assert valid && row.offset == offset && row.next == offset + length
+            assert row.base64 == std.enc.base64_str(data[7 + offset..7 + offset + length], .Standard)
+        }
+    }
+}
+
+test "range checks never wrap and never grant bytes beyond the request" {
+    verify.property(seed: 22, trials: 300) { mut t =>
+        let data: [u8] = "only this range"
+        let offset = if t.pick(3) == 0 { std.u64.MAX - t.pick(32) } else { t.pick(20) }
+        let length = if t.pick(3) == 0 { std.u64.MAX - t.pick(32) } else { t.pick(20) }
+        let valid = offset < data.len && length <= data.len && length > 0 && offset + length <= data.len
+        try {
+            let result = read_grant(data, "read $offset $length")?
+            valid && result.offset == offset && result.next == offset + length && result.next <= data.len
+        } catch { Problem { error } => !valid && error == "outside_grant" }
+    }
+}

@@ -254,6 +254,11 @@ use any identity, read saved data and control jobs. Arguments, output and mail
 are plaintext. Keep secrets out. Private mode skips Blush storage. Programs
 still have the ordinary privileges and visibility of your OS account.
 
+To share only an excerpt with an already isolated process, use
+`blush grant JOB STREAM OFFSET LENGTH TTL_MS`. The owner starts a short-lived
+reader and passes just its request and response pipes. Review the
+[protocol, revocation and isolation requirements](docs/grants.md) first.
+
 ## Mailboxes
 
 `send TO ID JSON` posts a message. `inbox` lists up to 16 pending messages,

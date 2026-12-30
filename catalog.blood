@@ -50,6 +50,11 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [ArgumentSpec { name: "line" }], output: "syntax, diagnostics and cursor position",
         example: "blush parse 'echo hi | wc'" },
 
+    CommandSpec { name: "grant", kind: "cli", summary: "Serve a read-only snapshot of one saved byte range until expiry.",
+        arguments: [JOB_ARG, ArgumentSpec { name: "stream", choices: ["out", "err"] },
+                    ArgumentSpec { name: "offset" }, ArgumentSpec { name: "length" }, ArgumentSpec { name: "ttl_ms" }],
+        input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
+        effects: ["reconcile jobs", "read capture", "serve selected bytes", "audit on stderr"], example: "blush grant %41 err 0 128 60000" },
     CommandSpec { name: "records", kind: "filter", summary: "Read JSON Lines. Expand arrays, select a field, match a value or count.",
         arguments: [ArgumentSpec { name: "operation", required: false, choices: RECORD_OPS },
                     ArgumentSpec { name: "field", required: false }, ArgumentSpec { name: "value", required: false }],
