@@ -90,6 +90,15 @@ Use `--json` for compact records without styling, including at a terminal.
 - `home` shows your pending message IDs, the newest 16 jobs and any other
   active jobs. `jobs` shows just the jobs. Use `inspect ID`, `wait ID` or
   `cancel ID`. Both `%41` and `41` work. Interrupting a wait leaves its job alone.
+- Use the exact ID printed by `jobs`. If `clear` is `%1` and `make` is `%15`,
+  enter `%15` to inspect the build and `%15.err | tail -n 20` to read its
+  last 20 error lines. A bare `%15.err` or `%15.out` reads the complete saved
+  stream without launching a job. With `--json` it returns the first window.
+  The interactive prompt identifies empty streams without adding data to pipes.
+- If a program cannot start, Blush saves a diagnostic in `.err` with the stage,
+  program name and OS error. Older empty launch-error captures are repaired
+  when read, as long as the file is still retained. A program that actually
+  runs and exits 127 keeps its own stderr unchanged.
 - Foreground commands echo their output by default. With `--json` they
   return one outcome record instead. Background submission returns a receipt.
   Poll `inspect` for status or use `wait` to get the final record and exit code.

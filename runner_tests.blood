@@ -16,3 +16,32 @@ test "direct pipeline preserves stage status and closes unused pipe ends" {
         assert result.stages[0].value == 13
     }
 }
+
+test "legacy launch failures repair retained stderr once without reviving expired output" {
+    provide { std.sys.MemFs } {
+        let db = kv.KvDb.open("/mail")?
+        defer kv.KvDb.close_quiet(move db)
+        let plan = Invocation { stages: [["missing", "private-argument"]], cwd: "/",
+                                source: .None, timeout_ms: 0, background: true }
+        let result = Outcome { reason: "launch_error", code: 127, stdout_bytes: 0, stderr_bytes: 0,
+                               stages: [stage_result(-std.os.ENOENT)] }
+        let job = Job { id: 15, key: "build", owner: "dev", plan, phase: .Done, outcome: .Some(result) }
+        let batch = kv.WriteBatch.new()
+        batch.put("job/15", std.json.encode(job))
+        db.write_batch_with(batch, .Stable)?
+        std.sys.Fs.make_dir_all("/home/run-15")?
+        let path = "/home/run-15/err"
+        let expired = load_job(mut db, "/home", 15)?
+        assert stream_total(expired, "err") == .Some(0)
+        assert !std.sys.Fs.exists(path)?
+        std.sys.Fs.write_atomic(path, "")?
+        let repaired = load_job(mut db, "/home", 15)?
+        let message = std.sys.Fs.read_text(path)?
+        assert message == "blush: stage 1: missing: command or interpreter not found (errno 2)\n"
+        assert stream_total(repaired, "err") == .Some(message.len())
+        let seq = db.stats().next_seq
+        let again = load_job(mut db, "/home", 15)?
+        assert db.stats().next_seq == seq
+        assert std.json.encode(again) == std.json.encode(repaired)
+    }
+}

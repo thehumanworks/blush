@@ -29,7 +29,7 @@ priv struct Job {
 
 @derive(std.Json)
 priv struct JobSummary {
-    id: u64, owner: str, program: str, phase: Phase, code: Option<u8>,
+    id: u64, owner: str, program: str, phase: Phase, code: Option<u8>, reason: Option<str>,
 }
 
 priv fn summary(job: Job) -> JobSummary {
@@ -37,18 +37,31 @@ priv fn summary(job: Job) -> JobSummary {
         .Some(result) => .Some(result.code),
         .None => .None,
     }
-    let command = job.plan.stages[0][0]
-    let end = std.bytes.utf8_safe_prefix_len(command, std.num.min(command.len(), 96))
-    let program = if end == command.len() { command.clone() } else { "${command[..end]}…" }
-    JobSummary { id: job.id, owner: job.owner.clone(), program, phase: job.phase, code }
+    let reason: Option<str> = match job.outcome {
+        .Some(result) => .Some(result.reason.clone()),
+        .None => .None,
+    }
+    let program = program_name(job.plan.stages[0][0])
+    JobSummary { id: job.id, owner: job.owner.clone(), program, phase: job.phase, code, reason }
 }
 
 priv fn job_dir(home: str, id: u64) -> str { "$home/run-$id" }
 
-priv fn load_job(mut db: kv.KvDb, id: u64) -> Job needs { std.sys.Fs } fails { kv.Error, Problem } {
+priv fn load_job(mut db: kv.KvDb, home: str, id: u64) -> Job
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let .Some(bytes) = db.get("job/$id")? else { fail Problem { error: "job_not_found" } }
     let job = std.json.decode_bytes<Job>(bytes) catch { _ => fail kv.Error.Corrupt }
     if job.id != id || job.plan.stages.is_empty() || job.plan.stages[0].is_empty() { fail kv.Error.Corrupt }
+    if job.outcome is .Some(old) && old.reason == "launch_error" && old.stderr_bytes == 0 {
+        let result = old.clone()
+        capture_launch_error(job_dir(home, id), job.plan, mut result)?
+        if result.stderr_bytes > 0 {
+            job.outcome = .Some(move result)
+            let batch = kv.WriteBatch.new()
+            batch.put("job/$id", std.json.encode(job))
+            db.write_batch_with(batch, .Stable)?
+        }
+    }
     job
 }
 
@@ -65,7 +78,7 @@ priv fn commit_phase(mut db: kv.KvDb, mut job: Job, event: Event) -> bool
 
 priv fn reconcile(mut db: kv.KvDb, home: str, id: u64) -> Job
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
-    let job = load_job(mut db, id)?
+    let job = load_job(mut db, home, id)?
     if job.phase == .Queued {
         // The submitter holds dispatch before publication. The worker takes
         // lease before acknowledging dispatch. Probe in that order to avoid

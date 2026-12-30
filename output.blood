@@ -25,6 +25,30 @@ priv fn stream_path(home: str, id: u64, stream: str) -> str fails { Problem } {
     "${job_dir(home,id)}/$stream"
 }
 
+// The native adapter creates the capture before trying to spawn. An older
+// Blush could leave it empty on a launch failure. The same operation repairs
+// those records and survives a crash between the file and metadata commits.
+// An evicted file must stay evicted.
+priv fn capture_launch_error(dir: str, plan: Invocation, mut result: Outcome)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir/err"
+    if !std.sys.Fs.exists(path)? { return }
+    let size = std.sys.Fs.stat(path)?.len
+    if size == 0 {
+        let message = "${launch_message(plan, result)}\n"
+        let file = std.sys.AtomicFile.create(path, 0o600)?
+        file.write_all(message) catch {
+            err => {
+                file.abort()
+                fail err
+            }
+        }
+        file.commit_durable(.Stable)?
+        size = message.len()
+    }
+    result.stderr_bytes = size
+}
+
 // A cursor is a byte offset supplied by the reader, never shared mutable state.
 priv fn window(home: str, job: Job, stream: str, offset: u64, limit: u64, mut buf: std.bytes.Bytes)
     -> Window needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
@@ -81,7 +105,7 @@ priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, sou
     // even after the source has been evicted.
     let inputs: Vec<u64> = []
     if source is .Some(input) {
-        let _ = saved_input(home, load_job(mut db, input.job)?, input.stream)?
+        let _ = saved_input(home, load_job(mut db, home, input.job)?, input.stream)?
         inputs.push(input.job)
     }
     let captures: Vec<u64> = []
@@ -90,7 +114,7 @@ priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, sou
     }
     if captures.len() >= CAPTURES {
         for item in active {
-            let job = load_job(mut db, item)?
+            let job = load_job(mut db, home, item)?
             if job.plan.source is .Some(input) { inputs.push(input.job) }
         }
         for at in 0..captures.len() {

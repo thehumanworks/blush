@@ -29,6 +29,9 @@ test "unquoted references have syntax, quoted and escaped lookalikes stay litera
     assert line.stages == [["%41.out"], ["@lin", "%41.out", "@lin", "@lin", "%41.out", "@lin"]]
     assert line.words[0][0].kind == .Saved
     assert parse_line("%1.err")?.words[0][0].kind == .Saved
+    assert parse_line("%15")?.words[0][0].kind == .Job
+    assert parse_line("'%15'")?.words[0][0].kind == .Literal
+    assert parse_line("%1x")?.words[0][0].kind == .Literal
     assert line.words[1][0].kind == .Peer
     for i in 1..line.words[1].len() {
         assert line.words[1][i].kind == .Literal
@@ -64,6 +67,8 @@ priv fn expect_diagnostic(text: str, error: str, start: u64, end: u64, incomplet
 }
 
 test "hard errors locate the invalid operator before execution" {
+    expect_diagnostic("%1 | tail", "invalid_reference", 0, 2, false)
+    expect_diagnostic("%1.err &", "invalid_reference", 0, 6, false)
     expect_diagnostic("| cat", "empty_stage", 0, 1, false)
     expect_diagnostic("x||y", "empty_stage", 2, 3, false)
     expect_diagnostic("x | &", "empty_stage", 4, 5, false)

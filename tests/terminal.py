@@ -87,6 +87,16 @@ with tempfile.TemporaryDirectory() as home:
         assert b"partial\r\n" in tty.command(b"printf partial")
         latest = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
         assert b"partial\r\n" in tty.command(f"output {latest['id']}".encode())
+        ref = f"%{latest['id']}".encode()
+        assert b"printf" in tty.command(ref)
+        assert b"partial\r\n" in tty.command(ref + b".out")
+        assert ref + b".err is empty (printf)" in tty.command(ref + b".err | tail -n 20")
+        tty.command(b"./missing-blush-fixture &")
+        missing = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
+        failed = f"%{missing['id']}".encode()
+        tty.command(b"wait " + failed)
+        assert b"launch failed  " + failed + b".err" in tty.command(b"jobs")
+        assert b"./missing-blush-fixture: command or interpreter not found" in tty.command(failed + b".err | tail -n 20")
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
         os.write(tty.fd, b"touch ignored\x03")

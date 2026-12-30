@@ -20,7 +20,7 @@ Options before the command
   --timeout-ms N    stop the pipeline after N milliseconds
   --private         foreground only, keep no record
 
-In the prompt, use cd PATH, exit, %41.out | head or %41.err | @lin "Review".
+In the prompt, %41 inspects job 41. Read %41.err or pipe it to tail or @lin.
 BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.
 Jobs save arguments and output in plaintext by default.
 """

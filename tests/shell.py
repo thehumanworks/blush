@@ -116,6 +116,55 @@ def pipeline():
     assert not trigger.exists()
 
 
+def saved_errors():
+    silent = run("run", "--", "true")["id"]
+    run("run", "--", "printf", "another job")
+    missing = "./missing-blush-fixture"
+    job = run("-c", f"{missing} private-argument &", cwd=root)["id"]
+    done = run("wait", job, code=127)
+    assert done["outcome"]["reason"] == "launch_error"
+    assert done["program"] == missing
+    before = run("jobs")
+    assert before[0]["id"] == job and before[0]["reason"] == "launch_error"
+    assert run("-c", f"%{job}") == run("inspect", job)
+    assert run("-c", f"%{silent}")["program"] == "true"
+    empty = run("-c", f"%{silent}.err", raw=True)
+    assert (empty.stdout, empty.stderr) == (b"", b"")
+    error = run("-c", f"%{job}.err", raw=True)
+    assert not error.stderr and b"not found" in error.stdout and missing.encode() in error.stdout
+    assert b"private-argument" not in error.stdout
+    assert done["outcome"]["stderr_bytes"] == len(error.stdout)
+    assert (home / f"run-{job}/err").stat().st_mode & 0o077 == 0
+    record, data = page(job, stream="err")
+    assert data == error.stdout and record["state"] == "eof"
+    assert run("-c", f"%{job}.err") == record
+    assert run("jobs") == before  # inspecting and reading cannot launch another process
+    assert run("-c", f"%{job}.err | tail -n 20", raw=True).stdout == data
+    assert run("-c", f"%{silent}.err | wc -c", raw=True).stdout.strip() == b"0"
+
+    # A real exit 127 must preserve the program's own stderr byte for byte.
+    actual = run("run", "--", "sh", "-c", "printf original >&2; exit 127", code=127)
+    assert actual["outcome"]["reason"] == "finished"
+    assert run("-c", f"%{actual['id']}.err", raw=True).stdout == b"original"
+    later = run("-c", f"printf x | {missing} | cat", cwd=root, code=127)
+    assert later["outcome"]["stages"][1]["kind"] == "launch_error"
+    assert b"stage 2: ./missing-blush-fixture" in page(later["id"], stream="err")[1]
+    large = run("run", "--", "head", "-c", 150000, "/dev/zero")["id"]
+    assert run("-c", f"%{large}.out", raw=True).stdout == bytes(150000)
+    for flags in ([], ["--private"]):
+        result = run(*flags, "run", "--", missing, code=127, raw=True, cwd=root)
+        assert result.stderr.endswith(data) and not result.stdout
+        # A disconnected diagnostic reader cannot change the exit code.
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            done = subprocess.run([BIN, *flags, "run", "--", missing], cwd=root,
+                                  env=dict(os.environ, BLUSH_HOME=str(home)), stderr=writer, timeout=5)
+            assert done.returncode == 127
+        finally:
+            os.close(writer)
+
+
 def acceptance():
     # Both streams exceed a pipe buffer. A second shell finds a late failure,
     # follows the reference, and replies without copying megabytes of log.
@@ -256,6 +305,7 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     home = root / "state"
     pipeline()
+    saved_errors()
     acceptance()
     supervision()
     home = root / "retention"

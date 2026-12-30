@@ -54,6 +54,7 @@ priv fn job_row(job: JobSummary, color: bool) -> str {
         .Cancelling => "stopping",
         .Cancelled => "cancelled",
         .Unknown => "unknown",
+        .Done if (job.reason ?? "") == "launch_error" => "launch failed  %${job.id}.err",
         .Done if (job.code ?? 0) == 0 => "done",
         .Done => "exit ${job.code ?? 0}",
     }

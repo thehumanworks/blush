@@ -2,12 +2,16 @@ namespace blush
 
 @derive(std.Json)
 priv struct Report {
-    id: u64, owner: str, phase: Phase, outcome: Option<Outcome>, duplicate: bool,
+    id: u64, owner: str, program: str, phase: Phase, outcome: Option<Outcome>, duplicate: bool,
 }
 
-priv fn describe(job: Job, duplicate: bool) -> str {
-    std.json.encode(Report { id: job.id, owner: job.owner.clone(), phase: job.phase,
-                             outcome: job.outcome.clone(), duplicate })
+priv fn emit_report(job: Job, duplicate: bool, json: bool)
+    needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let program = program_name(job.plan.stages[0][0])
+    if !json && std.sys.Stdio.is_tty(1) { program = std.text.escape_term_hazards(program) }
+    let report = Report { id: job.id, owner: job.owner.clone(), program, phase: job.phase,
+                          outcome: job.outcome.clone(), duplicate }
+    emit(std.json.encode(report), json)?
 }
 
 priv fn exit_status(job: Job) -> u8 {
@@ -37,12 +41,15 @@ priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, sourc
         if background { fail Problem { error: "private_background" } }
         let result = run_native(plan, "", "", !opts.json, true)
         if opts.json { emit(std.json.encode(result), true)? }
+        else if result.reason == "launch_error" {
+            std.sys.Stdio.eprintln(launch_message(plan, result))
+        }
         return result.code
     }
     let (job, guard) = submit(session.home, session.who, opts.key, plan)?
     let .Some(dispatch_lock) = move guard else {
         if !background && !terminal(job.phase) { job = wait_job(session.home, job.id)? }
-        emit(describe(job, true), opts.json)?
+        emit_report(job, true, opts.json)?
         return if background { 0 } else { exit_status(job) }
     }
     defer std.sys.Fs.Lock.release(move dispatch_lock)
@@ -55,14 +62,16 @@ priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, sourc
         }
         if !opts.json && std.sys.Stdio.is_tty(1) {
             std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
-        } else { emit(describe(job, false), opts.json)? }
+        } else { emit_report(job, false, opts.json)? }
         return 0
     }
     job = supervise(session.home, job.id, !opts.json, false)?
     if opts.json {
-        emit(describe(job, false), true)?
+        emit_report(job, false, true)?
     } else if job.outcome is .Some(result) && result.reason != "finished" {
-        std.sys.Stdio.eprintln("%${job.id}  ${result.reason}")
+        if result.reason == "launch_error" {
+            std.sys.Stdio.eprintln("%${job.id}  ${launch_message(job.plan, result)}")
+        } else { std.sys.Stdio.eprintln("%${job.id}  ${result.reason}") }
     }
     exit_status(job)
 }
@@ -110,6 +119,28 @@ priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
     }
 }
 
+// Reading a saved stream must not allocate a new job or depend on cat.
+// Raw reads stream the entire capture. JSON readers get a resumable window.
+priv fn show_saved(session: Session, opts: Options, id: u64, stream: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { kv.Error, Problem, std.sys.IoError } {
+    if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
+    if opts.json {
+        return output_page(session.home, ["output", "$id", stream.clone()], true, false)?
+    }
+    let job = find_job(session.home, id)?
+    let path = saved_input(session.home, job, stream)?
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let buf = std.bytes.Bytes.new()
+    let partial = false
+    while std.sys.Fs.read_some_max(fd, mut buf, 65_536)? > 0 {
+        std.sys.Stdio.write_out_no_sigpipe(buf.view_of())?
+        partial = buf.view_of()[buf.len() - 1] != '\n'
+        buf.clear()
+    }
+    if session.interactive && partial { std.sys.Stdio.write_out_no_sigpipe("\n")? }
+}
+
 priv fn is_builtin(name: str) -> bool {
     match name {
         "cd" | "jobs" | "home" | "inspect" | "wait" | "cancel" | "output" | "read" |
@@ -147,7 +178,7 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
                 "wait" => wait_job(home, id)?,
                 _ => cancel_job(home, id)?,
             }
-            emit(describe(job, false), opts.json)?
+            emit_report(job, false, opts.json)?
             return if args[0] == "wait" { exit_status(job) } else { 0 }
         }
         "output" if args.len() >= 2 && args.len() <= 5 => {

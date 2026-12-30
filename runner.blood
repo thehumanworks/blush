@@ -83,3 +83,24 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
     }
     Outcome { reason, code: status, stages, stdout_bytes: totals[0], stderr_bytes: totals[1] }
 }
+
+// A failed spawn has no child to write stderr. Use the stage's errno, never
+// the pipeline status alone (a program can legitimately exit with 127).
+priv fn launch_message(plan: Invocation, result: Outcome) -> str {
+    for i in 0..result.stages.len() {
+        let stage = result.stages[i]
+        if stage.kind != "launch_error" { continue }
+        if i >= plan.stages.len() || plan.stages[i].is_empty() { break }
+        let why = if stage.value == std.os.ENOENT { "command or interpreter not found" }
+            else if stage.value == std.os.EACCES { "permission denied" }
+            else { "could not start command" }
+        let command = std.text.escape_term_hazards(program_name(plan.stages[i][0]))
+        return "blush: stage ${i + 1}: $command: $why (errno ${stage.value})"
+    }
+    "blush: could not start command"
+}
+
+priv fn program_name(command: str) -> str {
+    let end = std.bytes.utf8_safe_prefix_len(command, std.num.min(command.len(), 96))
+    if end == command.len() { command.clone() } else { "${command[..end]}…" }
+}

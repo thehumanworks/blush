@@ -7,7 +7,7 @@ priv const WORKERS: u64 = 4
 priv fn reserve(home: str, id: u64) -> (Job, bool) needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let store = connect_store(home)?
     defer release_store(move store)
-    let job = load_job(mut store.db, id)?
+    let job = load_job(mut store.db, home, id)?
     let granted = commit_phase(mut store.db, mut job, .Reserve)?
     (move job, granted)
 }
@@ -16,7 +16,7 @@ priv fn finish(home: str, id: u64, move result: Outcome) -> Job needs { std.sys.
     fails { kv.Error, std.sys.IoError, Problem } {
     let store = connect_store(home)?
     defer release_store(move store)
-    let job = load_job(mut store.db, id)?
+    let job = load_job(mut store.db, home, id)?
     let event: Event = if result.reason == "cancelled" { .Stopped } else { .Finish }
     job.outcome = .Some(move result)
     if !commit_phase(mut store.db, mut job, event)? { fail Problem { error: "stale_completion" } }
@@ -49,6 +49,9 @@ priv fn supervise(home: str, id: u64, echo: bool, background: bool) -> Job
                     stream_path(home, input.job, input.stream)?
                 } else { "" }
                 let outcome = run_native(job.plan, dir, source, echo, !background)
+                if outcome.reason == "launch_error" {
+                    capture_launch_error(dir, job.plan, mut outcome)?
+                }
                 return finish(home, id, move outcome)?
             }
         }

@@ -149,7 +149,7 @@ priv fn paint_input(text: str, start: u64, end: u64) -> str {
             let word = stage[i]
             let color: Ink = match word.kind {
                 .Peer => .Accent,
-                .Saved => .Literal,
+                .Job | .Saved => .Literal,
                 .Literal if i == 0 => .Command,
                 _ => .Plain,
             }

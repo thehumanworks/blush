@@ -9,7 +9,7 @@ priv enum SyntaxKind { SingleQuote, DoubleQuote, Escape, Pipe, Background }
 priv struct SyntaxSpan { start: u64, end: u64, kind: SyntaxKind }
 
 @derive(std.Json, Copy, Eq)
-priv enum WordKind { Literal, Saved, Peer }
+priv enum WordKind { Literal, Job, Saved, Peer }
 
 @derive(std.Json)
 priv struct WordSpan {
@@ -43,11 +43,14 @@ priv struct LineInspection {
 
 priv fn word_kind(word: str) -> WordKind {
     if word.starts_with("@") && valid_label(word[1..]) { return .Peer }
-    if word.starts_with("%") && word.len() > 5 && (word.ends_with(".out") || word.ends_with(".err")) {
-        for i in 1..word.len() - 4 {
+    if word.starts_with("%") {
+        let stream = word.ends_with(".out") || word.ends_with(".err")
+        let end = if stream { word.len() - 4 } else { word.len() }
+        if end <= 1 { return .Literal }
+        for i in 1..end {
             if !std.text.is_ascii_digit(word.byte(i)) { return .Literal }
         }
-        return .Saved
+        return if stream { .Saved } else { .Job }
     }
     .Literal
 }
@@ -183,14 +186,19 @@ priv fn inspect_line(text: str) -> LineInspection {
     }
     // A bare builtin is never an implicit external stage. Validate every
     // head during parsing, before any earlier command in a script can run.
-    if diagnostic is .None && (line.stages.len() > 1 || line.background) {
+    if diagnostic is .None {
+        let standalone = line.stages.len() == 1 && !line.background
         for i in 0..line.stages.len() {
             let head = line.words[i][0]
-            if !head.quoted && is_builtin(line.stages[i][0]) {
-                diagnostic = .Some(ParseDiagnostic { error: "standalone_builtin", start: head.start,
-                                                     end: head.end, incomplete: false })
-                break
+            let single = line.stages[i].len() == 1
+            let error = match head.kind {
+                .Job if !standalone || !single => "invalid_reference",
+                .Saved if i != 0 || !single || (line.stages.len() == 1 && line.background) => "invalid_reference",
+                .Literal if !standalone && !head.quoted && is_builtin(line.stages[i][0]) => "standalone_builtin",
+                _ => continue,
             }
+            diagnostic = .Some(ParseDiagnostic { error, start: head.start, end: head.end, incomplete: false })
+            break
         }
     }
     if diagnostic is .Some(d) && !d.incomplete { completion = .None }

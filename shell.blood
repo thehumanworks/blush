@@ -30,17 +30,30 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
     let source: Option<Saved> = .None
     for i in 0..line.words.len() {
         match line.words[i][0].kind {
-            .Saved if i == 0 && first.len() == 1 && !opts.ephemeral => {
+            .Job => {
+                return builtin(mut session, opts, ["inspect", first[0].clone()])?
+            }
+            .Saved if !opts.ephemeral => {
                 let addr = first[0]
                 let id = number(addr[1..addr.len() - 4])?
-                let stream = addr[addr.len() - 3..]
+                let stream = addr[addr.len() - 3..].clone()
                 if stages.len() == 2 && line.words[1][0].kind == .Peer {
                     let _ = find_job(session.home, id)?
                     return handoff(session, opts, id, stream, stages[1])?
                 }
+                if session.interactive && std.sys.Stdio.is_tty(2) {
+                    let job = find_job(session.home, id)?
+                    if stream_total(job, stream) is .Some(0) && std.sys.Fs.exists(stream_path(session.home, id, stream)?)? {
+                        let command = std.text.escape_term_hazards(summary(job).program)
+                        std.sys.Stdio.eprintln("  $addr is empty ($command)")
+                    }
+                }
+                if stages.len() == 1 {
+                    show_saved(session, opts, id, stream)?
+                    return 0
+                }
                 source = .Some(Saved { job: id, stream: stream.clone() })
                 let _ = stages.try_remove(0)
-                if stages.is_empty() { stages.push(["cat"]) }
             }
             .Literal => (),
             _ => fail Problem { error: "invalid_reference" },
