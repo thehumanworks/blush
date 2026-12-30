@@ -1,0 +1,207 @@
+"""Exercise direct terminal ownership with a real session, process group and PTY."""
+import json
+import os
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+import tty
+from pathlib import Path
+
+
+def fixture():
+    # Change the terminal like a full-screen program, deliberately leaving the
+    # modified modes in place on exit. SIGINT and SIGTSTP come from the PTY.
+    assert os.getcwd() == os.environ["PWD"] == os.environ["WORK"]
+    assert all(os.isatty(fd) and os.tcgetpgrp(fd) == os.getpid() for fd in range(3))
+    assert signal.getsignal(signal.SIGINT) != signal.SIG_IGN
+    assert signal.getsignal(signal.SIGTSTP) == signal.SIG_DFL
+    flags = termios.ECHO | termios.ICANON | termios.ISIG
+    assert termios.tcgetattr(0)[3] & flags == flags
+    if sys.argv[2:]:
+        assert sys.argv[2:] == ["", "a | b", "$(exit 1)", "🩸"]
+
+    def resumed(*_):
+        assert os.tcgetpgrp(0) == os.getpid()
+        assert termios.tcgetattr(0) == modes
+        assert not os.get_blocking(0)
+        os.write(1, b"resumed\n")
+
+    def resized(*_):
+        size = os.get_terminal_size()
+        os.write(1, f"{size.columns}x{size.lines}\n".encode())
+
+    def hangup(*_):
+        Path("hung-up").touch()
+        os._exit(0)
+
+    assert os.get_blocking(0)
+    os.set_blocking(0, False)
+    tty.setcbreak(0)
+    modes = termios.tcgetattr(0)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGCONT, resumed)
+    signal.signal(signal.SIGWINCH, resized)
+    signal.signal(signal.SIGHUP, hangup)
+    os.write(1, b"\x1b[?1049hstdout\n")
+    os.write(2, b"stderr ready\n")
+    assert select.select([0], [], [], 8)[0] and os.read(0, 1) == b"q"
+    sys.exit(37)
+
+
+if sys.argv[1] == "--fixture":
+    fixture()
+
+
+class Terminal:
+    def __init__(self, *args):
+        self.pending = b""
+        self.fd, slave = os.openpty()
+        self.modes = termios.tcgetattr(slave)
+        self.pid = os.fork()
+        if not self.pid:
+            os.close(self.fd)
+            os.login_tty(slave)
+            signal.signal(signal.SIGTSTP, signal.SIG_IGN)  # The child must reset this.
+            os.chdir(work if args else root)
+            os.execve(binary, [binary, *args], env)
+        os.close(slave)
+
+    def until(self, needle):
+        end = time.monotonic() + 5
+        while needle not in self.pending:
+            assert select.select([self.fd], [], [], max(0, end - time.monotonic()))[0], self.pending[-500:]
+            self.pending += os.read(self.fd, 8192)
+        result, self.pending = self.pending.split(needle, 1)
+        return result
+
+    def send(self, text):
+        os.write(self.fd, text)
+
+    def command(self, text):
+        self.send(text + b"\r")
+        self.until(b"\x1b[?2004l")
+
+    def prompt(self):
+        result = self.until(b"\x1b[?2004h")
+        self.until("❯ ".encode())
+        assert os.tcgetpgrp(self.fd) == self.pid
+        return result
+
+    def ready(self):
+        assert b"\x1b[?1049hstdout\r\n" in self.until(b"stderr ready\r\n")
+        assert os.tcgetpgrp(self.fd) != self.pid
+
+    def finish(self):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                self.pid = None
+                assert termios.tcgetattr(self.fd) == self.modes
+                return os.waitstatus_to_exitcode(status)
+            time.sleep(.01)
+        raise AssertionError("shell hung")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        os.close(self.fd)
+        if self.pid:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+
+
+binary = str(Path(sys.argv[1]).resolve())
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    work = root / "work"
+    work.mkdir()
+    (work / "probe.py").symlink_to(Path(__file__).resolve())
+    home = root / "home"
+    env = dict(os.environ, WORK=str(work), BLUSH_HOME=str(home), BLUSH_AS="ted", TERM="xterm")
+    args = ["interact", "--", "python3", "probe.py", "--fixture"]
+    bad = subprocess.run([binary, *args], env=env, capture_output=True, timeout=5)
+    assert bad.returncode and b"terminal_required" in bad.stderr, bad
+
+    # All descriptors can be TTYs even when none is our controlling terminal.
+    master, slave = os.openpty()
+    try:
+        bad = subprocess.run([binary, *args], env=env, stdin=slave, stdout=slave,
+                             stderr=slave, start_new_session=True, timeout=5)
+        assert bad.returncode and select.select([master], [], [], 1)[0]
+        assert b"terminal_required" in os.read(master, 4096)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+    with Terminal(*args, "", "a | b", "$(exit 1)", "🩸") as term:
+        term.ready()
+        termios.tcsetwinsize(term.fd, (41, 113))
+        term.until(b"113x41\r\n")
+        term.send(b"q")
+        assert term.finish() == 37
+    with Terminal(*args) as term:
+        term.ready()
+        term.send(b"\x03")
+        assert term.finish() == 130
+    assert not home.exists()
+
+    probe = b"interact python3 probe.py --fixture"
+    with Terminal() as term:
+        term.prompt()
+        term.command(b"cd work")
+        term.prompt()
+        term.command(b"interact ./missing-blush-program")
+        assert b"not found" in term.prompt()
+        term.command(probe)
+        term.ready()
+        term.send(b"\x1a")
+        assert b"suspended" in term.prompt()
+        term.command(b"interact true")
+        assert b"interactive_job_stopped" in term.prompt()
+        term.command(b"fg")
+        term.until(b"resumed\r\n")
+        term.send(b"\x03")
+        term.prompt()
+        term.command(b"fg")
+        assert b"no_stopped_job" in term.prompt()
+
+        # A job killed while stopped must not leave a stale group for fg.
+        term.command(probe)
+        term.ready()
+        pid = os.tcgetpgrp(term.fd)
+        term.send(b"\x1a")
+        assert b"suspended" in term.prompt()
+        exited = os.pidfd_open(pid)
+        try:
+            os.kill(pid, signal.SIGKILL)
+            assert select.select([exited], [], [], 5)[0]
+        finally:
+            os.close(exited)
+        term.command(b"fg")
+        assert b"no_stopped_job" in term.prompt()
+
+        term.command(probe)
+        term.ready()
+        term.send(b"\x1a")
+        assert b"suspended" in term.prompt()
+        term.send(b"\x04")
+        term.finish()
+        end = time.monotonic() + 5
+        while not (work / "hung-up").exists():
+            assert time.monotonic() < end, "stopped job did not receive SIGHUP"
+            time.sleep(.01)
+    # There is no prompt to resume a stopped one-shot invocation.
+    with Terminal(*args) as term:
+        term.ready()
+        term.send(b"\x1a")
+        term.until(b"suspended outside a prompt")
+        assert term.finish() == 128 + signal.SIGTSTP
+    assert json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5)) == []
+
+print("Interactive terminal ownership, resize, interruption, suspend/resume and cleanup passed.")

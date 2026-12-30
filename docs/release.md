@@ -39,10 +39,10 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | --- | --- | --- |
 | Install, upgrade and remove | `tests/install.py`, [install guide](install.md) | A clean-machine exercise with distinct published builds and retained runtime dependencies |
 | Discover without execution | `tests/discovery.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
-| Run normal developer work | `tests/shell.py`, `tests/terminal.py` | Full-screen editor and pager support [#18](https://github.com/thehumanworks/blush/issues/18), practical scripting [#23](https://github.com/thehumanworks/blush/issues/23) |
+| Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/interact.py` | Practical scripting [#23](https://github.com/thehumanworks/blush/issues/23) |
 | Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, crash fixtures in `tests/shell.py` | Cross-version recovery drills with active workers |
 | Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py` | Composable records [#21](https://github.com/thehumanworks/blush/issues/21), scoped sharing [#22](https://github.com/thehumanworks/blush/issues/22) |
-| Keep work responsive | [Local measurements](benchmarks.md), `scripts/bench` | Profile a growing home and reduce durable latency [#24](https://github.com/thehumanworks/blush/issues/24) |
+| Keep work responsive | [Local measurements](benchmarks.md), `scripts/bench` | Repeat the [history probe](benchmarks.md) on release hardware |
 
 For every release candidate run `nix develop -c ./scripts/check` on a clean
 checkout, repeat the benchmark, and record the version, platform, review

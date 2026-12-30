@@ -7,7 +7,10 @@ priv fn connect_store(home: str) -> Store needs { std.sys.Fs } fails { kv.Error,
     let path = std.path.join(home, "mail-v1")
     let lock = std.sys.Fs.lock_path(path)?
     errdefer std.sys.Fs.Lock.release(move lock)
-    let db = kv.KvDb.open(path)?
+    // Each fresh shell replays the active WAL. Trigger a flush before the
+    // usual replay reaches a second 64 KiB chunk. Inline values avoid
+    // accumulating open blob descriptors across frequent small flushes.
+    let db = kv.KvDb.open_with(path, kv.Config { memtable_bytes: 49_152, blob_threshold: 0 })?
     Store { db: move db, lock: move lock }
 }
 

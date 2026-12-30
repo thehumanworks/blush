@@ -50,6 +50,11 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [ArgumentSpec { name: "line" }], output: "syntax, diagnostics and cursor position",
         example: "blush parse 'echo hi | wc'" },
 
+    CommandSpec { name: "interact", summary: "Run a program directly on your terminal without capturing it.",
+        options: ["--"], arguments: [ArgumentSpec { name: "program" }, EXTRA_ARGS], input: "terminal",
+        output: "terminal", effects: ["execute program", "transfer terminal control"], example: "interact vi README.md" },
+    CommandSpec { name: "fg", summary: "Resume the program stopped in this prompt.",
+        input: "terminal", output: "terminal", effects: ["resume program"], example: "fg" },
     CommandSpec { name: "cd", summary: "Change the session directory.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },

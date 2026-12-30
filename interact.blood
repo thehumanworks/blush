@@ -1,0 +1,50 @@
+namespace blush
+
+// Unlike a captured pipeline, an attached program owns the controlling
+// terminal until it exits or stops. A stopped job belongs to this process.
+priv fn terminal_command(name: str) -> bool { name == "interact" || name == "fg" }
+
+priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> u8
+    needs { Native, std.sys.Stdio } fails { Problem } {
+    if opts.json || opts.timeout != 0 || !opts.key.is_empty() { fail Problem { error: "terminal_options" } }
+    let result: i32 = 0
+    if args[0] == "fg" {
+        if args.len() != 1 { fail Problem { error: "usage" } }
+        result = Native.resume_terminal()
+    } else {
+        let start = if args.len() > 1 && args[1] == "--" { 2u64 } else { 1u64 }
+        if args.len() <= start || args[start].is_empty() || args.len() - start > MAX_STAGE_WORDS {
+            fail Problem { error: "usage" }
+        }
+        let data = std.bytes.Bytes.new()
+        data.push_str(cwd)
+        data.push_byte(0)
+        for i in start..args.len() {
+            data.push_str(args[i])
+            data.push_byte(0)
+        }
+        result = Native.attach_terminal(data.view_of(), args.len() - start)
+    }
+    // Linux adapter returns -errno, exit code, 256 + signal or 512 + stop signal.
+    if result == -25 { fail Problem { error: "terminal_required" } }
+    if result == -16 { fail Problem { error: "interactive_job_stopped" } }
+    if result == -10 { fail Problem { error: "no_stopped_job" } }
+    if result == -4096 { fail Problem { error: "terminal_io_error" } }
+    if result < 0 {
+        let cause = if result == -std.os.ENOENT { "command or interpreter not found" }
+            else if result == -std.os.EACCES { "permission denied" }
+            else { "launch failed" }
+        std.sys.Stdio.eprintln("blush: $cause (errno ${-result})")
+        return 127
+    }
+    if result >= 512 {
+        if prompt { std.sys.Stdio.eprintln("  suspended · type fg to resume") }
+        else {
+            std.sys.Stdio.eprintln("  suspended outside a prompt · sending hangup")
+            Native.hangup()
+        }
+        return (result - 384).to_u8()
+    }
+    if result >= 256 { return (result - 128).to_u8() }
+    result.to_u8()
+}

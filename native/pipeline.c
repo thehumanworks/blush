@@ -70,9 +70,46 @@ static uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-// Called between commands, when the only children are detached supervisors.
+// A suspended terminal program is local to this prompt. A child killed
+// externally can also turn up among the detached supervisors we reap here.
+static pid_t suspended;
+// termios belongs to the terminal. O_NONBLOCK and other file status flags
+// belong to open file descriptions, which a spawned child shares with us.
+struct terminal_state { struct termios modes; int flags[3]; };
+static struct terminal_state suspended_modes;
+static int save_terminal(struct terminal_state *state) {
+    for (int fd = 0; fd < 3; fd++) {
+        state->flags[fd] = TEMP_FAILURE_RETRY(fcntl(fd, F_GETFL));
+        if (state->flags[fd] == -1) return -1;
+    }
+    return TEMP_FAILURE_RETRY(tcgetattr(0, &state->modes));
+}
+
+static int restore_terminal_state(const struct terminal_state *state) {
+    int rc = TEMP_FAILURE_RETRY(tcsetattr(0, TCSANOW, &state->modes));
+    for (int fd = 0; fd < 3; fd++) {
+        if (TEMP_FAILURE_RETRY(fcntl(fd, F_SETFL, state->flags[fd])) == -1) rc = -1;
+    }
+    return rc;
+}
+
 void blush_reap(void) {
-    while (waitpid(-1, NULL, WNOHANG) > 0) {}
+    pid_t pid;
+    while ((pid = TEMP_FAILURE_RETRY(waitpid(-1, NULL, WNOHANG))) > 0)
+        if (pid == suspended) suspended = 0;
+}
+
+int32_t blush_stopped(void) {
+    if (suspended && TEMP_FAILURE_RETRY(waitpid(suspended, NULL, WNOHANG)) != 0)
+        suspended = 0;
+    return suspended != 0;
+}
+
+void blush_hangup(void) {
+    if (!blush_stopped()) return;
+    kill(-suspended, SIGHUP);
+    kill(-suspended, SIGCONT); // Allow a stopped process to handle SIGHUP.
+    suspended = 0;
 }
 
 static int stop_reason(int root, uint64_t started, uint64_t timeout_ms) {
@@ -181,7 +218,7 @@ static char *word(const uint8_t **p, const uint8_t *end) {
 }
 
 static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
-                  int input, int output, int error, char **env) {
+                  int input, int output, int error, char **env, int terminal) {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
     sigset_t defaults, mask;
@@ -193,6 +230,11 @@ static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
     sigaddset(&defaults, SIGTTOU);
     sigaddset(&defaults, SIGTTIN);
     sigaddset(&defaults, SIGTSTP);
+    if (terminal) {
+        sigaddset(&defaults, SIGHUP);
+        sigaddset(&defaults, SIGTERM);
+        sigaddset(&defaults, SIGWINCH);
+    }
     int rc = posix_spawn_file_actions_init(&actions);
     if (rc) return rc;
     rc = posix_spawnattr_init(&attr);
@@ -206,11 +248,108 @@ static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, input, 0);
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, output, 1);
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, error, 2);
+    // Give the program the foreground before its first terminal read.
+    if (!rc && terminal) rc = posix_spawn_file_actions_addtcsetpgrp_np(&actions, 0);
     if (!rc) rc = posix_spawn_file_actions_addclosefrom_np(&actions, 3);
     if (!rc) rc = posix_spawnp(pid, argv[0], &actions, &attr, argv, env);
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
     return rc;
+}
+
+// Give the child the session's PWD without mutating the shell's environment.
+static char **child_environment(const char *cwd, char **pwd) {
+    size_t envc = 0;
+    while (environ[envc]) envc++;
+    char **env = calloc(envc + 2, sizeof(*env));
+    *pwd = malloc(strlen(cwd) + 5);
+    if (!env || !*pwd) { free(*pwd); free(env); return NULL; }
+    strcpy(*pwd, "PWD=");
+    strcat(*pwd, cwd);
+    size_t at = 0;
+    for (size_t i = 0; i < envc; i++)
+        if (strncmp(environ[i], "PWD=", 4)) env[at++] = environ[i];
+    env[at] = *pwd;
+    return env;
+}
+
+// A NULL argv resumes the prompt's suspended group. No stream is intercepted.
+// The leader remains our waitable child until it exits or we give up on it.
+static int32_t foreground(const char *cwd, char **argv, char **env) {
+    pid_t shell = getpgrp(), pid = suspended;
+    for (int fd = 0; fd < 3; ++fd)
+        if (TEMP_FAILURE_RETRY(tcgetpgrp(fd)) != shell) return -ENOTTY;
+    struct terminal_state modes;
+    if (save_terminal(&modes)) return -4096;
+
+    // Reclaiming the terminal from the background must not stop the shell.
+    // An inherited ignored SIGCHLD would make the child unwaitable.
+    const int signals[] = {SIGTTOU, SIGTSTP, SIGINT, SIGQUIT, SIGCHLD};
+    enum { N_SIGNALS = sizeof(signals) / sizeof(signals[0]) };
+    struct sigaction prior[N_SIGNALS], act = {0};
+    int installed = 0, result = -4096, status;
+    sigemptyset(&act.sa_mask);
+    for (; installed < N_SIGNALS; ++installed) {
+        act.sa_handler = signals[installed] == SIGCHLD ? SIG_DFL : SIG_IGN;
+        if (sigaction(signals[installed], &act, &prior[installed])) goto restore_signals;
+    }
+    if (argv) {
+        int rc = launch(&pid, 0, argv, cwd, 0, 1, 2, env, 1);
+        // exec can fail after the spawn action has transferred the terminal.
+        if (rc) { result = -rc; goto restore_terminal; }
+    } else {
+        if (TEMP_FAILURE_RETRY(tcsetpgrp(0, pid)) ||
+            restore_terminal_state(&suspended_modes) ||
+            kill(-pid, SIGCONT)) goto restore_terminal;
+        suspended = 0;
+    }
+    if (TEMP_FAILURE_RETRY(waitpid(pid, &status, WUNTRACED)) < 0) goto restore_terminal;
+    if (WIFSTOPPED(status)) {
+        if (save_terminal(&suspended_modes)) {
+            kill(-pid, SIGKILL);
+            TEMP_FAILURE_RETRY(waitpid(pid, NULL, 0));
+        } else {
+            suspended = pid;
+            result = 512 + WSTOPSIG(status);
+        }
+    } else {
+        result = WIFSIGNALED(status) ? 256 + WTERMSIG(status) : WEXITSTATUS(status);
+    }
+restore_terminal:
+    if (TEMP_FAILURE_RETRY(tcsetpgrp(0, shell))) result = -4096;
+    if (restore_terminal_state(&modes)) result = -4096;
+restore_signals:
+    for (int i = 0; i < installed; ++i) sigaction(signals[i], &prior[i], NULL);
+    return result;
+}
+
+int32_t blush_fg(void) {
+    if (!blush_stopped()) return -ECHILD;
+    return foreground(NULL, NULL, NULL);
+}
+
+// Packed fields: absolute cwd followed by exactly argc NUL-terminated words.
+// Result is exit, 256+signal, 512+stop signal, -errno, or -4096 on internal error.
+int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc) {
+    if (blush_stopped()) return -EBUSY;
+    if (!words || !len || len > PTRDIFF_MAX || !argc || argc > 65536) return -4096;
+    const uint8_t *end = words + len;
+    char *cwd = word(&words, end);
+    if (!cwd || *cwd != '/' || argc > (size_t)(end - words)) return -4096;
+    char **argv = calloc(argc + 1, sizeof(*argv));
+    if (!argv) return -4096;
+    for (size_t i = 0; i < argc; ++i) {
+        if (!(argv[i] = word(&words, end))) { free(argv); return -4096; }
+    }
+    if (words != end) { free(argv); return -4096; }
+    char *pwd;
+    char **env = child_environment(cwd, &pwd);
+    if (!env) { free(argv); return -4096; }
+    int32_t result = foreground(cwd, argv, env);
+    free(pwd);
+    free(env);
+    free(argv);
+    return result;
 }
 
 // Packed fields: absolute cwd, optional input path, optional capture directory,
@@ -246,22 +385,13 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     }
     if (words != end) { free(args); return IO_ERROR; }
 
-    // The shell keeps cwd in its session. Give each child a consistent PWD
-    // without mutating the parent's environment or changing its directory.
-    size_t envc = 0;
-    while (environ[envc]) envc++;
-    char **env = calloc(envc + 2, sizeof(*env));
-    char *pwd = malloc(strlen(cwd) + 5);
-    if (!env || !pwd) { free(pwd); free(env); free(args); return IO_ERROR; }
-    strcpy(pwd, "PWD=");
-    strcat(pwd, cwd);
-    size_t at = 0;
-    for (size_t i = 0; i < envc; i++)
-        if (strncmp(environ[i], "PWD=", 4)) env[at++] = environ[i];
-    env[at] = pwd;
+    char *pwd;
+    char **env = child_environment(cwd, &pwd);
+    if (!env) { free(args); return IO_ERROR; }
 
     pid_t pids[MAX_STAGES] = {0}, tty_group = -1;
     struct termios tty_modes;
+    int stdin_flags = -1;
     struct stream streams[2] = {
         {.pipe = {-1,-1}, .echo = -1}, {.pipe = {-1,-1}, .echo = -1}
     };
@@ -302,7 +432,8 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     if (input < 0 || pipe2(streams[0].pipe, O_CLOEXEC) ||
         pipe2(streams[1].pipe, O_CLOEXEC)) goto cleanup;
     if ((flags & FOREGROUND) && TEMP_FAILURE_RETRY(tcgetpgrp(0)) == getpgrp()) {
-        if (TEMP_FAILURE_RETRY(tcgetattr(0, &tty_modes))) goto cleanup;
+        stdin_flags = TEMP_FAILURE_RETRY(fcntl(0, F_GETFL));
+        if (stdin_flags == -1 || TEMP_FAILURE_RETRY(tcgetattr(0, &tty_modes))) goto cleanup;
         tty_group = getpgrp();
     }
 
@@ -313,7 +444,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         int last = i + 1 == count;
         if (!last && pipe2(next, O_CLOEXEC)) goto cleanup;
         int rc = launch(&pids[i], pids[0], argv[i], cwd, input,
-                        last ? streams[0].pipe[1] : next[1], streams[1].pipe[1], env);
+                        last ? streams[0].pipe[1] : next[1], streams[1].pipe[1], env, 0);
         drop(&input);
         drop(&next[1]);
         input = next[0];
@@ -425,6 +556,7 @@ cleanup:
     }
     if (tty_group > 0) {
         if (TEMP_FAILURE_RETRY(tcsetpgrp(0, tty_group))) reason = IO_ERROR;
+        if (TEMP_FAILURE_RETRY(fcntl(0, F_SETFL, stdin_flags)) == -1) reason = IO_ERROR;
         if (restore_modes && TEMP_FAILURE_RETRY(tcsetattr(0, TCSANOW, &tty_modes)))
             reason = IO_ERROR;
     }

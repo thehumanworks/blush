@@ -69,3 +69,42 @@ The outstanding [performance work](https://github.com/thehumanworks/blush/issues
 tracks the cost of reopening state. A page contains at most 16 recent jobs
 plus up to 20 other active jobs and 16 pending message IDs. A change page
 holds at most 16 events. The test fixture uses short program and owner names.
+
+### Reducing replay work
+
+The development build now asks Blood KV to flush when its in-memory table
+reaches 48 KiB. Larger values stay in table files to avoid opening many
+separate value files after frequent flushes. This is a trigger checked
+before a write. A single batch can be larger. The foreground supervisor
+also skips its initial redundant lookup. It still requires the original
+durable reservation and reads the current state under lock at reservation.
+
+Repeat the history probe with prebuilt executables from the checkout root.
+
+```sh
+nix develop -c ./scripts/bench-history --jobs 1000 ./blush
+```
+
+Pass two binary paths for a comparison. The script reports each block's
+average time per job and 15 fresh reads at each checkpoint. It then runs
+a project type check through Blush. The maximum resident size is the
+cumulative child high-water mark in KiB for that Python process. Invoke
+each build separately to isolate memory measurements.
+
+On the same local machine, the updated 1,000-job workload measured 4.99 ms
+median for `home` and 5.47 ms for the last 16 changes. The 984 commands
+after warmup took 38.58 seconds, down from 75.72 seconds. Two additional
+comparisons at 160 jobs gave these ranges in milliseconds.
+
+| Scenario | Before | After |
+| --- | ---: | ---: |
+| Average per job, jobs 17–160 | 52.6–60.0 | 38.6–39.7 |
+| Median home lookup | 16.8–19.4 | 5.7–5.9 |
+| Median recent changes | 11.8–19.1 | 5.4–5.5 |
+| Blush running the project type check | 71.0–93.8 | 56.8–62.1 |
+
+The combined child high-water mark including the type check stayed below
+29 MiB. The experiment measures typical reads on this filesystem. It does
+not establish an upper bound on latency. A flush or compaction can still
+make a single write slower, and an old large journal can persist until the
+next mutation.

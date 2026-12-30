@@ -18,6 +18,17 @@ lets a second shell inspect, read or send a result without launching it again.
 | Large logs | [Linux adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
 
+## Terminal ownership
+
+`interact.blood` selects an explicit foreground-only path. On Linux the
+spawn actions put the child in a fresh process group and give it the
+controlling terminal before exec. The parent waits with stop reporting,
+then restores the foreground process group, terminal modes and shared file
+status flags. A stopped leader remains a child of this prompt. The prompt
+remembers its modes and can resume exactly that group with `fg`. This
+session-local handle never becomes a durable PID reference. The foreground
+path has no access to output capture or the job store.
+
 ## The launch boundary
 
 1. Parse the entire line. Only bare references at a stage's command position

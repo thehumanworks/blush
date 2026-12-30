@@ -167,6 +167,7 @@ priv fn changes(session: Session, args: Vec<str>) -> str
 priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
+    if terminal_command(args[0]) { return attached(session.cwd, session.interactive, opts, args)? }
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
     if args[0] == "cd" && args.len() == 2 {
         let path = if std.path.is_abs(args[1]) { args[1].clone() } else { std.path.join(session.cwd, args[1]) }
@@ -182,6 +183,9 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
     let result = match args[0] {
         "home" if args.len() > 1 => changes(session, args)?,
         "home" | "jobs" if args.len() == 1 => {
+            if session.interactive && Native.stopped() != 0 {
+                std.sys.Stdio.eprintln("  suspended · type fg to resume")
+            }
             dashboard(session, args[0] == "home", opts.json)?
             return 0
         }

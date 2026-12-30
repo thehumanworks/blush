@@ -172,6 +172,11 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64) -> Option<
         if count < spec.arguments.len() && spec.arguments[count].required {
             return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
         }
+        if !spec.arguments.is_empty() && spec.arguments[spec.arguments.len() - 1].variadic {
+            if count > MAX_STAGE_WORDS { return bad_word("invalid_command", words[first + MAX_STAGE_WORDS]) }
+            if args[first].is_empty() { return bad_word("invalid_command", words[first]) }
+            return .None
+        }
         if count > spec.arguments.len() {
             return bad_word("usage", words[first + spec.arguments.len()])
         }
@@ -242,11 +247,11 @@ priv fn check_line(line: CommandLine, end: u64) -> Option<ParseDiagnostic> {
             }
             .Literal => {
                 if args[0].is_empty() { return bad_word("invalid_command", head) }
-                if args.len() > MAX_STAGE_WORDS { return bad_word("invalid_command", words[MAX_STAGE_WORDS]) }
-                if !head.quoted {
-                    if standalone { return check_builtin(args, words, end) }
-                    if is_builtin(args[0]) { return bad_word("standalone_builtin", head) }
+                if !head.quoted && is_builtin(args[0]) {
+                    if !standalone { return bad_word("standalone_builtin", head) }
+                    return check_builtin(args, words, end)
                 }
+                if args.len() > MAX_STAGE_WORDS { return bad_word("invalid_command", words[MAX_STAGE_WORDS]) }
                 programs += 1
                 if programs > MAX_STAGES { return bad_word("invalid_pipeline", head) }
             }

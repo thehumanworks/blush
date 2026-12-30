@@ -10,6 +10,7 @@ Blush  •  a shell for people and agents
 
   blush                                     interactive prompt on a terminal
   blush [options] run -- PROGRAM ARG...     literal arguments
+  blush interact -- PROGRAM ARG...          give a program the terminal, no capture
   blush [options] start -- PROGRAM ARG...   detached job
   blush [options] -c 'COMMAND | COMMAND &'
   blush --version                           show the installed version
@@ -185,12 +186,18 @@ priv fn cli(move args: Vec<str>) -> u8
     if !interactive && args[0] == "-c" && args.len() == 2 {
         let line = parse_line(args[1])?
         if line.stages.is_empty() { return 0 }
+        if !line.words[0][0].quoted && terminal_command(line.stages[0][0]) {
+            return attached(std.sys.Fs.resolve(".")?, false, opts, line.stages[0])?
+        }
         if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
             args = line.stages[0].clone()
         } else {
             let session = open_session(opts, false)?
             return execute_line(mut session, opts, line)?
         }
+    }
+    if !interactive && terminal_command(args[0]) {
+        return attached(std.sys.Fs.resolve(".")?, false, opts, args)?
     }
     if !interactive && discovery_command(args[0]) {
         let local = args[0] == "complete" && args.len() == 3 && args[1] == "--local"

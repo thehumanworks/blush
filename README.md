@@ -81,6 +81,23 @@ the indicated half-open UTF-8 byte range. Filenames are already quoted for
 Blush. The first Git subcommands are a static example, and undescribed
 programs still work with ordinary argv.
 
+## Give a program the terminal
+
+Use `interact` for a pager, editor or coding agent that needs a real terminal.
+In a Blush prompt, run `interact vim README.md`. From another shell, use
+`./blush interact -- less README.md`. Programs inherit the session directory
+and take over the controlling terminal. Their input and output stay out of
+saved jobs. Blush also omits the invocation from prompt history. The program
+itself can still write files, use the network and maintain its own history.
+
+In the prompt, Ctrl-Z suspends one interactive program and `fg` resumes it.
+`jobs` shows a local reminder while it is suspended. Exit sends the stopped
+group a hangup and continues it so it can handle the signal. A one-shot
+invocation does the same if suspended, since it has no prompt to resume from.
+Programs that ignore hangup can survive. A second attachment requires the
+first to finish. This mode requires all three terminal descriptors. It does
+not accept `--json`, `--timeout-ms`, `--id`, pipelines or background execution.
+
 ## A shell you can script
 
 | Invocation | Behavior |
@@ -195,9 +212,8 @@ A job abandoned before reservation is cancelled. Losing the worker after
 reservation produces `Unknown` on reconciliation. An effect may have occurred,
 and a child may still be alive. Investigate before issuing a new request.
 Cancellation targets the process group and direct children. Descendants
-that leave the group can survive. This MVP supports pipelines and interactive
-stdin. Full-screen terminal applications, suspend/resume and POSIX shell
-compatibility remain outside its scope.
+that leave the group can survive. Captured jobs and interactive programs have different lifetimes.
+Blush implements its own small shell grammar and has no POSIX compatibility mode.
 
 The default home is `$XDG_STATE_HOME/blush` or `$HOME/.local/state/blush`.
 Use a trusted local directory private to your OS account. `BLUSH_AS` defaults

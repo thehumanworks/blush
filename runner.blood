@@ -6,6 +6,10 @@ priv extern service Native {
     fn interactive() -> i32 = "blush_interactive"
     fn interrupted() -> i32 = "blush_interrupted"
     fn keyed_stdin_ok() -> i32 = "blush_keyed_stdin_ok"
+    fn attach_terminal(words: [u8], argc: u64) -> i32 = "blush_interact"
+    fn resume_terminal() -> i32 = "blush_fg"
+    fn stopped() -> i32 = "blush_stopped"
+    fn hangup() = "blush_hangup"
     fn reap() = "blush_reap"
     fn pipeline(words: [u8], sizes: [u64], mut codes: [i32], mut totals: [u64],
                 timeout_ms: u64, limit: u64, flags: u32) -> i32 = "blush_pipeline"

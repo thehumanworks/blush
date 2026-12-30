@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Measure history growth on one or more prebuilt binaries. Timings exclude compilation."""
+import argparse
+import json
+import os
+from pathlib import Path
+import resource
+import statistics
+import subprocess
+import tempfile
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binaries", nargs="*", default=["./blush"])
+parser.add_argument("--jobs", type=int, default=1000)
+args = parser.parse_args()
+if args.jobs <= 16:
+    parser.error("--jobs must exceed 16")
+
+for executable in args.binaries:
+    binary = Path(executable).resolve(strict=True)
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "history.blush"
+        env = dict(os.environ, BLUSH_HOME=directory + "/state", BLUSH_AS="reader")
+
+        def run(*words):
+            start = time.perf_counter_ns()
+            data = subprocess.check_output([binary, "--json", *words], env=env,
+                                           stdin=subprocess.DEVNULL, timeout=300)
+            return data, (time.perf_counter_ns() - start) / 1e6
+
+        for n, previous in [(16, 0), (args.jobs, 16)]:
+            script.write_text("true\n" * (n - previous))
+            output, elapsed = run("script", script)
+            rows = output.splitlines()
+            if len(rows) != n - previous or any(json.loads(row)["outcome"]["code"] for row in rows):
+                raise RuntimeError("incorrect job results")
+            result = dict(binary=binary.name, jobs=n, ms_per_job=elapsed / len(rows))
+            for name, query in [("summary", ("home",)), ("page", ("home", "--since", str(n * 3 - 16)))]:
+                times = []
+                for _ in range(15):
+                    data, ms = run(*query)
+                    obj = json.loads(data)
+                    if name == "page" and (obj["next"] != n * 3 or len(obj["events"]) != 16):
+                        raise RuntimeError("wrong page")
+                    if name == "summary" and len(obj["jobs"]) != 16:
+                        raise RuntimeError("wrong job count")
+                    times.append(ms)
+                result[name] = dict(bytes=len(data), median_ms=statistics.median(times), max_ms=max(times))
+            if n == args.jobs:
+                data, ms = run("run", "--", "blood", "--frozen", "check")
+                if json.loads(data)["outcome"]["code"] != 0:
+                    raise RuntimeError("project check failed")
+                result["blood_check_ms"] = ms
+            result["peak_child_kib_so_far"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            print(json.dumps(result), flush=True)

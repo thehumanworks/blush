@@ -34,10 +34,12 @@ priv fn supervise(home: str, id: u64, echo: bool, background: bool) -> Job
             std.sys.IoError { kind: .BrokenPipe, .. } => std.sys.Stdio.eprintln("detached submitter"),
             _ => ?,
         }
+        let initial = find_job(home, id)?
+        if initial.phase != .Queued { return initial }
+        if !initial.plan.background { fail Problem { error: "invalid_worker" } }
     }
-    let initial = find_job(home, id)?
-    if initial.phase != .Queued { return initial }
-    if initial.plan.background != background { fail Problem { error: "invalid_worker" } }
+    // The foreground path already holds the fresh submission. reserve()
+    // re-reads under the lock before accepting or rejecting the launch.
     loop {
         if !background && Native.interrupted() != 0 { return cancel_job(home, id)? }
         for slot in 0..WORKERS {

@@ -92,6 +92,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
     fails { std.sys.IoError, Problem } {
     if !opts.key.is_empty() || opts.json { fail Problem { error: "interactive_options" } }
     if Native.interactive() != 0 { fail Problem { error: "signal_setup" } }
+    defer Native.hangup()
     let history: Vec<str> = []
     let status: u8 = 0
     loop {
@@ -100,10 +101,13 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         let .Some(line) = edit_line(session, history, status)? else { break }
         if std.text.trim(line).is_empty() { continue }
         if std.text.trim(line) == "exit" { break }
-        if history.len() == 100 { let _ = history.try_remove(0) }
-        history.push(line.clone())
         status = try {
-            execute_line(mut session, opts, parse_line(line)?)?
+            let parsed = parse_line(line)?
+            if !parsed.stages.is_empty() && !terminal_command(parsed.stages[0][0]) {
+                if history.len() == 100 { let _ = history.try_remove(0) }
+                history.push(line.clone())
+            }
+            execute_line(mut session, opts, parsed)?
         } catch {
             Problem { error: "interrupted" } => 130,
             Problem { error } => report(Problem { error }),
