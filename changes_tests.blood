@@ -1,0 +1,104 @@
+namespace blush
+
+// Build the reader's complete history independently, then take its first page.
+priv fn compare_changes(mut t: std.Tape) -> bool needs { std.sys.Fs } fails { kv.Error } {
+    let db = kv.KvDb.open("/feed")?
+    defer kv.KvDb.close_quiet(move db)
+    let count = t.pick(65)
+    let cursor = t.pick(count + 1)
+    let visible: Vec<u64> = []
+    for i in 0..count {
+        let sequence = i + 1
+        let action = t.pick(4)
+        let batch = kv.WriteBatch.new()
+        match action {
+            0 => record_change(mut db, mut batch, "sent", 0, "$sequence", "a", "b")?,
+            1 => record_change(mut db, mut batch, "sent", 0, "$sequence", "reader", "b")?,
+            2 => record_change(mut db, mut batch, "sent", 0, "$sequence", "a", "reader")?,
+            _ => record_change(mut db, mut batch, "queued", sequence, "", "a", "")?,
+        }
+        db.write_batch_with(batch, .Stable)?
+        if sequence > cursor && action != 0 { visible.push(sequence) }
+    }
+    let page = change_page(mut db, "reader", cursor)?
+    let more = visible.len() > 16
+    let next = if more { visible[16] - 1 } else { count }
+    if page.state != "ok" || page.latest != count || page.more != more || page.next != next { return false }
+    if page.events.len() != std.num.min(visible.len(), 16) { return false }
+    for i in 0..page.events.len() {
+        if page.events[i].sequence != visible[i] { return false }
+    }
+    true
+}
+
+test "change pages agree with a filtered history including gaps between visible events" {
+    verify.property(seed: 11, trials: 96) { mut t =>
+        provide { std.sys.MemFs } { compare_changes(mut t) ?? false }
+    }
+}
+
+test "change events for cancellation and lost workers exclude refused transitions" {
+    provide { std.sys.MemFs } {
+        let db = kv.KvDb.open("/feed")?
+        defer kv.KvDb.close_quiet(move db)
+        let plan = Invocation { stages: [["true"]], cwd: "/", source: .None, timeout_ms: 0, background: true }
+        let job = Job { id: 1, key: "", owner: "a", plan, phase: .Running, outcome: .None }
+        assert commit_phase(mut db, mut job, .Cancel)?
+        assert !commit_phase(mut db, mut job, .Cancel)?
+        assert commit_phase(mut db, mut job, .Stopped)?
+        assert !commit_phase(mut db, mut job, .Finish)?
+        job.id = 2
+        job.phase = .Running
+        assert commit_phase(mut db, mut job, .Lost)?
+        assert !commit_phase(mut db, mut job, .Lost)?
+        let page = change_page(mut db, "b", 0)?
+        assert page.events.len() == 3 && page.next == 3
+        assert page.events[0].kind == "cancelling" && page.events[1].kind == "cancelled"
+        assert page.events[2].kind == "unknown" && page.events[2].job == 2
+    }
+}
+
+test "change cursors expire exactly when the next event gets overwritten" {
+    provide { std.sys.MemFs } {
+        let db = kv.KvDb.open("/feed")?
+        defer kv.KvDb.close_quiet(move db)
+        db.put("old-home", "unrelated")?
+        let discarded = kv.WriteBatch.new()
+        record_change(mut db, mut discarded, "queued", 42, "", "", "")?
+        assert change_cursor(mut db)? == 0
+        let empty = change_page(mut db, "reader", 0)?
+        assert empty.oldest == 0 && empty.next == 0 && !empty.more && empty.events.is_empty()
+        for id in 1..=257u64 {
+            let batch = kv.WriteBatch.new()
+            record_change(mut db, mut batch, "queued", id, "", "", "")?
+            db.write_batch_with(batch, .Stable)?
+            if id == 256 { assert change_page(mut db, "reader", 0)?.state == "ok" }
+        }
+        let expired = change_page(mut db, "reader", 0)?
+        assert expired.state == "expired" && expired.oldest == 2 && expired.latest == 257
+        assert expired.events.is_empty() && !expired.more && expired.next == 257
+        let future = change_page(mut db, "reader", std.u64.MAX)?
+        assert future.state == "future" && future.events.is_empty() && future.next == 257
+        let before = db.stats().next_seq
+        for reader in ["a", "b"] {
+            let cursor: u64 = 1
+            for _ in 0..16 {
+                let page = change_page(mut db, reader, cursor)?
+                assert page.state == "ok" && page.events.len() == 16
+                for event in page.events {
+                    cursor += 1
+                    assert event.sequence == cursor && event.job == cursor
+                }
+                assert page.next == cursor && page.more == (cursor < 257)
+            }
+            assert cursor == 257
+        }
+        assert db.stats().next_seq == before
+        // A missing or stale slot inside the retained range must never look like hidden mail.
+        db.delete(change_slot(257))?
+        assert (try { let _ = change_page(mut db, "a", 256)?; false } catch { e => e is kv.Error.Corrupt })
+        let assert .Some(stale) = db.get(change_slot(256))?
+        db.put(change_slot(257), stale)?
+        assert (try { let _ = change_page(mut db, "a", 256)?; false } catch { e => e is kv.Error.Corrupt })
+    }
+}

@@ -143,6 +143,10 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     }
     for spec in COMMANDS {
         if quoted || spec.name != name || spec.kind == "cli" { continue }
+        if name == "home" && slot.argument > 1 && parsed.line.stages[slot.stage][1] == "--cursor" {
+            result.expected = "end of command"
+            return result
+        }
         let option = slot.argument > 1 && spec.options.contains(parsed.line.stages[slot.stage][1])
         let index = slot.argument - (if option { 2u64 } else { 1u64 })
         if spec.arguments.is_empty() { return result }
@@ -154,9 +158,12 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             for item in COMMANDS {
                 if item.name.starts_with(prefix) { offer(mut result, item.name, item.kind, item.summary) }
             }
-        } else if !arg.choices.is_empty() {
+        } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
             for choice in arg.choices {
                 if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
+            }
+            for hint in arg.hints {
+                if hint.starts_with(prefix) { offer(mut result, hint, "hint", arg.name) }
             }
         } else if local {
             if arg.name == "job" || arg.name == "message" { suggest_records(mut result, session, prefix)? }

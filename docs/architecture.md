@@ -14,6 +14,8 @@ lets a second shell inspect, read or send a result without launching it again.
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Linux adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood) |
 | Retention and byte windows | [output](../output.blood) | [retention and cursor tests](../tests/shell.py) |
+| Change cursors | [changes](../changes.blood) | [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
+| Large logs | [Linux adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
 
 ## The launch boundary
@@ -58,6 +60,20 @@ capture slots. There is always an eligible victim when the ring is full.
 Expiration unlinks old streams before the new admission commits. A crash
 in this interval can expire bytes early. Readers see an explicit missing
 state. Metadata remains available.
+
+The last 64 KiB beyond the prefix are buffered in a ring only when needed.
+On finalization a contiguous overflow extends the prefix. Otherwise a
+separate tail file holds the suffix in producer order. Original byte offsets
+remain valid. Successful reads return a single contiguous range. Raw saved
+pipes require the full stream. Eviction unlinks both extents. Even a partial
+write counts every byte received from the producer.
+
+A job transition or message mutation writes the same batch as its event
+and the new high-water mark. Duplicates publish no events. The next
+cursor advances past invisible mail but never past the next visible item.
+Each ring slot contains its own sequence so a stale slot cannot masquerade
+as a valid event. Polling checks live leases first, allowing a lost worker
+to produce an unknown outcome without requiring a separate lookup.
 
 The runner keeps at most one pending echo chunk per stream. A slow terminal
 can apply backpressure to that stream. Other jobs have separate supervisors.

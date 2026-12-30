@@ -10,6 +10,25 @@ priv fn reference_body(id: u64, stream: str, target: Vec<str>) -> str fails { Pr
     body
 }
 
+@derive(std.Json)
+priv struct SharedCapture { id: str, duplicate: bool, capture: Capture }
+
+// Availability changes over time. Keep it out of the immutable request
+// identity so a lost confirmation can be retried even after eviction.
+priv fn share(session: Session, input: Saved, peer: str, key: str, body: str) -> str
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store(session.home)?
+    defer release_store(move store)
+    let job = reconcile(mut store.db, session.home, input.job)?
+    let capture = capture_info(stream_path(session.home, input.job, input.stream)?, job, input.stream)?
+    if capture.state == "expired" || capture.state == "unavailable" || capture.state == "unknown" {
+        if !store.db.contains("message/$key")? { fail Problem { error: capture.state.clone() } }
+    }
+    let receipt = post(mut store.db, session.who, peer, key, payload(body)?, .None)?
+    if capture.state == "eof" { return std.json.encode(receipt) }
+    std.json.encode(SharedCapture { id: move receipt.id, duplicate: receipt.duplicate, capture })
+}
+
 priv fn handoff(session: Session, opts: Options, id: u64, stream: str, target: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, kv.Error, Problem } {
@@ -20,7 +39,8 @@ priv fn handoff(session: Session, opts: Options, id: u64, stream: str, target: V
         let digest = std.hash.blake3("${session.who}/$peer/$body")
         "ref-$id-$stream-${std.enc.hex_str(digest)}"
     } else { opts.key.clone() }
-    emit(mail(session.home, session.who, ["send", peer, key, body])?, opts.json)?
+    let input = Saved { job: id, stream: stream.clone() }
+    emit(share(session, input, peer, key, body)?, opts.json)?
     0
 }
 
@@ -44,7 +64,6 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
                 let id = number(addr[1..addr.len() - 4])?
                 let stream = addr[addr.len() - 3..].clone()
                 if stages.len() == 2 && line.words[1][0].kind == .Peer {
-                    let _ = find_job(session.home, id)?
                     return handoff(session, opts, id, stream, stages[1])?
                 }
                 if session.interactive && std.sys.Stdio.is_tty(2) {

@@ -18,8 +18,9 @@ Blush  •  a shell for people and agents
   blush parse LINE                          inspect syntax without execution
   blush script FILE                         one command per line
   blush jobs | inspect ID | wait ID | cancel ID
-  blush output ID [out|err [OFFSET [LIMIT]]]
-  blush home | inbox | read ID | ack ID
+  blush output ID [out|err [OFFSET|tail [LIMIT]]]
+  blush home [--cursor | --since N]         catch up from your own bookmark
+  blush inbox | read ID | ack ID
   blush send TO ID JSON | reply ORIGINAL_ID NEW_ID JSON
 
 Options before the command

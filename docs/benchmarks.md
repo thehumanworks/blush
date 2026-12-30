@@ -48,3 +48,24 @@ baseline. CI gates only on correctness.
 Future measurements can reuse the process setup with a pipe and a first-byte
 timestamp, or throttle the reader and measure the interval until a second
 job completes. Keep the consumer speed and output budget in the report.
+
+## History growth
+
+A local release build with the change feed ran 1,000 scripted `true`
+commands in a temporary home. After the first 16 and then 1,000 jobs, we
+measured 15 fresh invocations per query. The second command read just the
+last 16 changes. Timing includes Python process launch and stdout capture.
+Values below are single-machine observations on the same Linux environment.
+
+| Query | Jobs | JSON bytes | Median ms |
+| --- | ---: | ---: | ---: |
+| `home` | 16 | 1,472 | 4.93 |
+| `home` | 1,000 | 1,513 | 22.31 |
+| `home --since 32` | 16 | 1,729 | 5.63 |
+| `home --since 2984` | 1,000 | 1,800 | 20.88 |
+
+The byte budget held as the home grew. Latency increased substantially.
+The outstanding [performance work](https://github.com/thehumanworks/blush/issues/24)
+tracks the cost of reopening state. A page contains at most 16 recent jobs
+plus up to 20 other active jobs and 16 pending message IDs. A change page
+holds at most 16 events. The test fixture uses short program and owner names.

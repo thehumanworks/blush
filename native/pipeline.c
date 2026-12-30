@@ -104,7 +104,48 @@ struct stream {
     int pipe[2], echo, socket;
     size_t offset, pending;
     char data[32768];
+    char *tail;
 };
+
+enum { TAIL_LIMIT = 65536 };
+
+static int create_capture(int root, const char *name) {
+    return openat(root, name, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY | O_CLOEXEC, 0600);
+}
+
+// Keep live offsets stable. Only bytes beyond the prefix enter the ring.
+static int capture(struct stream *s, int fd, size_t count, uint64_t total, uint64_t limit) {
+    uint64_t room = total < limit ? limit - total : 0;
+    size_t at = room < count ? room : count;
+    if (at && write_all(fd, s->data, at)) return -1;
+    if (at == count) return 0;
+    if (!s->tail) {
+        s->tail = malloc(TAIL_LIMIT);
+        if (!s->tail) return -1;
+    }
+    while (at < count) {
+        size_t pos = (total + at - limit) % TAIL_LIMIT;
+        size_t n = TAIL_LIMIT - pos;
+        if (n > count - at) n = count - at;
+        memcpy(s->tail + pos, s->data + at, n);
+        at += n;
+    }
+    return 0;
+}
+
+static int save_tail(int root, const char *name, const char *tail, uint64_t excess) {
+    int fd = create_capture(root, name);
+    if (fd < 0) return -1;
+    // After wraparound the next write position holds the oldest byte.
+    size_t pos = excess % TAIL_LIMIT;
+    int failed = write_all(fd, tail + pos, TAIL_LIMIT - pos) ||
+                 write_all(fd, tail, pos) || fsync(fd);
+    if (close(fd) || failed) {
+        unlinkat(root, name, 0);
+        return -1;
+    }
+    return 0;
+}
 
 static int echo_fd(int fd, int *socket) {
     struct stat st;
@@ -251,8 +292,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         root = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (root < 0) goto cleanup;
         for (int i = 0; i < 2; ++i) {
-            save[i] = openat(root, i ? "err" : "out",
-                             O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+            save[i] = create_capture(root, i ? "err" : "out");
             if (save[i] < 0) goto cleanup;
         }
     }
@@ -332,10 +372,10 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
             if (n < 0 && errno == EINTR) continue;
             if (n < 0) goto cleanup;
             if (!n) { drop(&s->pipe[0]); open_streams--; continue; }
-            uint64_t keep = total[i] < limit ? limit - total[i] : 0;
-            if (keep > (uint64_t)n) keep = n;
-            if (save[i] >= 0 && keep && write_all(save[i], s->data, keep)) goto cleanup;
-            total[i] += n;
+            // Bytes read from the child count even on a partial disk write.
+            uint64_t before = total[i];
+            total[i] += (uint64_t)n;
+            if (save[i] >= 0 && capture(s, save[i], n, before, limit)) goto cleanup;
             if (s->echo >= 0) { s->offset = 0; s->pending = n; }
         }
     }
@@ -358,8 +398,19 @@ cleanup:
         drop(&streams[i].pipe[0]);
         drop(&streams[i].pipe[1]);
         drop(&streams[i].echo);
+        if (streams[i].tail) {
+            uint64_t excess = total[i] - limit;
+            // No gap yet. Extend the original file so ordinary saved pipes
+            // can use all the retained bytes without splicing two sources.
+            if (excess <= TAIL_LIMIT) {
+                if (write_all(save[i], streams[i].tail, (size_t)excess)) reason = IO_ERROR;
+            } else if (save_tail(root, i ? "err.tail" : "out.tail", streams[i].tail, excess)) {
+                reason = IO_ERROR;
+            }
+        }
         if (save[i] >= 0 && fsync(save[i])) reason = IO_ERROR;
         drop(&save[i]);
+        free(streams[i].tail);
     }
     if (root >= 0 && fsync(root)) reason = IO_ERROR;
     drop(&root);

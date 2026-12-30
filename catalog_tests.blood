@@ -49,7 +49,7 @@ test "each help example parses and agrees with its positional arguments" {
 }
 
 test "help and structured discovery share choices and optional arguments" {
-    assert command_usage(describe_command("output")?) == "output JOB [out|err [OFFSET [LIMIT]]]"
+    assert command_usage(describe_command("output")?) == "output JOB [out|err [OFFSET|tail [LIMIT]]]"
     assert command_usage(describe_command("run")?) == "run -- PROGRAM [ARG...]"
     assert command_usage(describe_command("complete")?) == "complete [--local] LINE"
     let git = describe_command("git")?

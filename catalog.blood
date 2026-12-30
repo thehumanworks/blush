@@ -5,6 +5,7 @@ priv struct ArgumentSpec {
     name: str,
     required: bool = true,
     choices: Vec<str> = [],
+    hints: Vec<str> = [],
     variadic: bool = false,
 }
 
@@ -52,8 +53,10 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "cd", summary: "Change the session directory.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
-    CommandSpec { name: "home", summary: "Show pending mail and recent or active jobs.",
-        output: "mailbox and job summaries", effects: ["read mail", "reconcile jobs"], example: "home" },
+    CommandSpec { name: "home", summary: "Show pending mail and jobs. Use --cursor to bookmark now or --since N to catch up.",
+        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--cursor", "--since"] },
+                    ArgumentSpec { name: "cursor", required: false }],
+        output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs.",
         output: "job summaries", effects: ["reconcile jobs"], example: "jobs" },
     CommandSpec { name: "inspect", summary: "Show the current state of a job.",
@@ -62,9 +65,9 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [JOB_ARG], output: "job report", effects: ["reconcile jobs"], example: "wait %41" },
     CommandSpec { name: "cancel", summary: "Request cancellation of a job.",
         arguments: [JOB_ARG], output: "job report", effects: ["cancel job"], example: "cancel %41" },
-    CommandSpec { name: "output", summary: "Read a byte window. Defaults are out, offset 0 and limit 4096.",
+    CommandSpec { name: "output", summary: "Read a byte window. Use tail for the last bytes. Defaults are out, offset 0 and limit 4096.",
         arguments: [JOB_ARG, ArgumentSpec { name: "stream", required: false, choices: ["out", "err"] },
-                    ArgumentSpec { name: "offset", required: false }, ArgumentSpec { name: "limit", required: false }],
+                    ArgumentSpec { name: "offset", required: false, hints: ["tail"] }, ArgumentSpec { name: "limit", required: false }],
         output: "raw bytes or JSON window with base64 data", effects: ["reconcile jobs", "read capture"],
         example: "output %41 err 0 4096" },
 
@@ -116,6 +119,7 @@ priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
 }
 
 priv fn command_usage(spec: CommandSpec) -> str {
+    if spec.name == "home" { return "home [--cursor | --since CURSOR]" }
     let text = spec.name.clone()
     for flag in spec.options { text.push(" [$flag]") }
     let optional: u64 = 0
@@ -127,6 +131,7 @@ priv fn command_usage(spec: CommandSpec) -> str {
         }
         if arg.choices.is_empty() { text.push(std.text.ascii_upper_str(arg.name)) }
         else { text.push(std.text.join(arg.choices, "|")) }
+        for hint in arg.hints { text.push("|$hint") }
         if arg.variadic { text.push("...") }
     }
     text.push(std.text.repeat("]", optional))

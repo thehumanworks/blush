@@ -72,6 +72,11 @@ priv fn commit_phase(mut db: kv.KvDb, mut job: Job, event: Event) -> bool
     let batch = kv.WriteBatch.new()
     batch.put("job/${job.id}", std.json.encode(job))
     if terminal(next) { batch.delete("live/${job.id}") }
+    let kind = match next {
+        .Queued => "queued", .Running => "running", .Cancelling => "cancelling",
+        .Done => "done", .Cancelled => "cancelled", .Unknown => "unknown",
+    }
+    record_change(mut db, mut batch, kind, job.id, "", job.owner, "")?
     db.write_batch_with(batch, .Stable)?
     true
 }
@@ -168,6 +173,7 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
     batch.put(index, value)
     batch.put("live/$id", value)
     if !key.is_empty() { batch.put(request_key, value) }
+    record_change(mut store.db, mut batch, "queued", job.id, "", owner, "")?
     store.db.write_batch_with(batch, .Stable)?
     (move job, .Some(move guard))
 }

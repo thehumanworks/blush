@@ -112,6 +112,29 @@ The prompt highlights source as you type and keeps up to 100 history entries
 in memory. `NO_COLOR=1` disables color. `TERM=dumb` disables ANSI sequences.
 Use `--json` for compact records without styling, including at a terminal.
 
+## Come back to a workspace
+
+Read `home --cursor` before starting work. Keep its number in your own
+terminal or agent state. When you return, ask what changed since that point.
+
+```sh
+./blush --json home --cursor
+./blush --json home --since 42
+```
+
+Here `42` stands for your last cursor. Process the events, then save `next`.
+Repeat while `more` is true. Two readers can resume independently. Reading
+does not acknowledge mail or consume another reader's notifications. Job
+changes are visible across the home. Mail events include IDs and routing
+names for the participants only. The global sequence can reveal that other
+events occurred. Each page holds up to 16 visible events.
+
+Keep the cursor specific to the home and identity. Only the most recent
+256 changes survive. `expired` means you missed history. `future` means the
+cursor is ahead of this home. In either case, get a fresh cursor **before**
+reading `home` and `inbox`, then resume from that cursor. A home upgraded
+from an older build starts at zero with no events for earlier activity.
+
 ## Jobs and saved bytes
 
 - `home` shows your pending message IDs, the newest 16 jobs and any other
@@ -129,15 +152,21 @@ Use `--json` for compact records without styling, including at a terminal.
 - Foreground commands echo their output by default. With `--json` they
   return one outcome record instead. Background submission returns a receipt.
   Poll `inspect` for status or use `wait` to get the final record and exit code.
-- `output ID [out|err [OFFSET [LIMIT]]]` reads raw bytes. Defaults are stdout,
+- `output ID [out|err [OFFSET|tail [LIMIT]]]` reads raw bytes. Defaults are stdout,
   byte zero and 4096 bytes. The maximum window is 65536 bytes. With `--json`,
   decode `base64` and resume at `next`. Each reader owns its offset.
 - A window reports `more`, `live` or `eof`. A retained prefix ends in `gap`
   if bytes were discarded. Other states include `expired`, `unavailable`
   and `unknown`. Piping a saved stream into a command requires complete
   retained bytes. A reference in a message can outlive its payload.
-- A home keeps up to 64 captures, with the first 8 MiB of each stream,
-  at most 1 GiB of captured payload. Writers continue draining past that limit.
+- `output %15 err tail 4096` reads the last 4096 bytes of a completed job.
+  A large log keeps its first 8 MiB and last 64 KiB per stream. If these
+  touch, the whole stream is available. Otherwise `retained` is the prefix
+  length and `tail_offset` is the first available byte after the gap.
+  A prefix-only older capture has no tail offset. A handoff receipt warns
+  when a capture is still live or incomplete.
+- A home keeps up to 64 captures and at most 1032 MiB of captured payload.
+  Writers continue draining past that limit.
   New submissions evict the oldest eligible capture, skipping active jobs
   and their inputs. Job metadata and mailbox records remain indefinitely.
 

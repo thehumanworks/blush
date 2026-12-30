@@ -3,7 +3,7 @@ namespace blush
 @derive(std.Json)
 priv struct Window {
     id: u64, stream: str, offset: u64, next: u64, retained: u64,
-    total: Option<u64>, state: str, base64: str,
+    total: Option<u64>, tail_offset: Option<u64>, state: str, base64: str,
 }
 
 priv fn number(text: str) -> u64 fails { Problem } {
@@ -57,37 +57,79 @@ priv fn check_limit(limit: u64) fails { Problem } {
     if limit < 1 || limit > 65_536 { fail Problem { error: "invalid_limit" } }
 }
 
-// A cursor is a byte offset supplied by the reader, never shared mutable state.
-priv fn window(home: str, job: Job, stream: str, offset: u64, limit: u64, mut buf: std.bytes.Bytes)
+// The prefix never moves, even while the job is live. A tail is published
+// only for a complete 64 KiB suffix on a finalized job with an actual gap.
+priv const TAIL_LIMIT: u64 = 65_536
+
+priv fn file_size(path: str) -> Option<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stat = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        _ => ?,
+    }
+    if !(stat.kind is .File) { return .None }
+    .Some(stat.len)
+}
+
+@derive(std.Json)
+priv struct Capture {
+    retained: u64, tail_offset: Option<u64>, total: Option<u64>, state: str,
+}
+
+priv fn capture_info(path: str, job: Job, stream: str) -> Capture
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let total = stream_total(job, stream)
+    let prefix = file_size(path)?
+    let retained = prefix ?? 0
+    let tail_offset: Option<u64> = .None
+    let state = if job.phase == .Unknown { "unknown" }
+        else if !terminal(job.phase) { "live" }
+        else if total is .None { "unavailable" }
+        else if prefix is .None { "expired" }
+        else if total is .Some(size) && size < retained { "unknown" }
+        else if total is .Some(size) && size > retained {
+            if size - retained > TAIL_LIMIT && file_size("$path.tail")? == .Some(TAIL_LIMIT) {
+                tail_offset = .Some(size - TAIL_LIMIT)
+            }
+            "gap"
+        } else { "eof" }
+    Capture { retained, tail_offset, total, state }
+}
+
+// Offsets are always in the original producer's byte space. A request can
+// return data from at most one contiguous extent. Never skip missing bytes.
+priv fn window(home: str, job: Job, stream: str, start: u64, limit: u64, from_tail: bool, mut buf: std.bytes.Bytes)
     -> Window needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     check_limit(limit)?
     let path = stream_path(home, job.id, stream)?
-    let total = stream_total(job, stream)
-    let retained: u64 = 0
-    let exists = false
-    let file: Option<std.os.Fd> = try {
-        .Some(std.sys.Fs.open(path, .Read)?)
-    } catch {
-        std.sys.IoError { kind: .NotFound, .. } => .None,
-        _ => ?,
+    let Capture { retained, tail_offset, total, state } = capture_info(path, job, stream)?
+    let offset = start
+    if from_tail {
+        if state == "live" { fail Problem { error: "stream_unavailable" } }
+        let size = total ?? retained
+        offset = if size > limit { size - limit } else { 0 }
     }
-    if move file is .Some(fd) {
-        exists = true
-        defer std.sys.Fs.close_quiet(move fd)
-        retained = std.sys.Fs.size(fd)?
-        if offset < retained {
-            let _ = std.sys.Fs.read_at(fd, offset, std.num.min(limit, retained - offset), mut buf)?
+    let suffix = tail_offset is .Some(pos) && offset >= pos
+    let base = if suffix { tail_offset ?? 0 } else { 0 }
+    let end = if suffix { total ?? 0 } else { retained }
+    if offset < end {
+        let source = if suffix { "$path.tail" } else { path.clone() }
+        let fd = std.sys.Fs.open(source, .Read) catch {
+            // A new admission may have evicted the capture since the stat.
+            std.sys.IoError { kind: .NotFound, .. } => return Window {
+                id: job.id, stream: stream.clone(), offset, next: offset, retained: 0, total,
+                tail_offset: .None, state: "expired", base64: "",
+            },
+            _ => ?,
         }
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.read_at(fd, offset - base, std.num.min(limit, end - offset), mut buf)?
     }
     let next = offset + buf.len()
-    let state = if job.phase == .Unknown { "unknown" }
-        else if !exists && total is .Some(_) { "expired" }
-        else if !exists && terminal(job.phase) { "unavailable" }
-        else if next < retained { "more" }
-        else if (total ?? 0) > retained { "gap" }
-        else if terminal(job.phase) { "eof" }
-        else { "live" }
-    Window { id: job.id, stream: stream.clone(), offset, next, retained, total, state, base64: "" }
+    let status = if state == "unknown" { "unknown" }
+        else if next < end { "more" }
+        else if suffix { "eof" }
+        else { state }
+    Window { id: job.id, stream: stream.clone(), offset, next, retained, total, tail_offset, state: status, base64: "" }
 }
 
 priv fn saved_input(home: str, job: Job, stream: str) -> str
@@ -132,7 +174,7 @@ priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, sou
             if inputs.contains(old) { continue }
             // Unlink before publishing the new job. A crash can expire this
             // capture early. Missing paths are explicit and eviction is replayable.
-            for path in ["$dir/out", "$dir/err"] {
+            for path in ["$dir/out", "$dir/err", "$dir/out.tail", "$dir/err.tail"] {
                 if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
             }
             std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?

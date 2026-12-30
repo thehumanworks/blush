@@ -81,6 +81,8 @@ priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Valu
     let record = Stored { message, position: db.stats().next_seq }
     batch.put("message/$id", std.json.encode(record))
     batch.put(pending(record), id)
+    let kind = if record.message.reply_to is .Some(_) { "replied" } else { "sent" }
+    record_change(mut db, mut batch, kind, 0, id, sender, to, record.message.reply_to)?
     db.write_batch_with(batch, .Stable)?
     Receipt { id: id.clone(), duplicate: false }
 }
@@ -93,6 +95,7 @@ priv fn acknowledge(mut db: kv.KvDb, who: str, id: str) -> Receipt
     if !duplicate {
         let batch = kv.WriteBatch.new()
         batch.delete(key)
+        record_change(mut db, mut batch, "acknowledged", 0, id, record.message.sender, record.message.to)?
         db.write_batch_with(batch, .Stable)?
     }
     Receipt { id: id.clone(), duplicate }

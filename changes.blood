@@ -1,0 +1,63 @@
+namespace blush
+
+priv const CHANGE_HISTORY: u64 = 256
+
+@derive(std.Json)
+priv struct Change {
+    sequence: u64, kind: str, job: u64, message: str,
+    sender: str, recipient: str, reply_to: Option<str>,
+}
+
+@derive(std.Json)
+priv struct ChangePage {
+    events: Vec<Change> = [], next: u64, more: bool = false,
+    oldest: u64, latest: u64, state: str = "ok",
+}
+
+priv fn change_cursor(mut db: kv.KvDb) -> u64 needs { std.sys.Fs } fails { kv.Error } {
+    let .Some(raw) = db.get("changes/head")? else { return 0 }
+    std.json.decode_bytes<u64>(raw) catch { _ => fail kv.Error.Corrupt }
+}
+
+priv fn change_slot(sequence: u64) -> str { "changes/${sequence % CHANGE_HISTORY}" }
+
+// Under the home lock, the action, event and cursor all commit in one batch.
+priv fn record_change(mut db: kv.KvDb, mut batch: kv.WriteBatch, kind: str, job: u64,
+                      message: str, sender: str, recipient: str, reply_to: Option<str> = .None)
+    needs { std.sys.Fs } fails { kv.Error } {
+    let latest = change_cursor(mut db)?
+    if latest == std.u64.MAX { fail kv.Error.Exhausted }
+    let sequence = latest + 1
+    let event = Change { sequence, kind: kind.clone(), job, message: message.clone(),
+                         sender: sender.clone(), recipient: recipient.clone(), reply_to: reply_to.clone() }
+    batch.put(change_slot(sequence), std.json.encode(event))
+    batch.put("changes/head", std.json.encode(sequence))
+}
+
+priv fn change_page(mut db: kv.KvDb, who: str, cursor: u64) -> ChangePage
+    needs { std.sys.Fs } fails { kv.Error } {
+    let latest = change_cursor(mut db)?
+    let floor = latest - std.num.min(latest, CHANGE_HISTORY)
+    let oldest = if latest == 0 { 0 } else { floor + 1 }
+    let page = ChangePage { next: latest, oldest, latest }
+    if cursor < floor || cursor > latest {
+        page.state = if cursor < floor { "expired" } else { "future" }
+        return page
+    }
+    // Advance over hidden mail even after a full page. Only another visible
+    // event requires a second request. Leave that event for the next page.
+    for previous in cursor..latest {
+        let sequence = previous + 1
+        let .Some(raw) = db.get(change_slot(sequence))? else { fail kv.Error.Corrupt }
+        let event = std.json.decode_bytes<Change>(raw) catch { _ => fail kv.Error.Corrupt }
+        if event.sequence != sequence { fail kv.Error.Corrupt }
+        if event.job == 0 && event.sender != who && event.recipient != who { continue }
+        if page.events.len() == PAGE_SIZE {
+            page.next = previous
+            page.more = true
+            break
+        }
+        page.events.push(move event)
+    }
+    page
+}

@@ -229,6 +229,9 @@ sys.exit(17)
     assert last["state"] == "gap" and data == bytes(8) and last["total"] == 9 << 20
     assert run("-c", f"%{big['id']}.out | cat", code=1)["error"] == "incomplete_stream"
     assert page(big["id"], cap)[1] == b""
+    assert last["tail_offset"] == (9 << 20) - 65536
+    assert page(big["id"], last["tail_offset"], 65536)[1] == bytes(65536)
+    assert run("-c", f"%{big['id']}.out | @lin 'partial'")["capture"]["state"] == "gap"
     assert run("output", job, "out", 0, 65537, code=1)["error"] == "invalid_limit"
 
 
@@ -275,7 +278,11 @@ def supervision():
     wait_for(lambda: pidfile.exists() and pidfile.read_text().strip())
     pid = int(pidfile.read_text())
     assert pid > 1 and Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
+    cursor = run("home", "--cursor")["cursor"]
     os.kill(pid, signal.SIGKILL)
+    event = wait_for(lambda: next((e for e in run("home", "--since", cursor)["events"]
+                                   if e["job"] == job and e["kind"] == "unknown"), None))
+    assert event["sequence"] > cursor
     lost = run("wait", job, code=125)
     assert lost["phase"] == "Unknown" and lost["outcome"] is None
     assert page(job)[0]["state"] == "unknown"
@@ -286,13 +293,20 @@ def supervision():
 
 def retention():
     first = run("--id", "first", "run", "--", "printf", "first")["id"]
-    second = run("run", "--", "printf", "second")["id"]
+    second = run("run", "--", "head", "-c", 9 << 20, "/dev/zero")["id"]
+    handoff = ("--id", "large", "-c", f"%{second}.out | @lin 'check tail'")
+    assert run(*handoff)["capture"]["tail_offset"] == (9 << 20) - 65536
+    suffix = home / f"run-{second}/out.tail"
+    assert suffix.stat().st_size == 65536
     # The oldest capture is needed as stdin for the next admission.
     for _ in range(62):
         run("run", "--", "true")
     derived = ("--id", "derived", "-c", f"%{first}.out | cat")
     assert run(*derived, raw=True).stdout == b"first"
-    assert page(second)[0]["state"] == "expired"
+    assert page(second)[0]["state"] == "expired" and not suffix.exists()
+    repeated = run(*handoff)
+    assert repeated["duplicate"] and repeated["capture"]["state"] == "expired"
+    assert run("-c", f"%{second}.out | @bob new", code=1)["error"] == "expired"
     run("run", "--", "true")
     assert page(first)[0]["state"] == "expired"
     assert run(*derived)["duplicate"]
