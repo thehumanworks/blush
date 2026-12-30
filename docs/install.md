@@ -1,60 +1,102 @@
 # Install Blush on Linux
 
-Build on the x86-64 Linux machine where you plan to run Blush. From a trusted
-checkout with Nix and flakes enabled, run these commands in your usual shell.
+Use x86-64 Linux and a recent Nix with `nix-command` and `flakes` enabled.
+Blush is a development build. Install only from a repository or revision
+you trust. You can run it alongside your usual shell.
+
+## Install from GitHub
+
+Give Blush its own Nix profile so upgrades and rollbacks affect only Blush.
+Run these commands in your usual shell, from any directory.
+
+```sh
+profile="$HOME/.local/state/nix/profiles/blush"
+mkdir -p "$(dirname "$profile")"
+nix profile add --profile "$profile" github:thehumanworks/blush#blush
+"$profile/bin/blush" --version
+"$profile/bin/blush" --private -c 'printf hello'
+```
+
+Keep using the full path or run `export PATH="$profile/bin:$PATH"` in the
+shell where you want to use `blush`. In a new terminal set `profile` again.
+These commands leave your login shell and startup files alone.
+
+The first build needs network access for uncached inputs. Nix pins the Blood
+compiler, Nixpkgs and a verified cache of the dependencies in `package.lock`.
+Compilation runs offline with `blood --frozen`. The installed profile keeps
+the executable, loader and libraries alive across Nix garbage collection.
+You can close the build shell. Commands you run in Blush still need to be
+available on your own `PATH`.
+
+## Upgrade, roll back or remove
+
+Back up the workspace before changing development versions. To pick up
+the current default branch, run the following commands.
+
+```sh
+profile="$HOME/.local/state/nix/profiles/blush"
+nix profile upgrade --refresh --profile "$profile" blush
+"$profile/bin/blush" --version
+nix profile list --profile "$profile"
+```
+
+The list includes the locked source revision. To switch back to the previous
+profile generation, run these commands before deleting old generations.
+
+```sh
+nix profile history --profile "$profile"
+nix profile rollback --profile "$profile"
+"$profile/bin/blush" --version
+```
+
+Rollback switches the program. It cannot undo workspace changes. To remove
+Blush from the active profile, run `nix profile remove --profile "$profile" blush`.
+Older profile generations can still retain the executable for rollback.
+
+Jobs, captured output and mail live separately in `BLUSH_HOME`, an absolute
+`$XDG_STATE_HOME/blush`, or `$HOME/.local/state/blush`, in that order.
+Reinstall with the same state directory to resume.
+
+## Build a specific revision
+
+To run a recorded revision directly from GitHub, set `rev` to its full commit
+ID and run `nix run "github:thehumanworks/blush/$rev#blush" -- --version`.
+For a local build, check out that commit in a trusted clone and run these
+commands at the repository root. The default `nix build` selects the same package.
+
+```sh
+nix build .#blush
+./result/bin/blush --version
+nix path-info --recursive .#blush
+```
+
+To install from this checkout, use `nix profile add --profile "$profile" .#blush`
+in place of the GitHub command. Upgrades then read this checkout. Keep it at
+the same path and update it to a reviewed revision before upgrading.
+A `result` link keeps the build alive while it exists. Copying the executable
+alone leaves its absolute `/nix/store` dependencies open to garbage collection.
+
+## Development prefix installer
+
+For a local development copy outside a Nix profile, use the installer from
+the checkout. It requires `/bin/sh` and GNU coreutils. Keep the build profile
+below so the loader and libraries used by the copied binary stay available.
 
 ```sh
 nix develop -c blood pkg fetch
-nix develop -c blood --frozen build -o ./blush
+nix develop --profile "$HOME/.blush-build" -c blood --frozen build -o ./blush
 ./scripts/install
 "$HOME/.local/bin/blush" --version
 ```
 
-The installer needs `/bin/sh` and GNU coreutils. It runs the staged binary
-with `--version` before installing it. To use a different build or destination,
-pass a trusted executable and an absolute prefix you control.
+The installer runs the staged program with `--version`. Use a trusted build
+directory and executable. A development binary's library search path can
+include the build environment's output directory. To choose a different
+absolute prefix, run `./scripts/install --prefix "$HOME/tools" ./blush`.
+Pass the same `--prefix DIR` to each later operation.
 
-```sh
-./scripts/install --prefix "$HOME/tools" ./blush
-"$HOME/tools/bin/blush" --private -c 'printf hello'
-```
-
-Use the full path or add the corresponding `bin` directory to your current
-shell's search path, for example `export PATH="$HOME/.local/bin:$PATH"`.
-The installer leaves startup files, login shell and system settings alone.
-
-## Upgrade or remove
-
-After updating the checkout, repeat the two build commands above. Then
-replace the installed copy explicitly. For a custom prefix, pass the same
-`--prefix DIR` to each operation.
-
-```sh
-./scripts/install --replace
-"$HOME/.local/bin/blush" --version
-```
-
-To uninstall, run `./scripts/install --remove` from the checkout. This removes
-only `bin/blush` and its checksum receipt, `bin/.blush.sha256`, under the prefix.
-Both upgrade and removal refuse symlinks, missing receipts and changed binaries.
-If another program already owns the name, choose a different prefix.
-
-Jobs, captured output, mail and configuration survive both operations.
-Blush uses `BLUSH_HOME`, an absolute `$XDG_STATE_HOME/blush`, or
-`$HOME/.local/state/blush`, in that order. Reinstall with the same state
-directory to resume. Back it up before changing development versions.
-
-## Runtime dependencies
-
-The flake build uses the x86-64 Linux loader and `libc.so.6` from glibc in
-`/nix/store`. The executable records absolute paths. Its library search path
-can also include GCC store directories and the build environment's output
-directory. Use a trusted build directory. Blood and Clang are only needed
-to build. Commands launched by Blush must be available on the host.
-
-Copying the executable does not keep its Nix dependencies alive. To keep the
-build environment across garbage collection, use `nix develop --profile
-"$HOME/.blush-build" -c blood --frozen build -o ./blush` for the build step
-and keep that profile. If the loader disappears, rebuild and run the installer
-with `--replace`. On a different host, build there or provide the matching
-Nix store paths.
+To upgrade, update the checkout, repeat the two build commands and run
+`./scripts/install --replace`. To uninstall, run `./scripts/install --remove`.
+This removes only `bin/blush` and its checksum receipt, `bin/.blush.sha256`,
+under the prefix. Both operations refuse symlinks, missing receipts and
+changed binaries. If the name belongs to another program, choose another prefix.

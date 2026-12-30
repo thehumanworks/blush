@@ -1,0 +1,21 @@
+#!/bin/sh
+# Run inside the pinned development shell with local Git history available.
+set -eu
+cd "$(dirname "$0")/.."
+base=787c3c0f9836b53b17f2bca899749fa9a7b3ec6f
+git cat-file -e "$base^{commit}" || {
+    echo "Upgrade check needs the original Blush history through $base." >&2
+    exit 1
+}
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+git archive --format=tar -o "$dir/base.tar" "$base"
+tar -xf "$dir/base.tar" -C "$dir"
+(
+    cd "$dir"
+    blood pkg fetch
+    blood --frozen build -o "$dir/previous"
+)
+# Hold a GC root for the duration of the test even on a newly built machine.
+nix build --out-link "$dir/current" .#blush
+python3 tests/upgrade.py "$dir/previous" "$dir/current/bin/blush"

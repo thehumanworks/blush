@@ -20,8 +20,10 @@ no model. The [design sketch](VISION.md) explores where the shell could go next.
 
 ## Take it for a spin
 
-On x86-64 Linux with Nix and flakes enabled, build from this directory.
-The flake pins Blood 0.0.28 and supplies Clang and Python.
+On x86-64 Linux with Nix and flakes enabled, try
+`nix run github:thehumanworks/blush#blush` or [install a profile](docs/install.md).
+To follow the examples below, build from a checkout. The flake pins Blood
+0.0.28 and supplies Clang and Python.
 
 ```sh
 nix develop -c blood build -o ./blush

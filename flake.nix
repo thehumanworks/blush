@@ -1,5 +1,5 @@
 {
-  description = "Blood development environment for Blush";
+  description = "Blush shell and Blood development environment";
   inputs.nixpkgs.url = "nixpkgs";
   outputs = { nixpkgs, ... }:
     let
@@ -23,9 +23,73 @@
           ln -s "$out/libexec/blood/blood" "$out/bin/blood"
         '';
       };
+      BLOOD_LIBLLVM = "${pkgs.lib.getLib pkgs.llvmPackages.llvm}/lib/libLLVM.so";
+
+      # Fetch the lockfile's trees and Blood's provenance receipts together.
+      # Only this fixed-output fetch needs network access to resolve packages.
+      bloodDeps = pkgs.runCommand "blush-blood-deps" {
+        nativeBuildInputs = [ blood pkgs.git pkgs.cacert ];
+        outputHashMode = "recursive";
+        outputHash = "sha256-8cMXNvLDTh3ITC52QgeqzN9b5dvjtuAVSXQAbzzCByA=";
+      } ''
+        export HOME="$TMPDIR/home" BLOOD_PKG_CACHE="$TMPDIR/pkgs"
+        mkdir -p "$HOME" source
+        cd source
+        cp ${./package.blood} package.blood
+        cp ${./package.lock} package.lock
+        blood pkg fetch
+        rm -rf "$BLOOD_PKG_CACHE/git"
+        mv "$BLOOD_PKG_CACHE" "$out"
+      '';
+
+      blush = pkgs.stdenvNoCC.mkDerivation {
+        pname = "blush";
+        version = builtins.head (builtins.match
+          ''.*priv const VERSION: str = "([^"]+)".*''
+          (builtins.readFile ./main.blood));
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./package.lock
+            ./native
+            (pkgs.lib.fileset.fileFilter (file: file.hasExt "blood") ./.)
+          ];
+        };
+        nativeBuildInputs = [ blood pkgs.clang ];
+        allowedReferences = [ pkgs.glibc ];
+        inherit BLOOD_LIBLLVM;
+        BLOOD_OFFLINE = "1";
+        buildPhase = ''
+          runHook preBuild
+          export HOME="$TMPDIR/home" BLOOD_PKG_CACHE="$TMPDIR/pkgs"
+          mkdir -p "$HOME"
+          cp -r ${bloodDeps} "$BLOOD_PKG_CACHE"
+          chmod -R u+w "$BLOOD_PKG_CACHE"
+          blood --frozen build -o ./blush
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 blush "$out/bin/blush"
+          runHook postInstall
+        '';
+        doInstallCheck = true;
+        installCheckPhase = ''
+          runHook preInstallCheck
+          cd "$TMPDIR"
+          test "$(env -i "$out/bin/blush" --version)" = "blush $version"
+          test "$(env -i PATH=${pkgs.coreutils}/bin "$out/bin/blush" --private -c 'printf hello')" = hello
+          runHook postInstallCheck
+        '';
+        meta.mainProgram = "blush";
+      };
     in {
+      packages.${system} = {
+        inherit blush;
+        default = blush;
+      };
       devShells.${system}.default = pkgs.mkShellNoCC {
-        BLOOD_LIBLLVM = "${pkgs.lib.getLib pkgs.llvmPackages.llvm}/lib/libLLVM.so";
+        inherit BLOOD_LIBLLVM;
         packages = [ blood pkgs.clang pkgs.git pkgs.python3 ];
       };
     };
