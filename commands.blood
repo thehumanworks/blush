@@ -31,18 +31,19 @@ priv fn check_stages(stages: Vec<Vec<str>>) fails { Problem } {
     }
 }
 
-priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>, background: bool) -> u8
+priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>, files: Redirects, background: bool) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     check_stages(stages)?
+    if !opts.key.is_empty() && !files.input.is_empty() { fail Problem { error: "keyed_file_input" } }
     if !background && !opts.key.is_empty() && source is .None { check_keyed_input()? }
     let plan = Invocation { stages: stages.clone(), cwd: session.cwd.clone(), source: source.clone(),
-                            timeout_ms: opts.timeout, background }
+                            files: files.clone(), timeout_ms: opts.timeout, background }
     if opts.ephemeral {
         if background { fail Problem { error: "private_background" } }
         let result = run_native(plan, "", "", !opts.json, true)
         if opts.json { emit(std.json.encode(result), true)? }
-        else if result.reason == "launch_error" {
+        else if setup_failed(result.reason) {
             std.sys.Stdio.eprintln(launch_message(plan, result))
         }
         return result.code
@@ -70,7 +71,7 @@ priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, sourc
     if opts.json {
         emit_report(job, false, true)?
     } else if job.outcome is .Some(result) && result.reason != "finished" {
-        if result.reason == "launch_error" {
+        if setup_failed(result.reason) {
             std.sys.Stdio.eprintln("%${job.id}  ${launch_message(job.plan, result)}")
         } else { std.sys.Stdio.eprintln("%${job.id}  ${result.reason}") }
     }

@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -18,7 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED };
+enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED, INPUT_ERROR, OUTPUT_ERROR };
 enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, FOREGROUND = 4, MAX_STAGES = 32 };
 static volatile sig_atomic_t interrupted;
 static void interrupt(int signal_number) { interrupted = signal_number; }
@@ -148,6 +149,37 @@ enum { TAIL_LIMIT = 65536 };
 
 static int create_capture(int root, const char *name) {
     return openat(root, name, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY | O_CLOEXEC, 0600);
+}
+
+// Never open an existing FIFO or device, even briefly. O_NONBLOCK alone
+// could wake a waiting peer. Pin the inode first so a rename cannot change
+// the object between checking its type and opening it for actual I/O.
+static int open_regular(int base, const char *path, int flags, struct stat *st) {
+    if (flags & O_CREAT) {
+        int fd = openat(base, path, flags | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            if (fstat(fd, st) || !S_ISREG(st->st_mode)) drop(&fd);
+            return fd;
+        }
+        if (errno != EEXIST) return -1;
+    }
+    int pin = openat(base, path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (pin < 0) return -1;
+    int fd = -1;
+    if (!fstat(pin, st) && S_ISREG(st->st_mode)) {
+        char name[48];
+        snprintf(name, sizeof(name), "/proc/self/fd/%d", pin);
+        fd = open(name, (flags & ~O_CREAT) | O_CLOEXEC);
+    }
+    drop(&pin);
+    return fd;
+}
+
+// Check the open descriptors, including hard links, before truncating anything.
+static int conflicts(int fd, const struct stat *file) {
+    struct stat st;
+    return fd >= 0 && (fstat(fd, &st) ||
+                       (st.st_dev == file->st_dev && st.st_ino == file->st_ino));
 }
 
 // Keep live offsets stable. Only bytes beyond the prefix enter the ring.
@@ -352,9 +384,10 @@ int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc) {
     return result;
 }
 
-// Packed fields: absolute cwd, optional input path, optional capture directory,
-// then the argv vectors. Per-stage status is exit, 256+signal, -errno, or -4096
-// for an unlaunched stage. Only the supervisor's main thread enters this call.
+// Packed fields: absolute cwd, saved source, capture directory, input file,
+// output file, output mode, then argv vectors. Empty optional fields mean none.
+// Per-stage status is exit, 256+signal, -errno, or -4096 for an unlaunched
+// stage. Only the supervisor's main thread enters this call.
 int32_t blush_pipeline(const uint8_t *words, size_t len,
                        const uint64_t *sizes, size_t count,
                        int32_t *codes, size_t n_codes, uint64_t *total, size_t n_total,
@@ -365,7 +398,10 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         return IO_ERROR;
     const uint8_t *end = words + len;
     char *cwd = word(&words, end), *source = word(&words, end), *dir = word(&words, end);
-    if (!cwd || *cwd != '/' || !source || !dir) return IO_ERROR;
+    char *in = word(&words, end), *out = word(&words, end), *mode = word(&words, end);
+    if (!cwd || *cwd != '/' || !source || !dir || !in || !out || !mode ||
+        (*source && *in) || (!!*out != !!*mode) ||
+        (*mode && strcmp(mode, "write") && strcmp(mode, "append"))) return IO_ERROR;
     // Validate the entire request before creating files or starting any stage.
     size_t argc = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -396,14 +432,14 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         {.pipe = {-1,-1}, .echo = -1}, {.pipe = {-1,-1}, .echo = -1}
     };
     int save[2] = {-1,-1};
-    int input = -1, root = -1, reason = IO_ERROR;
+    int input = -1, root = -1, base = -1, reason = IO_ERROR;
     uint64_t started = now_ms();
     size_t launched = 0;
     interrupted = 0;
     const int signals[] = {SIGINT, SIGQUIT, SIGPIPE, SIGTTOU, SIGCHLD};
     enum { N_SIGNALS = sizeof(signals) / sizeof(signals[0]) };
     struct sigaction prior[N_SIGNALS], act = {0};
-    int installed = 0, partial_line = 0;
+    int installed = 0, partial_line = -1;
     sigemptyset(&act.sa_mask);
     for (; installed < N_SIGNALS; ++installed) {
         int sig = signals[installed];
@@ -413,7 +449,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         if (sigaction(sig, &act, &prior[installed])) goto cleanup;
     }
     if (flags & ECHO_OUTPUT) {
-        for (int i = 0; i < 2; ++i) {
+        for (int i = *out ? 1 : 0; i < 2; ++i) {
             streams[i].echo = echo_fd(i + 1, &streams[i].socket);
             if (streams[i].echo < 0) goto cleanup;
         }
@@ -426,16 +462,42 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
             if (save[i] < 0) goto cleanup;
         }
     }
-    if (*source) input = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (*in || *out) {
+        base = open(cwd, O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (base < 0) { reason = *in ? INPUT_ERROR : OUTPUT_ERROR; goto cleanup; }
+    }
+    struct stat file;
+    if (*in) {
+        input = open_regular(base, in, O_RDONLY, &file);
+        if (input < 0 || conflicts(save[0], &file) || conflicts(save[1], &file)) {
+            reason = INPUT_ERROR;
+            goto cleanup;
+        }
+    } else if (*source) input = open_regular(AT_FDCWD, source, O_RDONLY, &file);
     else if (flags & INHERIT_STDIN) input = fcntl(0, F_DUPFD_CLOEXEC, 3);
     else input = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    if (input < 0 || pipe2(streams[0].pipe, O_CLOEXEC) ||
+    if (input < 0 || (!*out && pipe2(streams[0].pipe, O_CLOEXEC)) ||
         pipe2(streams[1].pipe, O_CLOEXEC)) goto cleanup;
     if ((flags & FOREGROUND) && TEMP_FAILURE_RETRY(tcgetpgrp(0)) == getpgrp()) {
         stdin_flags = TEMP_FAILURE_RETRY(fcntl(0, F_GETFL));
         if (stdin_flags == -1 || TEMP_FAILURE_RETRY(tcgetattr(0, &tty_modes))) goto cleanup;
         tty_group = getpgrp();
     }
+    if (*out) {
+        int stop = stop_reason(root, started, timeout_ms);
+        if (stop) { reason = stop; goto cleanup; }
+        int append = !strcmp(mode, "append");
+        // The last stage writes directly to the file. There is no stdout
+        // reader to poll, and the job's normal stdout capture stays empty.
+        int fd = open_regular(base, out, O_WRONLY | O_CREAT | (append ? O_APPEND : 0), &file);
+        streams[0].pipe[1] = fd;
+        if (fd < 0 || conflicts(input, &file) || conflicts(save[0], &file) ||
+            conflicts(save[1], &file) || (!append && ftruncate(fd, 0))) {
+            reason = OUTPUT_ERROR;
+            goto cleanup;
+        }
+    }
+    drop(&base);
 
     for (size_t i = 0; i < count; ++i) {
         int stop = stop_reason(root, started, timeout_ms);
@@ -457,7 +519,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     }
     drop(&streams[0].pipe[1]);
     drop(&streams[1].pipe[1]);
-    int open_streams = 2;
+    int open_streams = *out ? 1 : 2;
     while (1) {
         int stop = stop_reason(root, started, timeout_ms);
         if (stop) { reason = stop; break; }
@@ -496,7 +558,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
                 size_t before = s->offset;
                 if (flush_echo(s)) goto cleanup;
                 if (in_prompt && s->offset > before && isatty(s->echo))
-                    partial_line = s->data[s->offset - 1] != '\n';
+                    partial_line = s->data[s->offset - 1] != '\n' ? s->echo : -1;
             }
             if (!fds[i].revents) continue;
             ssize_t n = read(s->pipe[0], s->data, sizeof(s->data));
@@ -521,10 +583,10 @@ cleanup:
         for (size_t i = 0; i < launched; ++i) kill(pids[i], SIGKILL);
     }
     drop(&input);
+    drop(&base);
     // Keep the next prompt from overwriting an unterminated line. Captured
     // and redirected bytes remain exact.
-    if (in_prompt && partial_line && streams[0].echo >= 0)
-        (void)!write(streams[0].echo, "\n", 1);
+    if (partial_line >= 0) (void)!write(partial_line, "\n", 1);
     for (int i = 0; i < 2; ++i) {
         drop(&streams[i].pipe[0]);
         drop(&streams[i].pipe[1]);

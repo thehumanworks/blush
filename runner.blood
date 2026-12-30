@@ -29,6 +29,7 @@ priv struct Invocation {
     stages: Vec<Vec<str>>,
     cwd: str,
     source: Option<Saved>,
+    files: Redirects = Redirects {},
     timeout_ms: u64,
     background: bool,
 }
@@ -54,7 +55,8 @@ priv fn stage_result(code: i32) -> Stage {
 
 priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit: bool) -> Outcome needs { Native } {
     let data = std.bytes.Bytes.new()
-    for field in [plan.cwd.clone(), source.clone(), dir.clone()] {
+    for field in [plan.cwd.clone(), source.clone(), dir.clone(), plan.files.input.clone(),
+                  plan.files.output.clone(), plan.files.mode.clone()] {
         data.push_str(field)
         data.push_byte(0)
     }
@@ -89,14 +91,26 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
         2 => { status = 130; "cancelled" }
         3 => { status = 127; "launch_error" }
         5 => { status = 130; "interrupted" }
+        6 => { status = 1; "input_error" }
+        7 => { status = 1; "output_error" }
         _ => { status = 125; "io_error" }
     }
     Outcome { reason, code: status, stages, stdout_bytes: totals[0], stderr_bytes: totals[1] }
 }
 
+priv fn setup_failed(reason: str) -> bool {
+    reason == "launch_error" || reason == "input_error" || reason == "output_error"
+}
+
 // A failed spawn has no child to write stderr. Use the stage's errno, never
 // the pipeline status alone (a program can legitimately exit with 127).
 priv fn launch_message(plan: Invocation, result: Outcome) -> str {
+    if result.reason == "input_error" || result.reason == "output_error" {
+        let input = result.reason == "input_error"
+        let path = if input { plan.files.input.clone() } else { plan.files.output.clone() }
+        let direction = if input { "input" } else { "output" }
+        return "blush: could not open $direction file: ${std.text.escape_term_hazards(program_name(path))}"
+    }
     for i in 0..result.stages.len() {
         let stage = result.stages[i]
         if stage.kind != "launch_error" { continue }

@@ -1,0 +1,63 @@
+namespace blush
+
+// New fields default to the behavior of jobs written before file redirection.
+@derive(std.Json, Eq)
+priv struct Redirects { input: str = "", output: str = "", mode: str = "" }
+
+@derive(std.Json)
+priv struct FileTarget { stage: u64, operator: SyntaxSpan, word: WordSpan }
+
+priv fn descriptor_number(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() { if !std.text.is_ascii_digit(value.byte(i)) { return false } }
+    true
+}
+
+// Only the first stage may take a file in place of stdin. Once stdout is
+// redirected there can be no further pipe. File operands are never argv.
+priv fn scan_redirect(text: str, mut scope: Bindings, mut at: u64, mut line: CommandLine,
+                      args: Vec<str>, words: Vec<WordSpan>, mut completion: Option<Completion>)
+    -> Option<ParseDiagnostic> {
+    if args.is_empty() { return .Some(bad_byte("missing_command", at)) }
+    let last = words[words.len() - 1]
+    if !last.quoted && last.end == at && descriptor_number(args[args.len() - 1]) {
+        return bad_word("unsupported_descriptor", last)
+    }
+    let head = words[0]
+    if head.kind != .Literal || (!head.quoted && is_builtin(args[0])) {
+        return .Some(bad_byte("invalid_redirection", at))
+    }
+    let start = at
+    let input = text.byte(at) == '<'
+    at += 1
+    let append = !input && at < text.len() && text.byte(at) == '>'
+    if append { at += 1 }
+    let kind: SyntaxKind = if input { .Read } else if append { .Append } else { .Write }
+    let operator = SyntaxSpan { start, end: at, kind }
+    if (input && (!line.files.input.is_empty() || !line.stages.is_empty())) ||
+       (!input && !line.files.output.is_empty()) {
+        return .Some(ParseDiagnostic { error: "ambiguous_redirection", start, end: at, incomplete: false })
+    }
+    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    completion = .Some(Completion { stage: line.stages.len(), argument: args.len(), start: at, file: true })
+    if at == text.len() {
+        return .Some(ParseDiagnostic { error: "missing_file", start: at, end: at, incomplete: true })
+    }
+    let b = text.byte(at)
+    if b == '<' || b == '>' || b == '|' || b == '&' { return .Some(bad_byte("missing_file", at)) }
+    let values: Vec<str> = []
+    let spans: Vec<WordSpan> = []
+    let issue = scan_word(text, mut scope, mut at, mut values, mut spans, true)
+    if spans.is_empty() { return move issue }
+    let word = spans[0].clone()
+    let path = values[0]
+    if input { line.files.input = path.clone() }
+    else {
+        line.files.output = path.clone()
+        line.files.mode = if append { "append" } else { "write" }
+    }
+    line.targets.push(FileTarget { stage: line.stages.len(), operator, word: word.clone() })
+    if issue is .Some(_) { return move issue }
+    if path.is_empty() { return bad_word("empty_file", word) }
+    .None
+}

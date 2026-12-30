@@ -166,6 +166,10 @@ priv fn paint_input(text: str, start: u64, end: u64) -> str {
         }
     }
     for op in parsed.line.operators { ink[op.start] = .Accent }
+    for target in parsed.line.targets {
+        for i in target.operator.start..target.operator.end { ink[i] = .Accent }
+        for i in target.word.start..target.word.end { ink[i] = .Literal }
+    }
     if parsed.diagnostic is .Some(d) {
         for j in d.start..d.end { ink[j] = .Accent }
     }

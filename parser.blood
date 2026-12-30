@@ -8,7 +8,7 @@ priv const MAX_EXEC_WORD: u64 = 131_071
 // Half-open UTF-8 byte ranges into the original line. An escape inside
 // double quotes has its own span nested in the enclosing quote span.
 @derive(std.Json, Copy, Eq)
-priv enum SyntaxKind { SingleQuote, DoubleQuote, Escape, Variable, Pipe, Background }
+priv enum SyntaxKind { SingleQuote, DoubleQuote, Escape, Variable, Pipe, Background, Read, Write, Append }
 
 @derive(std.Json, Copy, Eq)
 priv struct SyntaxSpan { start: u64, end: u64, kind: SyntaxKind }
@@ -31,13 +31,15 @@ priv struct CommandLine {
     background: bool,
     words: Vec<Vec<WordSpan>> = [],
     operators: Vec<SyntaxSpan> = [],
+    files: Redirects = Redirects {},
+    targets: Vec<FileTarget> = [],
 }
 
 @derive(std.Json, Eq)
 priv struct ParseDiagnostic { error: str, start: u64, end: u64, incomplete: bool }
 
 @derive(std.Json, Copy, Eq)
-priv struct Completion { stage: u64, argument: u64, start: u64 }
+priv struct Completion { stage: u64, argument: u64, start: u64, file: bool = false }
 
 @derive(std.Json)
 priv struct LineInspection {
@@ -64,7 +66,7 @@ priv fn gap(b: u8) -> bool { b == ' ' || b == '\t' }
 
 priv fn unsupported(b: u8, first: bool) -> bool {
     match b {
-        ';' | '<' | '>' | '(' | ')' | '{' | '}' | '*' | '?' | '[' | ']' | '\r' | '\n' => true,
+        ';' | '(' | ')' | '{' | '}' | '*' | '?' | '[' | ']' | '\r' | '\n' => true,
         '~' => first,
         _ => false,
     }
@@ -76,7 +78,7 @@ priv fn bad_byte(error: str, at: u64) -> ParseDiagnostic {
 
 // Keep the decoded prefix even when a quote or escape is unfinished. Copy
 // ordinary text in runs, splitting only at ASCII syntax or a scalar boundary.
-priv fn scan_word(text: str, mut scope: Bindings, mut at: u64, mut args: Vec<str>, mut words: Vec<WordSpan>)
+priv fn scan_word(text: str, mut scope: Bindings, mut at: u64, mut args: Vec<str>, mut words: Vec<WordSpan>, target: bool)
     -> Option<ParseDiagnostic> {
     let start = at
     let run = at
@@ -91,14 +93,14 @@ priv fn scan_word(text: str, mut scope: Bindings, mut at: u64, mut args: Vec<str
             diagnostic = .Some(bad_byte("nul_byte", at))
             break
         }
-        if quote == 0 && (gap(b) || b == '|' || b == '&') { break }
+        if quote == 0 && (gap(b) || b == '|' || b == '&' || b == '<' || b == '>') { break }
         if quote != '\'' && b == '$' {
             let end = variable_end(text, at + 1)
             if end == at + 1 && !(scope.symbolic && end == text.len()) {
                 diagnostic = .Some(bad_byte("unsupported_syntax", at))
                 break
             }
-            if structural_position(args, words) {
+            if !target && structural_position(args, words) {
                 diagnostic = .Some(ParseDiagnostic { error: "dynamic_command", start: at, end, incomplete: false })
                 break
             }
@@ -161,7 +163,7 @@ priv fn scan_word(text: str, mut scope: Bindings, mut at: u64, mut args: Vec<str
     }
     if at > start {
         let quoted = !parts.is_empty()
-        let kind: WordKind = if quoted { .Literal } else { word_kind(value) }
+        let kind: WordKind = if target || quoted { .Literal } else { word_kind(value) }
         words.push(WordSpan { start, end: at, kind, quoted, parts })
         args.push(move value)
     }
@@ -317,7 +319,11 @@ priv fn inspect_bound(text: str, mut scope: Bindings) -> LineInspection {
             break .None
         }
         let b = text.byte(at)
-        if b == '|' || b == '&' {
+        if b == '<' || b == '>' {
+            let issue = scan_redirect(text, mut scope, mut at, mut line, args, words, mut completion)
+            if issue is .Some(_) || at == text.len() { break move issue }
+        } else if b == '|' || b == '&' {
+            if b == '|' && !line.files.output.is_empty() { break .Some(bad_byte("ambiguous_redirection", at)) }
             let kind: SyntaxKind = if b == '|' { .Pipe } else { .Background }
             line.operators.push(SyntaxSpan { start: at, end: at + 1, kind })
             if args.is_empty() { break .Some(bad_byte("empty_stage", at)) }
@@ -334,7 +340,7 @@ priv fn inspect_bound(text: str, mut scope: Bindings) -> LineInspection {
             line.words.push(std.mem.take(mut words))
             at += 1
         } else {
-            let issue = scan_word(text, mut scope, mut at, mut args, mut words)
+            let issue = scan_word(text, mut scope, mut at, mut args, mut words, false)
             if issue is .Some(_) || at == text.len() { break move issue }
         }
     }

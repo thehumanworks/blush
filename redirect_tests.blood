@@ -1,0 +1,35 @@
+namespace blush
+
+test "redirection keeps argv and target source spans separate" {
+    let text = "cat< '花 ú' | records count>>out &"
+    let parsed = parse_line(text)?
+    assert parsed.background && parsed.stages == [["cat"], ["records", "count"]]
+    assert parsed.files == Redirects { input: "花 ú", output: "out", mode: "append" }
+    assert parsed.targets.len() == 2 && parsed.targets[1].stage == 1
+    let first = parsed.targets[0].word
+    assert text[first.start..first.end] == "'花 ú'"
+    let op = parsed.targets[1].operator
+    assert text[op.start..op.end] == ">>" && op.kind == .Append
+    assert parse_line("echo '>' '<' '>>'")?.files == Redirects {}
+}
+
+test "any quoted target remains one path and cannot add a stage" {
+    verify.property(seed: 27, trials: 256) { mut t =>
+        let pieces: Vec<str> = [" ", "花", "@lin", "%1.err", "'", ">", ">>", "<", "#", "(", "$$", "|", "&", "\\"]
+        let path = "path"
+        for _ in 0..t.pick(16) { path.push(pieces[t.pick(pieces.len())]) }
+        let result = inspect_line("printf data > ${literal_path(path)}")
+        result.diagnostic is .None && result.line.files.output == path &&
+            !result.line.background && result.line.stages == [["printf", "data"]]
+    }
+}
+
+test "pre-redirection job plans default to normal input and output" {
+    let legacy = r#"{"stages":[["cat"]],"cwd":"/","source":null,"timeout_ms":0,"background":false}"#
+    let plan = std.json.decode_bytes<Invocation>(legacy)?
+    assert plan.files == Redirects {}
+    let changed = plan.clone()
+    changed.files = Redirects { output: "build", mode: "write" }
+    assert submission(true, plan == changed) is .Conflict
+    assert std.json.decode_bytes<Invocation>(std.json.encode(changed))? == changed
+}

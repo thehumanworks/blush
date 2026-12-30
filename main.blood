@@ -246,7 +246,7 @@ priv fn cli(move args: Vec<str>) -> u8
             let background = args[0] == "start"
             let _ = args.try_remove(0)
             let _ = args.try_remove(0)
-            launch_job(session, opts, [move args], .None, background)?
+            launch_job(session, opts, [move args], .None, Redirects {}, background)?
         }
         _ => builtin(mut session, opts, args)?,
     }

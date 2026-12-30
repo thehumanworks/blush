@@ -115,7 +115,7 @@ not accept `--json`, `--timeout-ms`, `--id`, pipelines or background execution.
 
 Put options before the command. Shell words support single quotes, double
 quotes and backslash escapes. Quote wildcard characters to pass them literally.
-Blush rejects unsupported syntax such as globbing, redirection, command
+Blush rejects unsupported syntax such as globbing, command
 substitution, `&&` and `;`. Scripts can contain blank lines and whole-line
 `#` comments and are limited to 1 MiB. `cd PATH` changes the current session.
 Shell builtins run standalone. Use `run --` to bypass parsing and builtin names.
@@ -163,6 +163,33 @@ limit. A Linux argument can contain at most 131071 bytes. The OS can impose
 a lower combined limit. A retry key compares the resulting arguments.
 Ordinary jobs save those arguments in plaintext. Use `--private` to skip
 Blush storage and keep secrets out of process arguments.
+
+## Redirect a pipeline
+
+```text
+records where code 1 < results.jsonl | records get name > failures.jsonl
+printf 'another failure\n' >> build.log
+%41.err | tail -n 20 > last-error.txt
+```
+
+Use `<` on the first program, `>` to create or truncate a file for the last
+program, and `>>` to append. Redirected stdout goes directly to the file.
+The saved stdout is empty and stderr is still captured. An open failure
+leaves all stages unstarted and saves the diagnostic in `.err`. Files open
+before launch, so a failed command or cancellation can leave an empty or
+partial file. Durable receipts do not roll back file changes.
+
+Paths are relative to the session directory unless absolute. Use regular
+files. Blush rejects final symlinks, special files and a destination that
+aliases the pipeline's input. New files start with at most owner read/write
+permissions. Descriptor syntax such as `2>` is unsupported. Keep destinations
+outside the Blush state directory. Its files belong to the running shell.
+
+The output path and mode are part of a keyed request. A retry never appends
+twice. File input can change between attempts, so `--id` rejects `<`. Capture
+the file with `cat` first and reference its saved output for retryable work.
+Use a redirection-aware build for every retry. Older development builds can
+read the receipt but cannot distinguish the new file fields.
 
 ## Filter structured output
 

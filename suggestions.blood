@@ -50,6 +50,7 @@ priv fn suggest_files(mut result: Suggestions, cwd: str, prefix: str, dirs: bool
         if std.text.escape_term_hazards(name) != name { continue }
         let directory = entry.kind == .Dir
         if dirs && !directory { continue }
+        if result.expected == "file" && !directory && entry.kind != .File { continue }
         let start = if base.is_empty() && name.starts_with("-") { "./" } else { "" }
         let path = if directory { "$start$base$name/" } else { "$start$base$name" }
         offer(mut result, literal_path(path), if directory { "directory" } else { "file" }, "")
@@ -95,6 +96,44 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
     }
 }
 
+priv fn suggest_variable(mut result: Suggestions, session: Session, text: str, word: WordSpan, local: bool) {
+    result.expected = "variable"
+    let cursor = result.end
+    for span in word.parts {
+        if span.kind != .Variable || span.end != cursor { continue }
+        result.start = span.start
+        result.end = variable_end(text, span.start + 1)
+        if local {
+            let name = text[span.start + 1..cursor]
+            for key in session.locals.values.keys_view() {
+                if key.starts_with(name) { offer(mut result, "$$$key", "variable", "local") }
+                if result.more { break }
+            }
+        }
+    }
+}
+
+priv fn suggest_target(mut result: Suggestions, session: Session, text: str, line: CommandLine, local: bool)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    result.expected = "file"
+    let prefix = ""
+    for target in line.targets {
+        if target.word.start != result.start { continue }
+        if variable_word(target.word) {
+            suggest_variable(mut result, session, text, target.word, local)
+            return
+        }
+        prefix = if target.operator.kind == .Read { line.files.input.clone() } else { line.files.output.clone() }
+    }
+    if result.end < text.len() {
+        let whole = inspect_template(text)
+        for target in whole.line.targets {
+            if target.word.start == result.start && target.word.end >= result.end { result.end = target.word.end }
+        }
+    }
+    if local && std.text.escape_term_hazards(prefix) == prefix { suggest_files(mut result, session.cwd, prefix, false)? }
+}
+
 priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Suggestions
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if cursor > text.len() || !text.is_char_boundary(cursor) { fail Problem { error: "invalid_cursor" } }
@@ -102,6 +141,10 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     let .Some(slot) = parsed.completion else { fail Problem { error: "no_completion" } }
     let result = Suggestions { start: slot.start, end: cursor, stage: slot.stage, argument: slot.argument,
                                expected: if slot.argument == 0 { "command" } else { "argument" } }
+    if slot.file {
+        suggest_target(mut result, session, text, parsed.line, local)?
+        return move result
+    }
     let quoted = false
     if slot.stage < parsed.line.words.len() && !parsed.line.words[slot.stage].is_empty() {
         quoted = parsed.line.words[slot.stage][0].quoted
@@ -109,19 +152,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     if slot.stage < parsed.line.words.len() && slot.argument < parsed.line.words[slot.stage].len() {
         let word = parsed.line.words[slot.stage][slot.argument]
         if variable_word(word) {
-            result.expected = "variable"
-            for span in word.parts {
-                if span.kind != .Variable || span.end != cursor { continue }
-                result.start = span.start
-                result.end = variable_end(text, span.start + 1)
-                if local {
-                    let name = text[span.start + 1..cursor]
-                    for key in session.locals.values.keys_view() {
-                        if key.starts_with(name) { offer(mut result, "$$$key", "variable", "local") }
-                        if result.more { break }
-                    }
-                }
-            }
+            suggest_variable(mut result, session, text, word, local)
             return result
         }
     }

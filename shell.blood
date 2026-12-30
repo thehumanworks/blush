@@ -93,7 +93,7 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
             _ => fail Problem { error: "invalid_reference" },
         }
     }
-    launch_job(session, opts, stages, source, line.background)?
+    launch_job(session, opts, stages, source, line.files, line.background)?
 }
 
 priv fn repl(mut session: Session, opts: Options) -> u8

@@ -52,7 +52,7 @@ priv fn supervise(home: str, id: u64, echo: bool, background: bool) -> Job
                 } else { "" }
                 // A keyed job can only read its recorded source or /dev/null.
                 let outcome = run_native(job.plan, dir, source, echo, !background && job.key.is_empty())
-                if outcome.reason == "launch_error" {
+                if setup_failed(outcome.reason) {
                     capture_launch_error(dir, job.plan, mut outcome)?
                 }
                 return finish(home, id, move outcome)?

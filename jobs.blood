@@ -55,7 +55,7 @@ priv fn load_job(mut db: kv.KvDb, home: str, id: u64) -> Job
     let .Some(bytes) = db.get("job/$id")? else { fail Problem { error: "job_not_found" } }
     let job = std.json.decode_bytes<Job>(bytes) catch { _ => fail kv.Error.Corrupt }
     if job.id != id || job.plan.stages.is_empty() || job.plan.stages[0].is_empty() { fail kv.Error.Corrupt }
-    if job.outcome is .Some(old) && old.reason == "launch_error" && old.stderr_bytes == 0 {
+    if job.outcome is .Some(old) && setup_failed(old.reason) && old.stderr_bytes == 0 {
         let result = old.clone()
         capture_launch_error(job_dir(home, id), job.plan, mut result)?
         if result.stderr_bytes > 0 {
