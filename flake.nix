@@ -25,6 +25,7 @@
       };
     in {
       devShells.${system}.default = pkgs.mkShellNoCC {
+        BLOOD_LIBLLVM = "${pkgs.lib.getLib pkgs.llvmPackages.llvm}/lib/libLLVM.so";
         packages = [ blood pkgs.clang pkgs.git pkgs.python3 ];
       };
     };
