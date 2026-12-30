@@ -1,0 +1,75 @@
+"""Run real tools, inspect their records and prove data stays on the data pipe."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary = str(Path(sys.argv[1]).resolve())
+
+
+def run(*args, code=0, data=b""):
+    p = subprocess.run([binary, *args], cwd=root, env=env, input=data,
+                       capture_output=True, timeout=12)
+    assert p.returncode == code, (args, p.returncode, p.stdout[:200], p.stderr[:200])
+    return p.stdout
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    env = dict(os.environ, BLUSH_HOME=str(home), PATH=directory + ":" + os.environ["PATH"])
+    decoy = root / "records"
+    decoy.write_text("#!/bin/sh\nprintf external\n")
+    decoy.chmod(0o755)
+    # Invalid operations must stop the whole script before its first effect.
+    for bad in ["records bad", "records get", "records count extra", "records where x not-json",
+                "records each extra | cat", "records where x | cat"]:
+        script = root / "bad.blush"
+        script.write_text("touch ran\ncat log | " + bad + "\n")
+        run("--private", "script", script.name, code=1)
+        assert not (root / "ran").exists()
+        info = json.loads(run("--json", "parse", bad, code=1))
+        assert info["diagnostic"]["incomplete"] == (bad == "records get"), info
+    cursor = json.loads(run("--json", "parse", "records where key ", code=1))
+    assert cursor["diagnostic"]["start"] == len("records where key ")
+    for line in ["records count ", "records each ", "records get x ", "records where x 1 "]:
+        assert json.loads(run("--json", "complete", line))["expected"] == "end of command"
+    assert json.loads(run("--json", "complete", "cat f | records w"))["items"][0]["value"] == "where"
+    assert run("--private", "-c", "'records' count") == b"external"
+    assert run("--private", "-c", "records count", data=b"42\n") == b"1\n"
+    assert not home.exists()
+
+    # A compiler emits a Unicode filename and literal shell text via the build reporter.
+    name = "雪 | touch injected &.c"
+    (root / name).write_text("int broken = ;\n")
+    (root / "build.py").write_text(
+        "import json, subprocess, sys\n"
+        "for path in sys.argv[1:]:\n"
+        "    child = subprocess.run(['clang', '-fsyntax-only', './' + path], capture_output=True)\n"
+        "    print(json.dumps({'path': path, 'code': child.returncode}, ensure_ascii=False))\n"
+    )
+    (root / "valid.c").write_text("int ok;\n")
+    build = "python3 build.py valid.c '" + name + "'"
+    filters = "records where code 1 | records get path"
+    assert json.loads(run("-c", build + " | " + filters)) == name
+    report = json.loads(run("--json", "-c", build))
+    saved = f"%{report['id']}.out | {filters}"
+    assert json.loads(run("-c", saved)) == name
+    assert run("-c", saved + " | records count") == b"1\n"
+    keyed = ["--json", "--id", "select", "-c", saved]
+    first = json.loads(run(*keyed))
+    again = json.loads(run(*keyed))
+    assert first["program"] == "records" and again["duplicate"] and first["id"] == again["id"]
+    run(*keyed[:-1], saved.replace("code 1", "code 0"), code=1)
+    assert not (root / "injected").exists()
+
+    bad = json.loads(run("--json", "-c", "echo malformed | records | records count", code=1))
+    assert [s["value"] for s in bad["outcome"]["stages"]] == [0, 1, 0]
+    assert json.loads(run("-c", f"%{bad['id']}.err")) == {"error": "invalid_json", "line": 1}
+    jobs = run("--json", "jobs")
+    ids = run("--private", "-c", "records each | records where code 1 | records get id", data=jobs)
+    assert ids.splitlines() == [str(bad["id"]).encode()], ids
+
+print("Build records, saved pipelines, discovery, preflight, retry and stage status passed.")

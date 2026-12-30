@@ -114,3 +114,9 @@ priv fn program_name(command: str) -> str {
     let end = std.bytes.utf8_safe_prefix_len(command, std.num.min(command.len(), 96))
     if end == command.len() { command.clone() } else { "${command[..end]}…" }
 }
+
+priv fn job_program(plan: Invocation) -> str {
+    let first = plan.stages[0]
+    if first[0] == "/proc/self/exe" && first.len() > 1 && first[1] == "records" { return "records" }
+    program_name(first[0])
+}

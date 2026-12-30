@@ -247,6 +247,10 @@ priv fn check_line(line: CommandLine, end: u64) -> Option<ParseDiagnostic> {
             }
             .Literal => {
                 if args[0].is_empty() { return bad_word("invalid_command", head) }
+                if !head.quoted && args[0] == "records" {
+                    let issue = check_records(args, words, end, i + 1 == count && !line.background)
+                    if issue is .Some(_) { return move issue }
+                }
                 if !head.quoted && is_builtin(args[0]) {
                     if !standalone { return bad_word("standalone_builtin", head) }
                     return check_builtin(args, words, end)

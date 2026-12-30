@@ -50,6 +50,10 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [ArgumentSpec { name: "line" }], output: "syntax, diagnostics and cursor position",
         example: "blush parse 'echo hi | wc'" },
 
+    CommandSpec { name: "records", kind: "filter", summary: "Read JSON Lines. Expand arrays, select a field, match a value or count.",
+        arguments: [ArgumentSpec { name: "operation", required: false, choices: RECORD_OPS },
+                    ArgumentSpec { name: "field", required: false }, ArgumentSpec { name: "value", required: false }],
+        input: "JSON Lines", output: "JSON Lines", example: "records where code 1" },
     CommandSpec { name: "interact", summary: "Run a program directly on your terminal without capturing it.",
         options: ["--"], arguments: [ArgumentSpec { name: "program" }, EXTRA_ARGS], input: "terminal",
         output: "terminal", effects: ["execute program", "transfer terminal control"], example: "interact vi README.md" },
@@ -124,6 +128,7 @@ priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
 }
 
 priv fn command_usage(spec: CommandSpec) -> str {
+    if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | count]" }
     if spec.name == "home" { return "home [--cursor | --since CURSOR]" }
     let text = spec.name.clone()
     for flag in spec.options { text.push(" [$flag]") }

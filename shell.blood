@@ -52,7 +52,7 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
     if is_builtin(first[0]) && !line.words[0][0].quoted {
         return builtin(mut session, opts, first)?
     }
-    let stages = line.stages.clone()
+    let stages: Vec<Vec<str>> = []
     let source: Option<Saved> = .None
     for i in 0..line.words.len() {
         match line.words[i][0].kind {
@@ -63,8 +63,8 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
                 let addr = first[0]
                 let id = number(addr[1..addr.len() - 4])?
                 let stream = addr[addr.len() - 3..].clone()
-                if stages.len() == 2 && line.words[1][0].kind == .Peer {
-                    return handoff(session, opts, id, stream, stages[1])?
+                if line.stages.len() == 2 && line.words[1][0].kind == .Peer {
+                    return handoff(session, opts, id, stream, line.stages[1])?
                 }
                 if session.interactive && std.sys.Stdio.is_tty(2) {
                     let job = find_job(session.home, id)?
@@ -73,14 +73,23 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
                         std.sys.Stdio.eprintln("  $addr is empty ($command)")
                     }
                 }
-                if stages.len() == 1 {
+                if line.stages.len() == 1 {
                     show_saved(session, opts, id, stream)?
                     return 0
                 }
                 source = .Some(Saved { job: id, stream: stream.clone() })
-                let _ = stages.try_remove(0)
             }
-            .Literal => (),
+            .Literal => {
+                let stage = line.stages[i].clone()
+                // Re-enter this exact executable for a filter, independent
+                // of PATH and the session directory. The child sees no shell
+                // source, only the validated literal operation and its args.
+                if !line.words[i][0].quoted && stage[0] == "records" {
+                    let command: Vec<str> = ["/proc/self/exe"]
+                    for arg in stage { command.push(arg.clone()) }
+                    stages.push(move command)
+                } else { stages.push(move stage) }
+            }
             _ => fail Problem { error: "invalid_reference" },
         }
     }

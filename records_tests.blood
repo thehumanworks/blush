@@ -1,0 +1,63 @@
+namespace blush
+
+test "records rejects malformed predicates before reading stdin" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("{}\n")
+        assert (try { let _ = records(["records", "where", "x", "bad"])?; false }
+            catch { Problem { error } => error == "invalid_json", _ => ? })
+        assert std.sys.Stdio.Capture.stdin_left() == 3
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+    }
+}
+
+priv fn transform(args: Vec<str>, input: str) -> str needs { std.test.Asserts }
+    fails { Problem, std.sys.IoError, std.Malformed } {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(input)
+        assert records(args)? == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        std.sys.Stdio.Capture.stdout_text()?
+    }
+}
+
+test "records get uses literal keys, including empty names, and the last duplicate" {
+    let row = r#"{"a":{"b":2},"a.b":1,"a\u002eb":[3,null],"":true}"#
+    assert transform(["records", "get", "a.b"], row)? == "[3,null]\n"
+    assert transform(["records", "get", ""], row)? == "true\n"
+}
+
+test "records where compares decoded JSON including member order and number spelling" {
+    let op: Vec<str> = ["records", "where", "x", r#"{"a":1, "b":["\u0063"]}"#]
+    let row = r#"{"x":{"a":1,"b":["c"]}}"#
+    assert transform(op, row)? == "$row\n"
+    for other in [r#"{"x":{"b":["c"],"a":1}}"#, r#"{"x":{"a":1.0,"b":["c"]}}"#,
+                  r#"{"x":{"a":true,"b":["c"]}}"#, "{}", "false"] {
+        assert transform(op, other)?.is_empty()
+    }
+    let nulls: Vec<str> = ["records", "where", "x", "null"]
+    assert transform(nulls, "{}")?.is_empty()
+    assert transform(nulls, r#"{"x":1,"x":null}"#)? == "{\"x\":1,\"x\":null}\n"
+}
+
+test "records each emits the elements of each array in order, one level only" {
+    let input = "[1, null, [2,3]]\n[]\n[true,{}]"
+    assert transform(["records", "each"], input)? == "1\nnull\n[2,3]\ntrue\n{}\n"
+    assert transform(["records", "count"], input)? == "3\n"
+}
+
+test "array expansion preserves every value and its order under projection" {
+    verify.property(seed: 21, trials: 100) { mut t =>
+        let array = "["
+        let expected = ""
+        let count = t.pick(32)
+        for i in 0..count {
+            if i > 0 { array.push(",") }
+            let value = std.json.encode("雪 \"\n${t.pick(1000)} | echo")
+            array.push("{\"name\":$value}")
+            expected.push("$value\n")
+        }
+        array.push("]")
+        let rows = transform(["records", "each"], array) ?? "invalid"
+        (transform(["records", "get", "name"], rows) ?? "invalid") == expected
+    }
+}

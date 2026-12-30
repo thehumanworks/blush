@@ -129,6 +129,38 @@ The prompt highlights source as you type and keeps up to 100 history entries
 in memory. `NO_COLOR=1` disables color. `TERM=dumb` disables ANSI sequences.
 Use `--json` for compact records without styling, including at a terminal.
 
+## Filter structured output
+
+Find the job IDs of commands that exited with status 1, using Blush from
+another shell. Each line of the result is a JSON number.
+
+```sh
+./blush --json jobs | ./blush records each | ./blush records where code 1 | ./blush records get id
+```
+
+Inside Blush the same filters work between programs or on saved bytes.
+For example, if job 41 wrote one test result per line, select failing tests
+without rerunning the suite.
+
+```text
+%41.out | records where status '"failed"' | records get name
+cat results.jsonl | records where passed false | records count
+```
+
+`records` validates and compacts UTF-8 JSON Lines. `each` expands one array
+level. `get FIELD` requires a literal top-level key. `where FIELD JSON` skips
+missing keys and compares decoded values, preserving number spelling and
+object member order. For duplicate keys the last wins. `count` returns zero
+for empty input and emits only at EOF. Values stay JSON, including quotes
+around strings. Use ordinary byte pipes when spelling or whitespace matters.
+
+Each input line can contain up to 1 MiB before LF and 32 nested containers.
+A malformed row stops that stage with status 1 and a JSON error with a
+one-based line number on stderr. Earlier rows may already have reached the
+next stage. Closing a reader early stops the writer cleanly. Direct
+`blush records` needs no home. In a Blush pipeline, normal job capture and
+`--private` rules apply. Quote the command name to run an external `'records'`.
+
 ## Come back to a workspace
 
 Read `home --cursor` before starting work. Keep its number in your own

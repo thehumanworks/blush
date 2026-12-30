@@ -7,7 +7,7 @@ priv struct Report {
 
 priv fn emit_report(job: Job, duplicate: bool, json: bool)
     needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    let program = program_name(job.plan.stages[0][0])
+    let program = job_program(job.plan)
     if !json && std.sys.Stdio.is_tty(1) { program = std.text.escape_term_hazards(program) }
     let report = Report { id: job.id, owner: job.owner.clone(), program, phase: job.phase,
                           outcome: job.outcome.clone(), duplicate }

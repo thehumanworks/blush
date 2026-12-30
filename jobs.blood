@@ -44,7 +44,7 @@ priv fn summary(job: Job) -> JobSummary {
         .Some(result) => .Some(result.reason.clone()),
         .None => .None,
     }
-    let program = program_name(job.plan.stages[0][0])
+    let program = job_program(job.plan)
     JobSummary { id: job.id, owner: job.owner.clone(), program, phase: job.phase, code, reason }
 }
 
