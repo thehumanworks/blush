@@ -1,0 +1,204 @@
+namespace blush
+
+// Half-open UTF-8 byte ranges into the original line. An escape inside
+// double quotes has its own span nested in the enclosing quote span.
+@derive(std.Json, Copy, Eq)
+priv enum SyntaxKind { SingleQuote, DoubleQuote, Escape, Pipe, Background }
+
+@derive(std.Json, Copy, Eq)
+priv struct SyntaxSpan { start: u64, end: u64, kind: SyntaxKind }
+
+@derive(std.Json, Copy, Eq)
+priv enum WordKind { Literal, Saved, Peer }
+
+@derive(std.Json)
+priv struct WordSpan {
+    start: u64,
+    end: u64,
+    kind: WordKind,
+    quoted: bool,
+    parts: Vec<SyntaxSpan>,
+}
+
+@derive(std.Json)
+priv struct CommandLine {
+    stages: Vec<Vec<str>>,
+    background: bool,
+    words: Vec<Vec<WordSpan>> = [],
+    operators: Vec<SyntaxSpan> = [],
+}
+
+@derive(std.Json, Eq)
+priv struct ParseDiagnostic { error: str, start: u64, end: u64, incomplete: bool }
+
+@derive(std.Json, Copy, Eq)
+priv struct Completion { stage: u64, argument: u64, start: u64 }
+
+@derive(std.Json)
+priv struct LineInspection {
+    line: CommandLine,
+    diagnostic: Option<ParseDiagnostic>,
+    completion: Option<Completion>,
+}
+
+priv fn word_kind(word: str) -> WordKind {
+    if word.starts_with("@") && valid_label(word[1..]) { return .Peer }
+    if word.starts_with("%") && word.len() > 5 && (word.ends_with(".out") || word.ends_with(".err")) {
+        for i in 1..word.len() - 4 {
+            if !std.text.is_ascii_digit(word.byte(i)) { return .Literal }
+        }
+        return .Saved
+    }
+    .Literal
+}
+
+priv fn gap(b: u8) -> bool { b == ' ' || b == '\t' }
+
+priv fn unsupported(b: u8, first: bool) -> bool {
+    match b {
+        ';' | '<' | '>' | '(' | ')' | '{' | '}' | '*' | '?' | '[' | ']' | '\r' | '\n' => true,
+        '~' => first,
+        _ => false,
+    }
+}
+
+priv fn bad_byte(error: str, at: u64) -> ParseDiagnostic {
+    ParseDiagnostic { error: error.clone(), start: at, end: at + 1, incomplete: false }
+}
+
+// Keep the decoded prefix even when a quote or escape is unfinished. Copy
+// ordinary text in runs, splitting only at ASCII syntax or a scalar boundary.
+priv fn scan_word(text: str, mut at: u64, mut args: Vec<str>, mut words: Vec<WordSpan>)
+    -> Option<ParseDiagnostic> {
+    let start = at
+    let run = at
+    let value: str = ""
+    let parts: Vec<SyntaxSpan> = []
+    let quote: u8 = 0
+    let opened: u64 = 0
+    let diagnostic: Option<ParseDiagnostic> = .None
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == 0 {
+            diagnostic = .Some(bad_byte("nul_byte", at))
+            break
+        }
+        if quote == 0 && (gap(b) || b == '|' || b == '&') { break }
+        if (quote == 0 && unsupported(b, at == start)) || (quote != '\'' && (b == '$' || b == '`')) {
+            diagnostic = .Some(bad_byte("unsupported_syntax", at))
+            break
+        }
+        if b == quote || (quote == 0 && (b == '\'' || b == '"')) {
+            value.push(text[run..at])
+            if quote == 0 {
+                quote = b
+                opened = parts.len()
+                let kind: SyntaxKind = if b == '\'' { .SingleQuote } else { .DoubleQuote }
+                parts.push(SyntaxSpan { start: at, end: text.len(), kind })
+            } else {
+                parts[opened].end = at + 1
+                quote = 0
+            }
+            at += 1
+            run = at
+        } else if b == '\\' && quote != '\'' {
+            let next = if at + 1 < text.len() { text.byte(at + 1) } else { 0u8 }
+            if quote == '"' && next != 0 && next != '\\' && next != '"' && next != '$' && next != '`' {
+                at += 1
+                continue
+            }
+            value.push(text[run..at])
+            run = at + 1
+            // Leave an actual NUL for the check at the top of the loop.
+            let end = if next == 0 { run } else { run + std.text.scalar_len(next) }
+            parts.push(SyntaxSpan { start: at, end, kind: .Escape })
+            if run == text.len() {
+                diagnostic = .Some(ParseDiagnostic { error: "dangling_escape", start: at, end, incomplete: true })
+            }
+            at = end
+        } else {
+            at += 1
+        }
+    }
+    value.push(text[run..at])
+    if quote != 0 {
+        parts[opened].end = at
+        if diagnostic is .None {
+            let error = if quote == '\'' { "unterminated_single_quote" } else { "unterminated_double_quote" }
+            diagnostic = .Some(ParseDiagnostic { error, start: parts[opened].start, end: at, incomplete: true })
+        }
+    }
+    if at > start {
+        let quoted = !parts.is_empty()
+        let kind: WordKind = if quoted { .Literal } else { word_kind(value) }
+        words.push(WordSpan { start, end: at, kind, quoted, parts })
+        args.push(move value)
+    }
+    diagnostic
+}
+
+// Pass a prefix ending at the editor cursor. Completion replaces the range
+// [start, cursor) and addresses an argv slot, including an empty slot after |.
+priv fn inspect_line(text: str) -> LineInspection {
+    let line = CommandLine { stages: [], background: false }
+    let args: Vec<str> = []
+    let words: Vec<WordSpan> = []
+    let at: u64 = 0
+    let completion: Option<Completion> = .None
+    let diagnostic: Option<ParseDiagnostic> = loop {
+        while at < text.len() && gap(text.byte(at)) { at += 1 }
+        completion = .Some(Completion { stage: line.stages.len(), argument: args.len(), start: at })
+        if at == text.len() {
+            if args.is_empty() && !line.operators.is_empty() {
+                let pipe = line.operators[line.operators.len() - 1]
+                break .Some(ParseDiagnostic { error: "trailing_pipe", start: pipe.start, end: pipe.end, incomplete: true })
+            }
+            break .None
+        }
+        let b = text.byte(at)
+        if b == '|' || b == '&' {
+            let kind: SyntaxKind = if b == '|' { .Pipe } else { .Background }
+            line.operators.push(SyntaxSpan { start: at, end: at + 1, kind })
+            if args.is_empty() { break .Some(bad_byte("empty_stage", at)) }
+            if b == '&' {
+                let marker = at
+                at += 1
+                while at < text.len() && gap(text.byte(at)) { at += 1 }
+                if at < text.len() { break .Some(bad_byte("misplaced_background", marker)) }
+                line.background = true
+                completion = .None
+                break .None
+            }
+            line.stages.push(std.mem.take(mut args))
+            line.words.push(std.mem.take(mut words))
+            at += 1
+        } else {
+            let issue = scan_word(text, mut at, mut args, mut words)
+            if issue is .Some(_) || at == text.len() { break move issue }
+        }
+    }
+    if !args.is_empty() {
+        line.stages.push(move args)
+        line.words.push(move words)
+    }
+    // A bare builtin is never an implicit external stage. Validate every
+    // head during parsing, before any earlier command in a script can run.
+    if diagnostic is .None && (line.stages.len() > 1 || line.background) {
+        for i in 0..line.stages.len() {
+            let head = line.words[i][0]
+            if !head.quoted && is_builtin(line.stages[i][0]) {
+                diagnostic = .Some(ParseDiagnostic { error: "standalone_builtin", start: head.start,
+                                                     end: head.end, incomplete: false })
+                break
+            }
+        }
+    }
+    if diagnostic is .Some(d) && !d.incomplete { completion = .None }
+    LineInspection { line, diagnostic, completion }
+}
+
+priv fn parse_line(text: str) -> CommandLine fails { Problem } {
+    let result = inspect_line(text)
+    if result.diagnostic is .Some(d) { fail Problem { error: d.error.clone() } }
+    move result.line
+}

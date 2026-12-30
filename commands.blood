@@ -1,0 +1,161 @@
+namespace blush
+
+@derive(std.Json)
+priv struct Report {
+    id: u64, owner: str, phase: Phase, outcome: Option<Outcome>, duplicate: bool,
+}
+
+priv fn describe(job: Job, duplicate: bool) -> str {
+    std.json.encode(Report { id: job.id, owner: job.owner.clone(), phase: job.phase,
+                             outcome: job.outcome.clone(), duplicate })
+}
+
+priv fn exit_status(job: Job) -> u8 {
+    if job.outcome is .Some(result) { return result.code }
+    match job.phase { .Cancelled => 130, .Unknown => 125, _ => 0 }
+}
+
+priv fn check_stages(stages: Vec<Vec<str>>) fails { Problem } {
+    if stages.is_empty() || stages.len() > 32 { fail Problem { error: "invalid_pipeline" } }
+    for stage in stages {
+        if stage.is_empty() || stage[0].is_empty() || stage.len() > 65536 {
+            fail Problem { error: "invalid_command" }
+        }
+        for word in stage {
+            if std.text.contains(word, "\x00") { fail Problem { error: "nul_argument" } }
+        }
+    }
+}
+
+priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>, background: bool) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    check_stages(stages)?
+    let plan = Invocation { stages: stages.clone(), cwd: session.cwd.clone(), source: source.clone(),
+                            timeout_ms: opts.timeout, background }
+    if opts.ephemeral {
+        if background { fail Problem { error: "private_background" } }
+        let result = run_native(plan, "", "", !opts.json, true)
+        if opts.json { emit(std.json.encode(result), true)? }
+        return result.code
+    }
+    let (job, guard) = submit(session.home, session.who, opts.key, plan)?
+    let .Some(dispatch_lock) = move guard else {
+        if !background && !terminal(job.phase) { job = wait_job(session.home, job.id)? }
+        emit(describe(job, true), opts.json)?
+        return if background { 0 } else { exit_status(job) }
+    }
+    defer std.sys.Fs.Lock.release(move dispatch_lock)
+    if background {
+        start_worker(job.id) catch {
+            err => {
+                let _ = cancel_job(session.home, job.id)?
+                fail err
+            }
+        }
+        if !opts.json && std.sys.Stdio.is_tty(1) {
+            std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
+        } else { emit(describe(job, false), opts.json)? }
+        return 0
+    }
+    job = supervise(session.home, job.id, !opts.json, false)?
+    if opts.json {
+        emit(describe(job, false), true)?
+    } else if job.outcome is .Some(result) && result.reason != "finished" {
+        std.sys.Stdio.eprintln("%${job.id}  ${result.reason}")
+    }
+    exit_status(job)
+}
+
+@derive(std.Json)
+priv struct Dashboard {
+    identity: str, pending: Vec<str>, more: bool, jobs: Vec<JobSummary>,
+}
+
+priv fn dashboard(session: Session, include_mail: bool, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
+    let store = connect_store(session.home)?
+    let (jobs, page) = {
+        defer release_store(move store)
+        let jobs = recent(mut store.db, session.home)?
+        let page: Option<Home> = if include_mail { .Some(home_page(store.db, session.who)?) } else { .None }
+        (move jobs, move page)
+    }
+    if !json && std.sys.Stdio.is_tty(1) { return print_jobs(jobs, page)? }
+    let .Some(mailbox) = move page else { return emit(std.json.encode(jobs), json)? }
+    if jobs.is_empty() { return emit(std.json.encode(mailbox), json)? }
+    let result = Dashboard { identity: session.who.clone(), pending: move mailbox.pending, more: mailbox.more, jobs }
+    emit(std.json.encode(result), json)?
+}
+
+priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
+    let job = find_job(home, job_number(args[1])?)?
+    let stream = if args.len() > 2 { args[2].clone() } else { "out" }
+    let offset = if args.len() > 3 { number(args[3])? } else { 0 }
+    let limit = if args.len() > 4 { number(args[4])? } else { 4096 }
+    let buf = std.bytes.Bytes.new()
+    let page = window(home, job, stream, offset, limit, mut buf)?
+    if json {
+        page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
+        emit(std.json.encode(page), true)?
+    } else {
+        std.sys.Stdio.write_out_no_sigpipe(buf.view_of())?
+        if interactive && buf.len() > 0 && buf.view_of()[buf.len() - 1] != '\n' {
+            std.sys.Stdio.write_out_no_sigpipe("\n")?
+        }
+        if page.state == "gap" || page.state == "unknown" || page.state == "unavailable" || page.state == "expired" {
+            fail Problem { error: page.state.clone() }
+        }
+    }
+}
+
+priv fn is_builtin(name: str) -> bool {
+    match name {
+        "cd" | "jobs" | "home" | "inspect" | "wait" | "cancel" | "output" | "read" |
+        "send" | "inbox" | "reply" | "ack" | "help" => true,
+        _ => false,
+    }
+}
+
+priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
+    if args[0] == "cd" && args.len() == 2 {
+        let path = if std.path.is_abs(args[1]) { args[1].clone() } else { std.path.join(session.cwd, args[1]) }
+        let cwd = std.sys.Fs.resolve(path)?
+        if !(std.sys.Fs.stat(cwd)?.kind is .Dir) { fail Problem { error: "not_directory" } }
+        session.cwd = move cwd
+        return 0
+    }
+    if args[0] == "help" {
+        std.sys.Stdio.write_out(render(HELP, true, opts.json))?
+        return 0
+    }
+    if opts.ephemeral { fail Problem { error: "private_job_only" } }
+    let home = session.home.clone()
+    let result = match args[0] {
+        "home" | "jobs" if args.len() == 1 => {
+            dashboard(session, args[0] == "home", opts.json)?
+            return 0
+        }
+        "inspect" | "wait" | "cancel" if args.len() == 2 => {
+            let id = job_number(args[1])?
+            let job = match args[0] {
+                "inspect" => find_job(home, id)?,
+                "wait" => wait_job(home, id)?,
+                _ => cancel_job(home, id)?,
+            }
+            emit(describe(job, false), opts.json)?
+            return if args[0] == "wait" { exit_status(job) } else { 0 }
+        }
+        "output" if args.len() >= 2 && args.len() <= 5 => {
+            output_page(home, args, opts.json, session.interactive)?
+            return 0
+        }
+        _ => mail(home, session.who, args)?,
+    }
+    emit(result, opts.json)?
+    0
+}

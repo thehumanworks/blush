@@ -1,0 +1,174 @@
+namespace blush
+
+// Keep the cross-process store lock out of all blocking process and terminal I/O.
+priv struct Store { db: kv.KvDb, lock: std.sys.Fs.Lock }
+
+priv fn connect_store(home: str) -> Store needs { std.sys.Fs } fails { kv.Error, std.sys.IoError } {
+    let path = std.path.join(home, "mail-v1")
+    let lock = std.sys.Fs.lock_path(path)?
+    errdefer std.sys.Fs.Lock.release(move lock)
+    let db = kv.KvDb.open(path)?
+    Store { db: move db, lock: move lock }
+}
+
+priv fn release_store(move store: Store) needs { std.sys.Fs } {
+    let Store { db, lock } = move store
+    kv.KvDb.close_quiet(move db)
+    std.sys.Fs.Lock.release(move lock)
+}
+
+@derive(std.Json)
+priv struct Job {
+    id: u64,
+    key: str,
+    owner: str,
+    plan: Invocation,
+    phase: Phase,
+    outcome: Option<Outcome>,
+}
+
+@derive(std.Json)
+priv struct JobSummary {
+    id: u64, owner: str, program: str, phase: Phase, code: Option<u8>,
+}
+
+priv fn summary(job: Job) -> JobSummary {
+    let code: Option<u8> = match job.outcome {
+        .Some(result) => .Some(result.code),
+        .None => .None,
+    }
+    let command = job.plan.stages[0][0]
+    let end = std.bytes.utf8_safe_prefix_len(command, std.num.min(command.len(), 96))
+    let program = if end == command.len() { command.clone() } else { "${command[..end]}…" }
+    JobSummary { id: job.id, owner: job.owner.clone(), program, phase: job.phase, code }
+}
+
+priv fn job_dir(home: str, id: u64) -> str { "$home/run-$id" }
+
+priv fn load_job(mut db: kv.KvDb, id: u64) -> Job needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let .Some(bytes) = db.get("job/$id")? else { fail Problem { error: "job_not_found" } }
+    let job = std.json.decode_bytes<Job>(bytes) catch { _ => fail kv.Error.Corrupt }
+    if job.id != id || job.plan.stages.is_empty() || job.plan.stages[0].is_empty() { fail kv.Error.Corrupt }
+    job
+}
+
+priv fn commit_phase(mut db: kv.KvDb, mut job: Job, event: Event) -> bool
+    needs { std.sys.Fs } fails { kv.Error } {
+    let .Some(next) = transition(job.phase, event) else { return false }
+    job.phase = next
+    let batch = kv.WriteBatch.new()
+    batch.put("job/${job.id}", std.json.encode(job))
+    if terminal(next) { batch.delete("live/${job.id}") }
+    db.write_batch_with(batch, .Stable)?
+    true
+}
+
+priv fn reconcile(mut db: kv.KvDb, home: str, id: u64) -> Job
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let job = load_job(mut db, id)?
+    if job.phase == .Queued {
+        // The submitter holds dispatch before publication. The worker takes
+        // lease before acknowledging dispatch. Probe in that order to avoid
+        // seeing a gap during the handover. Neither probe waits under the DB lock.
+        let dir = job_dir(home, id)
+        if std.sys.Fs.try_lock_path("$dir/dispatch")? is .Some(dispatch_lock) {
+            defer std.sys.Fs.Lock.release(move dispatch_lock)
+            if std.sys.Fs.try_lock_path("$dir/lease")? is .Some(lease) {
+                defer std.sys.Fs.Lock.release(move lease)
+                let _ = commit_phase(mut db, mut job, .Lost)?
+            }
+        }
+    } else if job.phase is .Running | .Cancelling {
+        if std.sys.Fs.try_lock_path("${job_dir(home, id)}/lease")? is .Some(lock) {
+            defer std.sys.Fs.Lock.release(move lock)
+            let _ = commit_phase(mut db, mut job, .Lost)?
+        }
+    }
+    job
+}
+
+priv fn find_job(home: str, id: u64) -> Job
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    reconcile(mut store.db, home, id)?
+}
+
+priv fn indexed_ids(db: kv.KvDb, prefix: str, limit: u64) -> Vec<u64> needs { std.sys.Fs } fails { kv.Error } {
+    let ids: Vec<u64> = []
+    let _ = db.scan_prefix_each_while(prefix) { _, value =>
+        ids.push(std.json.decode_bytes<u64>(value) ?? 0)
+        ids.len() < limit
+    }?
+    if ids.contains(0) { fail kv.Error.Corrupt }
+    ids
+}
+
+priv fn recent(mut db: kv.KvDb, home: str) -> Vec<JobSummary> needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let results: Vec<JobSummary> = []
+    let ids = indexed_ids(db, "recent/", 16)?
+    for id in indexed_ids(db, "live/", 20)? {
+        if !ids.contains(id) { ids.push(id) }
+    }
+    for id in ids { results.push(summary(reconcile(mut db, home, id)?)) }
+    results
+}
+
+priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Option<std.sys.Fs.Lock>)
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let request_key = "request/$owner/$key"
+    if !key.is_empty() {
+        if store.db.get(request_key)? is .Some(raw) {
+            let prior = std.json.decode_bytes<u64>(raw) catch { _ => fail kv.Error.Corrupt }
+            let existing = reconcile(mut store.db, home, prior)?
+            if submission(true, existing.plan == plan) is .Conflict {
+                fail Problem { error: "request_conflict" }
+            }
+            return (move existing, .None)
+        }
+    }
+    let active = indexed_ids(store.db, "live/", 20)?
+    if active.len() >= 20 {
+        let live: u64 = 0
+        for id in active {
+            if !terminal(reconcile(mut store.db, home, id)?.phase) { live += 1 }
+        }
+        if live >= 20 { fail Problem { error: "queue_full" } }
+    }
+    let id = store.db.stats().next_seq
+    // A crash before publication can leave an empty directory for this sequence.
+    let dir = job_dir(home, id)
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(home))?
+    let guard = std.sys.Fs.lock_path("$dir/dispatch")?
+    errdefer std.sys.Fs.Lock.release(move guard)
+    let job = Job { id, key: key.clone(), owner: owner.clone(), plan: plan.clone(), phase: .Queued, outcome: .None }
+    let captures = admit_capture(mut store.db, home, active, id, plan.source)?
+    let batch = kv.WriteBatch.new()
+    batch.put("captures", std.json.encode(captures))
+    let index = "recent/"
+    std.text.push_u64_pad_start(mut index, std.u64.MAX - id, 20, std.text.Char('0'))
+    let value = std.json.encode(id)
+    batch.put("job/$id", std.json.encode(job))
+    batch.put(index, value)
+    batch.put("live/$id", value)
+    if !key.is_empty() { batch.put(request_key, value) }
+    store.db.write_batch_with(batch, .Stable)?
+    (move job, .Some(move guard))
+}
+
+priv fn cancel_job(home: str, id: u64) -> Job
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let job = reconcile(mut store.db, home, id)?
+    // Publish the signal first. A crash after the write still reaches the
+    // worker, which may finish directly from Running with a Stopped event.
+    if job.phase is .Running | .Cancelling {
+        std.sys.Fs.write_atomic("${job_dir(home,id)}/cancel", "")?
+    }
+    let _ = commit_phase(mut store.db, mut job, .Cancel)?
+    job
+}

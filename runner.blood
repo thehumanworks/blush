@@ -1,0 +1,85 @@
+namespace blush
+
+// No shell evaluation crosses this boundary. The native adapter receives
+// length-checked, NUL-delimited words and a vector of argument counts.
+priv extern service Native {
+    fn interactive() -> i32 = "blush_interactive"
+    fn interrupted() -> i32 = "blush_interrupted"
+    fn reap() = "blush_reap"
+    fn pipeline(words: [u8], sizes: [u64], mut codes: [i32], mut totals: [u64],
+                timeout_ms: u64, limit: u64, flags: u32) -> i32 = "blush_pipeline"
+}
+
+priv const STREAM_LIMIT: u64 = 8_388_608
+
+@derive(std.Json, Eq)
+priv struct Saved { job: u64, stream: str }
+
+@derive(std.Json, Eq)
+priv struct Invocation {
+    stages: Vec<Vec<str>>,
+    cwd: str,
+    source: Option<Saved>,
+    timeout_ms: u64,
+    background: bool,
+}
+
+@derive(std.Json)
+priv struct Stage { kind: str, value: i32 }
+
+@derive(std.Json)
+priv struct Outcome {
+    reason: str,
+    code: u8,
+    stages: Vec<Stage>,
+    stdout_bytes: u64,
+    stderr_bytes: u64,
+}
+
+priv fn stage_result(code: i32) -> Stage {
+    if code == -4096 { return Stage { kind: "not_started", value: 0 } }
+    if code < 0 { return Stage { kind: "launch_error", value: -code } }
+    if code >= 256 { return Stage { kind: "signal", value: code - 256 } }
+    Stage { kind: "exit", value: code }
+}
+
+priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit: bool) -> Outcome needs { Native } {
+    let data = std.bytes.Bytes.new()
+    for field in [plan.cwd.clone(), source.clone(), dir.clone()] {
+        data.push_str(field)
+        data.push_byte(0)
+    }
+    let sizes: Vec<u64> = []
+    for stage in plan.stages {
+        sizes.push(stage.len())
+        for arg in stage {
+            data.push_str(arg)
+            data.push_byte(0)
+        }
+    }
+    let codes = Vec.filled<i32>(sizes.len(), -4096)
+    let totals = Vec.filled<u64>(2, 0)
+    let mode: u32 = if echo { 1 } else { 0 }
+    if inherit { mode += 2 }
+    let rc = Native.pipeline(data.view_of(), sizes, mut codes.view_of_mut(), mut totals.view_of_mut(),
+                             plan.timeout_ms, STREAM_LIMIT, mode)
+    let stages: Vec<Stage> = []
+    let status: u8 = 0
+    for code in codes {
+        stages.push(stage_result(code))
+        // Rightmost failure wins. An upstream SIGPIPE is normal for a short reader.
+        if code > 0 && code != 269 {
+            status = if code >= 256 { (code - 128).to_u8() } else { code.to_u8() }
+        }
+    }
+    if !codes.is_empty() && codes[codes.len() - 1] == 269 { status = 141 }
+    let reason = match rc {
+        0 => "finished",
+        1 => { status = 124; "timeout" }
+        2 => { status = 130; "cancelled" }
+        3 => { status = 127; "launch_error" }
+        5 => { status = 130; "interrupted" }
+        _ => { status = 125; "io_error" }
+    }
+    Outcome { reason, code: status, stages, stdout_bytes: totals[0], stderr_bytes: totals[1] }
+}

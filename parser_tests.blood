@@ -1,0 +1,150 @@
+namespace blush
+
+test "whitespace, empty arguments and adjacent quoted fragments" {
+    assert parse_line("")?.stages.is_empty()
+    assert parse_line(" \t ")?.stages.is_empty()
+    let line = parse_line(" \tprintf '' \"\" a' b'\"c\"  文件/☀️\t")?
+    assert line.stages == [["printf", "", "", "a bc", "文件/☀️"]]
+    assert !line.background
+    assert line.words[0][3].parts == [
+        SyntaxSpan { start: 16, end: 20, kind: .SingleQuote },
+        SyntaxSpan { start: 20, end: 23, kind: .DoubleQuote },
+    ]
+}
+
+test "only bare operators delimit stages and the final background marker" {
+    let line = parse_line("é '|'|cat \"&\"|wc\\ ☀& \t")?
+    assert line.stages == [["é", "|"], ["cat", "&"], ["wc ☀"]]
+    assert line.background
+    assert line.operators == [
+        SyntaxSpan { start: 6, end: 7, kind: .Pipe },
+        SyntaxSpan { start: 14, end: 15, kind: .Pipe },
+        SyntaxSpan { start: 22, end: 23, kind: .Background },
+    ]
+    assert parse_line("echo \\| \\& # ! a=b a~b")?.stages == [["echo", "|", "&", "#", "!", "a=b", "a~b"]]
+}
+
+test "unquoted references have syntax, quoted and escaped lookalikes stay literal" {
+    let line = parse_line("%41.out|@lin '%41.out' \"@lin\" \\@lin %4'1'.out @lin''")?
+    assert line.stages == [["%41.out"], ["@lin", "%41.out", "@lin", "@lin", "%41.out", "@lin"]]
+    assert line.words[0][0].kind == .Saved
+    assert parse_line("%1.err")?.words[0][0].kind == .Saved
+    assert line.words[1][0].kind == .Peer
+    for i in 1..line.words[1].len() {
+        assert line.words[1][i].kind == .Literal
+        assert line.words[1][i].quoted
+    }
+    let plain = parse_line("echo @ @λ @lin/foo x@lin % %x.out %.out %41.outside %s")?
+    for word in plain.words[0] {
+        assert word.kind == .Literal
+        assert !word.quoted
+    }
+}
+
+test "backslash quotes a scalar outside quotes and only special bytes in double quotes" {
+    let line = parse_line(r#"echo \🪻 \* '\$x' "\q\"\$\\\`" '# $() ` ~ * ? [] {} ; < >'"#)?
+    assert line.stages == [["echo", "🪻", "*", "\\$$x", "\\q\"$$\\`", "# $$() ` ~ * ? [] {} ; < >"]]
+    assert line.words[0][1].parts == [SyntaxSpan { start: 5, end: 10, kind: .Escape }]
+    assert line.words[0][4].parts.len() == 5
+    assert line.words[0][4].parts[0].kind == .DoubleQuote
+    assert line.words[0][4].parts[1].kind == .Escape
+}
+
+priv fn expect_diagnostic(text: str, error: str, start: u64, end: u64, incomplete: bool) needs { std.test.Asserts } {
+    let result = inspect_line(text)
+    assert result.diagnostic == .Some(ParseDiagnostic { error: error.clone(), start, end, incomplete })
+    if !incomplete { assert result.completion is .None }
+    let _ = parse_line(text) catch {
+        Problem { error: actual } => {
+            assert actual == error
+            return
+        }
+    }
+    std.test.fail_msg("parser accepted $text")
+}
+
+test "hard errors locate the invalid operator before execution" {
+    expect_diagnostic("| cat", "empty_stage", 0, 1, false)
+    expect_diagnostic("x||y", "empty_stage", 2, 3, false)
+    expect_diagnostic("x | &", "empty_stage", 4, 5, false)
+    expect_diagnostic("&", "empty_stage", 0, 1, false)
+    expect_diagnostic("x & y", "misplaced_background", 2, 3, false)
+    expect_diagnostic("x && y", "misplaced_background", 2, 3, false)
+    for byte in [";", "<", ">", "(", ")", "{", "}", "*", "?", "[", "]", "\r", "\n", "~", "$$", "`"] {
+        expect_diagnostic("猫 $byte", "unsupported_syntax", 4, 5, false)
+    }
+    expect_diagnostic("echo \"$$name\"", "unsupported_syntax", 6, 7, false)
+    expect_diagnostic("echo \"`x`\"", "unsupported_syntax", 6, 7, false)
+    for prefix in ["", "'", "\"", "\\", "\"\\"] {
+        expect_diagnostic("$prefix\x00", "nul_byte", prefix.len(), prefix.len() + 1, false)
+    }
+}
+
+test "incomplete input retains words and the replacement position" {
+    expect_diagnostic("echo 'é", "unterminated_single_quote", 5, 8, true)
+    expect_diagnostic("echo a\"é", "unterminated_double_quote", 6, 9, true)
+    expect_diagnostic("echo a\\", "dangling_escape", 6, 7, true)
+    expect_diagnostic("echo \"a\\", "dangling_escape", 7, 8, true)
+    expect_diagnostic("echo |  ", "trailing_pipe", 5, 6, true)
+    let partial = inspect_line("echo a\"é")
+    assert partial.line.stages == [["echo", "aé"]]
+    assert partial.completion == .Some(Completion { stage: 0, argument: 1, start: 5 })
+    assert inspect_line("echo |  ").completion == .Some(Completion { stage: 1, argument: 0, start: 8 })
+    assert inspect_line("echo | @l").completion == .Some(Completion { stage: 1, argument: 0, start: 7 })
+    assert inspect_line("echo ").completion == .Some(Completion { stage: 0, argument: 1, start: 5 })
+    assert inspect_line("echo &").completion is .None
+}
+
+test "every Unicode prefix exposes only valid source ranges" {
+    let text = "猫 '\\ß' \\🪻 | @lin \"a \\\"é\\\"\" &"
+    for cursor in 0..=text.len() {
+        let prefix = text[..text.floor_char_boundary(cursor)]
+        let result = inspect_line(prefix)
+        if result.diagnostic is .Some(d) {
+            assert d.incomplete
+            assert prefix.get_view(d.start, d.end) is .Some(_)
+        }
+        if result.completion is .Some(c) { assert prefix.is_char_boundary(c.start) }
+        for op in result.line.operators { assert prefix.get_view(op.start, op.end) is .Some(_) }
+        for stage in result.line.words {
+            for word in stage {
+                assert prefix.get_view(word.start, word.end) is .Some(_)
+                for part in word.parts {
+                    assert prefix.get_view(part.start, part.end) is .Some(_)
+                    assert word.start <= part.start && part.end <= word.end
+                }
+            }
+        }
+    }
+}
+
+test "generated quoted argument vectors round trip through a single literal stage" {
+    verify.property(seed: 41, trials: 256) { mut t =>
+        let alphabet: Vec<str> = ["é", " ", "\t", "\n", "🪻", "'", "\\", "\"", "|", "&", "$$", "*", "@lin", "%41.out", "a"]
+        let expected: Vec<str> = []
+        let text: str = ""
+        for _ in 0..t.pick(10) {
+            let arg: str = ""
+            for _ in 0..t.pick(16) { arg.push(alphabet[t.pick(alphabet.len())]) }
+            text.push(" '")
+            text.push(arg.replace("'", "'\\''"))
+            text.push("'")
+            expected.push(move arg)
+        }
+        let parsed = inspect_line(text)
+        if parsed.diagnostic is .Some(_) || parsed.line.background { return false }
+        if expected.is_empty() { return parsed.line.stages.is_empty() }
+        parsed.line.stages == [expected]
+    }
+}
+
+pub fn bench_parse_line(mut b: std.perf.Bencher) -> u64 {
+    let text = "%41.out | @lin \"Find the race in café/文件. Send me a patch.\" &"
+    b.set_bytes_per_iter(text.len())
+    let stages: u64 = 0
+    while b.step() {
+        let line = parse_line(text) catch { Problem { .. } => return 0 }
+        stages += line.stages.len()
+    }
+    stages
+}

@@ -1,0 +1,94 @@
+# How Blush runs a command
+
+A job ID names a pipeline in one local home. A request key identifies a
+caller's intent. A message ID identifies a delivery. Keeping these separate
+lets a second shell inspect, read or send a result without launching it again.
+
+## Where changes belong
+
+| Concern | Entry points | Check |
+| --- | --- | --- |
+| Scripts and builtins | [main](../main.blood), [shell](../shell.blood), [commands](../commands.blood) | [shell tests](../tests/shell.py) |
+| Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
+| Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
+| Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
+| OS execution | [runner](../runner.blood), [Linux adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood) |
+| Retention and byte windows | [output](../output.blood) | [retention and cursor tests](../tests/shell.py) |
+| Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
+
+## The launch boundary
+
+1. Parse the entire line. Only bare references at a stage's command position
+   have special meaning. The editor and `parse` use the same parser as
+   execution. Byte spans are half-open.
+2. Serialize admission under a per-home lock. A matching owner and request key
+   returns the earlier job before checking the availability of old input.
+   Different plans conflict. A new stable KV batch records the queued job,
+   key, live and recent indexes, and capture order.
+3. The caller holds a dispatch lock from before publication. A background
+   supervisor starts in its own OS session and acknowledges over a pipe only
+   after taking a separate lease. A foreground caller supervises directly.
+   Waiting for a slot, spawning, streaming and writing to a terminal all happen
+   outside the store lock.
+4. Only the worker that commits `Queued → Running` may launch the pipeline.
+   It holds a slot and the job lease through the final durable state change.
+   The adapter passes each argv directly to `posix_spawnp`, sets the working
+   directory and PWD, and drains both streams. Stages inherit the environment.
+5. Completed captures are synced before the final stable KV write. A receipt
+   remains valid even when its bytes expire.
+
+| Observation | Decision |
+| --- | --- |
+| Queued, neither dispatch nor worker lease held | Cancel without launching. Probe dispatch first to avoid a handover race. |
+| Running or cancelling, worker lease lost | Record `Unknown`. Never infer success, failure or permission to retry from a PID. |
+| Cancellation requested while queued | Commit `Cancelled`. A stale reservation loses. |
+| Cancellation requested while running | Publish the stop marker before recording `Cancelling`. The actual outcome decides whether completion or cancellation won. |
+| Already terminal | Reject all subsequent transitions. |
+
+A worker may disappear just before or just after an external effect. These
+histories look identical to a recovering shell. Replaying the request could
+repeat a file write or a deployment. A new launch needs a new intent.
+Slot counts apply to supervised jobs. Orphaned children are outside that guarantee.
+
+## Storage and observation
+
+At admission, live job IDs and their saved inputs are pinned, including
+the new input. At most 20 live jobs plus their sources fit within 64
+capture slots. There is always an eligible victim when the ring is full.
+Expiration unlinks old streams before the new admission commits. A crash
+in this interval can expire bytes early. Readers see an explicit missing
+state. Metadata remains available.
+
+The runner keeps at most one pending echo chunk per stream. A slow terminal
+can apply backpressure to that stream. Other jobs have separate supervisors.
+The deadline starts at native execution, excluding queue time. Cancellation
+and deadlines are cooperative checks around process launches and polling.
+A blocked filesystem operation, kernel scheduling or a process in
+uninterruptible sleep can extend elapsed time.
+
+## Evidence and boundaries
+
+[Blood verify](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/verify)
+explores two finite models. Tests require an exhaustive verdict and compare
+each reachable decision with production code.
+
+- The mailbox model covers seven states and 42 transitions. It replays each
+  transition against the dispatcher and KV engine on a memory filesystem.
+  Removing the pending check must allow two replies to win.
+- The job model covers 137 states and 1,396 transitions for one key, two
+  callers, two workers, lost responses, conflicts, cancellation and recovery.
+  It checks launch uniqueness and terminal stability against the pure
+  decisions in `lifecycle.blood`. A deliberately unsafe retry rule must
+  produce a second launch in seven actions.
+
+These models assume serialized, durable store decisions and exclusive leases.
+They establish safety within the modeled state spaces. Linux file locking,
+process groups, durability across power loss and progress under scheduler
+starvation are outside the proofs. The integration suites exercise real locks,
+processes, supervisor death, output pressure and terminal hangup.
+
+Run `nix develop -c ./scripts/check` for the full check. During development,
+`nix develop -c blood test --engine native lifecycle_tests.blood` targets
+the job model. For a behavior change, add a counterexample or regression at
+the smallest boundary that exhibits it, then exercise the real shell. Use a
+temporary private home for manual tests.

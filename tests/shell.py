@@ -1,0 +1,263 @@
+"""Black-box tests. Every request opens a new shell. No fixture needs a network."""
+import base64
+import json
+import os
+import random
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+BIN = str(Path(sys.argv[1]).resolve())
+
+
+def run(*args, who="lead", code=0, raw=False, cwd=None, input=b"", discard=False):
+    result = subprocess.run(
+        [BIN, *([] if raw else ["--json"]), *map(str, args)],
+        cwd=cwd, input=input, timeout=12,
+        env=dict(os.environ, BLUSH_AS=who, BLUSH_HOME=str(home)),
+        stdout=subprocess.DEVNULL if discard else subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != code:
+        raise AssertionError((args, result.returncode, result.stdout and result.stdout[:250], result.stderr[:250]))
+    if raw or discard:
+        return result
+    return json.loads(result.stdout or result.stderr)
+
+
+def wait_for(predicate):
+    end = time.monotonic() + 6
+    while time.monotonic() < end:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(0.02)
+    raise AssertionError("timed out waiting for fixture")
+
+
+def page(job, offset=0, limit=4096, stream="out", who="lead"):
+    record = run("output", job, stream, offset, limit, who=who)
+    data = base64.b64decode(record["base64"], validate=True)
+    assert len(data) <= limit and record["next"] == offset + len(data)
+    return record, data
+
+
+def pipeline():
+    line = run("parse", "touch never | @lin 'review'")
+    assert line["line"]["stages"] == [["touch", "never"], ["@lin", "review"]]
+    assert line["line"]["words"][1][0]["kind"] == "Peer"
+    issue = run("parse", "猫 |", code=1)["diagnostic"]
+    assert (issue["start"], issue["end"], issue["incomplete"]) == (4, 5, True)
+    assert not home.exists()
+    literal = ["", "a b", "x\ny", ";", "$(exit 1)", "*", '"quoted"', "☃"]
+    result = run("run", "--", "printf", "<%s>", *literal, raw=True)
+    assert result.stdout.decode() == "".join(f"<{s}>" for s in literal)
+    assert run("-c", "cat | cat", raw=True, input=b"\xff\0abc").stdout == b"\xff\0abc"
+    early = run("-c", "yes | head -c 1")["outcome"]
+    assert early["stages"][0] == {"kind": "signal", "value": 13}
+    assert early["stdout_bytes"] == 1
+    failure = run("-c", "printf x | sh -c 'cat; exit 17' | cat", code=17)["outcome"]
+    assert [s["value"] for s in failure["stages"]] == [0, 17, 0]
+    missing = run("run", "--", "./no-blush-executable", code=127)["outcome"]
+    assert missing["reason"] == missing["stages"][0]["kind"] == "launch_error"
+    assert run("run", "--", "sh", "-c", "exit 127", code=127)["outcome"]["reason"] == "finished"
+    assert run("--timeout-ms", "80", "-c", "sleep 10 | cat", code=124)["outcome"]["reason"] == "timeout"
+    # Deadline must still fire if the caller never drains the echo pipe.
+    proc = subprocess.Popen(
+        [BIN, "--private", "--timeout-ms", "100", "run", "--", "yes"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert proc.wait(timeout=3) == 124
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        proc.stdout.close()
+    # A closed reader on an unused stream cannot kill a silent command.
+    silent = subprocess.Popen([BIN, "--private", "run", "--", "sleep", ".15"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(.05)
+    silent.stdout.close()
+    assert silent.wait(timeout=2) == 0, silent.stderr.read()
+    silent.stderr.close()
+    before = run("jobs")
+    assert run("--private", "-c", "printf ephemeral", raw=True).stdout == b"ephemeral"
+    assert run("jobs") == before
+    script = root / "file.blush"
+    script.write_text("touch unexpected\necho |\n")
+    assert run("script", script, code=1, cwd=root)["error"] == "trailing_pipe"
+    script.write_text("touch unexpected\necho left | jobs\n")
+    assert run("script", script, code=1, cwd=root)["error"] == "standalone_builtin"
+    assert not (root / "unexpected").exists()
+    (root / "two words").mkdir()
+    script.write_text("# comment\ncd 'two words'\npwd | cat\nprintf 'ok'\n")
+    assert run("script", script, cwd=root, raw=True).stdout == f"{root}/two words\nok".encode()
+    assert run("-c", "pwd", cwd=root, raw=True).stdout == f"{root}\n".encode()
+    script.write_text("cd 'two words'\nprintenv PWD\n")
+    assert run("--timeout-ms", 500, "script", script, cwd=root, raw=True).stdout == f"{root}/two words\n".encode()
+    # Two foreground callers share the outcome, even while the first is active.
+    args = ("--id", "busy", "run", "--", "sh", "-c", "sleep .3; exit 23")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        task = pool.submit(run, *args, code=23)
+        wait_for(lambda: run("jobs")[0]["phase"] == "Running")
+        retry = run(*args, code=23)
+        first = task.result()
+        assert first["id"] == retry["id"] and retry["duplicate"]
+        assert first["outcome"] == retry["outcome"]
+    trigger = root / "late"
+    run("--timeout-ms", "5", "run", "--", "sh", "-c",
+        'sleep .018; touch "$1"', "test", trigger, code=124)
+    time.sleep(.03)
+    assert not trigger.exists()
+
+
+def acceptance():
+    # Both streams exceed a pipe buffer. A second shell finds a late failure,
+    # follows the reference, and replies without copying megabytes of log.
+    counter = root / "count"
+    size = 2 * 1024 * 1024
+    fixture = """
+import os, sys, threading, time
+with open(sys.argv[1], 'ab') as out:
+    out.write(b'x')
+time.sleep(.15)
+def flood(fd):
+    for _ in range(512):
+        os.write(fd, bytes(range(256)) * 16)
+t = threading.Thread(target=flood, args=(2,))
+t.start()
+flood(1)
+t.join()
+os.write(1, b'late failure\\n')
+sys.exit(17)
+"""
+    args = ("--id", "compile", "start", "--", sys.executable, "-c", fixture, counter)
+    run(*args, discard=True)
+    job = run("home")["jobs"][0]["id"]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for receipt in pool.map(lambda _: run(*args), range(6)):
+            assert receipt["id"] == job and receipt["duplicate"]
+    assert run("--id", "compile", "start", "--", "true", code=1)["error"] == "request_conflict"
+    done = run("wait", job, code=17)
+    assert done["phase"] == "Done" and done["outcome"]["stderr_bytes"] == size
+    assert done["outcome"]["stdout_bytes"] == size + 13 and counter.read_bytes() == b"x"
+    text = f"%{job}.out | @lin 'look at the end'"
+    run("--id", "review", "-c", text, discard=True)
+    assert run("--id", "review", "-c", text) == {"id": "review", "duplicate": True}
+    assert run("home", who="lin")["pending"] == ["review"]
+    body = run("read", "review", who="lin")["message"]["body"]
+    assert body == {"job": job, "stream": "out", "note": "look at the end"}
+    tail, data = page(job, size + 13 - 4096, who="lin")
+    assert tail["state"] == "eof" and data.endswith(b"late failure\n")
+    first, data = page(job, limit=64)
+    assert data == bytes(range(64)) and first["state"] == "more"
+    assert page(job, first["next"], 2)[1] == b"@A"
+    assert run("-c", f"%{job}.out | tail -c 13", raw=True, who="lin").stdout == b"late failure\n"
+    reply = ("reply", "review", "proof", json.dumps({"bytes": 4096, "offset": tail["offset"]}))
+    run(*reply, who="lin", discard=True)
+    assert run(*reply, who="lin")["duplicate"]
+    assert run("inbox")["messages"][0]["reply_to"] == "review"
+    ref = run("-c", text)["id"]
+    assert run("-c", text) == {"id": ref, "duplicate": True}
+    assert run("-c", text, who="pat")["id"] != ref
+    assert run("-c", text.replace("end", "start"))["id"] != ref
+    assert counter.read_bytes() == b"x"
+    rng = random.Random(41)
+    for _ in range(12):
+        offset, limit = rng.randrange(size + 1), rng.randrange(1, 65537)
+        record, data = page(job, offset, limit, "err")
+        expect = min(limit, size - offset)
+        assert data == (bytes(range(256)) * 257)[offset % 256:offset % 256 + expect]
+        assert record["state"] == ("eof" if offset + expect == size else "more")
+    big = run("run", "--", "head", "-c", 9 << 20, "/dev/zero")
+    cap = 8 << 20
+    last, data = page(big["id"], cap - 8)
+    assert last["state"] == "gap" and data == bytes(8) and last["total"] == 9 << 20
+    assert run("-c", f"%{big['id']}.out | cat", code=1)["error"] == "incomplete_stream"
+    assert page(big["id"], cap)[1] == b""
+    assert run("output", job, "out", 0, 65537, code=1)["error"] == "invalid_limit"
+
+
+def supervision():
+    jobs = []
+    try:
+        for _ in range(4):
+            jobs.append(run("start", "--", "sleep", "8")["id"])
+        wait_for(lambda: all(run("inspect", job)["phase"] == "Running" for job in jobs))
+        # No launch reservation has been granted. Losing the submitter is
+        # safely distinguishable from losing a supervisor after reservation.
+        pending = subprocess.Popen(
+            [BIN, "run", "--", "true"], env=dict(os.environ, BLUSH_HOME=str(home)),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            orphan = wait_for(lambda: next((j["id"] for j in run("jobs")
+                               if j["program"] == "true" and j["phase"] == "Queued"), None))
+        finally:
+            pending.kill()
+            pending.wait()
+        assert run("wait", orphan, code=130)["phase"] == "Cancelled"
+        marker = root / "cancelled"
+        queued = run("start", "--", "touch", marker)["id"]
+        assert run("inspect", queued)["phase"] == "Queued"
+        assert run("cancel", queued)["phase"] == "Cancelled"
+        assert run("wait", queued, code=130)["outcome"] is None
+        assert page(queued)[0]["state"] == "unavailable"
+        for _ in range(16):
+            jobs.append(run("start", "--", "touch", marker)["id"])
+        assert set(jobs) <= {item["id"] for item in run("jobs")}
+        assert run("start", "--", "true", code=1)["error"] == "queue_full"
+    finally:
+        for job in reversed(jobs):
+            run("cancel", job)
+        for job in jobs:
+            assert run("wait", job, code=130)["phase"] == "Cancelled"
+    assert not marker.exists()
+    # Kill only the dedicated supervisor whose PID our fixture reported.
+    pidfile = root / "supervisor"
+    args = ("--id", "uncertain", "start", "--", sys.executable, "-c",
+            "import os,sys,time; print(os.getppid(),file=open(sys.argv[1],'a')); time.sleep(.45)", pidfile)
+    job = run(*args)["id"]
+    wait_for(lambda: pidfile.exists() and pidfile.read_text().strip())
+    pid = int(pidfile.read_text())
+    assert pid > 1 and Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
+    os.kill(pid, signal.SIGKILL)
+    lost = run("wait", job, code=125)
+    assert lost["phase"] == "Unknown" and lost["outcome"] is None
+    assert page(job)[0]["state"] == "unknown"
+    again = run(*args)
+    assert again["duplicate"] and again["id"] == job and again["phase"] == "Unknown"
+    assert pidfile.read_text().splitlines() == [str(pid)]
+
+
+def retention():
+    first = run("--id", "first", "run", "--", "printf", "first")["id"]
+    second = run("run", "--", "printf", "second")["id"]
+    # The oldest capture is needed as stdin for the next admission.
+    for _ in range(62):
+        run("run", "--", "true")
+    derived = ("--id", "derived", "-c", f"%{first}.out | cat")
+    assert run(*derived, raw=True).stdout == b"first"
+    assert page(second)[0]["state"] == "expired"
+    run("run", "--", "true")
+    assert page(first)[0]["state"] == "expired"
+    assert run(*derived)["duplicate"]
+    assert run("-c", f"%{first}.out | cat", code=1)["error"] == "expired"
+    assert run("--id", "first", "run", "--", "printf", "first")["duplicate"]
+    assert len(list(home.glob("run-*/out"))) == 64
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    pipeline()
+    acceptance()
+    supervision()
+    home = root / "retention"
+    retention()
+print("Pipelines, detached jobs, reference handoff, cancellation and lost-worker recovery passed.")

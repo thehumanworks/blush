@@ -1,0 +1,78 @@
+namespace blush
+
+@derive(std.Json)
+priv struct Reference { job: u64, stream: str, note: str }
+
+priv fn handoff(session: Session, opts: Options, id: u64, stream: str, target: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env }
+    fails { std.sys.IoError, kv.Error, Problem } {
+    if target.len() > 2 || opts.timeout > 0 { fail Problem { error: "invalid_handoff" } }
+    let peer = target[0][1..].clone()
+    let note = if target.len() == 2 { target[1].clone() } else { "" }
+    let body = std.json.encode(Reference { job: id, stream: stream.clone(), note })
+    let key = if opts.key.is_empty() {
+        let digest = std.hash.blake3("${session.who}/$peer/$body")
+        "ref-$id-$stream-${std.enc.hex_str(digest)}"
+    } else { opts.key.clone() }
+    emit(mail(session.home, session.who, ["send", peer, key, body])?, opts.json)?
+    0
+}
+
+priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    if line.stages.is_empty() { return 0 }
+    let first = line.stages[0]
+    if is_builtin(first[0]) && !line.words[0][0].quoted {
+        return builtin(mut session, opts, first)?
+    }
+    let stages = line.stages.clone()
+    let source: Option<Saved> = .None
+    for i in 0..line.words.len() {
+        match line.words[i][0].kind {
+            .Saved if i == 0 && first.len() == 1 && !opts.ephemeral => {
+                let addr = first[0]
+                let id = number(addr[1..addr.len() - 4])?
+                let stream = addr[addr.len() - 3..]
+                if stages.len() == 2 && line.words[1][0].kind == .Peer {
+                    let _ = find_job(session.home, id)?
+                    return handoff(session, opts, id, stream, stages[1])?
+                }
+                source = .Some(Saved { job: id, stream: stream.clone() })
+                let _ = stages.try_remove(0)
+                if stages.is_empty() { stages.push(["cat"]) }
+            }
+            .Literal => (),
+            _ => fail Problem { error: "invalid_reference" },
+        }
+    }
+    launch_job(session, opts, stages, source, line.background)?
+}
+
+priv fn repl(mut session: Session, opts: Options) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
+    fails { std.sys.IoError, Problem } {
+    if !opts.key.is_empty() || opts.json { fail Problem { error: "interactive_options" } }
+    if Native.interactive() != 0 { fail Problem { error: "signal_setup" } }
+    let history: Vec<str> = []
+    let status: u8 = 0
+    loop {
+        Native.reap()
+        let _ = Native.interrupted()
+        let .Some(line) = edit_line(session.cwd, history, status)? else { break }
+        if std.text.trim(line).is_empty() { continue }
+        if std.text.trim(line) == "exit" { break }
+        if history.len() == 100 { let _ = history.try_remove(0) }
+        history.push(line.clone())
+        status = try {
+            execute_line(mut session, opts, parse_line(line)?)?
+        } catch {
+            Problem { error: "interrupted" } => 130,
+            Problem { error } => report(Problem { error }),
+            kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),
+            std.sys.IoError { .. } => report(Problem { error: "io_error" }),
+            other => report(Problem { error: "store_error: $other" }),
+        }
+    }
+    status
+}

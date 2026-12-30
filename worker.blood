@@ -1,0 +1,101 @@
+namespace blush
+
+// Each background worker supervises one pipeline. Slots are advisory file
+// locks, released by the kernel even if the supervising process dies.
+priv const WORKERS: u64 = 4
+
+priv fn reserve(home: str, id: u64) -> (Job, bool) needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let job = load_job(mut store.db, id)?
+    let granted = commit_phase(mut store.db, mut job, .Reserve)?
+    (move job, granted)
+}
+
+priv fn finish(home: str, id: u64, move result: Outcome) -> Job needs { std.sys.Fs }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let job = load_job(mut store.db, id)?
+    let event: Event = if result.reason == "cancelled" { .Stopped } else { .Finish }
+    job.outcome = .Some(move result)
+    if !commit_phase(mut store.db, mut job, event)? { fail Problem { error: "stale_completion" } }
+    job
+}
+
+priv fn supervise(home: str, id: u64, echo: bool, background: bool) -> Job
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let dir = job_dir(home, id)
+    let .Some(lease) = std.sys.Fs.try_lock_path("$dir/lease")? else { return find_job(home, id)? }
+    defer std.sys.Fs.Lock.release(move lease)
+    if background {
+        // Lost acknowledgement cannot revoke an already published request.
+        std.sys.Stdio.write_out_no_sigpipe("+") catch {
+            std.sys.IoError { kind: .BrokenPipe, .. } => std.sys.Stdio.eprintln("detached submitter"),
+            _ => ?,
+        }
+    }
+    let initial = find_job(home, id)?
+    if initial.phase != .Queued { return initial }
+    if initial.plan.background != background { fail Problem { error: "invalid_worker" } }
+    loop {
+        if !background && Native.interrupted() != 0 { return cancel_job(home, id)? }
+        for slot in 0..WORKERS {
+            if std.sys.Fs.try_lock_path("$home/slot-$slot")? is .Some(lock) {
+                defer std.sys.Fs.Lock.release(move lock)
+                let (job, granted) = reserve(home, id)?
+                if !granted { return job }
+                let source = if job.plan.source is .Some(input) {
+                    stream_path(home, input.job, input.stream)?
+                } else { "" }
+                let outcome = run_native(job.plan, dir, source, echo, !background)
+                return finish(home, id, move outcome)?
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(40))
+        let current = find_job(home, id)?
+        if current.phase != .Queued { return current }
+    }
+}
+
+priv fn start_worker(id: u64) needs { std.sys.Process, Native } fails { std.sys.IoError } {
+    Native.reap()
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    cmd.args = ["__worker", "$id"]
+    cmd.timeout_ns = 5_000_000_000
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    opts.stderr = .Null
+    opts.detached = true
+    let child = std.sys.spawn_io(cmd, opts)?
+    let bytes = std.bytes.Bytes.new()
+    let n = child.read_stdout_some(mut bytes) catch {
+        err => {
+            child.abort()
+            fail err
+        }
+    }
+    if n != 1 {
+        child.abort()
+        fail std.sys.io_of(std.os.EIO, "__worker")
+    }
+    let detached = child.detach()
+    match move detached {
+        .Ok(_) => (),
+        .Err(issue) => {
+            let std.sys.IoDetachError { child: leftover, error } = move issue
+            leftover.abort()
+            fail error
+        }
+    }
+}
+
+priv fn wait_job(home: str, id: u64) -> Job needs { std.sys.Fs, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    loop {
+        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+        let job = find_job(home, id)?
+        if terminal(job.phase) { return job }
+        std.sys.Clock.sleep(std.time.millis(30))
+    }
+}

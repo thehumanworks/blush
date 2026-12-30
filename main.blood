@@ -1,29 +1,43 @@
 namespace blush
 
 priv const HELP: str = """
-Blush  •  local mailboxes
+Blush  •  a shell for people and agents
 
-Set BLUSH_AS to your name. BLUSH_HOME optionally selects a private state directory.
-Use --json before a command for plain JSON even at a terminal.
-  blush home
-  blush send TO ID JSON
-  blush inbox
-  blush read ID
-  blush reply ORIGINAL_ID NEW_ID JSON
-  blush ack ID
+  blush                                     interactive prompt on a terminal
+  blush [options] run -- PROGRAM ARG...     literal arguments
+  blush [options] start -- PROGRAM ARG...   detached job
+  blush [options] -c 'COMMAND | COMMAND &'
+  blush parse LINE                          inspect syntax without execution
+  blush script FILE                         one command per line
+  blush jobs | inspect ID | wait ID | cancel ID
+  blush output ID [out|err [OFFSET [LIMIT]]]
+  blush home | inbox | read ID | ack ID
+  blush send TO ID JSON | reply ORIGINAL_ID NEW_ID JSON
 
-Choose a unique ID per message. Retry with the same ID and content.
-Reading keeps messages pending. Replying also acknowledges the original.
+Options before the command
+  --json            return records instead of echoing command output
+  --id KEY          retry a request without launching it twice
+  --timeout-ms N    stop the pipeline after N milliseconds
+  --private         foreground only, keep no record
+
+In the prompt, use cd PATH, exit, %41.out | head or %41.err | @lin "Review".
+BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.
+Jobs save arguments and output in plaintext by default.
 """
 
-priv fn label(value: str) -> str fails { Problem } {
-    if value.is_empty() || value.len() > 96 { fail Problem { error: "invalid_label" } }
+priv fn valid_label(value: str) -> bool {
+    if value.is_empty() || value.len() > 96 { return false }
     for i in 0..value.len() {
         let b = value.byte(i)
         if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' && b != '.' {
-            fail Problem { error: "invalid_label" }
+            return false
         }
     }
+    true
+}
+
+priv fn label(value: str) -> str fails { Problem } {
+    if !valid_label(value) { fail Problem { error: "invalid_label" } }
     value.clone()
 }
 
@@ -61,11 +75,7 @@ priv fn state_path() -> str needs { std.sys.Env } fails { Problem } {
     std.path.join(user, ".local/state/blush")
 }
 
-priv fn execute(args: Vec<str>) -> str
-    needs { std.sys.Fs, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
-    let .Some(name) = std.sys.Env.var("BLUSH_AS") else { fail Problem { error: "missing_identity" } }
-    let who = label(name)?
-    let home = state_path()?
+priv fn ensure_home(home: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if !std.path.is_abs(home) { fail Problem { error: "absolute_home_required" } }
     if !std.sys.Fs.exists(home)? {
         let parent = std.path.parent(home) catch { _ => fail Problem { error: "invalid_home" } }
@@ -82,21 +92,13 @@ priv fn execute(args: Vec<str>) -> str
     }
     let stat = std.sys.Fs.stat(home)?
     if !(stat.kind is .Dir) || stat.mode & 0o077u16 != 0 { fail Problem { error: "private_home_required" } }
+}
 
-    // Cross-process lock on a stable sibling of the database. The caller never
-    // holds it while writing to a potentially slow terminal or disconnected pipe.
-    let path = std.path.join(home, "mail-v1")
-    let lock = std.sys.Fs.lock_path(path)?
-    defer std.sys.Fs.Lock.release(move lock)
-    let db = kv.KvDb.open(path)?
-    let result = dispatch(mut db, who, args) catch {
-        err => {
-            kv.KvDb.close_quiet(move db)
-            fail err
-        }
-    }
-    kv.KvDb.close(move db)?
-    result
+priv fn mail(home: str, who: str, args: Vec<str>) -> str
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    dispatch(mut store.db, who, args)?
 }
 
 priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
@@ -104,18 +106,98 @@ priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        let args = std.os.args()
-        try {
-            let plain = !args.is_empty() && args[0] == "--json"
-            if plain { let _ = args.try_remove(0) }
-            let help = args.is_empty() || args[0] == "--help"
-            let output = if help { HELP } else { execute(args)? }
-            let shown = render(output, help, plain)
-            std.sys.Stdio.write_out("$shown\n")?
+priv fn emit(output: str, plain: bool) needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let shown = render(output, false, plain)
+    std.sys.Stdio.write_out_no_sigpipe("$shown\n")?
+}
+
+priv struct Options {
+    json: bool = false,
+    key: str = "",
+    timeout: u64 = 0,
+    ephemeral: bool = false,
+}
+
+priv struct Session { home: str, who: str, cwd: str, interactive: bool }
+
+priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
+    let opts = Options {}
+    while !args.is_empty() {
+        match args[0] {
+            "--json" => opts.json = true,
+            "--private" => opts.ephemeral = true,
+            "--id" if args.len() > 1 => {
+                opts.key = label(args[1])?
+                let _ = args.try_remove(0)
+            }
+            "--timeout-ms" if args.len() > 1 => {
+                opts.timeout = number(args[1])?
+                if opts.timeout == 0 { fail Problem { error: "invalid_timeout" } }
+                let _ = args.try_remove(0)
+            }
+            _ => break,
+        }
+        let _ = args.try_remove(0)
+    }
+    if opts.ephemeral && !opts.key.is_empty() { fail Problem { error: "private_request_id" } }
+    opts
+}
+
+priv fn cli(move args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    let opts = options(mut args)?
+    let interactive = args.is_empty() && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    if !interactive && (args.is_empty() || args[0] == "--help") {
+        std.sys.Stdio.write_out(render(HELP, true, opts.json))?
+        return 0
+    }
+    if !interactive && args[0] == "parse" && args.len() == 2 {
+        let parsed = inspect_line(args[1])
+        emit(std.json.encode(parsed), opts.json)?
+        return if parsed.diagnostic is .Some(_) { 1 } else { 0 }
+    }
+    let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
+    let home = if opts.ephemeral { "" } else { state_path()? }
+    if !opts.ephemeral { ensure_home(home)? }
+    let session = Session { home, who, interactive, cwd: std.sys.Fs.resolve(".")? }
+    if interactive { return repl(mut session, opts)? }
+    match args[0] {
+        "__worker" if args.len() == 2 && !opts.ephemeral => {
+            let _ = supervise(session.home, number(args[1])?, false, true)?
             0
-        } catch {
+        }
+        "-c" if args.len() == 2 => execute_line(mut session, opts, parse_line(args[1])?)?,
+        "script" if args.len() == 2 && opts.key.is_empty() => {
+            let script = std.sys.Fs.read_regular_bounded(args[1], 1_048_576)?
+            let text = std.text.from_utf8_slice(script.view_of()) catch {
+                _ => fail Problem { error: "invalid_utf8" },
+            }
+            let lines: Vec<CommandLine> = []
+            for line in std.text.lines(text) {
+                let clean = std.text.trim(line)
+                if clean.is_empty() || clean.starts_with("#") { continue }
+                lines.push(parse_line(line)?)
+            }
+            for line in lines {
+                let status = execute_line(mut session, opts, line)?
+                if status != 0 { return status }
+            }
+            0
+        }
+        "run" | "start" if args.len() >= 3 && args[1] == "--" => {
+            let background = args[0] == "start"
+            let _ = args.try_remove(0)
+            let _ = args.try_remove(0)
+            launch_job(session, opts, [move args], .None, background)?
+        }
+        _ => builtin(mut session, opts, args)?,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Native } {
+        cli(std.os.args()) catch {
             Problem { error } => report(Problem { error }),
             kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),
             std.sys.IoError { .. } => report(Problem { error: "io_error" }),

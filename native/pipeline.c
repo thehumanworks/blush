@@ -1,0 +1,357 @@
+// Linux boundary for Blood's runner. The shell owns parsing, jobs, retention
+// policy and outcomes. This file owns only descriptors, process groups and wait.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED };
+enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, MAX_STAGES = 32 };
+static volatile sig_atomic_t interrupted;
+static void interrupt(int signal_number) { interrupted = signal_number; }
+
+// At the prompt raw mode handles Ctrl-C as a key. During a shell builtin
+// (including wait) interrupt only that operation. The runner temporarily
+// replaces this handler and hands the foreground terminal to the pipeline.
+static volatile sig_atomic_t waiting_interrupt;
+static int in_prompt;
+static void stop_waiting(int sig) { waiting_interrupt = sig; }
+int32_t blush_interactive(void) {
+    struct sigaction act = {.sa_handler = stop_waiting};
+    sigemptyset(&act.sa_mask);
+    in_prompt = 1;
+    return sigaction(SIGINT, &act, NULL);
+}
+int32_t blush_interrupted(void) {
+    int signal_number = waiting_interrupt;
+    waiting_interrupt = 0;
+    return signal_number;
+}
+
+static uint64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Called between commands, when the only children are detached supervisors.
+void blush_reap(void) {
+    while (waitpid(-1, NULL, WNOHANG) > 0) {}
+}
+
+static int stop_reason(int root, uint64_t started, uint64_t timeout_ms) {
+    if (interrupted) return INTERRUPTED;
+    if (timeout_ms && now_ms() - started >= timeout_ms) return DEADLINE;
+    if (root >= 0 && !faccessat(root, "cancel", F_OK, 0)) return CANCELLED;
+    return NORMAL;
+}
+
+static int write_all(int fd, const char *buf, size_t len) {
+    while (len) {
+        ssize_t n = write(fd, buf, len);
+        if (n < 0 && errno == EINTR && !interrupted) continue;
+        if (n <= 0) return -1;
+        buf += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static void drop(int *fd) {
+    if (*fd >= 0) close(*fd);
+    *fd = -1;
+}
+
+// Keep one pending chunk per stream. A slow reader only applies backpressure
+// to its own stream, and the supervisor still polls for cancellation.
+struct stream {
+    int pipe[2], echo, socket;
+    size_t offset, pending;
+    char data[32768];
+};
+
+static int echo_fd(int fd, int *socket) {
+    struct stat st;
+    if (fstat(fd, &st)) return -1;
+    *socket = S_ISSOCK(st.st_mode);
+    // A dup shares O_NONBLOCK with the caller. Reopen pipes and terminals
+    // independently. Keep the original offset for redirected regular files.
+    if (S_ISFIFO(st.st_mode) || isatty(fd))
+        return open(fd == 1 ? "/proc/self/fd/1" : "/proc/self/fd/2",
+                    O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    return fcntl(fd, F_DUPFD_CLOEXEC, 3);
+}
+
+static int flush_echo(struct stream *s) {
+    const char *p = s->data + s->offset;
+    ssize_t n = s->socket ? send(s->echo, p, s->pending, MSG_DONTWAIT)
+                          : write(s->echo, p, s->pending);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN)) return 0;
+    if (n <= 0) return -1;
+    s->offset += n;
+    s->pending -= n;
+    return 0;
+}
+
+// The command is never a shell string. Each word, including an empty one,
+// has its own NUL terminator and the child gets exactly argc words.
+static char *word(const uint8_t **p, const uint8_t *end) {
+    const uint8_t *start = *p;
+    const uint8_t *stop = memchr(start, 0, (size_t)(end - start));
+    if (!stop) return NULL;
+    *p = stop + 1;
+    return (char *)start;
+}
+
+static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
+                  int input, int output, int error, char **env) {
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attr;
+    sigset_t defaults, mask;
+    sigemptyset(&mask);
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGPIPE);
+    sigaddset(&defaults, SIGINT);
+    sigaddset(&defaults, SIGQUIT);
+    sigaddset(&defaults, SIGTTOU);
+    sigaddset(&defaults, SIGTTIN);
+    sigaddset(&defaults, SIGTSTP);
+    int rc = posix_spawn_file_actions_init(&actions);
+    if (rc) return rc;
+    rc = posix_spawnattr_init(&attr);
+    if (rc) { posix_spawn_file_actions_destroy(&actions); return rc; }
+    if (!rc) rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
+                                           POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    if (!rc) rc = posix_spawnattr_setpgroup(&attr, group);
+    if (!rc) rc = posix_spawnattr_setsigdefault(&attr, &defaults);
+    if (!rc) rc = posix_spawnattr_setsigmask(&attr, &mask);
+    if (!rc) rc = posix_spawn_file_actions_addchdir_np(&actions, cwd);
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, input, 0);
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, output, 1);
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, error, 2);
+    if (!rc) rc = posix_spawn_file_actions_addclosefrom_np(&actions, 3);
+    if (!rc) rc = posix_spawnp(pid, argv[0], &actions, &attr, argv, env);
+    posix_spawnattr_destroy(&attr);
+    posix_spawn_file_actions_destroy(&actions);
+    return rc;
+}
+
+// Packed fields: absolute cwd, optional input path, optional capture directory,
+// then the argv vectors. Per-stage status is exit, 256+signal, -errno, or -4096
+// for an unlaunched stage. Only the supervisor's main thread enters this call.
+int32_t blush_pipeline(const uint8_t *words, size_t len,
+                       const uint64_t *sizes, size_t count,
+                       int32_t *codes, size_t n_codes, uint64_t *total, size_t n_total,
+                       uint64_t timeout_ms, uint64_t limit, uint32_t flags) {
+    if (!words || !sizes || !codes || !total || !len || len > PTRDIFF_MAX ||
+        !count || count > MAX_STAGES || n_codes != count || n_total != 2 ||
+        (flags & ~(ECHO_OUTPUT | INHERIT_STDIN)))
+        return IO_ERROR;
+    const uint8_t *end = words + len;
+    char *cwd = word(&words, end), *source = word(&words, end), *dir = word(&words, end);
+    if (!cwd || *cwd != '/' || !source || !dir) return IO_ERROR;
+    // Validate the entire request before creating files or starting any stage.
+    size_t argc = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!sizes[i] || sizes[i] > 65536) return IO_ERROR;
+        argc += sizes[i];
+    }
+    if (argc > (size_t)(end - words)) return IO_ERROR;
+    char **args = calloc(argc + count, sizeof(*args));
+    if (!args) return IO_ERROR;
+    char **argv[MAX_STAGES], **next_arg = args;
+    for (size_t i = 0; i < count; ++i) {
+        argv[i] = next_arg;
+        for (size_t j = 0; j < sizes[i]; ++j) {
+            if (!(*next_arg++ = word(&words, end))) { free(args); return IO_ERROR; }
+        }
+        next_arg++; // calloc supplied the terminating NULL
+    }
+    if (words != end) { free(args); return IO_ERROR; }
+
+    // The shell keeps cwd in its session. Give each child a consistent PWD
+    // without mutating the parent's environment or changing its directory.
+    size_t envc = 0;
+    while (environ[envc]) envc++;
+    char **env = calloc(envc + 2, sizeof(*env));
+    char *pwd = malloc(strlen(cwd) + 5);
+    if (!env || !pwd) { free(pwd); free(env); free(args); return IO_ERROR; }
+    strcpy(pwd, "PWD=");
+    strcat(pwd, cwd);
+    size_t at = 0;
+    for (size_t i = 0; i < envc; i++)
+        if (strncmp(environ[i], "PWD=", 4)) env[at++] = environ[i];
+    env[at] = pwd;
+
+    pid_t pids[MAX_STAGES] = {0}, tty_group = -1;
+    struct termios tty_modes;
+    struct stream streams[2] = {
+        {.pipe = {-1,-1}, .echo = -1}, {.pipe = {-1,-1}, .echo = -1}
+    };
+    int save[2] = {-1,-1};
+    int input = -1, root = -1, reason = IO_ERROR;
+    uint64_t started = now_ms();
+    size_t launched = 0;
+    interrupted = 0;
+    const int signals[] = {SIGINT, SIGQUIT, SIGPIPE, SIGTTOU, SIGCHLD};
+    enum { N_SIGNALS = sizeof(signals) / sizeof(signals[0]) };
+    struct sigaction prior[N_SIGNALS], act = {0};
+    int installed = 0, partial_line = 0;
+    sigemptyset(&act.sa_mask);
+    for (; installed < N_SIGNALS; ++installed) {
+        int sig = signals[installed];
+        // An inherited SIG_IGN for SIGCHLD would auto-reap our children.
+        act.sa_handler = sig == SIGCHLD ? SIG_DFL :
+                         sig == SIGINT || sig == SIGQUIT ? interrupt : SIG_IGN;
+        if (sigaction(sig, &act, &prior[installed])) goto cleanup;
+    }
+    if (flags & ECHO_OUTPUT) {
+        for (int i = 0; i < 2; ++i) {
+            streams[i].echo = echo_fd(i + 1, &streams[i].socket);
+            if (streams[i].echo < 0) goto cleanup;
+        }
+    }
+    if (*dir) {
+        root = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (root < 0) goto cleanup;
+        for (int i = 0; i < 2; ++i) {
+            save[i] = openat(root, i ? "err" : "out",
+                             O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+            if (save[i] < 0) goto cleanup;
+        }
+    }
+    if (*source) input = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    else if (flags & INHERIT_STDIN) input = fcntl(0, F_DUPFD_CLOEXEC, 3);
+    else input = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (input < 0 || pipe2(streams[0].pipe, O_CLOEXEC) ||
+        pipe2(streams[1].pipe, O_CLOEXEC)) goto cleanup;
+    if ((flags & INHERIT_STDIN) && TEMP_FAILURE_RETRY(tcgetpgrp(0)) == getpgrp()) {
+        if (TEMP_FAILURE_RETRY(tcgetattr(0, &tty_modes))) goto cleanup;
+        tty_group = getpgrp();
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        int stop = stop_reason(root, started, timeout_ms);
+        if (stop) { reason = stop; goto cleanup; }
+        int next[2] = {-1,-1};
+        int last = i + 1 == count;
+        if (!last && pipe2(next, O_CLOEXEC)) goto cleanup;
+        int rc = launch(&pids[i], pids[0], argv[i], cwd, input,
+                        last ? streams[0].pipe[1] : next[1], streams[1].pipe[1], env);
+        drop(&input);
+        drop(&next[1]);
+        input = next[0];
+        if (rc) { codes[i] = -rc; reason = LAUNCH; goto cleanup; }
+        launched++;
+        if (!i && tty_group > 0) {
+            if (TEMP_FAILURE_RETRY(tcsetpgrp(0, pids[0]))) goto cleanup;
+            kill(-pids[0], SIGCONT);
+        }
+    }
+    drop(&streams[0].pipe[1]);
+    drop(&streams[1].pipe[1]);
+    int open_streams = 2;
+    while (1) {
+        int stop = stop_reason(root, started, timeout_ms);
+        if (stop) { reason = stop; break; }
+        // Leave children waitable until the whole group is finished. Holding the
+        // leader prevents its process group ID being recycled before cleanup.
+        size_t exited = 0;
+        for (size_t i = 0; i < count; ++i) {
+            siginfo_t si = {0};
+            if (waitid(P_PID, pids[i], &si, WEXITED | WSTOPPED | WNOHANG | WNOWAIT)) {
+                if (errno == EINTR) continue;
+                goto cleanup;
+            }
+            if (si.si_pid && si.si_code == CLD_STOPPED) { reason = INTERRUPTED; goto cleanup; }
+            if (si.si_pid) exited++;
+        }
+        if (!open_streams && exited == count) { reason = NORMAL; break; }
+        struct pollfd fds[4];
+        for (int i = 0; i < 2; ++i) {
+            struct stream *s = &streams[i];
+            fds[i] = (struct pollfd){s->pending ? -1 : s->pipe[0], POLLIN, 0};
+            fds[i+2] = (struct pollfd){s->pending ? s->echo : -1, POLLOUT, 0};
+        }
+        int delay = open_streams ? 25 : 1;
+        if (timeout_ms) {
+            uint64_t elapsed = now_ms() - started;
+            if (elapsed >= timeout_ms) { reason = DEADLINE; break; }
+            if (timeout_ms - elapsed < (uint64_t)delay) delay = (int)(timeout_ms - elapsed);
+        }
+        int ready = poll(fds, 4, delay);
+        if (ready < 0 && errno != EINTR) goto cleanup;
+        if (ready <= 0) continue;
+        for (int i = 0; i < 2; ++i) {
+            struct stream *s = &streams[i];
+            if (fds[i+2].revents & (POLLERR | POLLHUP | POLLNVAL)) goto cleanup;
+            if (fds[i+2].revents & POLLOUT) {
+                size_t before = s->offset;
+                if (flush_echo(s)) goto cleanup;
+                if (in_prompt && s->offset > before && isatty(s->echo))
+                    partial_line = s->data[s->offset - 1] != '\n';
+            }
+            if (!fds[i].revents) continue;
+            ssize_t n = read(s->pipe[0], s->data, sizeof(s->data));
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) goto cleanup;
+            if (!n) { drop(&s->pipe[0]); open_streams--; continue; }
+            uint64_t keep = total[i] < limit ? limit - total[i] : 0;
+            if (keep > (uint64_t)n) keep = n;
+            if (save[i] >= 0 && keep && write_all(save[i], s->data, keep)) goto cleanup;
+            total[i] += n;
+            if (s->echo >= 0) { s->offset = 0; s->pending = n; }
+        }
+    }
+cleanup:
+    free(pwd);
+    free(env);
+    free(args);
+    if (reason != NORMAL && launched) {
+        kill(-pids[0], SIGKILL);
+        // A later stage can leave the group via setsid(). These direct PIDs
+        // remain reserved until we reap them below.
+        for (size_t i = 0; i < launched; ++i) kill(pids[i], SIGKILL);
+    }
+    drop(&input);
+    // Keep the next prompt from overwriting an unterminated line. Captured
+    // and redirected bytes remain exact.
+    if (in_prompt && partial_line && streams[0].echo >= 0)
+        (void)!write(streams[0].echo, "\n", 1);
+    for (int i = 0; i < 2; ++i) {
+        drop(&streams[i].pipe[0]);
+        drop(&streams[i].pipe[1]);
+        drop(&streams[i].echo);
+        if (save[i] >= 0 && fsync(save[i])) reason = IO_ERROR;
+        drop(&save[i]);
+    }
+    if (root >= 0 && fsync(root)) reason = IO_ERROR;
+    drop(&root);
+    int restore_modes = reason != NORMAL;
+    for (size_t i = 0; i < launched; ++i) {
+        int status;
+        pid_t r;
+        do { r = waitpid(pids[i], &status, 0); } while (r < 0 && errno == EINTR);
+        if (r < 0) reason = IO_ERROR;
+        else codes[i] = WIFSIGNALED(status) ? 256 + WTERMSIG(status) : WEXITSTATUS(status);
+        if (r < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) restore_modes = 1;
+    }
+    if (tty_group > 0) {
+        if (TEMP_FAILURE_RETRY(tcsetpgrp(0, tty_group))) reason = IO_ERROR;
+        if (restore_modes && TEMP_FAILURE_RETRY(tcsetattr(0, TCSANOW, &tty_modes)))
+            reason = IO_ERROR;
+    }
+    for (int i = 0; i < installed; ++i) sigaction(signals[i], &prior[i], NULL);
+    return reason;
+}

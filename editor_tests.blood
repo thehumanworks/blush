@@ -1,0 +1,78 @@
+namespace blush
+
+priv fn keys(mut edit: Editor, history: Vec<str>, sequence: str) -> EditAction {
+    let input = std.bytes.Bytes.new()
+    input.push_str(sequence)
+    feed(mut edit, history, mut input)
+}
+
+test "line editing preserves whole graphemes even when reads split keys and UTF-8" {
+    let edit = Editor {}
+    let input = std.bytes.Bytes.new()
+    let sequence = "雪é🪻!\x1b[D\x7f\x1b[D\x1b[3~"
+    for i in 0..sequence.len() {
+        input.push_byte(sequence.byte(i))
+        assert feed(mut edit, [], mut input) == .Editing
+        assert edit.text.is_char_boundary(edit.cursor)
+    }
+    assert input.is_empty()
+    assert edit.text == "雪!"
+    assert keys(mut edit, [], "☀️\x1b[Hx\x1b[Fy\r") == .Submit
+    assert edit.text == "x雪☀️!y"
+}
+
+test "browsing history restores the draft and its cursor without submitting" {
+    let edit = Editor {}
+    let history: Vec<str> = ["echo first", "echo last"]
+    assert keys(mut edit, history, "ac\x1b[D\x1b[A") == .Editing
+    assert edit.text == "echo last"
+    assert keys(mut edit, history, "\x10\x10\x7f") == .Editing
+    assert edit.text == "echo firs"
+    assert keys(mut edit, history, "\x1b[B\x0eb") == .Editing
+    assert edit.text == "abc"
+    assert history == ["echo first", "echo last"]
+    assert keys(mut edit, [], "\x04") == .Editing
+    assert edit.text == "ab"
+    assert keys(mut edit, [], "\x03") == .Cancel
+    assert keys(mut edit, [], "\x15\x04") == .Eof
+}
+
+test "a bracketed paste is text until a separate Enter and rejects unsafe content" {
+    for text in ["echo é", "echo a\nexit", "x\r", "x\x03", "\x1b[A", "x\x00"] {
+        let edit = Editor {}
+        let input = std.bytes.Bytes.new()
+        let sequence = "\x1b[200~$text\x1b[201~"
+        for i in 0..sequence.len() - 1 {
+            input.push_byte(sequence.byte(i))
+            assert feed(mut edit, [], mut input) == .Editing
+            assert edit.text.is_empty()
+        }
+        input.push_byte('~')
+        let action = feed(mut edit, [], mut input)
+        if text == "echo é" {
+            assert action == .Editing && edit.text == text
+            assert keys(mut edit, [], "\r") == .Submit
+        } else {
+            assert action == .Reject && edit.text.is_empty()
+        }
+    }
+    let edit = Editor {}
+    assert keys(mut edit, [], "ls\nexit\n") == .Reject
+    let invalid = std.bytes.Bytes.new()
+    invalid.push_byte(255)
+    assert feed(mut edit, [], mut invalid) == .Reject
+    assert keys(mut edit, [], std.text.from_scalar(0x202e)) == .Reject
+}
+
+test "highlighting follows the parser and clips at display cell boundaries" {
+    let text = "%1.err | @lin '雪' &"
+    let styled = paint_input(text, 0, text.len())
+    assert styled == "$SCALAR%1.err$RESET $RED|$RESET $RED@lin$RESET $SCALAR'雪'$RESET $RED&$RESET"
+    let partial = "echo 'é"
+    assert paint_input(partial, 0, partial.len()) == "${KEY}echo$RESET $RED'é$RESET"
+    let edit = Editor { text: "abcdef雪", cursor: 6 }
+    let previous: u64 = 0
+    let plain = redraw(edit, "/long/path", 0, false, 8, mut previous)
+    assert plain == "\r❯ def雪\x08\x08"
+    assert previous == 7
+}

@@ -44,3 +44,39 @@ priv fn render(output: str, help: bool, plain: bool) -> str needs { std.sys.Stdi
     }
     highlight(std.json.format_pretty(output) ?? output.clone())
 }
+
+// Keep the working set legible in a narrow terminal. Command arguments and
+// message bodies are only shown through an explicit request for their data.
+priv fn job_row(job: JobSummary, color: bool) -> str {
+    let state = match job.phase {
+        .Queued => "queued",
+        .Running => "running",
+        .Cancelling => "stopping",
+        .Cancelled => "cancelled",
+        .Unknown => "unknown",
+        .Done if (job.code ?? 0) == 0 => "done",
+        .Done => "exit ${job.code ?? 0}",
+    }
+    let mark = if color { "$RED%${job.id}$RESET" } else { "%${job.id}" }
+    let owner = if color { "$KEY@${job.owner}$RESET" } else { "@${job.owner}" }
+    let program = std.text.escape_term_hazards(job.program)
+    "  $mark  $state  $owner  $program\n"
+}
+
+priv fn print_jobs(jobs: Vec<JobSummary>, page: Option<Home>)
+    needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let color = use_color()
+    let text = ""
+    if page is .Some(p) {
+        text.push(if color { "$RED@${p.identity}$RESET" } else { "@${p.identity}" })
+        if p.pending.is_empty() { text.push("  inbox empty") } else {
+            text.push("  inbox")
+            for id in p.pending { text.push("  $id") }
+            if p.more { text.push("  …") }
+        }
+        text.push("\n")
+    }
+    if jobs.is_empty() { text.push("  No jobs yet.\n") }
+    for job in jobs { text.push(job_row(job, color)) }
+    std.sys.Stdio.write_out_no_sigpipe(text)?
+}

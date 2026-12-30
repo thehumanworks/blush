@@ -1,0 +1,18 @@
+namespace blush
+
+test "direct pipeline preserves stage status and closes unused pipe ends" {
+    provide { Native } {
+        let plan = Invocation {
+            stages: [["yes"], ["head", "-c", "1"]],
+            cwd: "/",
+            source: .None,
+            timeout_ms: 3000,
+            background: false,
+        }
+        let result = run_native(plan, "", "", false, false)
+        assert result.code == 0
+        assert result.stdout_bytes == 1
+        assert result.stages[0].kind == "signal"
+        assert result.stages[0].value == 13
+    }
+}

@@ -4,7 +4,7 @@
 
 What if you could pipe a command you ran yesterday into an agent you met today?
 
-This is a design sketch. The [working prototype](README.md) tests the mailbox underneath it. The prompt, commands and names below are illustrative.
+This is a design sketch. The [working MVP](README.md) supports local jobs, saved pipes and cross-shell messages. The richer prompt, permissions and workflows below are illustrative.
 
 ![The proposed Blush prompt with a saved test run, a message to Lin and an incoming patch](docs/terminal.svg)
 

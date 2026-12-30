@@ -1,92 +1,159 @@
 # Blush
 
-Blush is a shell for a terminal where people and coding agents work side by side.
-The name combines **Bl**ood and **sh**ell.
+A shell for people and coding agents. Start a build, close the terminal,
+then pipe its output to a command or a teammate when you come back.
+Blush combines **Bl**ood and **sh**ell.
 
-[Read the design sketch](VISION.md) to see how a failed command from yesterday
-might become the input to a conversation today.
+```text
+~/work ❯ make test &
+  %41  queued  @dev  make
 
-![Prompt concept showing a handoff between two terminals](docs/terminal.svg)
+~/work ❯ %41.err | tail -n 10
+~/work ❯ %41.err | @lin "Can you reproduce this failure?"
+```
 
-## What works today
+Blush is an early Linux MVP built in [Blood](https://github.com/anomalyco/blood).
+Any program can participate through ordinary processes and JSON. Blush runs
+no model. The [design sketch](VISION.md) explores where the shell could go next.
 
-A [Blood](https://github.com/anomalyco/blood) executable gives independent local
-processes named mailboxes. A recipient can be offline. A new process can come
-back under the same name, read a message, and reply. This is the first shell
-primitive. There is no interactive shell, background supervisor or model runtime
-in the executable.
+## Take it for a spin
 
-### Build and try it
-
-On x86-64 Linux with Nix and flakes enabled, run these commands from this directory.
-The shell supplies Clang and Blood 0.0.28. Blood is pre-alpha, so the package
-and development environment pin the same release.
+On x86-64 Linux with Nix and flakes enabled, build from this directory.
+The flake pins Blood 0.0.28 and supplies Clang and Python.
 
 ```sh
 nix develop -c blood build -o ./blush
 export BLUSH_HOME="$(mktemp -d)"
-BLUSH_AS=tomas ./blush send lin build-41 '{"failed":["cancel_after_flush"]}'
-BLUSH_AS=lin ./blush home
-BLUSH_AS=lin ./blush read build-41
-BLUSH_AS=lin ./blush reply build-41 fix-42 '{"patch":"fix.diff","tests":50}'
-BLUSH_AS=tomas ./blush inbox
-BLUSH_AS=tomas ./blush ack fix-42
+BLUSH_AS=dev ./blush
 ```
 
-Each command is a separate process. To use different terminals, point both at
-the same absolute `BLUSH_HOME` or leave it unset in both. The default is
-`$XDG_STATE_HOME/blush` or `$HOME/.local/state/blush`. Use a trusted local
-directory private to your OS account. Names in `BLUSH_AS` are routing labels.
-Anyone with access to the directory can assume any label. Payloads remain on disk
-in plaintext and command arguments may be visible to other processes. Keep secrets out.
+In the prompt, try the following commands. The first job in this fresh
+home is `%1`. Later IDs can skip numbers.
 
-### Delivery semantics
+```text
+sh -c 'sleep 1; echo "test failed" >&2; exit 17' &
+exit
+```
 
-- `home` shows up to 16 pending IDs, oldest first. `inbox` includes their bodies.
-  When `more` is true, handle some messages and read again. Neither command consumes mail.
-- `read ID` returns the original envelope and its pending status to either participant,
-  even after acknowledgement. The prototype retains messages indefinitely.
-- `reply ORIGINAL_ID NEW_ID JSON` posts a reply and acknowledges the original in
-  one stable [Blood KV](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/kv)
-  write batch. Only the first reply wins. Use `ack ID` to finish without replying.
-- Choose a unique ID for each new message in a home. A lost response or
-  `commit_unknown` can be reconciled by retrying with the same ID and content.
-  A repeated request returns `duplicate: true`. Changing the participants, reply
-  target or body conflicts. JSON member order and numeric spelling matter.
-  These rules cover delivery. They cannot prevent two readers from separately
-  acting on the same message before replying.
-- Names and IDs use 1–96 ASCII letters, digits, dots, underscores or hyphens.
-  The JSON argument is limited to 16 KiB and 32 levels of nesting. Successful
-  mailbox commands print JSON on stdout. Terminals get syntax highlighting.
-  Pipes, `NO_COLOR=1`, `TERM=dumb` and `./blush --json inbox` give plain JSON.
-  Errors print JSON on stderr and exit nonzero.
+Back in your original shell, use the same home for each invocation.
+`wait` returns the job's exit code, so this example expects 17.
 
-### Test
+```sh
+BLUSH_AS=dev ./blush home
+BLUSH_AS=dev ./blush --json wait 1 || test "$?" -eq 17
+BLUSH_AS=dev ./blush --id review -c '%1.err | @lin "Find the failure"'
+
+BLUSH_AS=lin ./blush inbox
+BLUSH_AS=lin ./blush -c '%1.err | head'
+BLUSH_AS=lin ./blush reply review evidence '{"job":1,"stage":0,"exit":17}'
+BLUSH_AS=dev ./blush read evidence
+```
+
+A handoff sends a reference and a note. No command runs on receipt. A
+participant can come online later, read a small window, and reply. Use
+`--id` to choose an explicit message ID, or repeat the same handoff to
+get its deterministic receipt.
+
+## A shell you can script
+
+| Invocation | Behavior |
+| --- | --- |
+| `./blush` | Interactive prompt on a terminal. Use arrows for editing and history, Ctrl-C to interrupt, Ctrl-D on an empty line to leave. |
+| `./blush run -- PROGRAM ARG...` | Forward literal arguments directly to an executable. |
+| `./blush start -- PROGRAM ARG...` | Start a detached job with closed input and return its receipt. |
+| `./blush -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the prompt. Append `&` for background work. |
+| `./blush --json parse LINE` | Inspect arguments, UTF-8 byte spans, diagnostics and completion position without opening state or executing anything. |
+| `./blush script FILE` | Parse the whole UTF-8 file first, then run one line at a time. Stop at the first foreground failure. |
+| `./blush --private run -- PROGRAM` | Run in the foreground without creating or accessing Blush state. |
+| `./blush --json --id tests --timeout-ms 30000 start -- make test` | Submit a retryable request with a 30-second execution deadline. |
+
+Put options before the command. Shell words support single quotes, double
+quotes and backslash escapes. Quote wildcard characters to pass them literally.
+Blush rejects unsupported syntax such as expansion, redirection, command
+substitution, `&&` and `;`. Scripts can contain blank lines and whole-line
+`#` comments and are limited to 1 MiB. `cd PATH` changes the current session.
+Shell builtins run standalone. Use `run --` to bypass parsing and builtin names.
+
+Live pipelines connect up to 32 programs with ordinary byte pipes. Each stage
+has its own status. The final stdout and combined stderr are captured separately.
+The rightmost failure determines the pipeline status, ignoring upstream SIGPIPE
+from early readers. Deadlines return 124, supervision failures 125, launch
+failures 127 and cancellation 130. Inspect the reason and stage kinds to tell
+these apart from a program explicitly exiting with the same code.
+
+The prompt highlights source as you type and keeps up to 100 history entries
+in memory. `NO_COLOR=1` disables color. `TERM=dumb` disables ANSI sequences.
+Use `--json` for compact records without styling, including at a terminal.
+
+## Jobs and saved bytes
+
+- `home` shows your pending message IDs, the newest 16 jobs and any other
+  active jobs. `jobs` shows just the jobs. Use `inspect ID`, `wait ID` or
+  `cancel ID`. Both `%41` and `41` work. Interrupting a wait leaves its job alone.
+- Foreground commands echo their output by default. With `--json` they
+  return one outcome record instead. Background submission returns a receipt.
+  Poll `inspect` for status or use `wait` to get the final record and exit code.
+- `output ID [out|err [OFFSET [LIMIT]]]` reads raw bytes. Defaults are stdout,
+  byte zero and 4096 bytes. The maximum window is 65536 bytes. With `--json`,
+  decode `base64` and resume at `next`. Each reader owns its offset.
+- A window reports `more`, `live` or `eof`. A retained prefix ends in `gap`
+  if bytes were discarded. Other states include `expired`, `unavailable`
+  and `unknown`. Piping a saved stream into a command requires complete
+  retained bytes. A reference in a message can outlive its payload.
+- A home keeps up to 64 captures, with the first 8 MiB of each stream,
+  at most 1 GiB of captured payload. Writers continue draining past that limit.
+  New submissions evict the oldest eligible capture, skipping active jobs
+  and their inputs. Job metadata and mailbox records remain indefinitely.
+
+## Reliability and trust
+
+Four supervised pipelines can run at a time per home. Up to 20 jobs can be
+active, including those waiting for a slot. Each background job has its own
+detached supervisor. There is no always-running service to install.
+
+Choose a unique `--id KEY` for each retryable job. Retry a lost confirmation
+with the same identity, key, arguments, directory, input reference, timeout
+and foreground/background mode. You get the original job. A foreground retry
+waits for its outcome and returns a receipt. Changing the request conflicts.
+Unkeyed commands are new work. The environment is inherited at launch and
+is outside the comparison. Never rely on automatic retries of external effects.
+
+A job abandoned before reservation is cancelled. Losing the worker after
+reservation produces `Unknown` on reconciliation. An effect may have occurred,
+and a child may still be alive. Investigate before issuing a new request.
+Cancellation targets the process group and direct children. Descendants
+that leave the group can survive. This MVP supports pipelines and interactive
+stdin. Full-screen terminal applications, suspend/resume and POSIX shell
+compatibility remain outside its scope.
+
+The default home is `$XDG_STATE_HOME/blush` or `$HOME/.local/state/blush`.
+Use a trusted local directory private to your OS account. `BLUSH_AS` defaults
+to `local`. These names route mail. Anyone with access to the directory can
+use any identity, read saved data and control jobs. Arguments, output and mail
+are plaintext. Keep secrets out. Private mode skips Blush storage. Programs
+still have the ordinary privileges and visibility of your OS account.
+
+## Mailboxes
+
+`send TO ID JSON` posts a message. `inbox` lists up to 16 pending messages,
+oldest first. Check `more` after handling a page. `read ID` returns a message
+and its pending state. Reading never acknowledges it.
+
+`reply ORIGINAL_ID NEW_ID JSON` delivers a reply and acknowledges the parent in
+one stable write batch. Only the first reply wins. `ack ID` finishes without
+replying. Two readers can still act on the same request before either replies.
+Message IDs are unique per home. Retry with identical participants, reply
+target and JSON, including member order and numeric spelling. Names, keys
+and IDs accept 1–96 ASCII letters, digits, dots, underscores or hyphens.
+Message bodies are limited to 16 KiB and 32 levels of nesting.
+
+## Development
 
 ```sh
 nix develop -c ./scripts/check
 ```
 
-The check runs Blood's type checker, linter and native tests, then builds a
-fresh binary for the cross-process tests. For a focused run, use
-`nix develop -c blood test --engine native mailbox_model_tests.blood`.
-
-The [mailbox model](mailbox_model_tests.blood) uses
-[Blood verify](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/verify)
-to exhaustively explore one request, two competing replies and their
-acknowledgements. It checks that at most one reply wins and a reply consumes
-its parent. A deliberately broken model must violate the first invariant.
-The test replays all 42 transitions from seven reachable states against the
-real dispatcher and KV engine on an in-memory filesystem, checking outcomes
-and stored delivery states. The model assumes serialized, atomic operations.
-It does not establish filesystem crash safety or exactly-once external effects.
-
-The [handoff test](tests/handoff.py) starts fresh processes, loses confirmations,
-races two replies, exercises concurrent sends, checks ordering across pages
-and verifies color handling in a pseudo-terminal.
-The [process tests](process_tests.blood) cover literal arguments, failed launches
-and retaining a 64-byte preview while a child writes 1 MiB and exits with code 17.
-
-The prototype opens the store under an exclusive lock for each command. It tests
-recovery across invocations and serializes writers. Power-loss recovery and
-throughput under sustained load remain unverified.
+The same command runs in CI. It checks the pinned dependencies, Blood code,
+C adapter, lint and native tests, builds a fresh release binary and exercises
+real processes and pseudo-terminals. See [architecture and verification](docs/architecture.md)
+for the invariants, proof boundaries and targeted checks.

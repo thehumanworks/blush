@@ -1,0 +1,33 @@
+namespace blush
+
+// Each accepted request gets exactly one launch reservation. A worker holds
+// its lease from before that reservation until after the outcome is durable.
+// A lost lease after reservation cannot establish whether any effect happened.
+@derive(std.Json, Copy, Eq, Hash, Show)
+priv enum Phase { Queued, Running, Cancelling, Done, Cancelled, Unknown }
+
+@derive(Copy, Eq)
+priv enum Event { Reserve, Cancel, Finish, Stopped, Lost }
+
+priv fn transition(state: Phase, event: Event) -> Option<Phase> {
+    match (state, event) {
+        (.Queued, .Reserve) => .Some(.Running),
+        (.Queued, .Cancel) | (.Queued, .Lost) => .Some(.Cancelled),
+        (.Running, .Cancel) => .Some(.Cancelling),
+        (.Running, .Finish) | (.Cancelling, .Finish) => .Some(.Done),
+        (.Running, .Stopped) | (.Cancelling, .Stopped) => .Some(.Cancelled),
+        (.Running, .Lost) | (.Cancelling, .Lost) => .Some(.Unknown),
+        _ => .None,
+    }
+}
+
+priv fn terminal(phase: Phase) -> bool {
+    phase is .Done | .Cancelled | .Unknown
+}
+
+@derive(Copy, Eq)
+priv enum Submission { Create, Existing, Conflict }
+
+priv fn submission(known: bool, same: bool) -> Submission {
+    if !known { .Create } else if same { .Existing } else { .Conflict }
+}

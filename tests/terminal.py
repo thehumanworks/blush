@@ -1,0 +1,135 @@
+"""Drive an actual controlling terminal, including control keys and disconnect."""
+import json
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+binary = str(Path(sys.argv[1]).resolve())
+enable = b"\x1b[?2004h"
+disable = b"\x1b[?2004l"
+mark = "❯ ".encode()
+
+
+class Terminal:
+    def __init__(self, env):
+        self.pending = b""
+        self.pid, self.fd = pty.fork()
+        if not self.pid:
+            os.chdir(env["BLUSH_HOME"])
+            os.execve(binary, [binary], env)
+        self.prompt()
+
+    def until(self, needle):
+        deadline = time.monotonic() + 5
+        while needle not in self.pending:
+            ready, _, _ = select.select([self.fd], [], [], max(0, deadline - time.monotonic()))
+            assert ready, (needle, self.pending[-500:])
+            data = os.read(self.fd, 8192)
+            assert data, self.pending[-500:]
+            self.pending += data
+        result, self.pending = self.pending.split(needle, 1)
+        return result
+
+    def prompt(self):
+        output = self.until(enable)
+        self.until(mark)
+        return output
+
+    def command(self, line):
+        os.write(self.fd, line + b"\r")
+        self.until(disable)
+        return self.prompt()
+
+    def close(self, clean):
+        try:
+            if clean:
+                os.write(self.fd, b"\x04")
+                self.until(disable)
+            else:
+                os.close(self.fd)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                pid, status = os.waitpid(self.pid, os.WNOHANG)
+                if pid:
+                    assert not clean or os.waitstatus_to_exitcode(status) == 0, status
+                    return
+                time.sleep(.01)
+            raise AssertionError("interactive shell hung")
+        finally:
+            if clean:
+                os.close(self.fd)
+            try:
+                if not os.waitpid(self.pid, os.WNOHANG)[0]:
+                    os.kill(self.pid, signal.SIGKILL)
+                    os.waitpid(self.pid, 0)
+            except ChildProcessError:
+                pass
+
+
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm-256color")
+    env.pop("NO_COLOR", None)
+    tty = Terminal(env)
+    try:
+        os.write(tty.fd, b"echo 'ready' | cat")
+        styled = tty.until(b"cat")
+        assert b"38;5;203" in styled and b"38;5;110" in styled
+        os.write(tty.fd, b"\r")
+        tty.until(disable)
+        assert b"ready\r\n" in tty.prompt()
+        assert b"ready\r\n" in tty.command(b"\x1b[A")
+        assert b"partial\r\n" in tty.command(b"printf partial")
+        latest = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
+        assert b"partial\r\n" in tty.command(f"output {latest['id']}".encode())
+        assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
+        assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
+        os.write(tty.fd, b"touch ignored\x03")
+        tty.until(disable)
+        tty.prompt()
+        # The shell must regain the terminal after interrupting the foreground group.
+        os.write(tty.fd, b"sh -c 'echo awake; sleep 8'\r")
+        tty.until(disable)
+        tty.until(b"awake\r\n")
+        os.write(tty.fd, b"\x03")
+        tty.prompt()
+        assert b"back\r\n" in tty.command(b"echo back")
+        os.write(tty.fd, b"\x1b[200~touch bad\nexit\x1b[201~")
+        tty.until(disable)
+        tty.prompt()
+        tty.command(b"sleep 8 &")
+        active = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
+        os.write(tty.fd, f"wait {active['id']}\r".encode())
+        tty.until(disable)
+        time.sleep(.06)
+        os.write(tty.fd, b"\x03")
+        tty.prompt()
+        jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
+        assert jobs[0]["phase"] == "Running"
+        tty.command(f"cancel {active['id']}".encode())
+        tty.command(b"sh -c 'sleep .2; echo survived' &")
+    finally:
+        tty.close(clean=False)
+
+    def request(*args):
+        return subprocess.check_output([binary, "--json", *args], env=env, timeout=5)
+
+    jobs = json.loads(request("jobs"))
+    assert all(job["program"] != "touch" for job in jobs)
+    job = str(jobs[0]["id"])
+    assert json.loads(request("wait", job))["phase"] == "Done"
+    assert subprocess.check_output([binary, "output", job], env=env, timeout=5) == b"survived\n"
+    tty = Terminal(dict(env, NO_COLOR="1"))
+    try:
+        os.write(tty.fd, b"echo plain\r")
+        assert b"\x1b[" not in tty.until(disable)
+        assert b"plain\r\n" in tty.prompt()
+    finally:
+        tty.close(clean=True)
+
+print("Prompt editing, foreground interruption and terminal disconnect passed.")

@@ -1,0 +1,164 @@
+namespace blush
+
+// One (owner, request key), one durable job, two callers and two workers.
+// A receipt is lost on each caller's first submission, then retried once.
+// Retrying delivery costs no launch. The launch retry budget is zero.
+// Store decisions are serialized and durable. A lease admits one worker
+// through the launch boundary, and recovery observes the lease gone.
+// This models neither kernel locking nor the survival of an external effect.
+@derive(Copy, Eq, Hash, Show)
+priv enum ReplyState { Fresh, Lost, Received }
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Attempt { Free, ReservedA, ReservedB, Launched }
+
+@derive(Copy, Eq, Hash, Show)
+priv struct JobState {
+    a: ReplyState = .Fresh,
+    b: ReplyState = .Fresh,
+    phase: Phase = .Queued,
+    attempt: Attempt = .Free,
+    launches: u8 = 0,
+}
+
+@derive(Copy, Eq, Show)
+priv enum JobAction {
+    SubmitA, SubmitB, ChangePlan, ReserveA, ReserveB, LaunchA, LaunchB,
+    Cancel, Finish, Stopped, Recover,
+}
+
+@derive(Copy)
+priv struct JobModel { retry_unknown: bool = false }
+
+priv fn submitted(s: JobState) -> bool { s.a != .Fresh || s.b != .Fresh }
+
+priv fn job_actions(s: JobState) -> Vec<JobAction> {
+    let actions: Vec<JobAction> = []
+    if s.a != .Received { actions.push(.SubmitA) }
+    if s.b != .Received { actions.push(.SubmitB) }
+    if submitted(s) {
+        // Include stale outcomes, losing workers and repeated cancellations.
+        for action in [JobAction.ChangePlan, .ReserveA, .ReserveB, .LaunchA, .LaunchB,
+                       .Cancel, .Finish, .Stopped, .Recover] { actions.push(action) }
+    }
+    actions
+}
+
+// Independent specification. Recovery can discover a lost lease on either
+// side of launch. Neither observation gives a new worker permission to run.
+priv fn expected_phase(phase: Phase, action: JobAction) -> Option<Phase> {
+    match phase {
+        .Queued => match action {
+            .ReserveA | .ReserveB => .Some(.Running),
+            .Cancel | .Recover => .Some(.Cancelled),
+            _ => .None,
+        },
+        .Running | .Cancelling => match action {
+            .Cancel if phase == .Running => .Some(.Cancelling),
+            .Finish => .Some(.Done),
+            .Stopped => .Some(.Cancelled),
+            .Recover => .Some(.Unknown),
+            _ => .None,
+        },
+        .Done | .Cancelled | .Unknown => .None,
+    }
+}
+
+priv fn job_step(m: JobModel, s: JobState, action: JobAction) -> JobState {
+    let next = s
+    if action == .SubmitA || action == .SubmitB {
+        let old = if action == .SubmitA { s.a } else { s.b }
+        let reply: ReplyState = if old == .Fresh { .Lost } else { .Received }
+        if action == .SubmitA { next.a = reply } else { next.b = reply }
+        if m.retry_unknown && old == .Lost && s.phase == .Unknown {
+            next.phase = .Queued
+            next.attempt = .Free
+        }
+    }
+    if expected_phase(s.phase, action) is .Some(phase) {
+        next.phase = phase
+        if action == .ReserveA { next.attempt = .ReservedA }
+        if action == .ReserveB { next.attempt = .ReservedB }
+    }
+    let winner = (action == .LaunchA && s.attempt == .ReservedA)
+        || (action == .LaunchB && s.attempt == .ReservedB)
+    if winner && (s.phase is .Running | .Cancelling) {
+        next.attempt = .Launched
+        next.launches += 1
+    }
+    next
+}
+
+impl verify.Model<JobState, JobAction> for JobModel {
+    fn init(_m: Self, mut out: Vec<JobState>) { out.push(JobState {}) }
+    fn actions(_m: Self, s: JobState, mut out: Vec<JobAction>) {
+        for a in job_actions(s) { out.push(a) }
+    }
+    fn step(m: Self, s: JobState, a: JobAction) -> Option<JobState> {
+        .Some(job_step(m, s, a))
+    }
+    fn check(_m: Self, s: JobState, mut broken: Vec<verify.FailureId>) {
+        if s.launches > 1 {
+            broken.push(verify.FailureId.invariant("launch", .Custom("duplicate_effect")))
+        }
+    }
+}
+
+// For every reachable state compare every store decision (including refusals)
+// with the pure production functions, without running a command.
+priv fn replay_decision(s: JobState, action: JobAction) needs { std.test.Asserts } {
+    let event: Event = match action {
+        .SubmitA | .SubmitB => {
+            let want: Submission = if submitted(s) { .Existing } else { .Create }
+            assert submission(submitted(s), true) == want
+            return
+        }
+        .ChangePlan => {
+            assert submission(true, false) == .Conflict
+            return
+        }
+        .ReserveA | .ReserveB => .Reserve,
+        .Cancel => .Cancel,
+        .Finish => .Finish,
+        .Stopped => .Stopped,
+        .Recover => .Lost,
+        .LaunchA | .LaunchB => return,
+    }
+    let actual = transition(s.phase, event)
+    assert actual == expected_phase(s.phase, action)
+    if terminal(s.phase) { assert actual is .None }
+    if actual is .Some(.Running) { assert s.attempt == .Free }
+}
+
+test "every reachable job decision agrees with the single-attempt contract" {
+    let spec = verify.spec<JobModel, JobState, JobAction>(JobModel {})
+    let result = spec.try_explore(.{ name: "jobs" })
+    // Reject truncated graphs, unknown verdicts and sampled evidence.
+    let assert .Proved { stats: .Graph { states, edges, .. } } = result.verdict
+    assert states == 137
+    assert edges == 1396
+    let reach = verify.ReachTracker.new()
+    for name in ["done", "cancelled", "lost before launch", "lost after launch", "worker A", "worker B"] {
+        reach.expect(.Sometimes, name)
+    }
+    for i in 0..states {
+        let assert .Some(s) = result.space.get_cloned(i)
+        let _ = reach.sometimes("done", s.phase == .Done && s.launches == 1)
+        let _ = reach.sometimes("cancelled", s.phase == .Cancelled)
+        let _ = reach.sometimes("lost before launch", s.phase == .Unknown && s.launches == 0)
+        let _ = reach.sometimes("lost after launch", s.phase == .Unknown && s.launches == 1)
+        let _ = reach.sometimes("worker A", s.attempt == .ReservedA)
+        let _ = reach.sometimes("worker B", s.attempt == .ReservedB)
+        assert terminal(s.phase) == (s.phase is .Done | .Cancelled | .Unknown)
+        for action in job_actions(s) { replay_decision(s, action) }
+    }
+    reach.assert_all()
+}
+
+test "requeueing an uncertain job on a lost response can launch it twice" {
+    let spec = verify.spec<JobModel, JobState, JobAction>(JobModel { retry_unknown: true })
+    let verdict = spec.try_explore(.{ name: "jobs" }).verdict
+    verify.breaks("retry after lost lease", verdict, op: .Some("launch"), kind: .Some(.Custom("duplicate_effect"))).assert_caught()
+    let assert .Violated { witness: .Trace { steps, .. }, .. } = verdict
+    assert steps == [.SubmitA, .ReserveA, .LaunchA, .Recover, .SubmitA, .ReserveA, .LaunchA]
+}
