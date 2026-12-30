@@ -157,3 +157,5 @@ The same command runs in CI. It checks the pinned dependencies, Blood code,
 C adapter, lint and native tests, builds a fresh release binary and exercises
 real processes and pseudo-terminals. See [architecture and verification](docs/architecture.md)
 for the invariants, proof boundaries and targeted checks.
+
+See the [performance baseline](docs/benchmarks.md) for a repeatable local benchmark.

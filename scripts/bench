@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Benchmark a prebuilt Blush. Raw JSON on stdout, readable timings on stderr."""
+import argparse
+import json
+import math
+import os
+import platform
+import pty
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", nargs="?", default="./blush")
+parser.add_argument("--samples", type=int, default=30)
+parser.add_argument("--warmup", type=int, default=4)
+parser.add_argument("--mode", default="release")
+args = parser.parse_args()
+binary = Path(args.binary).resolve()
+if not binary.is_file() or not os.access(binary, os.X_OK):
+    parser.error(f"missing or non-executable binary: {binary}")
+if args.samples < 1 or args.warmup < 0:
+    parser.error("use a positive sample count and a nonnegative warmup")
+results = {}
+
+
+def measure(name, operation):
+    samples = []
+    for index in range(args.warmup + args.samples):
+        start = time.perf_counter_ns()
+        validate = operation(index)
+        elapsed = time.perf_counter_ns() - start
+        if not validate():
+            raise RuntimeError(f"{name} failed validation at invocation {index}")
+        if index >= args.warmup:
+            samples.append(elapsed)
+    ordered = sorted(samples)
+    stats = {f"p{p}": ordered[math.ceil(len(samples) * p / 100) - 1] for p in (50, 95, 99)}
+    results[name] = dict(samples_ns=samples, **stats)
+    print(f"{name:20s}" + "".join(f"{n / 1e6:10.3f}" for n in stats.values()), file=sys.stderr)
+
+
+def redraw(env):
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([binary], env=env, stdin=slave, stdout=slave, stderr=slave)
+
+    def read_to(marker):
+        data = bytearray()
+        deadline = time.monotonic() + 3
+        while marker not in data:
+            if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
+                raise RuntimeError(f"terminal timed out looking for {marker!r}")
+            data.extend(os.read(master, 4096))
+        return data
+
+    def key(index):
+        # Alternate insertion and deletion at a fixed position. Wait for the
+        # final reset or cursor motion so the sample covers the full redraw.
+        delete = index % 2
+        os.write(master, b"\x7f" if delete else b"x")
+        data = read_to(b" \x08" if delete else b"x\x1b[0m")
+        return lambda: "❯ ".encode() in data
+
+    try:
+        read_to("❯ ".encode() + b"\x1b[0m")
+        measure("key to redraw", key)
+        os.write(master, b"\x15\x04")
+        if proc.wait(timeout=3):
+            raise RuntimeError("terminal process failed")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+        os.close(slave)
+
+
+with tempfile.TemporaryDirectory() as root:
+    env = dict(os.environ, BLUSH_HOME=root, BLUSH_AS="dev", TERM="xterm-256color")
+    env.pop("NO_COLOR", None)
+
+    def expired(_signal, _frame):
+        raise TimeoutError("benchmark command exceeded 10 seconds")
+
+    signal.signal(signal.SIGALRM, expired)
+
+    def call(*words):
+        # A timeout on Popen.wait uses polling sleeps that skew short runs.
+        signal.alarm(10)
+        try:
+            return subprocess.check_output([binary, *words], env=env)
+        finally:
+            signal.alarm(0)
+
+    def record(words, check):
+        def run(_):
+            output = call("--json", *words)
+            return lambda: check(json.loads(output))
+        return run
+
+    def send(i, recipient="writer"):
+        ident = f"{recipient}-{i}"
+        output = call("send", recipient, ident, '{"ok":true}')
+        return lambda: json.loads(output) == {"id": ident, "duplicate": False}
+
+    print(f"{'milliseconds':20s}{'p50':>10}{'p95':>10}{'p99':>10}", file=sys.stderr)
+    def help_text(_):
+        data = call("--help")
+        return lambda: b"Blush" in data
+
+    measure("help", help_text)
+    measure("home empty", record(["home"], lambda r: r["identity"] == "dev" and not r["pending"]))
+    measure("durable send", send)
+    for i in range(16):
+        if not send(i, "dev")():
+            raise RuntimeError("failed to seed inbox")
+    measure("home 16", record(["home"], lambda r: r["pending"] == [f"dev-{i}" for i in range(16)]))
+    measure("inbox 16", record(["inbox"], lambda r: len(r["messages"]) == 16))
+    measure("private true", record(["--private", "run", "--", "true"], lambda r: r["code"] == 0))
+    measure("durable true", record(["run", "--", "true"], lambda r: r["outcome"]["code"] == 0))
+    measure("capture 1 MiB", record(["run", "--", "head", "-c", "1048576", "/dev/zero"],
+                                    lambda r: r["outcome"]["stdout_bytes"] == 1048576))
+    redraw(env)
+    meta = {
+        "platform": platform.platform(), "machine": platform.machine(), "build": args.mode,
+        "filesystem": subprocess.check_output(["stat", "-f", "-c", "%T", root], text=True).strip(),
+        "toolchain": subprocess.check_output(["blood", "--version"], text=True).strip(),
+        "samples": args.samples, "warmup": args.warmup, "unit": "ns",
+    }
+    print(json.dumps({"meta": meta, "results": results}))
