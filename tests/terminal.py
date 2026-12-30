@@ -99,6 +99,15 @@ with tempfile.TemporaryDirectory() as home:
         assert b"./missing-blush-fixture: command or interpreter not found" in tty.command(failed + b".err | tail -n 20")
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
+        # Tab and Enter may arrive in one OS read. Completion must use the
+        # session directory and must not interpret shell punctuation in names.
+        (Path(home) / "two words").mkdir()
+        (Path(home) / "two words" / "safe|name").write_text("one file\n")
+        tty.command(b"cd tw\t")
+        assert b"one file\r\n" in tty.command(b"cat saf\t")
+        tty.command(b"cd ..")
+        assert b"printf" in tty.command(b"jo\t")
+        assert b"Read a byte window" in tty.command(b"help outp\t")
         os.write(tty.fd, b"touch ignored\x03")
         tty.until(disable)
         tty.prompt()

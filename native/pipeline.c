@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/magic.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -11,13 +12,14 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
 enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED };
-enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, MAX_STAGES = 32 };
+enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, FOREGROUND = 4, MAX_STAGES = 32 };
 static volatile sig_atomic_t interrupted;
 static void interrupt(int signal_number) { interrupted = signal_number; }
 
@@ -37,6 +39,29 @@ int32_t blush_interrupted(void) {
     int signal_number = waiting_interrupt;
     waiting_interrupt = 0;
     return signal_number;
+}
+
+// Check without consuming bytes or changing shared descriptor flags. The
+// worker uses /dev/null even on success, so a later write cannot feed a job.
+int32_t blush_keyed_stdin_ok(void) {
+    struct stat st;
+    if (fstat(STDIN_FILENO, &st)) return 0;
+    if (S_ISCHR(st.st_mode)) {
+        struct stat null;
+        return isatty(STDIN_FILENO) ||
+               (!stat("/dev/null", &null) && st.st_rdev == null.st_rdev);
+    }
+    if (S_ISREG(st.st_mode)) {
+        // Generated procfs files can contain bytes despite reporting size 0.
+        struct statfs fs;
+        return !fstatfs(STDIN_FILENO, &fs) && fs.f_type != PROC_SUPER_MAGIC &&
+               lseek(STDIN_FILENO, 0, SEEK_CUR) >= st.st_size;
+    }
+    if (!S_ISFIFO(st.st_mode)) return 0;
+    // Allow a caller closing an empty pipe just after exec a bounded grace
+    // period. POLLIN (even with POLLHUP) means there are still queued bytes.
+    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+    return poll(&input, 1, 50) == 1 && input.revents == POLLHUP;
 }
 
 static uint64_t now_ms(void) {
@@ -156,7 +181,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
                        uint64_t timeout_ms, uint64_t limit, uint32_t flags) {
     if (!words || !sizes || !codes || !total || !len || len > PTRDIFF_MAX ||
         !count || count > MAX_STAGES || n_codes != count || n_total != 2 ||
-        (flags & ~(ECHO_OUTPUT | INHERIT_STDIN)))
+        (flags & ~(ECHO_OUTPUT | INHERIT_STDIN | FOREGROUND)))
         return IO_ERROR;
     const uint8_t *end = words + len;
     char *cwd = word(&words, end), *source = word(&words, end), *dir = word(&words, end);
@@ -236,7 +261,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     else input = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (input < 0 || pipe2(streams[0].pipe, O_CLOEXEC) ||
         pipe2(streams[1].pipe, O_CLOEXEC)) goto cleanup;
-    if ((flags & INHERIT_STDIN) && TEMP_FAILURE_RETRY(tcgetpgrp(0)) == getpgrp()) {
+    if ((flags & FOREGROUND) && TEMP_FAILURE_RETRY(tcgetpgrp(0)) == getpgrp()) {
         if (TEMP_FAILURE_RETRY(tcgetattr(0, &tty_modes))) goto cleanup;
         tty_group = getpgrp();
     }

@@ -25,17 +25,19 @@ test "only bare operators delimit stages and the final background marker" {
 }
 
 test "unquoted references have syntax, quoted and escaped lookalikes stay literal" {
-    let line = parse_line("%41.out|@lin '%41.out' \"@lin\" \\@lin %4'1'.out @lin''")?
-    assert line.stages == [["%41.out"], ["@lin", "%41.out", "@lin", "@lin", "%41.out", "@lin"]]
+    let line = parse_line("%41.out|@lin '%41.out'")?
+    assert line.stages == [["%41.out"], ["@lin", "%41.out"]]
     assert line.words[0][0].kind == .Saved
     assert parse_line("%1.err")?.words[0][0].kind == .Saved
     assert parse_line("%15")?.words[0][0].kind == .Job
     assert parse_line("'%15'")?.words[0][0].kind == .Literal
     assert parse_line("%1x")?.words[0][0].kind == .Literal
     assert line.words[1][0].kind == .Peer
-    for i in 1..line.words[1].len() {
-        assert line.words[1][i].kind == .Literal
-        assert line.words[1][i].quoted
+    let literals = parse_line("echo '%41.out' \"@lin\" \\@lin %4'1'.out @lin''")?
+    assert literals.stages == [["echo", "%41.out", "@lin", "@lin", "%41.out", "@lin"]]
+    for i in 1..literals.words[0].len() {
+        assert literals.words[0][i].kind == .Literal
+        assert literals.words[0][i].quoted
     }
     let plain = parse_line("echo @ @λ @lin/foo x@lin % %x.out %.out %41.outside %s")?
     for word in plain.words[0] {
@@ -85,6 +87,70 @@ test "hard errors locate the invalid operator before execution" {
     }
 }
 
+test "only a saved stream can feed a peer with at most one note" {
+    expect_diagnostic("@lin", "invalid_reference", 0, 4, false)
+    expect_diagnostic("echo hello | @lin", "invalid_reference", 13, 17, false)
+    expect_diagnostic("'%1.out' | @lin", "invalid_reference", 11, 15, false)
+    expect_diagnostic("%1.out | @lin | cat", "invalid_reference", 9, 13, false)
+    expect_diagnostic("%1.out | cat | @lin", "invalid_reference", 15, 19, false)
+    expect_diagnostic("%1.out | @lin a b", "invalid_handoff", 16, 17, false)
+    assert parse_line("%1.out | @lin")?.stages == [["%1.out"], ["@lin"]]
+    assert parse_line("%1.err | @lin 'two words'")?.stages[1] == ["@lin", "two words"]
+    assert parse_line("echo | '@lin' a b")?.words[1][0].quoted
+    assert parse_line("echo @lin %1.out")?.stages == [["echo", "@lin", "%1.out"]]
+}
+
+test "preflight counts only programs and rejects empty executable names" {
+    expect_diagnostic("''", "invalid_command", 0, 2, false)
+    expect_diagnostic("猫 | \"\" arg", "invalid_command", 6, 8, false)
+    assert parse_line("echo ''")?.stages == [["echo", ""]]
+    let programs = std.text.repeat("cat|", 32)
+    for prefix in ["", "%1.out|"] {
+        let full = "$prefix$programs"
+        assert inspect_line(full[..full.len() - 1]).diagnostic is .None
+        expect_diagnostic("${full}猫", "invalid_pipeline", full.len(), full.len() + 3, false)
+    }
+    let words = std.text.repeat("x ", 65_536)
+    expect_diagnostic("${words}x", "invalid_command", words.len(), words.len() + 1, false)
+}
+
+test "job numbers fit in u64 wherever execution decodes them" {
+    let too_big = "18446744073709551616"
+    for prefix in ["", "inspect ", "cancel ", "wait ", "output "] {
+        let text = "$prefix%$too_big"
+        expect_diagnostic(text, "invalid_number", prefix.len(), text.len(), false)
+        assert inspect_line("$prefix%18446744073709551615").diagnostic is .None
+    }
+    expect_diagnostic("%$too_big.out | cat", "invalid_number", 0, 25, false)
+    expect_diagnostic("inspect $too_big", "invalid_number", 8, 28, false)
+    assert inspect_line("%18446744073709551615.err").diagnostic is .None
+    assert inspect_line("echo %$too_big %$too_big.out").diagnostic is .None
+    assert inspect_line("'%$too_big'").diagnostic is .None
+}
+
+test "standalone builtins use catalog arity and preserve missing argument slots" {
+    for text in ["cd", "inspect", "wait", "cancel", "output", "read", "ack", "send lin id",
+                 "reply id", "complete", "complete --local"] {
+        let end = text.len() + 1
+        expect_diagnostic("$text ", "usage", end, end, true)
+        let result = inspect_line("$text ")
+        assert result.completion == .Some(Completion { stage: 0, argument: result.line.stages[0].len(), start: end })
+    }
+    for text in ["cd /", "home", "jobs", "inspect %1", "wait 1", "cancel 1", "output 1 err 0 10",
+                 "inbox", "read id", "ack id", "send lin id 1", "reply id id2 1", "help git",
+                 "describe jobs", "complete ''", "complete --local 'git '", "exit"] {
+        assert inspect_line(text).diagnostic is .None
+        expect_diagnostic("$text x", "usage", text.len() + 1, text.len() + 2, false)
+    }
+    assert inspect_line("wait %").completion == .Some(Completion { stage: 0, argument: 1, start: 5 })
+    assert inspect_line("output %1 ").completion == .Some(Completion { stage: 0, argument: 2, start: 10 })
+    expect_diagnostic("echo | describe", "standalone_builtin", 7, 15, false)
+    expect_diagnostic("exit &", "standalone_builtin", 0, 4, false)
+    assert inspect_line("echo | 'jobs' x").diagnostic is .None
+    assert inspect_line("\\cd").diagnostic is .None
+    assert inspect_line("git arbitrary argv").diagnostic is .None
+}
+
 test "incomplete input retains words and the replacement position" {
     expect_diagnostic("echo 'é", "unterminated_single_quote", 5, 8, true)
     expect_diagnostic("echo a\"é", "unterminated_double_quote", 6, 9, true)
@@ -95,13 +161,13 @@ test "incomplete input retains words and the replacement position" {
     assert partial.line.stages == [["echo", "aé"]]
     assert partial.completion == .Some(Completion { stage: 0, argument: 1, start: 5 })
     assert inspect_line("echo |  ").completion == .Some(Completion { stage: 1, argument: 0, start: 8 })
-    assert inspect_line("echo | @l").completion == .Some(Completion { stage: 1, argument: 0, start: 7 })
+    assert inspect_line("%1.out | @l").completion == .Some(Completion { stage: 1, argument: 0, start: 9 })
     assert inspect_line("echo ").completion == .Some(Completion { stage: 0, argument: 1, start: 5 })
     assert inspect_line("echo &").completion is .None
 }
 
 test "every Unicode prefix exposes only valid source ranges" {
-    let text = "猫 '\\ß' \\🪻 | @lin \"a \\\"é\\\"\" &"
+    let text = "猫 '\\ß' \\🪻 | \\@lin \"a \\\"é\\\"\" &"
     for cursor in 0..=text.len() {
         let prefix = text[..text.floor_char_boundary(cursor)]
         let result = inspect_line(prefix)
@@ -126,8 +192,8 @@ test "every Unicode prefix exposes only valid source ranges" {
 test "generated quoted argument vectors round trip through a single literal stage" {
     verify.property(seed: 41, trials: 256) { mut t =>
         let alphabet: Vec<str> = ["é", " ", "\t", "\n", "🪻", "'", "\\", "\"", "|", "&", "$$", "*", "@lin", "%41.out", "a"]
-        let expected: Vec<str> = []
-        let text: str = ""
+        let expected: Vec<str> = ["echo"]
+        let text: str = "echo"
         for _ in 0..t.pick(10) {
             let arg: str = ""
             for _ in 0..t.pick(16) { arg.push(alphabet[t.pick(alphabet.len())]) }
@@ -138,7 +204,6 @@ test "generated quoted argument vectors round trip through a single literal stag
         }
         let parsed = inspect_line(text)
         if parsed.diagnostic is .Some(_) || parsed.line.background { return false }
-        if expected.is_empty() { return parsed.line.stages.is_empty() }
         parsed.line.stages == [expected]
     }
 }

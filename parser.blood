@@ -1,5 +1,8 @@
 namespace blush
 
+priv const MAX_STAGES: u64 = 32
+priv const MAX_STAGE_WORDS: u64 = 65_536
+
 // Half-open UTF-8 byte ranges into the original line. An escape inside
 // double quotes has its own span nested in the enclosing quote span.
 @derive(std.Json, Copy, Eq)
@@ -140,6 +143,105 @@ priv fn scan_word(text: str, mut at: u64, mut args: Vec<str>, mut words: Vec<Wor
     diagnostic
 }
 
+priv fn bad_word(error: str, word: WordSpan) -> Option<ParseDiagnostic> {
+    .Some(ParseDiagnostic { error: error.clone(), start: word.start, end: word.end, incomplete: false })
+}
+
+// Validate syntax and values without reading state, resolving a program or
+// consulting the filesystem. Existence and ownership are runtime decisions.
+priv fn check_argument(kind: str, value: str) fails { Problem } {
+    match kind {
+        "job" => { let _ = job_number(value)? }
+        "stream" => check_stream(value)?,
+        "offset" => { let _ = number(value)? }
+        "limit" => { check_limit(number(value)?)? }
+        "peer" | "message" | "new_id" => { let _ = label(value)? }
+        "json" => { let _ = payload(value)? }
+        _ => (),
+    }
+}
+
+// Keep the cursor available for the next argument of an unfinished builtin.
+// Walk the static catalog directly, without cloning a descriptor on each key.
+priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64) -> Option<ParseDiagnostic> {
+    for spec in COMMANDS {
+        if spec.name != args[0] || spec.kind != "builtin" { continue }
+        let first = if args.len() > 1 && spec.options.contains(args[1]) { 2u64 } else { 1u64 }
+        let count = args.len() - first
+        if count < spec.arguments.len() && spec.arguments[count].required {
+            return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
+        }
+        if count > spec.arguments.len() {
+            return bad_word("usage", words[first + spec.arguments.len()])
+        }
+        for i in 0..count {
+            let kind = spec.arguments[i].name
+            let value = args[first + i]
+            let word = words[first + i]
+            check_argument(kind, value) catch {
+                Problem { error } => {
+                    let partial = word.end == end && ((value == "%" && kind == "job") ||
+                        (kind == "stream" && ("out".starts_with(value) || "err".starts_with(value))))
+                    return .Some(ParseDiagnostic { error, start: word.start, end: word.end, incomplete: partial })
+                }
+            }
+        }
+        break
+    }
+    .None
+}
+
+// Check the entire command shape before executing any line in a script.
+// Only unquoted stage heads can refer to jobs, peers or shell builtins.
+priv fn check_line(line: CommandLine, end: u64) -> Option<ParseDiagnostic> {
+    let count = line.stages.len()
+    let standalone = count == 1 && !line.background
+    let programs: u64 = 0
+    for i in 0..count {
+        let args = line.stages[i]
+        let words = line.words[i]
+        let head = words[0]
+        match head.kind {
+            .Job | .Saved => {
+                let must_stand_alone = head.kind == .Job || count == 1
+                if args.len() != 1 || i != 0 || (must_stand_alone && !standalone) {
+                    return bad_word("invalid_reference", head)
+                }
+                let name = args[0]
+                let stop = if head.kind == .Saved { name.len() - 4 } else { name.len() }
+                let _ = number(name[1..stop]) catch {
+                    Problem { error } => return bad_word(error, head),
+                }
+            }
+            .Peer => {
+                if i != 1 || count != 2 || line.words[0][0].kind != .Saved {
+                    return bad_word("invalid_reference", head)
+                }
+                if args.len() > 2 { return bad_word("invalid_handoff", words[2]) }
+                // Even a sixfold JSON escape expansion fits below this bound.
+                if args.len() == 2 && args[1].len() > (MAX_BODY - 96) / 6 {
+                    let address = line.stages[0][0]
+                    let id = number(address[1..address.len() - 4]) ?? 0
+                    let _ = reference_body(id, address[address.len() - 3..], args) catch {
+                        Problem { error } => return bad_word(error, words[1]),
+                    }
+                }
+            }
+            .Literal => {
+                if args[0].is_empty() { return bad_word("invalid_command", head) }
+                if args.len() > MAX_STAGE_WORDS { return bad_word("invalid_command", words[MAX_STAGE_WORDS]) }
+                if !head.quoted {
+                    if standalone { return check_builtin(args, words, end) }
+                    if is_builtin(args[0]) { return bad_word("standalone_builtin", head) }
+                }
+                programs += 1
+                if programs > MAX_STAGES { return bad_word("invalid_pipeline", head) }
+            }
+        }
+    }
+    .None
+}
+
 // Pass a prefix ending at the editor cursor. Completion replaces the range
 // [start, cursor) and addresses an argv slot, including an empty slot after |.
 priv fn inspect_line(text: str) -> LineInspection {
@@ -184,23 +286,7 @@ priv fn inspect_line(text: str) -> LineInspection {
         line.stages.push(move args)
         line.words.push(move words)
     }
-    // A bare builtin is never an implicit external stage. Validate every
-    // head during parsing, before any earlier command in a script can run.
-    if diagnostic is .None {
-        let standalone = line.stages.len() == 1 && !line.background
-        for i in 0..line.stages.len() {
-            let head = line.words[i][0]
-            let single = line.stages[i].len() == 1
-            let error = match head.kind {
-                .Job if !standalone || !single => "invalid_reference",
-                .Saved if i != 0 || !single || (line.stages.len() == 1 && line.background) => "invalid_reference",
-                .Literal if !standalone && !head.quoted && is_builtin(line.stages[i][0]) => "standalone_builtin",
-                _ => continue,
-            }
-            diagnostic = .Some(ParseDiagnostic { error, start: head.start, end: head.end, incomplete: false })
-            break
-        }
-    }
+    if diagnostic is .None { diagnostic = check_line(line, text.len()) }
     if diagnostic is .Some(d) && !d.incomplete { completion = .None }
     LineInspection { line, diagnostic, completion }
 }

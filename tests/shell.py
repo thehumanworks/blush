@@ -47,8 +47,8 @@ def page(job, offset=0, limit=4096, stream="out", who="lead"):
 
 
 def pipeline():
-    line = run("parse", "touch never | @lin 'review'")
-    assert line["line"]["stages"] == [["touch", "never"], ["@lin", "review"]]
+    line = run("parse", "%41.err | @lin 'review'")
+    assert line["line"]["stages"] == [["%41.err"], ["@lin", "review"]]
     assert line["line"]["words"][1][0]["kind"] == "Peer"
     issue = run("parse", "猫 |", code=1)["diagnostic"]
     assert (issue["start"], issue["end"], issue["incomplete"]) == (4, 5, True)

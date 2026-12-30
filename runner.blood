@@ -5,12 +5,17 @@ namespace blush
 priv extern service Native {
     fn interactive() -> i32 = "blush_interactive"
     fn interrupted() -> i32 = "blush_interrupted"
+    fn keyed_stdin_ok() -> i32 = "blush_keyed_stdin_ok"
     fn reap() = "blush_reap"
     fn pipeline(words: [u8], sizes: [u64], mut codes: [i32], mut totals: [u64],
                 timeout_ms: u64, limit: u64, flags: u32) -> i32 = "blush_pipeline"
 }
 
 priv const STREAM_LIMIT: u64 = 8_388_608
+
+priv fn check_keyed_input() needs { Native } fails { Problem } {
+    if Native.keyed_stdin_ok() == 0 { fail Problem { error: "keyed_stdin_requires_saved_input" } }
+}
 
 @derive(std.Json, Eq)
 priv struct Saved { job: u64, stream: str }
@@ -61,6 +66,7 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
     let totals = Vec.filled<u64>(2, 0)
     let mode: u32 = if echo { 1 } else { 0 }
     if inherit { mode += 2 }
+    if !plan.background { mode += 4 }
     let rc = Native.pipeline(data.view_of(), sizes, mut codes.view_of_mut(), mut totals.view_of_mut(),
                              plan.timeout_ms, STREAM_LIMIT, mode)
     let stages: Vec<Stage> = []

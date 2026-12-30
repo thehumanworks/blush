@@ -16,6 +16,8 @@ Blush is an early Linux MVP built in [Blood](https://github.com/anomalyco/blood)
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
+[Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
+
 ## Take it for a spin
 
 On x86-64 Linux with Nix and flakes enabled, build from this directory.
@@ -53,6 +55,31 @@ A handoff sends a reference and a note. No command runs on receipt. A
 participant can come online later, read a small window, and reply. Use
 `--id` to choose an explicit message ID, or repeat the same handoff to
 get its deterministic receipt.
+
+## Discover a command
+
+At the prompt, press Tab after `jo`, `git st`, `output %1 ` or `cd `. A single
+match edits the word under the cursor. Multiple matches show choices without
+changing the draft. Use `help output` to see its arguments, effects and example.
+
+A program can ask for the same information. These calls work offline and
+never run the command under inspection.
+
+```sh
+./blush --json describe output
+./blush --json complete 'output %1 '
+./blush --json complete --local 'inspect %'
+```
+
+`describe` without a name returns the versioned catalog. By default,
+`complete` consults only that catalog and the parser. `--local` also allows
+directory listings, recent jobs, live jobs and pending message IDs. Tab uses
+local context, with no saved-state lookups in private mode. Directory reads
+happen on explicit completion. The candidate list is capped at 24 entries.
+Use `more` to detect omitted choices. Apply an item's `value` directly to
+the indicated half-open UTF-8 byte range. Filenames are already quoted for
+Blush. The first Git subcommands are a static example, and undescribed
+programs still work with ordinary argv.
 
 ## A shell you can script
 
@@ -124,7 +151,15 @@ Choose a unique `--id KEY` for each retryable job. Retry a lost confirmation
 with the same identity, key, arguments, directory, input reference, timeout
 and foreground/background mode. You get the original job. A foreground retry
 waits for its outcome and returns a receipt. Changing the request conflicts.
-Unkeyed commands are new work. The environment is inherited at launch and
+Unkeyed commands are new work.
+
+A keyed foreground job reads a saved stream or EOF. Direct nonempty or still-open
+piped input is rejected before submission. A terminal is left untouched. To
+process bytes once and retry safely, capture them in a job, then use its ID
+in a command such as `./blush --id count -c '%1.out | wc -c'`. An unkeyed
+foreground pipeline continues to inherit stdin.
+
+The environment is inherited at launch and
 is outside the comparison. Never rely on automatic retries of external effects.
 
 A job abandoned before reservation is cancelled. Losing the worker after

@@ -1,0 +1,86 @@
+"""An agent and a human should see the same operations without running them."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+binary = str(Path(sys.argv[1]).resolve())
+
+
+def call(*args, code=0, plain=False):
+    child = subprocess.run([binary, *([] if plain else ["--json"]), *args],
+                           cwd=root, env=env, capture_output=True, timeout=5)
+    assert child.returncode == code, (args, child.stdout[:500], child.stderr[:500])
+    if plain:
+        return child.stdout
+    return json.loads(child.stdout or child.stderr)
+
+
+def values(line, local=False):
+    result = call("complete", *(["--local"] if local else []), line)
+    assert result["schema_version"] == 1 and result["end"] == len(line.encode())
+    return [item["value"] for item in result["items"]]
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    env = dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS="reader",
+               PATH=directory + ":" + os.environ["PATH"])
+    (root / "git").write_text("#!/bin/sh\ntouch invoked\n")
+    (root / "git").chmod(0o755)
+    for name in ["git", "output", "reply"]:
+        spec = call("describe", name)
+        assert spec == call("help", name)
+        assert spec["example"].encode() in call("help", name, plain=True)
+    assert call("-c", "help git") == call("describe", "git")
+    assert values("git st") == ["status"]
+    assert values("output %1 e") == ["err"]
+    assert values("output %1 ") == call("describe", "output")["arguments"][1]["choices"]
+    assert values("jo") == ["jobs"]
+    assert values("'ex'") == [] and values("'git' st") == []
+    assert call("complete", "complete --local ")["expected"] == "line"
+    for name in ["unknown", "", "git status", "../git"]:
+        assert call("describe", name, code=1)["error"] == "unknown_command"
+    assert not (root / "invoked").exists()
+    (root / "-R").touch()
+    assert values("rm -", local=True) == ["./-R"]
+    path = "a'b | touch injected & 雪"
+    (root / path).write_text("safe")
+    (root / "a\x1b[2J").touch()
+    assert not values("cat a")
+    replacement, = values("cat a", local=True)
+    assert call("parse", "cat " + replacement)["line"]["stages"] == [["cat", path]]
+    assert values("git add one two a", local=True) == [replacement]
+    assert not values("inspect ", local=True) and not home.exists()
+    home.mkdir(mode=0o700)
+    (home / "mail-v1").mkdir()
+    assert not values("%", local=True) and not list((home / "mail-v1").iterdir())
+    for n in range(30):
+        (root / f"many-{n:02}").touch()
+    page = call("complete", "--local", "cat many-")
+    assert page["more"] and len(page["items"]) == 24
+    for invalid in ["%1.err | @lin " + "x" * 16400, "%1.err | @lin '" + '"' * 8400 + "'",
+                    "echo hi | @lin", "%1.err | @lin one two", "exit", "send @lin id 1",
+                    "send lin id nope", "output 1 invalid", "output 1 out 0 0", "wait 1 2"]:
+        script = root / "broken.blush"
+        script.write_text(f"touch ran\n{invalid}\n")
+        call("script", script.name, code=1)
+        assert not (root / "ran").exists(), invalid
+    assert call("jobs") == []
+    assert call("-c", "cat " + replacement, plain=True) == b"safe"
+    assert not (root / "injected").exists()
+    job = call("jobs")[0]["id"]
+    assert values("inspect %", local=True) == [f"%{job}"]
+    assert values(f"%{job}.e", local=True) == [f"%{job}.err"]
+    assert values(f"\\%{job}.e", local=True) == []
+    assert values(f"%{job}.e") == []
+    call("send", "reader", "review", "null")
+    assert values("reply re", local=True) == ["review"]
+    assert not values("reply re") and call("home")["pending"] == ["review"]
+    assert len(call("jobs")) == 1
+    assert not (root / "invoked").exists()
+
+print("Safe command discovery, local completion and whole-script preflight passed.")

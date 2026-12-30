@@ -92,3 +92,20 @@ Run `nix develop -c ./scripts/check` for the full check. During development,
 the job model. For a behavior change, add a counterexample or regression at
 the smallest boundary that exhibits it, then exercise the real shell. Use a
 temporary private home for manual tests.
+
+## Command discovery
+
+`catalog.blood` supplies static versioned descriptions, builtin recognition,
+help and positional hints. The parser checks builtin arity from this table.
+`suggestions.blood` returns a shared replacement range and at most 24 items.
+The prompt applies a unique candidate to the draft and leaves submission to
+the user. Local queries read a directory or bounded indexes only when needed.
+The filesystem provider collects a full listing before filtering, so latency
+can still depend on directory size.
+
+A skill can consult `blush --json describe NAME` and use the declared example
+and effects. An MCP adapter could map specific approved operations to tools
+and pass literal argv. A description conveys no permission. Third-party
+descriptors remain unsupported, including automatic discovery on PATH. Schema
+compatibility, descriptor provenance and revocation need explicit decisions
+before opening the catalog to plugins.

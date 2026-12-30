@@ -1,0 +1,43 @@
+namespace blush
+
+priv fn no_state() -> Session { Session { home: "", who: "reader", cwd: "/", interactive: false } }
+
+test "completion replaces one whole word in the middle of a UTF-8 draft" {
+    provide { std.sys.MemFs } {
+        let text = "printf 雪 | git stxy --short"
+        let cursor = "printf 雪 | git st".len()
+        let edit = Editor { text, cursor }
+        let result = suggest(no_state(), edit.text, edit.cursor, false)?
+        assert result.stage == 1 && result.argument == 1
+        assert result.start == cursor - 2 && result.end == cursor + 2
+        assert accept_suggestion(mut edit, result)
+        assert edit.text == "printf 雪 | git status --short"
+        assert edit.cursor == "printf 雪 | git status".len()
+    }
+}
+
+test "quoted words never turn into special shell operations on Tab" {
+    provide { std.sys.MemFs } {
+        for text in ["'ex'", "\\%1.e", "\\ex", "'output' %1 e"] {
+            let result = suggest(no_state(), text, text.len(), false)?
+            assert result.items.is_empty()
+        }
+        assert suggest(no_state(), "ex'it'", 2, false)?.items.is_empty()
+        let edit = Editor { text: "output %1 ", cursor: 10 }
+        let result = suggest(no_state(), edit.text, edit.cursor, false)?
+        assert result.items.len() == 2
+        assert !accept_suggestion(mut edit, result)
+        assert edit.text == "output %1 " && edit.cursor == 10
+    }
+}
+
+test "a filename suggestion cannot add stages, job references or arguments" {
+    verify.property(seed: 17, trials: 256) { mut t =>
+        let alphabet: Vec<str> = [" ", "a", "雪", "é", "🪻", "'","|", "&", "#", "\\", "(", "$$", "*", "@lin", "%1.err"]
+        let path = ""
+        for _ in 0..(t.pick(16) + 1) { path.push(alphabet[t.pick(alphabet.len())]) }
+        let parsed = inspect_line("cat ${literal_path(path)}")
+        parsed.diagnostic is .None && !parsed.line.background &&
+            parsed.line.stages == [["cat", path.clone()]] && parsed.line.words[0][1].kind == .Literal
+    }
+}

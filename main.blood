@@ -1,5 +1,10 @@
 namespace blush
 
+priv const VERSION: str = "0.1.0-dev"
+
+@derive(std.Json)
+priv struct Version { name: str = "blush", version: str = VERSION }
+
 priv const HELP: str = """
 Blush  •  a shell for people and agents
 
@@ -7,6 +12,9 @@ Blush  •  a shell for people and agents
   blush [options] run -- PROGRAM ARG...     literal arguments
   blush [options] start -- PROGRAM ARG...   detached job
   blush [options] -c 'COMMAND | COMMAND &'
+  blush --version                           show the installed version
+  blush help [NAME] | describe [NAME]       discover arguments, examples and effects
+  blush complete [--local] LINE             ask for the same suggestions as Tab
   blush parse LINE                          inspect syntax without execution
   blush script FILE                         one command per line
   blush jobs | inspect ID | wait ID | cancel ID
@@ -41,8 +49,10 @@ priv fn label(value: str) -> str fails { Problem } {
     value.clone()
 }
 
+priv const MAX_BODY: u64 = 16_384
+
 priv fn payload(text: str) -> std.json.Value fails { Problem } {
-    if text.len() > 16_384 { fail Problem { error: "body_too_large" } }
+    if text.len() > MAX_BODY { fail Problem { error: "body_too_large" } }
     std.json.decode_value_bytes(text, 32) catch { _ => fail Problem { error: "invalid_json" } }
 }
 
@@ -143,6 +153,14 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
     opts
 }
 
+priv fn open_session(opts: Options, interactive: bool) -> Session
+    needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
+    let home = if opts.ephemeral { "" } else { state_path()? }
+    if !opts.ephemeral { ensure_home(home)? }
+    Session { home, who, interactive, cwd: std.sys.Fs.resolve(".")? }
+}
+
 priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
@@ -152,22 +170,41 @@ priv fn cli(move args: Vec<str>) -> u8
         std.sys.Stdio.write_out(render(HELP, true, opts.json))?
         return 0
     }
+    if args.len() == 1 && args[0] == "--version" {
+        if opts.json { emit(std.json.encode(Version {}), true)? }
+        else { std.sys.Stdio.write_out("blush $VERSION\n")? }
+        return 0
+    }
     if !interactive && args[0] == "parse" && args.len() == 2 {
         let parsed = inspect_line(args[1])
         emit(std.json.encode(parsed), opts.json)?
         return if parsed.diagnostic is .Some(_) { 1 } else { 0 }
     }
-    let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
-    let home = if opts.ephemeral { "" } else { state_path()? }
-    if !opts.ephemeral { ensure_home(home)? }
-    let session = Session { home, who, interactive, cwd: std.sys.Fs.resolve(".")? }
+    // Discovery is independent of the home, even when invoked through -c.
+    if !interactive && args[0] == "-c" && args.len() == 2 {
+        let line = parse_line(args[1])?
+        if line.stages.is_empty() { return 0 }
+        if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
+            args = line.stages[0].clone()
+        } else {
+            let session = open_session(opts, false)?
+            return execute_line(mut session, opts, line)?
+        }
+    }
+    if !interactive && discovery_command(args[0]) {
+        let local = args[0] == "complete" && args.len() == 3 && args[1] == "--local"
+        let home = if local && !opts.ephemeral { state_path()? } else { "" }
+        let who = if local && !opts.ephemeral { label(std.sys.Env.var("BLUSH_AS") ?? "local")? } else { "" }
+        let cwd = if local { std.sys.Fs.resolve(".")? } else { "" }
+        return discover(Session { home, who, cwd, interactive: false }, opts, args)?
+    }
+    let session = open_session(opts, interactive)?
     if interactive { return repl(mut session, opts)? }
     match args[0] {
         "__worker" if args.len() == 2 && !opts.ephemeral => {
             let _ = supervise(session.home, number(args[1])?, false, true)?
             0
         }
-        "-c" if args.len() == 2 => execute_line(mut session, opts, parse_line(args[1])?)?,
         "script" if args.len() == 2 && opts.key.is_empty() => {
             let script = std.sys.Fs.read_regular_bounded(args[1], 1_048_576)?
             let text = std.text.from_utf8_slice(script.view_of()) catch {
@@ -177,7 +214,11 @@ priv fn cli(move args: Vec<str>) -> u8
             for line in std.text.lines(text) {
                 let clean = std.text.trim(line)
                 if clean.is_empty() || clean.starts_with("#") { continue }
-                lines.push(parse_line(line)?)
+                let parsed = parse_line(line)?
+                if !parsed.stages.is_empty() && parsed.stages[0][0] == "exit" && !parsed.words[0][0].quoted {
+                    fail Problem { error: "prompt_only" }
+                }
+                lines.push(move parsed)
             }
             for line in lines {
                 let status = execute_line(mut session, opts, line)?

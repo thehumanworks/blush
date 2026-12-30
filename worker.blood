@@ -48,7 +48,8 @@ priv fn supervise(home: str, id: u64, echo: bool, background: bool) -> Job
                 let source = if job.plan.source is .Some(input) {
                     stream_path(home, input.job, input.stream)?
                 } else { "" }
-                let outcome = run_native(job.plan, dir, source, echo, !background)
+                // A keyed job can only read its recorded source or /dev/null.
+                let outcome = run_native(job.plan, dir, source, echo, !background && job.key.is_empty())
                 if outcome.reason == "launch_error" {
                     capture_launch_error(dir, job.plan, mut outcome)?
                 }

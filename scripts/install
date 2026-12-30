@@ -1,0 +1,76 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    echo "Usage: scripts/install [--prefix DIR] [--replace] [BINARY]"
+    echo "       scripts/install [--prefix DIR] --remove"
+}
+
+fail() {
+    echo "blush install: $*" >&2
+    exit 1
+}
+
+prefix=${HOME:+$HOME/.local}
+action=install
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --help) usage; exit 0 ;;
+        --prefix) [ "$#" -ge 2 ] || fail "missing prefix"; prefix=$2; shift ;;
+        --replace|--remove)
+            [ "$action" = install ] || fail "choose one action"
+            action=${1#--} ;;
+        --) shift; break ;;
+        -*) fail "unknown option: $1" ;;
+        *) break ;;
+    esac
+    shift
+done
+[ "$#" -le 1 ] || fail "expected at most one binary"
+case "$prefix" in /*) ;; *) fail "use an absolute prefix" ;; esac
+
+bin=$prefix/bin
+target=$bin/blush
+receipt=$bin/.blush.sha256
+digest() {
+    sum=$(sha256sum < "$1")
+    echo "${sum%% *}"
+}
+
+if [ "$action" = install ]; then
+    for path in "$target" "$receipt"; do
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            fail "$path already exists. Use --replace for an existing Blush install."
+        fi
+    done
+else
+    for path in "$target" "$receipt"; do
+        [ -f "$path" ] && [ ! -L "$path" ] || fail "unmanaged or missing $path"
+    done
+    [ "$(cat "$receipt")" = "$(digest "$target")" ] || fail "$target has changed"
+    if [ "$action" = remove ]; then
+        [ "$#" -eq 0 ] || fail "--remove takes no binary"
+        rm "$target" "$receipt"
+        echo "Removed $target"
+        exit 0
+    fi
+fi
+
+source=${1-./blush}
+[ -f "$source" ] && [ -x "$source" ] || fail "expected an executable at $source"
+mkdir -p "$bin"
+stage=$(mktemp -d "$bin/.blush-install.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+install -m 755 -- "$source" "$stage/blush"
+version=$("$stage/blush" --version) || fail "cannot run $source --version"
+case "$version" in "blush "*) ;; *) fail "unexpected version: $version" ;; esac
+digest "$stage/blush" > "$stage/receipt"
+
+if [ "$action" = replace ]; then
+    mv -Tf "$stage/blush" "$target"
+    mv -Tf "$stage/receipt" "$receipt"
+else
+    ln -T "$stage/blush" "$target"
+    ln -T "$stage/receipt" "$receipt"
+fi
+echo "Installed $version at $target"

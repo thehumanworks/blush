@@ -1,0 +1,71 @@
+namespace blush
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn quick_lookup(name: str) -> bool { is_builtin(name) }
+
+test "the catalog is unambiguous and builtin recognition allocates nothing" {
+    let seen = Set.new<str>()
+    for spec in catalog() {
+        assert seen.insert(spec.name.clone())
+        assert quick_lookup(spec.name) == (spec.kind == "builtin")
+        assert spec.schema_version == 1
+        assert !spec.input.is_empty() && !spec.output.is_empty()
+        assert std.json.encode(describe_command(spec.name)?) == std.json.encode(spec)
+    }
+    assert !quick_lookup("unknown")
+    assert !quick_lookup("git")
+    assert !quick_lookup("run")
+    for name in ["home", "inbox", "send", "read", "reply", "ack", "jobs", "inspect", "output",
+                 "wait", "cancel", "cd", "help", "describe", "complete", "exit"] {
+        assert quick_lookup(name)
+    }
+}
+
+test "each help example parses and agrees with its positional arguments" {
+    for spec in catalog() {
+        let help = command_help(spec)
+        assert help.contains(spec.example) && help.contains(spec.summary)
+        let line = parse_line(spec.example)?
+        assert line.stages.len() == 1
+        let words = line.stages[0]
+        let head: u64 = if spec.kind == "cli" { 1 } else { 0 }
+        if head == 1 { assert words[0] == "blush" }
+        assert words[head] == spec.name
+        let args = words.len() - head - 1
+        let optional = false
+        for i in 0..spec.arguments.len() {
+            let arg = spec.arguments[i]
+            if arg.required { assert !optional && i < args }
+            else { optional = true }
+            if arg.variadic { assert i + 1 == spec.arguments.len() }
+            if i < args && !arg.choices.is_empty() {
+                assert arg.choices.contains(words[head + i + 1])
+            }
+        }
+        if args > spec.arguments.len() {
+            assert !spec.arguments.is_empty() && spec.arguments[spec.arguments.len() - 1].variadic
+        }
+    }
+}
+
+test "help and structured discovery share choices and optional arguments" {
+    assert command_usage(describe_command("output")?) == "output JOB [out|err [OFFSET [LIMIT]]]"
+    assert command_usage(describe_command("run")?) == "run -- PROGRAM [ARG...]"
+    assert command_usage(describe_command("complete")?) == "complete [--local] LINE"
+    let git = describe_command("git")?
+    assert git.kind == "external"
+    assert git.arguments[0].choices.contains("status")
+    for subcommand in git.arguments[0].choices { assert command_help(git).contains(subcommand) }
+}
+
+test "unknown commands and malformed names have one discovery diagnostic" {
+    for name in ["", "Git", "./git", "git status", "git\x00", "__worker"] {
+        let _ = describe_command(name) catch {
+            Problem { error } => {
+                assert error == "unknown_command"
+                continue
+            }
+        }
+        std.test.fail_msg("unexpected descriptor for $name")
+    }
+}

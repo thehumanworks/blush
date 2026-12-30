@@ -11,7 +11,7 @@ priv struct Editor {
 }
 
 @derive(Copy, Eq)
-priv enum EditAction { Editing, Submit, Cancel, Eof, Reject }
+priv enum EditAction { Editing, Submit, Cancel, Eof, Reject, Suggest }
 
 priv fn splice(mut edit: Editor, from: u64, to: u64, value: str) {
     if from == edit.text.len() {
@@ -97,6 +97,10 @@ priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes) ->
             continue
         }
         let b = bytes[i]
+        if b == '\t' {
+            input.consume(i + 1)
+            return .Suggest
+        }
         let start = i
         if b == '\r' || b == '\n' {
             if i + 1 < n && !(b == '\r' && i + 2 == n && bytes[i + 1] == '\n') { return .Reject }
@@ -229,8 +233,43 @@ priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, cols: u64, mut p
     out
 }
 
-priv fn read_command(fd: std.os.Fd, cwd: str, history: Vec<str>, status: u8, color: bool) -> Option<str>
-    needs { std.sys.Tty, std.sys.Stdio } fails { std.sys.IoError } {
+// Tab is the only editor action that queries local context. A unique
+// suggestion edits one token. Displaying alternatives never changes the draft.
+priv fn accept_suggestion(mut edit: Editor, result: Suggestions) -> bool {
+    if result.items.len() != 1 || result.more { return false }
+    let item = result.items[0]
+    let space = item.kind != "directory" && result.end == edit.text.len()
+    let value = if space { "${item.value} " } else { item.value.clone() }
+    splice(mut edit, result.start, result.end, value)
+    true
+}
+
+priv fn complete_edit(mut edit: Editor, session: Session, color: bool) -> str needs { std.sys.Fs } {
+    let result = suggest(session, edit.text, edit.cursor, true) catch {
+        Problem { error: "no_completion" } => return "",
+        Problem { error } => return "  $error\r\n",
+        std.sys.IoError { .. } => return "  Could not read local suggestions.\r\n",
+        issue => return "  Store unavailable ($issue)\r\n",
+    }
+    if accept_suggestion(mut edit, result) { return "" }
+    if result.items.is_empty() {
+        if result.expected == "argument" || result.expected == "command" { return "" }
+        return "  Expected ${result.expected}\r\n"
+    }
+    let list = ""
+    for i in 0..std.num.min(8u64, result.items.len()) {
+        let item = result.items[i]
+        let value = std.text.escape_term_hazards(item.value)
+        list.push(if color { "  $KEY$value$RESET" } else { "  $value" })
+        if !item.summary.is_empty() { list.push("   ${std.text.escape_term_hazards(item.summary)}") }
+        list.push("\r\n")
+    }
+    if result.more || result.items.len() > 8 { list.push("  … type more to narrow the list\r\n") }
+    list
+}
+
+priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str>, status: u8, color: bool) -> Option<str>
+    needs { std.sys.Tty, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let edit = Editor {}
     let input = std.bytes.Bytes.new()
     let previous: u64 = 0
@@ -249,6 +288,15 @@ priv fn read_command(fd: std.os.Fd, cwd: str, history: Vec<str>, status: u8, col
                 std.sys.Stdio.write_out("\r\nBlush discarded unsafe or multiline input.")?
                 return .Some("")
             }
+            .Suggest => {
+                let display = complete_edit(mut edit, session, color)
+                if !display.is_empty() {
+                    std.sys.Stdio.write_out("\r\n$display")?
+                    previous = 0
+                }
+                action = if input.is_empty() { .Editing } else { feed(mut edit, history, mut input) }
+                continue
+            }
             .Eof => return .None,
             .Editing => (),
         }
@@ -257,8 +305,9 @@ priv fn read_command(fd: std.os.Fd, cwd: str, history: Vec<str>, status: u8, col
     }
 }
 
-priv fn edit_line(cwd: str, history: Vec<str>, status: u8) -> Option<str>
-    needs { std.sys.Tty, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+priv fn edit_line(session: Session, history: Vec<str>, status: u8) -> Option<str>
+    needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let cwd = session.cwd
     let home = std.sys.Env.var("HOME") ?? ""
     let path = if !home.is_empty() && cwd == home {
         "~"
@@ -275,7 +324,7 @@ priv fn edit_line(cwd: str, history: Vec<str>, status: u8) -> Option<str>
     errdefer {
         if bracketed { let _ = try std.sys.Stdio.write_out("\x1b[?2004l") }
     }
-    let result = read_command(fd, path, history, status, color)?
+    let result = read_command(fd, session, path, history, status, color)?
     if bracketed { std.sys.Stdio.write_out("\x1b[?2004l")? }
     std.sys.Stdio.write_out("\r\n")?
     std.sys.Tty.restore(fd, mode)?

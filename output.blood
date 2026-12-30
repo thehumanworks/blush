@@ -20,8 +20,12 @@ priv fn stream_total(job: Job, stream: str) -> Option<u64> {
     if stream == "out" { .Some(result.stdout_bytes) } else { .Some(result.stderr_bytes) }
 }
 
-priv fn stream_path(home: str, id: u64, stream: str) -> str fails { Problem } {
+priv fn check_stream(stream: str) fails { Problem } {
     if stream != "out" && stream != "err" { fail Problem { error: "invalid_stream" } }
+}
+
+priv fn stream_path(home: str, id: u64, stream: str) -> str fails { Problem } {
+    check_stream(stream)?
     "${job_dir(home,id)}/$stream"
 }
 
@@ -49,10 +53,14 @@ priv fn capture_launch_error(dir: str, plan: Invocation, mut result: Outcome)
     result.stderr_bytes = size
 }
 
+priv fn check_limit(limit: u64) fails { Problem } {
+    if limit < 1 || limit > 65_536 { fail Problem { error: "invalid_limit" } }
+}
+
 // A cursor is a byte offset supplied by the reader, never shared mutable state.
 priv fn window(home: str, job: Job, stream: str, offset: u64, limit: u64, mut buf: std.bytes.Bytes)
     -> Window needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    if limit < 1 || limit > 65_536 { fail Problem { error: "invalid_limit" } }
+    check_limit(limit)?
     let path = stream_path(home, job.id, stream)?
     let total = stream_total(job, stream)
     let retained: u64 = 0

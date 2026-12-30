@@ -3,13 +3,19 @@ namespace blush
 @derive(std.Json)
 priv struct Reference { job: u64, stream: str, note: str }
 
+priv fn reference_body(id: u64, stream: str, target: Vec<str>) -> str fails { Problem } {
+    let note = if target.len() == 2 { target[1].clone() } else { "" }
+    let body = std.json.encode(Reference { job: id, stream: stream.clone(), note })
+    if body.len() > MAX_BODY { fail Problem { error: "body_too_large" } }
+    body
+}
+
 priv fn handoff(session: Session, opts: Options, id: u64, stream: str, target: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, kv.Error, Problem } {
     if target.len() > 2 || opts.timeout > 0 { fail Problem { error: "invalid_handoff" } }
     let peer = target[0][1..].clone()
-    let note = if target.len() == 2 { target[1].clone() } else { "" }
-    let body = std.json.encode(Reference { job: id, stream: stream.clone(), note })
+    let body = reference_body(id, stream, target)?
     let key = if opts.key.is_empty() {
         let digest = std.hash.blake3("${session.who}/$peer/$body")
         "ref-$id-$stream-${std.enc.hex_str(digest)}"
@@ -72,7 +78,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
     loop {
         Native.reap()
         let _ = Native.interrupted()
-        let .Some(line) = edit_line(session.cwd, history, status)? else { break }
+        let .Some(line) = edit_line(session, history, status)? else { break }
         if std.text.trim(line).is_empty() { continue }
         if std.text.trim(line) == "exit" { break }
         if history.len() == 100 { let _ = history.try_remove(0) }
