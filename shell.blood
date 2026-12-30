@@ -111,7 +111,8 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         if std.text.trim(line).is_empty() { continue }
         if std.text.trim(line) == "exit" { break }
         status = try {
-            let parsed = parse_line(line)?
+            session.locals.remaining = EXPANSION_LIMIT
+            let parsed = parse_bound(line, mut session.locals)?
             if !parsed.stages.is_empty() && !terminal_command(parsed.stages[0][0]) {
                 if history.len() == 100 { let _ = history.try_remove(0) }
                 history.push(line.clone())

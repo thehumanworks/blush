@@ -1,0 +1,113 @@
+"""Exercise argument binding from parsing through real child processes."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary = str(Path(sys.argv[1]).resolve())
+
+
+def run(*args, code=0):
+    p = subprocess.run([binary, *args], cwd=root, env=env, input=b"",
+                       capture_output=True, timeout=12)
+    assert p.returncode == code, (args[:2], p.returncode, p.stdout[:200], p.stderr[:200])
+    return p.stdout or p.stderr
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    env = dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS="dev", BLUSH_PROBE="inherited")
+    script = root / "build.blush"
+
+    # Compare the inspected argv with exactly what arrives through the pipe.
+    values = ["", "雪 | touch injected &\n'\" $(touch injected) * $1", "%1.out", "@lin", "--json"]
+    line = r"""printf '%s\0' $1 "$2" x$2/y '$1' \$2 "\$3" $3 $4 $5 | cat"""
+    expected = [*values[:2], "x" + values[1] + "/y", "$1", "$2", "$3", *values[2:]]
+    parsed = json.loads(run("--json", "parse", line, *values))
+    assert parsed["line"]["stages"] == [["printf", r"%s\0", *expected], ["cat"]]
+    assert all(word["kind"] == "Literal" for word in parsed["line"]["words"][0])
+    assert run("--private", "-c", line, *values) == b"".join(s.encode() + b"\0" for s in expected)
+    assert run("--private", "run", "--", "printf", "%s", "$1") == b"$1"
+
+    # A shell-local name shadows an inherited value only in substitutions.
+    source = "雪 | touch injected &.c"
+    (root / source).write_text("""
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) { puts(getenv("BLUSH_PROBE")); }
+""")
+    script.write_text("""let source $1
+let BLUSH_PROBE $2
+let label "built $BLUSH_PROBE"
+clang -std=c11 ./$source -o probe
+./probe
+env BLUSH_PROBE=$label ./probe
+./probe
+""")
+    output = run("--private", "script", script.name, source, values[1])
+    assert output == f"inherited\nbuilt {values[1]}\ninherited\n".encode()
+    assert not (root / "injected").exists()
+
+    # The budget counts UTF-8 bytes across all lines, including bindings.
+    chunk = "é" * (1 << 15)
+    script.write_text("touch ran\n" + "".join(f"let v{i} $1\n" for i in range(16)))
+    assert json.loads(run("script", script.name, chunk, code=1))["error"] == "binding_limit"
+    assert not home.exists() and not (root / "ran").exists()
+    full = "let v $1\n" * 16
+    script.write_text(full + "printf ok\n")
+    assert run("--private", "script", script.name, chunk) == b"ok"
+    script.write_text("touch ran\n" + full + "let extra $2\n")
+    error = run("--private", "script", script.name, chunk, "x", code=1)
+    assert json.loads(error)["error"] == "expansion_limit" and not (root / "ran").exists()
+    script.write_text("touch ran\nprintf %s $1$1\n")
+    assert json.loads(run("script", script.name, chunk, code=1))["error"] == "argument_too_long"
+    assert not home.exists() and not (root / "ran").exists()
+
+    # Discovery and preflight must reject the same invalid substitution.
+    for bad, value, error in [
+        ("printf $2", "only", "missing_argument"),
+        ("let x $BLUSH_PROBE", "x", "undefined_variable"),
+        ("let bad-name x", "x", "invalid_variable"),
+        ("let name", "x", "usage"),
+        ("let $1 x", "name", "dynamic_command"),
+        ('"$1" ran', "touch", "dynamic_command"),
+        ("printf x | c$1", "at", "dynamic_command"),
+        ("$1 | cat", "%1.out", "dynamic_command"),
+        ("%1.out | $1", "@lin", "dynamic_command"),
+        ("records $1", "count", "dynamic_command"),
+        ('complete $1 "git s"', "--local", "dynamic_command"),
+        ("home $1 0", "--since", "dynamic_command"),
+        ("interact -- $1", "true", "dynamic_command"),
+        ("records where id $1", "not-json", "invalid_json"),
+    ]:
+        issue = json.loads(run("--json", "parse", bad, value, code=1))["diagnostic"]
+        assert issue["error"] == error, (bad, issue)
+        script.write_text(f"touch ran\n{bad}\n")
+        result = json.loads(run("script", script.name, value, code=1))
+        assert result["error"] == error and not (root / "ran").exists(), (bad, result)
+    assert not home.exists()
+    for flag, command, error in [
+        ("--private", "echo $1 &", "private_background"),
+        ("--private", "jobs", "private_job_only"),
+        ("--private", "%1.out", "private_job_only"),
+        ("--json", "interact vi", "terminal_options"),
+    ]:
+        script.write_text(f"touch ran\n{command}\n")
+        assert json.loads(run(flag, "script", script.name, "test", code=1))["error"] == error
+        assert not (root / "ran").exists() and not home.exists()
+    script.write_text("let scratch $1\n")
+    assert not run("script", script.name, values[1])
+    assert json.loads(run("-c", "printf %s $scratch", code=1))["error"] == "undefined_variable"
+    assert json.loads(run("--json", "jobs")) == []
+
+    keyed = ["--json", "--id", "bind", "-c", "printf %s $1"]
+    first = json.loads(run(*keyed, values[1]))
+    retry = json.loads(run(*keyed[:-1], "printf %s $2", "unused", values[1]))
+    assert retry["duplicate"] and retry["id"] == first["id"]
+    assert run("-c", f"%{first['id']}.out") == values[1].encode()
+    assert json.loads(run(*keyed, "changed", code=1))["error"] == "request_conflict"
+
+print("Argument binding, build environment, preflight, private execution and retries passed.")

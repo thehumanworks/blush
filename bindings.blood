@@ -1,0 +1,131 @@
+namespace blush
+
+// A value is appended to the word under construction. It is never lexed as
+// source. A single budget covers repeated expansions across the whole file.
+priv const EXPANSION_LIMIT: u64 = 1_048_576
+
+priv struct Bindings {
+    values: Map<str, str>,
+    symbolic: bool = false,
+    local_bytes: u64 = 0,
+    remaining: u64 = EXPANSION_LIMIT,
+}
+
+priv fn empty_bindings() -> Bindings { Bindings { values: Map.new<str, str>() } }
+
+priv fn arguments(args: Vec<str>) -> Bindings {
+    let scope = empty_bindings()
+    for i in 2..args.len() { scope.values.insert("${i - 1}", args[i].clone()) }
+    move scope
+}
+
+priv fn name_start(b: u8) -> bool { b == '_' || std.text.is_ascii_alpha(b) }
+
+priv fn check_name(name: str) fails { Problem } {
+    if name.is_empty() || !name_start(name.byte(0)) { fail Problem { error: "invalid_variable" } }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        if !name_start(b) && !std.text.is_ascii_digit(b) { fail Problem { error: "invalid_variable" } }
+    }
+}
+
+priv fn variable_end(text: str, start: u64) -> u64 {
+    if start == text.len() { return start }
+    let digits = std.text.is_ascii_digit(text.byte(start))
+    let i = start
+    while i < text.len() {
+        let b = text.byte(i)
+        if !std.text.is_ascii_digit(b) && (digits || !name_start(b)) { break }
+        i += 1
+    }
+    i
+}
+
+priv fn expand(mut scope: Bindings, name: str, mut word: str) fails { Problem } {
+    if scope.symbolic {
+        word.push("$$")
+        word.push(name)
+        return
+    }
+    let .Some(value) = scope.values.get_view(name) else {
+        let missing = if std.text.is_ascii_digit(name.byte(0)) { "missing_argument" } else { "undefined_variable" }
+        fail Problem { error: missing }
+    }
+    if value.len() > scope.remaining { fail Problem { error: "expansion_limit" } }
+    scope.remaining -= value.len()
+    word.push(value)
+}
+
+priv fn bind(mut scope: Bindings, args: Vec<str>) fails { Problem } {
+    if args.len() != 3 { fail Problem { error: "usage" } }
+    check_name(args[1])?
+    let previous = if scope.values.get_view(args[1]) is .Some(old) { args[1].len() + old.len() } else { 0 }
+    let retained = scope.local_bytes - previous + args[1].len() + args[2].len()
+    if retained > EXPANSION_LIMIT { fail Problem { error: "binding_limit" } }
+    scope.local_bytes = retained
+    scope.values.insert(args[1].clone(), args[2].clone())
+}
+
+// The shell chooses its grammar from source, never from an argument. External
+// programs retain their own argument semantics (including env, sh and eval).
+priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
+    if args.is_empty() { return true }
+    if words[0].quoted { return false }
+    match args[0] {
+        "records" | "let" | "home" => args.len() == 1,
+        "interact" => args.len() == 1 || (args.len() == 2 && args[1] == "--"),
+        _ => false,
+    }
+}
+
+priv fn script_lines(text: str, move scope: Bindings) -> Vec<CommandLine> fails { Problem } {
+    let lines: Vec<CommandLine> = []
+    for line in std.text.lines(text) {
+        let clean = std.text.trim(line)
+        if clean.is_empty() || clean.starts_with("#") { continue }
+        let parsed = parse_bound(line, mut scope)?
+        if !parsed.stages.is_empty() && !parsed.words[0][0].quoted {
+            let first = parsed.stages[0]
+            if first[0] == "exit" { fail Problem { error: "prompt_only" } }
+            if first[0] == "let" {
+                bind(mut scope, first)?
+                continue
+            }
+        }
+        lines.push(move parsed)
+    }
+    move lines
+}
+
+// Rendering and Tab retain the source spelling of variables. They never
+// materialize a bound value on screen, even if it looks like a local path.
+priv fn inspect_template(text: str) -> LineInspection {
+    let scope = empty_bindings()
+    scope.symbolic = true
+    inspect_bound(text, mut scope)
+}
+
+priv fn variable_word(word: WordSpan) -> bool {
+    for part in word.parts { if part.kind == .Variable { return true } }
+    false
+}
+
+// Static mode conflicts in a later command should never be discovered after
+// an earlier command has already run. Runtime paths and jobs can still change.
+priv fn check_script_mode(line: CommandLine, opts: Options) fails { Problem } {
+    if line.stages.is_empty() { return }
+    if opts.ephemeral && line.background { fail Problem { error: "private_background" } }
+    let head = line.words[0][0]
+    if head.quoted { return }
+    let name = line.stages[0][0]
+    if terminal_command(name) {
+        if opts.json || opts.timeout > 0 { fail Problem { error: "terminal_options" } }
+        return
+    }
+    if opts.ephemeral && (head.kind != .Literal || (is_builtin(name) && name != "cd" && !discovery_command(name))) {
+        fail Problem { error: "private_job_only" }
+    }
+    if opts.timeout > 0 && line.stages.len() == 2 && line.words[1][0].kind == .Peer {
+        fail Problem { error: "invalid_handoff" }
+    }
+}

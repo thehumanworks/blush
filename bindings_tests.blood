@@ -1,0 +1,44 @@
+namespace blush
+
+test "binding replaces data in place and never rescans shell syntax" {
+    verify.property(seed: 26, trials: 256) { mut t =>
+        let alphabet: Vec<str> = [" ", "雪", "\n", "'", "\"", "\\", "|", "&&", ";", "@agent", "%1.err", "$$1", ">", "`"]
+        let value = ""
+        for _ in 0..t.pick(18) { value.push(alphabet[t.pick(alphabet.len())]) }
+        let scope = arguments(["-c", "", value.clone()])
+        let parsed = inspect_bound("echo \"a$$1\" $$1 | cat", mut scope)
+        parsed.diagnostic is .None && !parsed.line.background &&
+            parsed.line.stages == [["echo", "a$value", value.clone()], ["cat"]] &&
+            scope.remaining == EXPANSION_LIMIT - 2 * value.len()
+    }
+}
+
+test "local reassignment replaces the old bytes and preserves earlier script arguments" {
+    let scope = empty_bindings()
+    bind(mut scope, ["let", "name", "value"])?
+    assert scope.local_bytes == 9
+    bind(mut scope, ["let", "name", ""])?
+    assert scope.local_bytes == 4
+    let lines = script_lines("let v old\necho $$v\nlet v new\necho $$v", move scope)?
+    assert lines.len() == 2 && lines[0].stages == [["echo", "old"]] && lines[1].stages == [["echo", "new"]]
+}
+
+test "Tab replaces a variable name in a quote without exposing its value or damaging adjacent source" {
+    provide { std.sys.MemFs } {
+        let session = no_state()
+        bind(mut session.locals, ["let", "mode", "secret | echo"])?
+        let edit = Editor { text: "echo \"x$$mod/file\"", cursor: "echo \"x$$mo".len() }
+        let offered = suggest(session, edit.text, edit.cursor, true)?
+        assert offered.items.len() == 1 && offered.items[0].value == "$$mode"
+        assert accept_suggestion(mut edit, offered)
+        assert edit.text == "echo \"x$$mode/file\""
+        let output = "output $$job e"
+        assert suggest(session, output, output.len(), true)?.items[0].value == "err"
+        for source in ["wait $$mo", "home --since $$mo", "records where id $$mo"] {
+            assert suggest(session, source, source.len(), true)?.items[0].value == "$$mode"
+        }
+        let prefix = "echo $$mode | records w"
+        let filters = suggest(session, prefix, prefix.len(), true)?
+        assert filters.items.len() == 1 && filters.items[0].value == "where"
+    }
+}

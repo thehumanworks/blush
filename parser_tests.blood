@@ -80,7 +80,7 @@ test "hard errors locate the invalid operator before execution" {
     for byte in [";", "<", ">", "(", ")", "{", "}", "*", "?", "[", "]", "\r", "\n", "~", "$$", "`"] {
         expect_diagnostic("猫 $byte", "unsupported_syntax", 4, 5, false)
     }
-    expect_diagnostic("echo \"$$name\"", "unsupported_syntax", 6, 7, false)
+    expect_diagnostic("echo \"$$name\"", "undefined_variable", 6, 11, false)
     expect_diagnostic("echo \"`x`\"", "unsupported_syntax", 6, 7, false)
     for prefix in ["", "'", "\"", "\\", "\"\\"] {
         expect_diagnostic("$prefix\x00", "nul_byte", prefix.len(), prefix.len() + 1, false)

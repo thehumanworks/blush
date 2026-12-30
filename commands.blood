@@ -169,6 +169,10 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
     fails { kv.Error, Problem, std.sys.IoError } {
     if terminal_command(args[0]) { return attached(session.cwd, session.interactive, opts, args)? }
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
+    if args[0] == "let" {
+        bind(mut session.locals, args)?
+        return 0
+    }
     if args[0] == "cd" && args.len() == 2 {
         let path = if std.path.is_abs(args[1]) { args[1].clone() } else { std.path.join(session.cwd, args[1]) }
         let cwd = std.sys.Fs.resolve(path)?

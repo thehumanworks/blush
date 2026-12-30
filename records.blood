@@ -34,7 +34,7 @@ priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {
     }
 }
 
-priv fn check_records(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool) -> Option<ParseDiagnostic> {
+priv fn check_records(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool, symbolic: bool) -> Option<ParseDiagnostic> {
     if args.len() == 1 { return .None }
     let expected = record_arity(args[1])
     if expected == 0 {
@@ -53,6 +53,7 @@ priv fn check_records(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool
         let at = if last { end } else { words[words.len() - 1].end }
         return .Some(ParseDiagnostic { error: "usage", start: at, end: at, incomplete: last })
     }
+    if symbolic && variable_word(words[expected - 1]) { return .None }
     let _ = record_op(args) catch {
         Problem { error } => return bad_word(error, words[expected - 1]),
     }

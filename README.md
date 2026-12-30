@@ -109,13 +109,13 @@ not accept `--json`, `--timeout-ms`, `--id`, pipelines or background execution.
 | `./blush start -- PROGRAM ARG...` | Start a detached job with closed input and return its receipt. |
 | `./blush -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the prompt. Append `&` for background work. |
 | `./blush --json parse LINE` | Inspect arguments, UTF-8 byte spans, diagnostics and completion position without opening state or executing anything. |
-| `./blush script FILE` | Parse the whole UTF-8 file first, then run one line at a time. Stop at the first foreground failure. |
+| `./blush script FILE [ARG...]` | Parse the whole UTF-8 file first, then run one line at a time. Stop at the first foreground failure. |
 | `./blush --private run -- PROGRAM` | Run in the foreground without creating or accessing Blush state. |
 | `./blush --json --id tests --timeout-ms 30000 start -- make test` | Submit a retryable request with a 30-second execution deadline. |
 
 Put options before the command. Shell words support single quotes, double
 quotes and backslash escapes. Quote wildcard characters to pass them literally.
-Blush rejects unsupported syntax such as expansion, redirection, command
+Blush rejects unsupported syntax such as globbing, redirection, command
 substitution, `&&` and `;`. Scripts can contain blank lines and whole-line
 `#` comments and are limited to 1 MiB. `cd PATH` changes the current session.
 Shell builtins run standalone. Use `run --` to bypass parsing and builtin names.
@@ -130,6 +130,39 @@ these apart from a program explicitly exiting with the same code.
 The prompt highlights source as you type and keeps up to 100 history entries
 in memory. `NO_COLOR=1` disables color. `TERM=dumb` disables ANSI sequences.
 Use `--json` for compact records without styling, including at a terminal.
+
+## Pass arguments without building command strings
+
+Save this as `build.blush` and run `./blush script build.blush 'my program.c' debug`
+from a project containing the source file.
+
+```text
+let source $1
+let mode $2
+clang -std=c11 ./$source -o probe
+env BUILD_MODE=$mode ./probe
+```
+
+Use `$1`, `$2` and so on in a script or with `-c`. Preview the same arguments
+with `./blush --json parse 'printf %s $1' 'a | b'`. One word stays one word,
+even when a value is empty, contains line breaks or looks like Blush syntax.
+Double quotes allow substitution. Single quotes and an escaped dollar keep
+it literal. Local names begin with an ASCII letter or underscore and can
+also contain digits. Tab suggests names without displaying their values.
+
+`let` affects subsequent lines in this script or prompt. Children inherit
+the usual OS environment. Use the external `env` program for an override
+limited to one command. Blush never reads a variable implicitly from the
+environment. Use literal program names, filter operations and binding names.
+Tools still interpret their own arguments, including options and code passed
+to another interpreter.
+
+The whole script binds before its first effect. Source, total substituted
+bytes, and retained local names plus values each have a separate 1 MiB
+limit. A Linux argument can contain at most 131071 bytes. The OS can impose
+a lower combined limit. A retry key compares the resulting arguments.
+Ordinary jobs save those arguments in plaintext. Use `--private` to skip
+Blush storage and keep secrets out of process arguments.
 
 ## Filter structured output
 

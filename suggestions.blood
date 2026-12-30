@@ -98,7 +98,7 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
 priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Suggestions
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if cursor > text.len() || !text.is_char_boundary(cursor) { fail Problem { error: "invalid_cursor" } }
-    let parsed = inspect_line(text[..cursor])
+    let parsed = inspect_template(text[..cursor])
     let .Some(slot) = parsed.completion else { fail Problem { error: "no_completion" } }
     let result = Suggestions { start: slot.start, end: cursor, stage: slot.stage, argument: slot.argument,
                                expected: if slot.argument == 0 { "command" } else { "argument" } }
@@ -106,9 +106,28 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     if slot.stage < parsed.line.words.len() && !parsed.line.words[slot.stage].is_empty() {
         quoted = parsed.line.words[slot.stage][0].quoted
     }
+    if slot.stage < parsed.line.words.len() && slot.argument < parsed.line.words[slot.stage].len() {
+        let word = parsed.line.words[slot.stage][slot.argument]
+        if variable_word(word) {
+            result.expected = "variable"
+            for span in word.parts {
+                if span.kind != .Variable || span.end != cursor { continue }
+                result.start = span.start
+                result.end = variable_end(text, span.start + 1)
+                if local {
+                    let name = text[span.start + 1..cursor]
+                    for key in session.locals.values.keys_view() {
+                        if key.starts_with(name) { offer(mut result, "$$$key", "variable", "local") }
+                        if result.more { break }
+                    }
+                }
+            }
+            return result
+        }
+    }
     // Replace the whole token even when Tab is pressed half way through it.
     if cursor < text.len() {
-        let whole = inspect_line(text)
+        let whole = inspect_template(text)
         if slot.stage < whole.line.words.len() && slot.argument < whole.line.words[slot.stage].len() {
             let word = whole.line.words[slot.stage][slot.argument]
             if word.start == slot.start && word.end >= cursor {

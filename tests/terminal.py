@@ -84,6 +84,9 @@ with tempfile.TemporaryDirectory() as home:
         tty.until(disable)
         assert b"ready\r\n" in tty.prompt()
         assert b"ready\r\n" in tty.command(b"\x1b[A")
+        tty.command(b"let greeting 'hello | literal'")
+        assert b"hello | literal\r\n" in tty.command(b"echo $gree\t")
+        assert b"hello | literal\r\n" in tty.command(b'echo "$greeting" | cat')
         assert b"partial\r\n" in tty.command(b"printf partial")
         latest = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
         assert b"partial\r\n" in tty.command(f"output {latest['id']}".encode())

@@ -146,7 +146,7 @@ priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes) ->
 priv enum Ink { Plain, Command, Literal, Accent }
 
 priv fn paint_input(text: str, start: u64, end: u64) -> str {
-    let parsed = inspect_line(text)
+    let parsed = inspect_template(text)
     let ink = std.Vec.filled(text.len(), Ink.Plain)
     for stage in parsed.line.words {
         for i in 0..stage.len() {
@@ -160,7 +160,7 @@ priv fn paint_input(text: str, start: u64, end: u64) -> str {
             for j in word.start..word.end { ink[j] = color }
             for span in word.parts {
                 for j in span.start..span.end {
-                    ink[j] = if span.kind == .Escape { .Accent } else { .Literal }
+                    ink[j] = if span.kind == .Escape || span.kind == .Variable { .Accent } else { .Literal }
                 }
             }
         }
@@ -238,7 +238,7 @@ priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, cols: u64, mut p
 priv fn accept_suggestion(mut edit: Editor, result: Suggestions) -> bool {
     if result.items.len() != 1 || result.more { return false }
     let item = result.items[0]
-    let space = item.kind != "directory" && result.end == edit.text.len()
+    let space = item.kind != "directory" && item.kind != "variable" && result.end == edit.text.len()
     let value = if space { "${item.value} " } else { item.value.clone() }
     splice(mut edit, result.start, result.end, value)
     true
