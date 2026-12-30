@@ -1,0 +1,17 @@
+# Run from the repository root with the absolute path to the build under test.
+let shell $1
+python3 tests/handoff.py $shell
+python3 tests/shell.py $shell
+python3 tests/terminal.py $shell
+python3 tests/discovery.py $shell
+python3 tests/inputs.py $shell
+python3 tests/install.py $shell
+python3 tests/changes.py $shell
+python3 tests/tails.py $shell
+python3 tests/interact.py $shell
+python3 tests/records.py $shell
+python3 tests/record_pipelines.py $shell
+python3 tests/grants.py $shell
+python3 tests/bindings.py $shell
+python3 tests/redirection.py $shell
+python3 tests/conditionals.py $shell

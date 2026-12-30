@@ -78,14 +78,14 @@ priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
     }
 }
 
-priv fn script_lines(text: str, move scope: Bindings) -> Vec<CommandLine> fails { Problem } {
-    let lines: Vec<CommandLine> = []
+priv fn script_lines(text: str, move scope: Bindings) -> Vec<LineInspection> fails { Problem } {
+    let lines: Vec<LineInspection> = []
     for line in std.text.lines(text) {
         let clean = std.text.trim(line)
         if clean.is_empty() || clean.starts_with("#") { continue }
         let parsed = parse_bound(line, mut scope)?
-        if !parsed.stages.is_empty() && !parsed.words[0][0].quoted {
-            let first = parsed.stages[0]
+        if !parsed.line.stages.is_empty() && !parsed.line.words[0][0].quoted {
+            let first = parsed.line.stages[0]
             if first[0] == "exit" { fail Problem { error: "prompt_only" } }
             if first[0] == "let" {
                 bind(mut scope, first)?

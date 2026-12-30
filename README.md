@@ -116,14 +116,14 @@ not accept `--json`, `--timeout-ms`, `--id`, pipelines or background execution.
 Put options before the command. Shell words support single quotes, double
 quotes and backslash escapes. Quote wildcard characters to pass them literally.
 Blush rejects unsupported syntax such as globbing, command
-substitution, `&&` and `;`. Scripts can contain blank lines and whole-line
+substitution and `;`. Scripts can contain blank lines and whole-line
 `#` comments and are limited to 1 MiB. `cd PATH` changes the current session.
-Shell builtins run standalone. Use `run --` to bypass parsing and builtin names.
+Builtins can run between conditions, outside byte pipes. Use `run --` to bypass parsing and builtin names.
 
 Live pipelines connect up to 32 programs with ordinary byte pipes. Each stage
 has its own status. The final stdout and combined stderr are captured separately.
 The rightmost failure determines the pipeline status, ignoring upstream SIGPIPE
-from early readers. Deadlines return 124, supervision failures 125, launch
+from early readers. Foreground SIGINT takes precedence. Deadlines return 124, supervision failures 125, launch
 failures 127 and cancellation 130. Inspect the reason and stage kinds to tell
 these apart from a program explicitly exiting with the same code.
 
@@ -163,6 +163,30 @@ limit. A Linux argument can contain at most 131071 bytes. The OS can impose
 a lower combined limit. A retry key compares the resulting arguments.
 Ordinary jobs save those arguments in plaintext. Use `--private` to skip
 Blush storage and keep secrets out of process arguments.
+
+## Make the next command depend on the result
+
+```text
+cd project && python3 -m py_compile model.py && python3 test.py > report
+cat < results.jsonl | records count || echo 'could not count results'
+```
+
+Pipes bind first. `&&` runs the next pipeline on success and `||` on failure.
+Both conditions have equal precedence and run left to right. A skipped
+pipeline leaves the status unchanged and creates no job. The entire line
+is checked before execution, including skipped branches. A script stops
+if its last executed command on a line fails. With `--json` each executed
+external pipeline returns its own record.
+
+Keep `let`, `exit`, background jobs and keyed requests on their own lines.
+A suspended terminal program, status 130 or status 125 stops a chain even
+if a recovery branch follows. This also applies when a program deliberately
+returns one of these reserved codes. A foreground stage killed by SIGINT
+sets status 130 even if a later stage handles the interrupt differently.
+Store and transport failures abort the chain.
+
+Blush uses the same language to [build a checkout](scripts/build.blush) and
+[run its integration suites](scripts/integration.blush).
 
 ## Redirect a pipeline
 

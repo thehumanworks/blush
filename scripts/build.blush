@@ -1,0 +1,4 @@
+# Build a locked Blood checkout into an explicit output file.
+let destination $1
+blood pkg fetch
+blood --frozen check && blood --frozen build -o $destination

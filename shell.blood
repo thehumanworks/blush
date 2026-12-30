@@ -113,11 +113,16 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         status = try {
             session.locals.remaining = EXPANSION_LIMIT
             let parsed = parse_bound(line, mut session.locals)?
-            if !parsed.stages.is_empty() && !terminal_command(parsed.stages[0][0]) {
+            if !parsed.following.is_empty() { check_modes(parsed, opts)? }
+            let remember = !parsed.line.stages.is_empty() && !terminal_command(parsed.line.stages[0][0])
+            for part in parsed.following {
+                if terminal_command(part.line.stages[0][0]) { remember = false }
+            }
+            if remember {
                 if history.len() == 100 { let _ = history.try_remove(0) }
                 history.push(line.clone())
             }
-            execute_line(mut session, opts, parsed)?
+            execute_chain(mut session, opts, parsed)?
         } catch {
             Problem { error: "interrupted" } => 130,
             Problem { error } => report(Problem { error }),

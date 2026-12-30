@@ -145,10 +145,8 @@ priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes) ->
 @derive(Copy, Eq)
 priv enum Ink { Plain, Command, Literal, Accent }
 
-priv fn paint_input(text: str, start: u64, end: u64) -> str {
-    let parsed = inspect_template(text)
-    let ink = std.Vec.filled(text.len(), Ink.Plain)
-    for stage in parsed.line.words {
+priv fn color_pipeline(mut ink: Vec<Ink>, line: CommandLine) {
+    for stage in line.words {
         for i in 0..stage.len() {
             let word = stage[i]
             let color: Ink = match word.kind {
@@ -165,10 +163,20 @@ priv fn paint_input(text: str, start: u64, end: u64) -> str {
             }
         }
     }
-    for op in parsed.line.operators { ink[op.start] = .Accent }
-    for target in parsed.line.targets {
+    for op in line.operators { ink[op.start] = .Accent }
+    for target in line.targets {
         for i in target.operator.start..target.operator.end { ink[i] = .Accent }
         for i in target.word.start..target.word.end { ink[i] = .Literal }
+    }
+}
+
+priv fn paint_input(text: str, start: u64, end: u64) -> str {
+    let parsed = inspect_template(text)
+    let ink = std.Vec.filled(text.len(), Ink.Plain)
+    color_pipeline(mut ink, parsed.line)
+    for part in parsed.following {
+        for i in part.operator.start..part.operator.end { ink[i] = .Accent }
+        color_pipeline(mut ink, part.line)
     }
     if parsed.diagnostic is .Some(d) {
         for j in d.start..d.end { ink[j] = .Accent }

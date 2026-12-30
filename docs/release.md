@@ -39,7 +39,7 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | --- | --- | --- |
 | Install, upgrade and remove | `tests/install.py`, [install guide](install.md) | Repeat with two published release versions |
 | Discover without execution | `tests/discovery.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
-| Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/interact.py` | Practical scripting [#23](https://github.com/thehumanworks/blush/issues/23) |
+| Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/interact.py` | Repeat the [build](../scripts/build.blush) and [integration](../scripts/integration.blush) scripts on release candidates |
 | Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, crash fixtures in `tests/shell.py` | Repeat the live upgrade drill across each supported data format |
 | Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py`, `tests/records.py`, `tests/record_pipelines.py`, `grant_tests.blood`, `tests/grants.py` | Test an external sandbox deployment against the [pipe contract](grants.md) |
 | Keep work responsive | [Local measurements](benchmarks.md), `scripts/bench` | Repeat the [history probe](benchmarks.md) on release hardware |

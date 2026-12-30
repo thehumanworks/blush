@@ -158,10 +158,11 @@ with tempfile.TemporaryDirectory() as directory:
         term.prompt()
         term.command(b"interact ./missing-blush-program")
         assert b"not found" in term.prompt()
-        term.command(probe)
+        term.command(probe + b" || touch unexpected")
         term.ready()
         term.send(b"\x1a")
         assert b"suspended" in term.prompt()
+        assert not (work / "unexpected").exists()
         term.command(b"interact true")
         assert b"interactive_job_stopped" in term.prompt()
         term.command(b"fg")
@@ -196,6 +197,10 @@ with tempfile.TemporaryDirectory() as directory:
         while not (work / "hung-up").exists():
             assert time.monotonic() < end, "stopped job did not receive SIGHUP"
             time.sleep(.01)
+    # Suspension ends the chain even after a one-shot shell hangs up the group.
+    with Terminal("--private", "-c", "interact sh -c 'kill -STOP $$' || touch unexpected") as term:
+        term.until(b"suspended outside a prompt")
+        assert term.finish() == 128 + signal.SIGSTOP and not (work / "unexpected").exists()
     # There is no prompt to resume a stopped one-shot invocation.
     with Terminal(*args) as term:
         term.ready()

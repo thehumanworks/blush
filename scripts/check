@@ -11,17 +11,4 @@ clang -std=c11 -Wall -Wextra -Werror -Wno-unused-command-line-argument -fsyntax-
 blood --frozen lint
 blood --frozen test --engine native
 blood --frozen build -o "$build_dir/blush"
-python3 tests/handoff.py "$build_dir/blush"
-python3 tests/shell.py "$build_dir/blush"
-python3 tests/terminal.py "$build_dir/blush"
-python3 tests/discovery.py "$build_dir/blush"
-python3 tests/inputs.py "$build_dir/blush"
-python3 tests/install.py "$build_dir/blush"
-python3 tests/changes.py "$build_dir/blush"
-python3 tests/tails.py "$build_dir/blush"
-python3 tests/interact.py "$build_dir/blush"
-python3 tests/records.py "$build_dir/blush"
-python3 tests/record_pipelines.py "$build_dir/blush"
-python3 tests/grants.py "$build_dir/blush"
-python3 tests/bindings.py "$build_dir/blush"
-python3 tests/redirection.py "$build_dir/blush"
+"$build_dir/blush" --private script scripts/integration.blush "$build_dir/blush"

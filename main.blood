@@ -132,7 +132,7 @@ priv struct Options {
     ephemeral: bool = false,
 }
 
-priv struct Session { home: str, who: str, cwd: str, interactive: bool, locals: Bindings }
+priv struct Session { home: str, who: str, cwd: str, interactive: bool, locals: Bindings, suspended: bool = false }
 
 priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
     let opts = Options {}
@@ -197,10 +197,17 @@ priv fn cli(move args: Vec<str>) -> u8
     // Discovery is independent of the home, even when invoked through -c.
     if !interactive && args[0] == "-c" && args.len() >= 2 {
         let scope = arguments(args)
-        let line = parse_bound(args[1], mut scope)?
+        let parsed = parse_bound(args[1], mut scope)?
+        if !parsed.following.is_empty() {
+            check_modes(parsed, opts)?
+            // The first executed non-discovery branch opens the session.
+            let session = Session { home: "", who: "", cwd: "", interactive: false, locals: empty_bindings() }
+            return execute_chain(mut session, opts, parsed)?
+        }
+        let line = move parsed.line
         if line.stages.is_empty() { return 0 }
         if !line.words[0][0].quoted && terminal_command(line.stages[0][0]) {
-            return attached(std.sys.Fs.resolve(".")?, false, opts, line.stages[0])?
+            return attached(std.sys.Fs.resolve(".")?, false, opts, line.stages[0])?.status
         }
         if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
             args = line.stages[0].clone()
@@ -210,15 +217,9 @@ priv fn cli(move args: Vec<str>) -> u8
         }
     }
     if !interactive && terminal_command(args[0]) {
-        return attached(std.sys.Fs.resolve(".")?, false, opts, args)?
+        return attached(std.sys.Fs.resolve(".")?, false, opts, args)?.status
     }
-    if !interactive && discovery_command(args[0]) {
-        let local = args[0] == "complete" && args.len() == 3 && args[1] == "--local"
-        let home = if local && !opts.ephemeral { state_path()? } else { "" }
-        let who = if local && !opts.ephemeral { label(std.sys.Env.var("BLUSH_AS") ?? "local")? } else { "" }
-        let cwd = if local { std.sys.Fs.resolve(".")? } else { "" }
-        return discover(Session { home, who, cwd, interactive: false, locals: empty_bindings() }, opts, args)?
-    }
+    if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
     if !interactive && args[0] == "script" {
         if args.len() < 2 || !opts.key.is_empty() { fail Problem { error: "usage" } }
         let script = std.sys.Fs.read_regular_bounded(args[1], 1_048_576)?
@@ -227,10 +228,10 @@ priv fn cli(move args: Vec<str>) -> u8
         }
         let lines = script_lines(text, arguments(args))?
         if lines.is_empty() { return 0 }
-        for line in lines { check_script_mode(line, opts)? }
+        for line in lines { check_modes(line, opts)? }
         let session = open_session(opts, false)?
         for line in lines {
-            let status = execute_line(mut session, opts, line)?
+            let status = execute_chain(mut session, opts, line)?
             if status != 0 { return status }
         }
         return 0

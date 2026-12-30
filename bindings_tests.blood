@@ -20,7 +20,7 @@ test "local reassignment replaces the old bytes and preserves earlier script arg
     bind(mut scope, ["let", "name", ""])?
     assert scope.local_bytes == 4
     let lines = script_lines("let v old\necho $$v\nlet v new\necho $$v", move scope)?
-    assert lines.len() == 2 && lines[0].stages == [["echo", "old"]] && lines[1].stages == [["echo", "new"]]
+    assert lines.len() == 2 && lines[0].line.stages == [["echo", "old"]] && lines[1].line.stages == [["echo", "new"]]
 }
 
 test "Tab replaces a variable name in a quote without exposing its value or damaging adjacent source" {

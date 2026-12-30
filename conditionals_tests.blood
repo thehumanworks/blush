@@ -1,0 +1,38 @@
+namespace blush
+
+test "each conditional branches on the last executed pipeline, including skipped branches" {
+    for code in 0..256u64 {
+        let status = code.to_u8()
+        assert should_run(.And, status) == (code == 0)
+        assert should_run(.Or, status) == (code != 0)
+    }
+}
+
+test "a flat conditional chain retains original byte ranges and never splits quoted operators" {
+    verify.property(seed: 28, trials: 128) { mut t =>
+        let source = "echo 'a && b' | cat"
+        let count = t.pick(20) + 1
+        for _ in 0..count {
+            source.push(if t.pick(2) == 1 { "&&" } else { " || " })
+            source.push("printf '雪 || &'")
+        }
+        let parsed = inspect_line(source)
+        if parsed.diagnostic is .Some(_) || parsed.following.len() != count { return false }
+        for part in parsed.following {
+            let op = part.operator
+            let symbol = if op.kind == .And { "&&" } else { "||" }
+            if source[op.start..op.end] != symbol { return false }
+            if part.line.stages != [["printf", "雪 || &"]] { return false }
+            let word = part.line.words[0][1]
+            if source[word.start..word.end] != "'雪 || &'" { return false }
+        }
+        true
+    }
+}
+
+test "conditional syntax distinguishes incomplete tails from impossible prefixes" {
+    expect_diagnostic("x &&", "trailing_condition", 2, 4, true)
+    expect_diagnostic("x || let ", "standalone_builtin", 5, 8, false)
+    expect_diagnostic("x && y &", "conditional_background", 7, 8, false)
+    expect_diagnostic("x | && y", "empty_stage", 4, 5, false)
+}

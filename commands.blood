@@ -168,7 +168,11 @@ priv fn changes(session: Session, args: Vec<str>) -> str
 priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
-    if terminal_command(args[0]) { return attached(session.cwd, session.interactive, opts, args)? }
+    if terminal_command(args[0]) {
+        let result = attached(session.cwd, session.interactive, opts, args)?
+        session.suspended = result.suspended
+        return result.status
+    }
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
     if args[0] == "let" {
         bind(mut session.locals, args)?
@@ -176,8 +180,9 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
     }
     if args[0] == "cd" && args.len() == 2 {
         let path = if std.path.is_abs(args[1]) { args[1].clone() } else { std.path.join(session.cwd, args[1]) }
-        let cwd = std.sys.Fs.resolve(path)?
-        if !(std.sys.Fs.stat(cwd)?.kind is .Dir) { fail Problem { error: "not_directory" } }
+        let cwd = std.sys.Fs.resolve(path) catch { _ => fail Problem { error: "directory_unavailable" } }
+        let stat = std.sys.Fs.stat(cwd) catch { _ => fail Problem { error: "directory_unavailable" } }
+        if !(stat.kind is .Dir) { fail Problem { error: "not_directory" } }
         session.cwd = move cwd
         return 0
     }

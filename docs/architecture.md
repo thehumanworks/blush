@@ -9,6 +9,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Concern | Entry points | Check |
 | --- | --- | --- |
 | Scripts and builtins | [main](../main.blood), [shell](../shell.blood), [commands](../commands.blood) | [shell tests](../tests/shell.py) |
+| Local arguments and control flow | [bindings](../bindings.blood), [conditions](../conditionals.blood), [redirects](../redirect.blood) | [argument tests](../tests/bindings.py), [file tests](../tests/redirection.py), [chains](../tests/conditionals.py) |
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |

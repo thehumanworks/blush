@@ -8,7 +8,7 @@ priv const MAX_EXEC_WORD: u64 = 131_071
 // Half-open UTF-8 byte ranges into the original line. An escape inside
 // double quotes has its own span nested in the enclosing quote span.
 @derive(std.Json, Copy, Eq)
-priv enum SyntaxKind { SingleQuote, DoubleQuote, Escape, Variable, Pipe, Background, Read, Write, Append }
+priv enum SyntaxKind { SingleQuote, DoubleQuote, Escape, Variable, Pipe, Background, Read, Write, Append, And, Or }
 
 @derive(std.Json, Copy, Eq)
 priv struct SyntaxSpan { start: u64, end: u64, kind: SyntaxKind }
@@ -44,6 +44,7 @@ priv struct Completion { stage: u64, argument: u64, start: u64, file: bool = fal
 @derive(std.Json)
 priv struct LineInspection {
     line: CommandLine,
+    following: Vec<Following> = [],
     diagnostic: Option<ParseDiagnostic>,
     completion: Option<Completion>,
 }
@@ -302,11 +303,10 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseD
 
 // Pass a prefix ending at the editor cursor. Completion replaces the range
 // [start, cursor) and addresses an argv slot, including an empty slot after |.
-priv fn inspect_bound(text: str, mut scope: Bindings) -> LineInspection {
+priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineInspection {
     let line = CommandLine { stages: [], background: false }
     let args: Vec<str> = []
     let words: Vec<WordSpan> = []
-    let at: u64 = 0
     let completion: Option<Completion> = .None
     let diagnostic: Option<ParseDiagnostic> = loop {
         while at < text.len() && gap(text.byte(at)) { at += 1 }
@@ -323,6 +323,10 @@ priv fn inspect_bound(text: str, mut scope: Bindings) -> LineInspection {
             let issue = scan_redirect(text, mut scope, mut at, mut line, args, words, mut completion)
             if issue is .Some(_) || at == text.len() { break move issue }
         } else if b == '|' || b == '&' {
+            if at + 1 < text.len() && text.byte(at + 1) == b {
+                if args.is_empty() { break .Some(bad_byte("empty_stage", at)) }
+                break .None
+            }
             if b == '|' && !line.files.output.is_empty() { break .Some(bad_byte("ambiguous_redirection", at)) }
             let kind: SyntaxKind = if b == '|' { .Pipe } else { .Background }
             line.operators.push(SyntaxSpan { start: at, end: at + 1, kind })
@@ -348,7 +352,7 @@ priv fn inspect_bound(text: str, mut scope: Bindings) -> LineInspection {
         line.stages.push(move args)
         line.words.push(move words)
     }
-    if diagnostic is .None { diagnostic = check_line(line, text.len(), scope.symbolic) }
+    if diagnostic is .None { diagnostic = check_line(line, at, scope.symbolic) }
     if diagnostic is .Some(d) && !d.incomplete { completion = .None }
     LineInspection { line, diagnostic, completion }
 }
@@ -360,11 +364,13 @@ priv fn inspect_line(text: str) -> LineInspection {
 
 priv fn parse_line(text: str) -> CommandLine fails { Problem } {
     let scope = empty_bindings()
-    parse_bound(text, mut scope)?
+    let parsed = parse_bound(text, mut scope)?
+    if !parsed.following.is_empty() { fail Problem { error: "expected_pipeline" } }
+    move parsed.line
 }
 
-priv fn parse_bound(text: str, mut scope: Bindings) -> CommandLine fails { Problem } {
+priv fn parse_bound(text: str, mut scope: Bindings) -> LineInspection fails { Problem } {
     let result = inspect_bound(text, mut scope)
     if result.diagnostic is .Some(d) { fail Problem { error: d.error.clone() } }
-    move result.line
+    move result
 }

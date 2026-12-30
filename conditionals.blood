@@ -1,0 +1,105 @@
+namespace blush
+
+// The condition belongs to the pipeline on its right. A flat list makes
+// evaluation left associative and keeps long command lines off the call stack.
+@derive(std.Json)
+priv struct Following { operator: SyntaxSpan, line: CommandLine }
+
+priv fn chain_error(line: CommandLine) -> Option<ParseDiagnostic> {
+    if line.background {
+        let op = line.operators[line.operators.len() - 1]
+        return .Some(bad_byte("conditional_background", op.start))
+    }
+    if !line.stages.is_empty() && !line.words[0][0].quoted {
+        let name = line.stages[0][0]
+        if name == "let" || name == "exit" { return bad_word("standalone_builtin", line.words[0][0]) }
+    }
+    .None
+}
+
+priv fn inspect_bound(text: str, mut scope: Bindings) -> LineInspection {
+    let at: u64 = 0
+    let result = inspect_pipeline(text, mut scope, mut at)
+    if result.diagnostic is .None && at < text.len() { result.diagnostic = chain_error(result.line) }
+    while result.diagnostic is .None && at < text.len() {
+        let start = at
+        let kind: SyntaxKind = if text.byte(at) == '&' { .And } else { .Or }
+        at += 2
+        let operator = SyntaxSpan { start, end: at, kind }
+        let part = inspect_pipeline(text, mut scope, mut at)
+        result.completion = part.completion
+        result.diagnostic = part.diagnostic.clone()
+        if part.diagnostic is .Some(d) && d.incomplete && d.error == "usage" {
+            let issue = chain_error(part.line)
+            if issue is .Some(_) { result.diagnostic = move issue }
+        }
+        if result.diagnostic is .None {
+            if part.line.stages.is_empty() {
+                result.diagnostic = .Some(ParseDiagnostic { error: "trailing_condition", start, end: start + 2, incomplete: true })
+            } else { result.diagnostic = chain_error(part.line) }
+        }
+        result.following.push(Following { operator, line: move part.line })
+    }
+    if result.diagnostic is .Some(d) && (at < text.len() || !d.incomplete) {
+        result.diagnostic = .Some(ParseDiagnostic { error: d.error.clone(), start: d.start, end: d.end, incomplete: false })
+        result.completion = .None
+    }
+    move result
+}
+
+priv fn pipeline_at(parsed: LineInspection, branch: u64) -> view CommandLine {
+    if branch == 0 || branch > parsed.following.len() { return parsed.line }
+    parsed.following[branch - 1].line
+}
+
+priv fn check_modes(parsed: LineInspection, opts: Options) fails { Problem } {
+    if !parsed.following.is_empty() && !opts.key.is_empty() { fail Problem { error: "conditional_request_id" } }
+    check_script_mode(parsed.line, opts)?
+    for part in parsed.following { check_script_mode(part.line, opts)? }
+}
+
+priv fn should_run(kind: SyntaxKind, status: u8) -> bool {
+    (kind == .And && status == 0) || (kind == .Or && status != 0)
+}
+
+// Builtin failures can take a recovery branch. Infrastructure errors (in
+// particular a lost commit acknowledgement) must escape the chain.
+priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    try {
+        if session.who.is_empty() {
+            if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
+                return discover_cli(opts, line.stages[0])?
+            }
+            session = open_session(opts, false)?
+        }
+        execute_line(mut session, opts, line)?
+    } catch {
+        Problem { error: "interrupted" } => 130,
+        Problem { error: "terminal_io_error" } => fail Problem { error: "terminal_io_error" },
+        Problem { error } => report(Problem { error }),
+        _ => ?,
+    }
+}
+
+priv fn stop_chain(status: u8, suspended: bool) -> bool {
+    status == 130 || status == 125 || suspended
+}
+
+priv fn execute_chain(mut session: Session, opts: Options, parsed: LineInspection) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    if parsed.following.is_empty() { return execute_line(mut session, opts, parsed.line)? }
+    session.suspended = false
+    let status = execute_branch(mut session, opts, parsed.line)?
+    if stop_chain(status, session.suspended) { return status }
+    for part in parsed.following {
+        // A skipped branch preserves the previous status for the next condition.
+        if should_run(part.operator.kind, status) {
+            status = execute_branch(mut session, opts, part.line)?
+            if stop_chain(status, session.suspended) { break }
+        }
+    }
+    status
+}

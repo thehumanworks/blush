@@ -86,6 +86,9 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
     }
     if !codes.is_empty() && codes[codes.len() - 1] == 269 { status = 141 }
     let reason = match rc {
+        // A later stage may trap Ctrl-C and exit 1. Do not run a recovery
+        // branch if any foreground stage was actually killed by SIGINT.
+        0 if !plan.background && codes.contains(258) => { status = 130; "interrupted" }
         0 => "finished",
         1 => { status = 124; "timeout" }
         2 => { status = 130; "cancelled" }

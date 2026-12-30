@@ -62,18 +62,22 @@ Reinstall with the same state directory to resume.
 To run a recorded revision directly from GitHub, set `rev` to its full commit
 ID and run `nix run "github:thehumanworks/blush/$rev#blush" -- --version`.
 For a local build, check out that commit in a trusted clone and run these
-commands at the repository root. The default `nix build` selects the same package.
+commands at the repository root. Keep the output link under `.blood` because
+Blood rejects symlinks among source files. If you previously built with the
+default output link, move that `result` symlink outside the source tree before
+running Blood directly.
 
 ```sh
-nix build .#blush
-./result/bin/blush --version
+mkdir -p .blood
+nix build --out-link .blood/result .#blush
+./.blood/result/bin/blush --version
 nix path-info --recursive .#blush
 ```
 
 To install from this checkout, use `nix profile add --profile "$profile" .#blush`
 in place of the GitHub command. Upgrades then read this checkout. Keep it at
 the same path and update it to a reviewed revision before upgrading.
-A `result` link keeps the build alive while it exists. Copying the executable
+The `.blood/result` link keeps the build alive while it exists. Copying the executable
 alone leaves its absolute `/nix/store` dependencies open to garbage collection.
 
 ## Development prefix installer

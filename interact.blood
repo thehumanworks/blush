@@ -4,7 +4,10 @@ namespace blush
 // terminal until it exits or stops. A stopped job belongs to this process.
 priv fn terminal_command(name: str) -> bool { name == "interact" || name == "fg" }
 
-priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> u8
+@derive(Copy)
+priv struct TerminalExit { status: u8, suspended: bool = false }
+
+priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> TerminalExit
     needs { Native, std.sys.Stdio } fails { Problem } {
     if opts.json || opts.timeout != 0 || !opts.key.is_empty() { fail Problem { error: "terminal_options" } }
     let result: i32 = 0
@@ -35,7 +38,7 @@ priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> u8
             else if result == -std.os.EACCES { "permission denied" }
             else { "launch failed" }
         std.sys.Stdio.eprintln("blush: $cause (errno ${-result})")
-        return 127
+        return TerminalExit { status: 127 }
     }
     if result >= 512 {
         if prompt { std.sys.Stdio.eprintln("  suspended · type fg to resume") }
@@ -43,8 +46,7 @@ priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> u8
             std.sys.Stdio.eprintln("  suspended outside a prompt · sending hangup")
             Native.hangup()
         }
-        return (result - 384).to_u8()
+        return TerminalExit { status: (result - 384).to_u8(), suspended: true }
     }
-    if result >= 256 { return (result - 128).to_u8() }
-    result.to_u8()
+    TerminalExit { status: if result >= 256 { (result - 128).to_u8() } else { result.to_u8() } }
 }
