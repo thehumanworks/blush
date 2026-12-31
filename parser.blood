@@ -256,7 +256,7 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
 }
 
 priv fn jobs_head(line: CommandLine) -> bool {
-    !line.stages.is_empty() && line.stages[0].len() == 1 &&
+    !line.stages.is_empty() && !line.stages[0].is_empty() &&
         line.stages[0][0] == "jobs" && !line.words[0][0].quoted
 }
 
@@ -274,6 +274,8 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseD
         if snapshot {
             if i == 0 {
                 if line.background { return bad_word("foreground_jobs_query", head) }
+                let issue = check_builtin(args, words, end, symbolic)
+                if issue is .Some(_) { return move issue }
                 continue
             }
             if head.quoted || args[0] != "records" {

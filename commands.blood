@@ -18,14 +18,15 @@ priv fn check_stages(stages: Vec<Vec<str>>) fails { Problem } {
 }
 
 priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>,
-                   files: Redirects, background: bool, jobs_snapshot: bool = false) -> u8
+                   files: Redirects, background: bool, jobs_snapshot: bool = false,
+                   history: Option<HistoryRequest> = .None) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     check_stages(stages)?
     if !opts.key.is_empty() && !files.input.is_empty() { fail Problem { error: "keyed_file_input" } }
     if !background && !jobs_snapshot && !opts.key.is_empty() && source is .None { check_keyed_input()? }
     let plan = Invocation { stages: stages.clone(), cwd: session.cwd.clone(), source: source.clone(),
-                            files: files.clone(), timeout_ms: opts.timeout, background, jobs_snapshot }
+                            files: files.clone(), timeout_ms: opts.timeout, background, jobs_snapshot, history }
     if opts.ephemeral {
         if background { fail Problem { error: "private_background" } }
         let result = run_native(plan, "", "", !opts.json, true)

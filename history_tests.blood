@@ -1,5 +1,26 @@
 namespace blush
 
+test "the history cursor advances with the input page and only the requested bound affects identity" {
+    verify.property(seed: 43, trials: 128) { mut t =>
+        let bound = 2 + t.pick(10_000)
+        let plan = Invocation { stages: [["/proc/self/exe", "--private", "--json", "records"]],
+                                cwd: "/", source: .None, jobs_snapshot: true, timeout_ms: 0, background: false,
+                                history: .Some(HistoryRequest { before: .Some(bound) }) }
+        let job = Job { id: bound + 1, owner: "a", key: "query", plan, phase: .Queued, outcome: .None }
+        let prior = job.clone()
+        job.history_next = .Some(1 + t.pick(bound - 1))
+        let .Some(page) = page_cursor(job) else { return false }
+        if !page.more || page.next != job.history_next || page.before != .Some(bound) { return false }
+        if job.plan != prior.plan { return false }
+        job.plan.history = .Some(HistoryRequest { before: .Some(bound - 1) })
+        if !(submission(true, job.plan == prior.plan) is .Conflict) { return false }
+        job.plan.history = .Some(HistoryRequest { before: .None })
+        if job.plan == prior.plan { return false }
+        job.plan.history = .None
+        page_cursor(job) is .None && job.plan != prior.plan
+    }
+}
+
 // Check the same range scan that runs against the durable index. IDs need
 // not be contiguous, and the bound may sit between two stored keys.
 priv fn compare_history(mut t: std.Tape) -> bool needs { std.sys.Fs } fails { kv.Error } {

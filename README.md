@@ -349,10 +349,11 @@ The receipt has `jobs_snapshot: true` and `out.ref` points to the filtered
 bytes. Without `--json`, the first run prints the filtered bytes and a retry
 returns a receipt. A fresh key requests a fresh snapshot.
 
-Only built-in `records` filters can follow the plain `jobs` source. The
-last filter can redirect stdout. A query leaves stdin alone and rejects
-`--private`, `&`, `<` and `jobs --history`. To pass the result to another
-program later, pipe the saved `%N.out` reference.
+Only built-in `records` filters can follow `jobs` or
+[`jobs --history`](#find-a-job-when-you-lost-its-id). The last filter can
+redirect stdout. A query leaves stdin alone and rejects `--private`, `&`
+and `<`. To pass the result to another program later, pipe the saved
+`%N.out` reference.
 
 Inside Blush the same filters work between programs or on saved bytes.
 For example, if job 41 wrote one test result per line, select failing tests
@@ -448,6 +449,45 @@ Use `inspect ID` to check which streams are still available. Reading these
 pages never relaunches a job. Private commands have no receipt. History
 is shared within the home and is independent of prompt editing history
 and the 256-event change feed.
+
+### Filter a page without losing the cursor
+
+In Blush, select failed IDs from one history page. The first filter
+receives the full page object, so select its `jobs` array before expanding it.
+
+```text
+jobs --history | records at /jobs | records each | records where code 1 | records get id
+```
+
+For an agent, `--json` puts the original page boundary on the **query
+receipt**. The filtered output is available at `out.ref`. Here is a scan
+from Python, with one new job per page and a distinct retry key per page.
+
+```python
+import json, subprocess, uuid
+
+scan = uuid.uuid4().hex
+before = None
+filters = " | records at /jobs | records each | records where code 1 | records get id"
+while True:
+    source = "jobs --history" if before is None else "jobs --history $1"
+    bound = [] if before is None else [str(before)]
+    request = ["./blush", "--json", "--id", f"{scan}-{before}", "-c", source + filters, *bound]
+    receipt = json.loads(subprocess.check_output(request))
+    ids = subprocess.check_output(["./blush", "-c", receipt["out"]["ref"]])
+    for line in ids.splitlines():
+        print(json.loads(line))
+    page = receipt["history"]
+    if not page["more"]:
+        break
+    before = page["next"]
+```
+
+Save the scan ID and current bound to resume. Retry a lost receipt with the
+same request. Even when a page has no matches, use `history.more` to decide
+whether to continue. The cursor survives capture expiry, but a retry cannot
+recreate expired results. To read that range again, start a fresh query
+with `history.before`. Job phases may have changed.
 
 ## Follow a job report
 

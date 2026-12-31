@@ -75,6 +75,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert values("jobs ") == values("jobs --hi") == ["--history"]
     assert call("complete", "jobs --history ")["expected"] == "before"
     assert call("describe", "jobs")["arguments_with_option"][0]["name"] == "before"
+    assert "history.next" in call("describe", "jobs")["output"]
+    assert "records at /jobs" in call("complete", "jobs --history | ")["items"][0]["summary"]
+    assert b"history.more" in call("help", "jobs", plain=True)
     assert call("parse", "jobs --history $1", "%41")["diagnostic"] is None
     assert call("--private", "jobs", "--history", code=1)["error"] == "private_job_only"
     assert values("'ex'") == [] and values("'git' st") == []

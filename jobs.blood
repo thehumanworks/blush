@@ -33,6 +33,7 @@ priv struct Job {
     plan: Invocation,
     phase: Phase,
     outcome: Option<Outcome>,
+    history_next: Option<u64> = .None,
 }
 
 @derive(std.Json)
@@ -68,6 +69,15 @@ priv fn load_job(mut db: kv.KvDb, home: str, id: u64) -> Job
     // without newer fields. Never infer an input source from argv alone.
     if !job.plan.jobs_snapshot && private_filter(job.plan.stages[0]) {
         job.plan.jobs_snapshot = db.contains("jobs-snapshot/$id")?
+    }
+    if job.plan.history is .None && history_filter(job.plan.stages[0]) {
+        if db.get("history-snapshot/$id")? is .Some(raw) {
+            let cursor = std.json.decode_bytes<HistoryCursor>(raw) catch { _ => fail kv.Error.Corrupt }
+            if cursor.more != (cursor.next is .Some(_)) { fail kv.Error.Corrupt }
+            job.plan.jobs_snapshot = true
+            job.plan.history = .Some(HistoryRequest { before: cursor.before })
+            job.history_next = cursor.next
+        }
     }
     if job.outcome is .Some(old) && setup_failed(old.reason) && old.stderr_bytes == 0 {
         let result = old.clone()
@@ -176,9 +186,15 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
     // Sample exactly once under the admission lock, after resolving retries
     // and before allocating an ID. Reconciliation can advance next_seq.
     let snapshot = ""
+    let history_next: Option<u64> = .None
     if plan.jobs_snapshot {
-        let rows = recent(mut store.db, home)?
-        snapshot = std.json.encode(rows)
+        if plan.history is .Some(request) {
+            let page = history_page(mut store.db, home, request.before)?
+            history_next = page.next
+            snapshot = std.json.encode(page)
+        } else {
+            snapshot = std.json.encode(recent(mut store.db, home)?)
+        }
         snapshot.push("\n")
         if snapshot.len() > 65_536 { fail Problem { error: "snapshot_too_large" } }
     }
@@ -189,13 +205,15 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(home))?
     let guard = std.sys.Fs.lock_path("$dir/dispatch")?
     errdefer std.sys.Fs.Lock.release(move guard)
-    let job = Job { id, key: key.clone(), owner: owner.clone(), plan: plan.clone(), phase: .Queued, outcome: .None }
+    let job = Job { id, key: key.clone(), owner: owner.clone(), plan: plan.clone(), phase: .Queued, outcome: .None, history_next }
     let captures = admit_capture(mut store.db, home, active, id, plan.source)?
     let batch = kv.WriteBatch.new()
     batch.put("captures", std.json.encode(captures))
     let value = std.json.encode(id)
     batch.put("job/$id", std.json.encode(job))
-    if plan.jobs_snapshot { batch.put("jobs-snapshot/$id", value) }
+    if page_cursor(job) is .Some(cursor) {
+        batch.put("history-snapshot/$id", std.json.encode(cursor))
+    } else if plan.jobs_snapshot { batch.put("jobs-snapshot/$id", value) }
     batch.put(recent_key(id), value)
     batch.put("live/$id", value)
     if !key.is_empty() { batch.put(request_key, value) }

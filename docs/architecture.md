@@ -259,6 +259,20 @@ determines whether to return a continuation. A later submission always
 sorts ahead of that range. The historical view omits the extra live-job
 append that keeps the short `jobs` list useful for intervention.
 
+When this page feeds `records`, the same admission lock covers the page
+read and the new query. The plan distinguishes the dashboard, the first
+history page and a page before a numeric ID. `%42` and `42` denote the
+same bound. The receipt records the input page's continuation independently
+of the filters and output retention. Only the requested bound participates
+in retry identity. A query cannot change its own input, and submissions
+after page one sort above every remaining boundary.
+
+An older client may rewrite a job when cancelling it. The stable admission
+batch saves the history cursor under a separate key so a new reader can
+recover both bounds. The history filter's explicit `--private --json`
+arguments distinguish it from a dashboard query for older clients that
+compare argv. Use a history-aware client for all history query retries.
+
 ## Job reports
 
 `reports.blood` derives a view from the saved plan, outcome and current

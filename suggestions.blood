@@ -209,7 +209,10 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         if quoted { return result }
         if slot.stage > 0 && jobs_head(line) {
             if "records".starts_with(prefix) {
-                offer(mut result, "records", "filter", "Filter the jobs snapshot as a JSON array.")
+                let summary = if slot.stage > 1 { "Filter the preceding JSON Lines." }
+                    else if line.stages[0].len() > 1 { "Select the page array with records at /jobs." }
+                    else { "Filter the jobs snapshot as a JSON array." }
+                offer(mut result, "records", "filter", summary)
             }
             return result
         }

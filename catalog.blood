@@ -113,7 +113,8 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
-        output: "array of job summaries, or {jobs, next, more} with --history. Use inspect ID for pipeline and stream details.", effects: ["reconcile jobs"], example: "jobs" },
+        output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Filter receipts keep history.next and history.more.",
+        effects: ["reconcile jobs", "submit a foreground job when piped"], example: "jobs" },
     CommandSpec { name: "inspect", summary: "Pair pipeline programs with outcome.stages in order. Use stderr ID STAGE for one program. Follow source for saved input. jobs_snapshot identifies a jobs query.",
         arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Use refs with -c or at the prompt.",
         effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
@@ -223,6 +224,9 @@ priv fn command_help(spec: CommandSpec) -> str {
         text.push("\n  jobs | records each | records where code 1 | records get id\n")
         text.push("This foreground job sees the 16 most recent jobs plus older active jobs\n")
         text.push("before its own submission. Only records filters may follow jobs.\n")
+        text.push("\n  jobs --history | records at /jobs | records each | records where code 1 | records get id\n")
+        text.push("With --json read the filtered bytes via out.ref. While history.more is true,\n")
+        text.push("pass history.next as BEFORE even when the filter returned no matches.\n")
         text.push("Use --json with --id to get a receipt on both first run and retry.\n")
     }
     if spec.name == "records" {

@@ -174,32 +174,44 @@ print("built")
         assert call(*key, "records count", binary=old, code=1)["error"] == "request_conflict"
         assert call("inspect", snapshot["id"])["jobs_snapshot"]
 
+        # Force a nonempty continuation, then freeze its upper bound.
+        for _ in range(17):
+            newest = call("-c", "records count")
+        boundary = newest["id"]
+        page = call("jobs", "--history", boundary)
+        assert page["more"] and page["next"]
         # A client that predates snapshot queries can still cancel jobs.
         # Its phase update must not erase the original request identity.
         with ExitStack() as slots:
             for i in range(4):
                 lock = slots.enter_context((home / f".slot-{i}.lock").open("a"))
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            request = ["--id", "cancel-query", "-c", query]
-            with subprocess.Popen([target, "--json", *request], cwd=root, env=env, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pending:
-                try:
-                    deadline = time.monotonic() + 5
-                    while True:
-                        latest = call("jobs")[0]
-                        if latest["id"] > snapshot["id"]:
-                            break
-                        assert time.monotonic() < deadline
-                        time.sleep(.01)
-                    assert latest["phase"] == "Queued"
-                    assert call("cancel", latest["id"], binary=old)["phase"] == "Cancelled"
-                    out, err = pending.communicate(timeout=5)
-                    assert pending.returncode == 130 and not err, (out, err)
-                finally:
-                    pending.kill()
-            cancelled = json.loads(out)
-            assert cancelled["jobs_snapshot"] and cancelled["outcome"] is None
-            assert call(*request, code=130) == dict(cancelled, duplicate=True)
+            prior = boundary
+            for key, command in [("cancel-query", query), ("cancel-page", f"jobs --history {boundary} | records count")]:
+                request = ["--id", key, "-c", command]
+                with subprocess.Popen([target, "--json", *request], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pending:
+                    try:
+                        deadline = time.monotonic() + 5
+                        while True:
+                            latest = call("jobs")[0]
+                            if latest["id"] > prior:
+                                break
+                            assert time.monotonic() < deadline
+                            time.sleep(.01)
+                        assert latest["phase"] == "Queued"
+                        assert call("cancel", latest["id"], binary=old)["phase"] == "Cancelled"
+                        out, err = pending.communicate(timeout=5)
+                        assert pending.returncode == 130 and not err, (out, err)
+                    finally:
+                        pending.kill()
+                cancelled = json.loads(out)
+                assert cancelled["jobs_snapshot"] and cancelled["outcome"] is None
+                assert call(*request, code=130) == dict(cancelled, duplicate=True)
+                prior = cancelled["id"]
+                if key == "cancel-page":
+                    assert cancelled["history"] == dict(before=boundary, next=page["next"], more=True)
+                    assert call(*request[:-1], query, code=1)["error"] == "request_conflict"
 
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]

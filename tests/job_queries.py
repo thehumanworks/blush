@@ -48,6 +48,7 @@ def at_prompt(expected):
                 command()
                 assert b"%" + expected in command("jobs")
                 assert command(query) == expected
+                assert command(query.replace("jobs", "jobs --history | records at /jobs")) == expected
                 os.write(master, b"\x04")
                 assert shell.wait(timeout=5) == 0
             finally:
@@ -70,7 +71,9 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Invalid commands, even in skipped branches, fail before any script effects.
     for bad in ["jobs | cat", "jobs | records | cat", "jobs | 'records' each",
-                "jobs | records &", "jobs --history | records", "jobs | records < other",
+                "jobs | records &", "jobs --history | records &", "jobs | records < other",
+                "jobs --history 1 2 | records", "jobs --history | cat", "jobs --history -1 | records",
+                "jobs --history 18446744073709551616 | records", "jobs --history | records < other",
                 "jobs | @lin", "jobs | records where code bad", "cat | jobs | records",
                 "home | records", "inspect 1 | records", "jobs | records | ack msg"]:
         assert record("parse", bad, code=1)["diagnostic"], bad
@@ -79,12 +82,17 @@ with tempfile.TemporaryDirectory() as directory:
     script.write_text(f"touch ran\ntrue || {query}\n")
     run("--private", "script", script, reject=True)
     run("--private", "-c", query, reject=True)
+    run("--private", "-c", "jobs --history | records", reject=True)
+    script.write_text("touch ran\nfalse && jobs --history $1 | records\n")
+    run("script", script, "1 | touch ran", reject=True)
+    run("--json", "-c", "jobs $1 | records", "--history", reject=True)
     assert not (root / "ran").exists() and not home.exists()
 
     assert record("parse", query)["diagnostic"] is None
     assert query.encode() in run("help", "jobs")
     assert "records each" in record("describe", "jobs")["summary"]
-    for prefix in ("jobs | ", "jobs | rec", "jobs | records each | "):
+    for prefix in ("jobs | ", "jobs | rec", "jobs | records each | ",
+                   "jobs --history | ", "jobs --history %12 | records at /jobs | "):
         assert [item["value"] for item in record("complete", prefix)["items"]] == ["records"]
     run("--json", "complete", "--local", "jobs | ./", reject=True)
     assert not home.exists()

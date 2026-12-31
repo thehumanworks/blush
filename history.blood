@@ -1,5 +1,19 @@
 namespace blush
 
+// A first-page request is distinct from the unpaged dashboard. Only the
+// caller's bound participates in retry identity. The next bound is evidence
+// observed at admission, before any filter can discard rows.
+@derive(std.Json, Eq, Copy)
+priv struct HistoryRequest { before: Option<u64> }
+
+@derive(std.Json, Eq, Copy)
+priv struct HistoryCursor { before: Option<u64>, next: Option<u64>, more: bool }
+
+priv fn page_cursor(job: Job) -> Option<HistoryCursor> {
+    let .Some(request) = job.plan.history else { return .None }
+    .Some(HistoryCursor { before: request.before, next: job.history_next, more: job.history_next is .Some(_) })
+}
+
 @derive(std.Json)
 priv struct JobPage {
     jobs: Vec<JobSummary> = [],
@@ -47,17 +61,22 @@ priv fn history_page(mut db: kv.KvDb, home: str, before: Option<u64>) -> JobPage
     page
 }
 
+priv fn history_request(args: Vec<str>) -> HistoryRequest fails { Problem } {
+    if args.len() < 2 || args.len() > 3 || args[1] != "--history" { fail Problem { error: "usage" } }
+    let before: Option<u64> = if args.len() == 3 { .Some(job_number(args[2])?) } else { .None }
+    HistoryRequest { before }
+}
+
 priv fn job_history(home: str, args: Vec<str>, json: bool)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
-    if args.len() > 3 || args[1] != "--history" { fail Problem { error: "usage" } }
-    let before: Option<u64> = if args.len() == 3 { .Some(job_number(args[2])?) } else { .None }
+    let request = history_request(args)?
     let page = {
         let store = connect_store(home)?
         defer release_store(move store)
-        history_page(mut store.db, home, before)?
+        history_page(mut store.db, home, request.before)?
     }
     if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(page), json)? }
-    if page.jobs.is_empty() && before is .Some(_) {
+    if page.jobs.is_empty() && request.before is .Some(_) {
         return std.sys.Stdio.write_out_no_sigpipe("  No earlier jobs.\n")?
     }
     print_jobs(page.jobs, .None)?

@@ -35,6 +35,7 @@ priv struct Invocation {
     cwd: str,
     source: Option<Saved>,
     jobs_snapshot: bool = false,
+    history: Option<HistoryRequest> = .None,
     files: Redirects = Redirects {},
     timeout_ms: u64,
     background: bool,
@@ -181,8 +182,13 @@ priv fn private_filter(first: Vec<str>) -> bool {
     first.len() > 2 && first[0] == "/proc/self/exe" && first[1] == "--private" && first[2] == "records"
 }
 
+priv fn history_filter(first: Vec<str>) -> bool {
+    first.len() > 3 && first[0] == "/proc/self/exe" && first[1] == "--private" &&
+        first[2] == "--json" && first[3] == "records"
+}
+
 priv fn stage_program(first: Vec<str>) -> str {
-    if private_filter(first) { return "records" }
+    if private_filter(first) || history_filter(first) { return "records" }
     if first[0] == "/proc/self/exe" && first.len() > 1 && first[1] == "records" { return "records" }
     program_name(first[0])
 }

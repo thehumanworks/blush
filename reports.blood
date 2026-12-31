@@ -12,7 +12,7 @@ priv struct Program { stage: u64, program: str }
 priv struct Report {
     id: u64, owner: str, program: str, phase: Phase, outcome: Option<Outcome>, duplicate: bool,
     out: StreamReport, err: StreamReport, stdout_redirected: bool,
-    source: Option<str>, jobs_snapshot: bool, pipeline: Vec<Program>,
+    source: Option<str>, jobs_snapshot: bool, history: Option<HistoryCursor>, pipeline: Vec<Program>,
 }
 
 priv fn report_stream(dir: str, job: Job, stream: str) -> StreamReport needs { std.sys.Fs } {
@@ -37,7 +37,7 @@ priv fn emit_report(home: str, job: Job, duplicate: bool, json: bool)
     let dir = job_dir(home, job.id)
     let report = Report {
         id: job.id, owner: job.owner.clone(), program: pipeline[0].program.clone(), phase: job.phase,
-        outcome: job.outcome.clone(), duplicate, source, jobs_snapshot: job.plan.jobs_snapshot, pipeline,
+        outcome: job.outcome.clone(), duplicate, source, jobs_snapshot: job.plan.jobs_snapshot, history: page_cursor(job), pipeline,
         out: report_stream(dir, job, "out"), err: report_stream(dir, job, "err"),
         stdout_redirected: !job.plan.files.output.is_empty(),
     }

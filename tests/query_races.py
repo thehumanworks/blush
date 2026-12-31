@@ -21,7 +21,8 @@ def call(*args, code=0):
 
 
 def query(key):
-    return ["--json", "--id", key, "-c", "jobs | records"]
+    source = "jobs --history" if key.startswith("history-") else "jobs"
+    return ["--json", "--id", key, "-c", source + " | records"]
 
 
 def start(key):
@@ -61,7 +62,7 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
         with (home / ".mail-v1.lock").open("rb") as store:
             # The first submitter briefly takes this lock while it polls.
             fcntl.flock(store, fcntl.LOCK_EX)
-            readers = [start(f"reader-{i}") for i in range(6)]
+            readers = [start(f"{kind}-{i}") for i in range(3) for kind in ("reader", "history")]
         before = queued(1 + len(readers))
         assert before[-2] == oldest
         assert [j["id"] for j in before] == sorted((j["id"] for j in before), reverse=True)
@@ -80,6 +81,10 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
         assert not report["duplicate"]
         snapshot = call("-c", report["out"]["ref"])
         prior = expected.pop(report["id"])
+        if "--history" in reader.args[-1]:
+            assert report["history"] == dict(before=None, next=None, more=False)
+            assert snapshot == dict(jobs=prior, next=None, more=False)
+            continue
         assert snapshot == prior, (report["id"], snapshot, prior)
     assert not expected
     retry = call(*query("interrupted"), code=130)
