@@ -90,13 +90,14 @@ with tempfile.TemporaryDirectory() as directory:
         (job, 1, "stage_truncated"), (sizes, 3, "body_too_large"), (job, 4, "invalid_stage"),
     ]:
         assert call("send-stderr", "dev", "report", source, number, reject=True) == reason
-    call("send-stderr", "@dev", "report", job, 2, reject=True)
+    call("send-stderr", "@@dev", "report", job, 2, reject=True)
     call("send-stderr", "dev", "../report", job, 2, reject=True)
     assert call("home", "--cursor") == cursor
     assert call("inbox", who="dev") == dict(messages=[], more=False)
 
     send = ("send-stderr", "dev", "report", job, 2)
     call(*send, discard=True)  # The sender lost its confirmation.
+    assert call("send-stderr", "@dev", "report", job, 2) == dict(id="report", duplicate=True)
     assert call(*send) == dict(id="report", duplicate=True)
     script.write_text("send-stderr dev report $1 2\n")
     assert call("script", script, f"%{job}") == dict(id="report", duplicate=True)
@@ -116,6 +117,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert call(*literal) == dict(id="literal", duplicate=False)
     assert call("send-stderr", "dev", "literal", job, 2, reject=True) == "id_conflict"
     assert call(*literal) == dict(id="literal", duplicate=True)
+    assert call("read", "literal", "stderr", who="dev", reject=True) == "no_attachment"
+    assert call("read", "report", "stderr", who="other", reject=True) == "not_found"
+    assert call("read", "report", "stderr", who="dev") == body
+    assert call("read", "report", "stderr") == body
 
     assert call("send-stderr", "dev", "fits", sizes, 1) == dict(id="fits", duplicate=False)
     race = ("send-stderr", "dev", "empty", sizes, 2)
@@ -168,6 +173,12 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "fill.blush").write_text("true\n" * (len(retained) - 1))
     call("script", "fill.blush", discard=True)
     assert call("stderr", sizes, 2, reject=True) == "expired"
+    assert call("read", "report", "stderr", who="dev") == body
+    for args in (["read", "report", "stderr"], ["-c", "read report stderr"]):
+        attached = subprocess.check_output([binary, *args], cwd=root,
+                                           env=dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS="dev"),
+                                           timeout=8)
+        assert attached == raw
     cursor = call("home", "--cursor")
     assert call(*send) == dict(id="report", duplicate=True)
     assert call(*race) == dict(id="empty", duplicate=True)

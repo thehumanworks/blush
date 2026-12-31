@@ -279,6 +279,10 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             show_stage_error(session, args, opts.json)?
             return 0
         }
+        "inbox" | "read" => {
+            show_mail(session, opts.json, args)?
+            return 0
+        }
         "output" => {
             output_page(home, args, opts.json, session.interactive)?
             return 0

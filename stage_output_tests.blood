@@ -134,3 +134,27 @@ test "retry identity is independent of capture availability and acknowledgement"
         provide { std.sys.MemFs } { check_stage_retry(mut t) ?? false }
     }
 }
+
+priv fn attachment_trial(mut t: std.Tape) -> bool fails { kv.Error, Problem } {
+    let data: Vec<u8> = []
+    for _ in 0..t.pick(200) { data.push(t.pick(256).to_u8()) }
+    let origin = StageSource { job: 1 + t.pick(1000), stage: 1 + t.pick(MAX_STAGES) }
+    let page = StageError { id: origin.job, stage: origin.stage, offset: 0, total: data.len(),
+                            truncated: false, base64: std.enc.base64_str(data, .Standard) }
+    let message = Message { id: "check", sender: "a", to: "b", reply_to: .None,
+                            body: payload(std.json.encode(page))?, stage_stderr: .Some(origin) }
+    let (_, recovered) = attachment(message)?
+    if recovered != data { return false }
+    let preview = diagnostic_text(data).replace("\n", "")
+    if std.text.escape_term_hazards(preview) != preview { return false }
+    message.stage_stderr = .None
+    let _ = attachment(message) catch {
+        Problem { error } => return error == "no_attachment",
+        _ => ?,
+    }
+    false
+}
+
+test "diagnostic delivery is byte exact, safe to preview and distinct from ordinary mail" {
+    verify.property(seed: 99, trials: 256) { mut t => attachment_trial(mut t) ?? false }
+}

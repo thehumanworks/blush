@@ -27,7 +27,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Job queries | [admission](../jobs.blood), [input](../worker.blood) | [prompt and script](../tests/job_queries.py), [concurrent snapshots](../tests/query_races.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
-| Stage delivery | [stderr](../stage_output.blood), [mailbox](../mailbox.blood) | [delivery and retention](../tests/stage_handoff.py), [retry properties](../stage_output_tests.blood) |
+| Stage delivery | [stderr](../stage_output.blood), [mailbox](../mailbox.blood), [preview](../mail_view.blood) | [delivery and retention](../tests/stage_handoff.py), [retry and byte properties](../stage_output_tests.blood) |
 
 ## Platform boundary
 

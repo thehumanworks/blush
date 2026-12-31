@@ -502,6 +502,7 @@ BLUSH_AS=dev ./blush ack answer-41</code></pre>
       <pre><code>./blush --json send-stderr lin build-41-stage-2 41 2
 BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
       <p>Decode <code>message.body.base64</code> as bytes. <code>message.stage_stderr</code> identifies the job and stage.</p>
+      <p>On main, recipients can read the saved copy directly. In Lin’s Blush session, <code>b inbox</code> lists the attachment. <code>b read build-41-stage-2</code> shows the text with terminal controls escaped. Pipe <code>b read build-41-stage-2 stderr</code> for exact bytes, even after the sender’s log expires. Reading leaves the message pending.</p>
     </section>
 
     <section id="commands">

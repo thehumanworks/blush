@@ -16,9 +16,9 @@ binary = Path(sys.argv[1]).resolve(strict=True)
 build = "python3 prepare.py | clang -x c -c -o - - | cat > main.o"
 
 
-def agent(*args, code=0, discard=False):
+def agent(*args, code=0, discard=False, who="agent"):
     result = subprocess.run(
-        [binary, "--json", *map(str, args)], cwd=repo, env=dict(env, BLUSH_AS="agent"),
+        [binary, "--json", *map(str, args)], cwd=repo, env=dict(env, BLUSH_AS=who),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL if discard else subprocess.PIPE,
         stderr=subprocess.PIPE, timeout=8,
     )
@@ -149,7 +149,10 @@ print('#include "main.c"')
     agent(*delivery, discard=True)
     assert agent(*delivery) == dict(id="diagnostic", duplicate=True)
     with terminal() as dev:
-        reply, diagnostic = json.loads(dev("inbox"))["messages"]
+        summary = dev("inbox")
+        assert b"read diagnostic stderr" in summary and b"base64" not in summary
+        assert b"MISSING" in dev("read diagnostic")
+        reply, diagnostic = agent("inbox", who="dev")["messages"]
         assert reply["reply_to"] == request and reply["body"] == evidence
         assert diagnostic["id"] == "diagnostic" and diagnostic["stage_stderr"] == evidence
         assert diagnostic["body"] == dict(page, id=again["id"])

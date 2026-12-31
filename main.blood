@@ -47,7 +47,7 @@ Blush  •  a shell for coding agents
   blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
   blush home [--cursor | --since N]         catch up from your own bookmark
   blush home --wait CURSOR TIMEOUT_MS       sleep until a visible change
-  blush inbox | read ID | ack ID
+  blush inbox | read ID [stderr] | ack ID   read an attachment even after log expiry
   blush send TO ID JSON | reply ORIGINAL_ID NEW_ID JSON
   blush send-stderr PEER NEW_ID JOB STAGE   copy one complete stage diagnostic into mail
 
@@ -84,6 +84,12 @@ priv fn label(value: str) -> str fails { Problem } {
     value.clone()
 }
 
+// The display prefix belongs to an address, never to a request key or ID.
+priv fn peer_label(value: str) -> str fails { Problem } {
+    if value.starts_with("@") { return label(value[1..].clone())? }
+    label(value)?
+}
+
 priv const MAX_BODY: u64 = 16_384
 
 priv fn payload(text: str) -> std.json.Value fails { Problem } {
@@ -97,11 +103,9 @@ priv fn dispatch(mut db: kv.KvDb, who: str, args: Vec<str>) -> str
     needs { std.sys.Fs } fails { kv.Error, Problem } {
     match args[0] {
         "home" if args.len() == 1 => std.json.encode(home_page(db, who)?),
-        "read" if args.len() == 2 => std.json.encode(read_message(mut db, who, label(args[1])?)?),
-        "inbox" if args.len() == 1 => std.json.encode(inbox(mut db, who)?),
         "ack" if args.len() == 2 => std.json.encode(acknowledge(mut db, who, label(args[1])?)?),
         "send" if args.len() == 4 => {
-            let to = label(args[1])?
+            let to = peer_label(args[1])?
             std.json.encode(post(mut db, who, to, label(args[2])?, payload(args[3])?, .None)?)
         }
         "reply" if args.len() == 4 => {
@@ -158,6 +162,8 @@ priv fn guidance(error: str) -> str {
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
         "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
+        "no_attachment" => "This message has no attached stderr. Use read ID for the message body.",
+        "invalid_label" => "Use 1 to 96 ASCII letters, digits, dots, underscores or hyphens. A peer address may start with @.",
         "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
         "job_name_scope" => "Declare job names in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
         "empty_job_set" => "Every candidate was excluded. Use distinct IDs or remove an exclusion.",

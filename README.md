@@ -1356,8 +1356,25 @@ home. Replace 41 with the actual job ID and choose a new message ID.
 ./blush --json send-stderr lin build-41-stage-2 41 2
 ```
 
-At the prompt the same operation is `send-stderr lin build-41-stage-2 %41 2`.
-The recipient runs `blush --json read build-41-stage-2` and decodes
+In the Bash session the same operation is
+`b send-stderr @lin build-41-stage-2 41 2`. Use the numeric stage you
+previewed. A peer address accepts `lin` or `@lin`. The stored label is `lin`.
+In Lin’s terminal, try these commands.
+
+```bash
+b inbox
+b read build-41-stage-2
+b read build-41-stage-2 stderr | wc -c
+```
+
+An inbox page containing attachments shows a short index on a terminal.
+`b read ID` displays the diagnostic with control characters escaped and
+invalid UTF-8 replaced. Use `b read ID stderr` in a pipe for exact bytes,
+including binary data. An ordinary message gives `no_attachment` even if
+the sender copied the exact JSON. Reading leaves the message pending.
+
+With `--json` or redirected output, `read ID` and `inbox` retain their
+complete envelopes. The recipient can run `blush --json read build-41-stage-2` and decode
 `message.body.base64` as bytes. The body includes the job ID, stage number,
 offset, total and truncation flag from the preview. `message.stage_stderr`
 identifies the source as `{job, stage}` and is null on ordinary mail.

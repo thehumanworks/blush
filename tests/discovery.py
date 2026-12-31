@@ -295,7 +295,7 @@ with tempfile.TemporaryDirectory() as directory:
                     "help records bad", "describe records count extra", "false && help git paths0",
                     "true || describe records wh", "cat | records --help",
                     "wait --any", "wait --any 0", "wait --any -1 2", "wait --any 0 1 2 %bad",
-                    "echo hi | @lin", "%1.err | @lin one two", "exit", "send @lin id 1",
+                    "echo hi | @lin", "%1.err | @lin one two", "exit", "send @@lin id 1", "send @ id 1", "read id typo",
                     "send lin id nope", "output 1 invalid", "output 1 out 0 0", "wait 1 2"]:
         script = root / "broken.blush"
         script.write_text(f"touch ran\n{invalid}\n")

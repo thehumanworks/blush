@@ -1,0 +1,90 @@
+namespace blush
+
+// Print the stored copy, never re-open the sender's capture. Only the
+// separate origin marker written by send-stderr identifies an attachment.
+priv fn attachment(message: Message) -> (StageError, Vec<u8>) fails { Problem, kv.Error } {
+    let .Some(origin) = message.stage_stderr else { fail Problem { error: "no_attachment" } }
+    let page = std.json.decode<StageError>(std.json.encode(message.body)) catch { _ => fail kv.Error.Corrupt }
+    if page.id != origin.job || page.stage != origin.stage || page.offset != 0 ||
+        page.truncated || page.total > STAGE_TAIL { fail kv.Error.Corrupt }
+    let bytes = std.enc.base64_decode_vec(page.base64, .Standard) catch { _ => fail kv.Error.Corrupt }
+    if bytes.len() != page.total { fail kv.Error.Corrupt }
+    (move page, move bytes)
+}
+
+// Preserve actual line breaks. Escape terminal controls on each line,
+// including CR, ESC and bidirectional text controls. A pipe is byte exact.
+priv fn diagnostic_text(bytes: [u8]) -> str {
+    let text = ""
+    let from = 0u64
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' {
+            text.push(std.text.escape_term_hazards(std.text.from_utf8_lossy(bytes[from..i])))
+            text.push("\n")
+            from = i + 1
+        }
+    }
+    if from < bytes.len() {
+        text.push(std.text.escape_term_hazards(std.text.from_utf8_lossy(bytes[from..])))
+        text.push("\n")
+    }
+    text
+}
+
+priv fn mail_index(page: Inbox, native: bool) -> str {
+    let text = ""
+    let command = if native { "read" } else { "blush read" }
+    for message in page.messages {
+        let id = std.text.escape_term_hazards(message.id)
+        text.push("  @${std.text.escape_term_hazards(message.sender)}  $id")
+        if message.stage_stderr is .Some(source) {
+            text.push("  stderr  %${source.job}  stage ${source.stage}  ·  $command $id stderr")
+        } else {
+            let body = std.json.encode(message.body)
+            if body.len() > 160 { text.push("  ·  $command $id") }
+            else { text.push("  ${std.text.escape_term_hazards(body)}") }
+        }
+        text.push("\n")
+    }
+    if page.more { text.push("  More messages pending.\n") }
+    text
+}
+
+priv fn show_mail(session: Session, json: bool, args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, std.sys.IoError, Problem } {
+    let tty = !json && std.sys.Stdio.is_tty(1)
+    if args[0] == "inbox" {
+        if args.len() != 1 { fail Problem { error: "usage" } }
+        let page = {
+            let store = connect_store(session.home)?
+            defer release_store(move store)
+            inbox(mut store.db, session.who)?
+        }
+        if tty {
+            for message in page.messages {
+                if message.stage_stderr is .Some(_) {
+                    return std.sys.Stdio.write_out_no_sigpipe(mail_index(page, session.interactive))?
+                }
+            }
+        }
+        return emit(std.json.encode(page), json)?
+    }
+    if args.len() != 2 && !(args.len() == 3 && args[2] == "stderr") { fail Problem { error: "usage" } }
+    let letter = {
+        let store = connect_store(session.home)?
+        defer release_store(move store)
+        read_message(mut store.db, session.who, label(args[1])?)?
+    }
+    if args.len() == 2 && (!tty || letter.message.stage_stderr is .None) {
+        return emit(std.json.encode(letter), json)?
+    }
+    let (page, bytes) = attachment(letter.message)?
+    if json { return emit(std.json.encode(page), true)? }
+    if !tty { return std.sys.Stdio.write_out_no_sigpipe(bytes)? }
+    if args.len() == 2 {
+        let state = if letter.pending { "pending" } else { "acknowledged" }
+        let header = "@${letter.message.sender} → @${letter.message.to}  ${letter.message.id}"
+        std.sys.Stdio.write_out_no_sigpipe("  ${std.text.escape_term_hazards(header)}  ·  $state  ·  %${page.id} stage ${page.stage}  ·  ${page.total} bytes\n")?
+    }
+    std.sys.Stdio.write_out_no_sigpipe(diagnostic_text(bytes))?
+}

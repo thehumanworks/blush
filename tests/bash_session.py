@@ -181,9 +181,25 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"ok-42" in sh.command("b task check out")
         assert b"check" in sh.command("b tasks")
         sh.finish(0)
-    with session("join", "west", POSIXLY_CORRECT="1", POSIX_PEDANTIC="1", SHELLOPTS="posix") as sh:
+    with session("join", "@west", POSIXLY_CORRECT="1", POSIX_PEDANTIC="1", SHELLOPTS="posix") as sh:
         assert b"@west" in sh.until()
         assert b"request_not_found" in sh.command("b task check")
+        with session("join", "ada") as sender:
+            sender.until()
+            assert b"queued" in sender.command(
+                r"""b task report -- bash -c 'printf "bad\\033[2J\\nline two\\n" >&2; exit 9'""")
+            assert b"exit 9" in sender.command("b task report wait")
+            report = json.loads(
+                run(binary, "--json", "task", "report", env=dict(environment, BLUSH_AS="ada")).stdout)
+            assert b"trace" in sender.command(f"b send-stderr @west trace {report['id']} 1")
+            assert b"note" in sender.command("b send @west note 'true'")
+            index = sh.command("b inbox")
+            assert b"blush read trace stderr" in index and b"base64" not in index and b"note" in index
+            view = sh.command("b read trace")
+            assert b"pending" in view and b"bad\\x1b[2J\r\nline two" in view and b"\x1b[2J" not in view, view
+            assert b"trace" in sh.command("b ack trace")
+            assert b"acknowledged" in sh.command("b read trace")
+            sender.finish(0)
         sh.finish(0)
     # Command mode is a normal process with literal argv and regular pipes.
     child = run(binary, "join", "west", "--", sys.executable, "-c",

@@ -112,7 +112,7 @@ priv fn session_command(opts: Options, move args: Vec<str>, tty: bool) -> u8
     }
     let who = if !args.is_empty() && args[0] == "join" {
         if args.len() < 2 { fail Problem { error: "usage" } }
-        label(args[1])?
+        peer_label(args[1])?
     } else { label(std.sys.Env.var("BLUSH_AS") ?? "local")? }
     if args.len() > 2 {
         if args.len() < 4 || args[2] != "--" || args[3].is_empty() { fail Problem { error: "usage" } }

@@ -77,7 +77,7 @@ priv fn stage_document(move page: StageError, buf: std.bytes.Bytes) -> str {
 priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Receipt
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if args.len() != 5 { fail Problem { error: "usage" } }
-    let to = label(args[1])?
+    let to = peer_label(args[1])?
     let id = label(args[2])?
     let source = StageSource { job: job_number(args[3])?, stage: stage_number(args[4])? }
     if lookup(mut db, id)? is .Some(previous) {
