@@ -1,0 +1,80 @@
+namespace blush
+
+// The planner pins internal records stages to the current executable.
+// An external program called 'records' must retain its ordinary behavior.
+priv fn has_records_filter(plan: Invocation, git_only: bool) -> bool {
+    for i in 0..plan.stages.len() {
+        let stage = plan.stages[i]
+        if stage.len() < 2 || stage[1] != "records" { continue }
+        if stage[0] != "/proc/self/exe" && !plan.local_filters.contains(i) { continue }
+        if !git_only || (stage.len() == 3 && stage[2] == "git-status") { return true }
+    }
+    false
+}
+
+// A failed scan may have produced valid-looking rows or no rows at all.
+// Check the saved job at both boundaries, before decoding raw status and
+// before filtering a previous decoder's stdout. Raw inspection stays open.
+priv fn check_git_source(plan: Invocation, producer: Job, stream: str) fails { Problem } {
+    let failed = exit_status(producer) != 0
+    let redirected = stream == "out" && !producer.plan.files.output.is_empty()
+    if !failed && !redirected { return }
+    if has_records_filter(plan, true) ||
+       (stream == "out" && has_records_filter(producer.plan, true) && has_records_filter(plan, false)) {
+        fail Problem { error: if failed { "failed_source" } else { "redirected_source" } }
+    }
+}
+
+// git status --porcelain=v1 -z without headers. Staging a deletion and
+// using add -N at the same path can also give DA, DR or DC. Reject unknown
+// codes before they could absorb the next change as an original path.
+priv fn git_has_original(status: str) -> bool fails { Problem } {
+    match status {
+        "R " | "RM" | "RT" | "RD" | " R" | "DR" |
+        "C " | "CM" | "CT" | "CD" | " C" | "DC" => true,
+        " M" | " T" | " D" | " A" | "D " | "DA" |
+        "M " | "MM" | "MT" | "MD" | "T " | "TM" | "TT" | "TD" |
+        "A " | "AM" | "AT" | "AD" |
+        "??" | "!!" | "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => false,
+        _ => fail Problem { error: "invalid_git_status" },
+    }
+}
+
+@derive(std.Json)
+priv struct BytePath { base64: str }
+
+// JSON strings preserve normal paths. A tagged object preserves the
+// exact bytes of an undecodable name, even through records get path.
+priv fn git_path_json(bytes: [u8]) -> str fails { Problem } {
+    if bytes.len == 0 { fail Problem { error: "invalid_git_status" } }
+    let path = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => return std.json.encode(BytePath { base64: std.enc.base64_str(bytes, .Standard) }),
+    }
+    std.json.encode(path)
+}
+
+// A nonzero split is relative to the unconsumed row, so the input
+// buffer can move across reads. No path is emitted until its final NUL.
+priv fn git_status_row(bytes: [u8], terminated: bool, mut split: u64) -> Option<str> fails { Problem } {
+    if bytes.len > MAX_RECORD { fail Problem { error: "record_too_large" } }
+    if !terminated { fail Problem { error: "incomplete_git_status" } }
+    let end = if split == 0 { bytes.len } else { split }
+    if end < 4 || end > bytes.len || bytes[2] != ' ' { fail Problem { error: "invalid_git_status" } }
+    let status = std.text.from_utf8_slice(bytes[..2]) catch {
+        std.Malformed { .. } => fail Problem { error: "invalid_git_status" },
+    }
+    let pair = git_has_original(status)?
+    if pair && split == 0 {
+        split = end
+        return .None
+    }
+    let original = if pair {
+        if end >= bytes.len || bytes[end] != 0 { fail Problem { error: "invalid_git_status" } }
+        git_path_json(bytes[end + 1..])?
+    } else { "null" }
+    let path = git_path_json(bytes[3..end])?
+    let row = "{\"status\":${std.json.encode(status)},\"path\":$path,\"original_path\":$original}"
+    if row.len() > MAX_RECORD { fail Problem { error: "record_too_large" } }
+    split = 0
+    .Some(move row)
+}

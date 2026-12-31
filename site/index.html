@@ -329,7 +329,7 @@ END</code></pre>
       <h2>JSON records</h2>
       <p><code>records</code> filters JSON Lines. Use it directly without a home, inside a pipeline or on a saved stream. This query returns IDs of recent jobs with exit code 1.</p>
       <pre><code>./blush --json --rows -c 'jobs | records each | records where code 1 | records get id'</code></pre>
-      <p>Blush takes the job snapshot before queuing the query. Only built-in <code>records</code> filters may follow <code>jobs</code>. A keyed retry recovers the same snapshot’s receipt.</p>
+      <p>Blush takes the job snapshot before queuing the query. Only built-in JSON <code>records</code> filters may follow <code>jobs</code>. A keyed retry recovers the same snapshot’s receipt.</p>
       <dl>
         <dt>each</dt><dd>Expand one array level into individual rows.</dd>
         <dt>get / where</dt><dd>Read a literal top-level key or keep rows whose key matches a JSON value.</dd>
@@ -338,6 +338,26 @@ END</code></pre>
       </dl>
       <pre><code>printf '%s\n' '{"result":{"code":17}}' | ./blush records at /result/code</code></pre>
       <p>A missing path stops <code>at</code> and skips a row for <code>match</code>. Inputs are limited to 1 MiB per line and 32 nested containers. A malformed row stops the stage, potentially after earlier rows reached the next stage.</p>
+
+      <h3 id="git-status">Filter changed Git paths</h3>
+      <p>Run this in a checkout. The filter reads <a href="https://git-scm.com/docs/git-status#_porcelain_format_version_1">Git porcelain v1 with NUL delimiters</a> and emits one JSON object per change. Leave out branch headers.</p>
+      <pre><code>./blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'</code></pre>
+      <dl>
+        <dt>status</dt><dd>Keep both characters. <code>" M"</code> means a worktree edit, <code>"M "</code> a staged edit, <code>"UU"</code> a conflict and <code>"??"</code> an untracked file.</dd>
+        <dt>path</dt><dd>Repository-relative path, or the destination for a rename or copy.</dd>
+        <dt>original_path</dt><dd>The source of a rename or copy. Other rows carry <code>null</code>.</dd>
+      </dl>
+      <p>Each path is text or, for non-UTF-8 bytes, an object with a <code>base64</code> field. Treat filenames as data. This script filters the saved changes and sends a reference to the untracked paths to the local identity <code>review</code>.</p>
+      <pre><code>./blush --json --script-errors script - '"??"' &lt;&lt;'END'
+git status --porcelain=v1 -z --untracked-files=all --renames | records git-status &amp; %changes
+wait %changes
+%changes.out | records where status $1 | records get path &amp; %paths
+wait %paths
+%paths.out | @review "Untracked paths"
+END</code></pre>
+      <p>Use the returned <code>out.ref</code>. For <code>%41.out</code>, use <code>./blush --json --rows inspect 41</code> to read the array. The capture already contains JSON Lines, so skip <code>each</code>. For a raw scan, pipe the saved bytes through <code>records git-status</code> once.</p>
+      <p>Check the entire job’s status. A malformed or unfinished change stops decoding and reports its one-based number in <code>line</code>. Earlier rows can already be on the pipe. Each change and each encoded row must fit in 1 MiB. Check <code>arguments[0].choices</code> in <code>./blush --json describe records</code> for <code>git-status</code> on older builds.</p>
+      <p>A saved scan with failed or redirected stdout cannot supply a complete change list to the decoder. Ordinary byte reads remain available for diagnosis. If another job copies the bytes, check the original scan’s receipt separately.</p>
 
       <h3 id="rows">Read rows with a receipt</h3>
       <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code> or <code>wait</code>. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>

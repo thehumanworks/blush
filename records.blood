@@ -60,6 +60,7 @@ priv enum RecordOp {
     Get { path: Vec<RecordKey> },
     Where { path: Vec<RecordKey>, expected: std.json.Value },
     Count,
+    GitStatus,
 }
 
 // The JSON decoder accepts lone UTF-16 surrogate escapes and replaces
@@ -95,10 +96,10 @@ priv fn record_value(bytes: [u8]) -> std.json.Value fails { Problem } {
     move value
 }
 
-priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "at", "match", "count"]
+priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "at", "match", "count", "git-status"]
 
 priv fn record_arity(op: str) -> u64 {
-    match op { "each" | "count" => 2, "get" | "at" => 3, "where" | "match" => 4, _ => 0 }
+    match op { "each" | "count" | "git-status" => 2, "get" | "at" => 3, "where" | "match" => 4, _ => 0 }
 }
 
 priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {
@@ -109,6 +110,7 @@ priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {
         "get" | "at" => .Get { path: record_path(args[1], args[2])? },
         "where" | "match" => .Where { path: record_path(args[1], args[2])?, expected: record_value(args[3])? },
         "count" => .Count,
+        "git-status" => .GitStatus,
         _ => fail Problem { error: "usage" },
     }
 }
@@ -149,21 +151,28 @@ priv fn write_record(value: std.json.Value) needs { std.sys.Stdio } fails { std.
     std.sys.Stdio.write_out_no_sigpipe("$value\n")?
 }
 
-priv fn filter_record(op: RecordOp, bytes: [u8])
+priv fn filter_record(op: RecordOp, bytes: [u8], terminated: bool, mut split: u64)
     needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
-    let value = record_value(bytes)?
     match op {
-        .Count => (),
-        .Copy => write_record(value)?,
+        .GitStatus => {
+            if git_status_row(bytes, terminated, mut split)? is .Some(row) {
+                std.sys.Stdio.write_out_no_sigpipe("$row\n")?
+            }
+        }
+        .Count => { let _ = record_value(bytes)? }
+        .Copy => write_record(record_value(bytes)?)?,
         .Each => {
+            let value = record_value(bytes)?
             let .List { items } = value else { fail Problem { error: "expected_array" } }
             for i in 0..items.len() { write_record(items.get(i))? }
         }
         .Get { path } => {
+            let value = record_value(bytes)?
             let .Some(item) = lookup_record(value, path) else { fail Problem { error: "missing_field" } }
             write_record(item)?
         }
         .Where { path, expected } => {
+            let value = record_value(bytes)?
             // As for get, the last occurrence wins. Value equality includes
             // number spelling, array order and object member order.
             if lookup_record(value, path) is .Some(item) && item == expected { write_record(value)? }
@@ -177,6 +186,8 @@ priv struct RecordError { error: str, line: u64 }
 priv fn stream_records(op: RecordOp) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let input = std.bytes.Bytes.new()
     let count: u64 = 0
+    let delimiter: u8 = if op is .GitStatus { 0 } else { '\n' }
+    let split = 0u64
     loop {
         // The remaining prefix was already scanned. Allow one byte beyond
         // the limit to distinguish a full-size record from an oversized one.
@@ -184,18 +195,19 @@ priv fn stream_records(op: RecordOp) -> u8 needs { std.sys.Stdio } fails { std.s
         let eof = std.sys.Stdio.read_in_max(mut input, MAX_RECORD + 1 - scan)? == 0
         let start: u64 = 0
         while start < input.len() {
-            let end = std.bytes.find_byte(input.view_of(), scan, input.len(), '\n')
+            let end = std.bytes.find_byte(input.view_of(), scan, input.len(), delimiter)
             if end == input.len() && !eof && end - start <= MAX_RECORD { break }
-            count += 1
-            filter_record(op, input.view_range(start, end)) catch {
+            filter_record(op, input.view_range(start, end), end < input.len(), mut split) catch {
                 Problem { error } => {
-                    std.sys.Stdio.eprintln(std.json.encode(RecordError { error, line: count }))
+                    std.sys.Stdio.eprintln(std.json.encode(RecordError { error, line: count + 1 }))
                     return 1
                 }
                 _ => ?,
             }
-            start = end + 1
-            scan = start
+            scan = end + 1
+            if split != 0 { continue }
+            count += 1
+            start = scan
         }
         if eof { break }
         input.consume(start)

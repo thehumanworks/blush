@@ -112,6 +112,15 @@ with tempfile.TemporaryDirectory() as directory:
         assert spec["example"].encode() in call("help", name, plain=True)
     assert call("-c", "help git") == call("describe", "git")
     assert values("git st") == ["status"]
+    assert "git-status" in call("describe", "git")["summary"]
+    git_rows = "git status --porcelain=v1 -z | records git-status | records "
+    assert values(git_rows + "where ") == ["status", "path", "original_path"]
+    assert values(git_rows + "where status '\"??\"' | records get p") == ["path"]
+    assert values(git_rows + "at /o") == ["/original_path"]
+    assert not values(git_rows + "get path | records get ")
+    assert not values("git status | records get ")
+    assert not values("'records' git-status | records get ")
+    assert not (root / "invoked").exists()
     assert values("output %1 e") == ["err"]
     output = call("describe", "output")
     assert values("output %1 ") == output["arguments"][1]["choices"]

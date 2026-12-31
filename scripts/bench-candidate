@@ -10,4 +10,5 @@ python3 scripts/bench-launch "$binary"
 python3 scripts/bench "$binary" >/dev/null
 python3 scripts/bench "$binary" --redraw-only --samples 500 --warmup 20 >/dev/null
 python3 scripts/bench-rows "$binary"
+python3 scripts/bench-git-status "$binary"
 ./scripts/with-source python3 "$PWD/scripts/bench-history" --jobs 1000 "$binary"

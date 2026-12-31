@@ -153,13 +153,15 @@ priv fn saved_input(home: str, job: Job, stream: str) -> str
 // and their inputs can be pinned, so a full ring always has a victim.
 priv const CAPTURES: u64 = 64
 
-priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, source: Option<Saved>) -> Vec<u64>
+priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, plan: Invocation) -> Vec<u64>
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     // Only a new request needs its source. An existing receipt remains valid
     // even after the source has been evicted.
     let inputs: Vec<u64> = []
-    if source is .Some(input) {
-        let _ = saved_input(home, load_job(mut db, home, input.job)?, input.stream)?
+    if plan.source is .Some(input) {
+        let producer = load_job(mut db, home, input.job)?
+        let _ = saved_input(home, producer, input.stream)?
+        check_git_source(plan, producer, input.stream)?
         inputs.push(input.job)
     }
     let captures: Vec<u64> = []

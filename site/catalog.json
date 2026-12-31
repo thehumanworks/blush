@@ -231,7 +231,7 @@
     "schema_version": 1,
     "name": "records",
     "kind": "filter",
-    "summary": "Use literal keys with get and where. With a JSON Pointer, at selects a nested value and match keeps matching rows.",
+    "summary": "Use literal keys with get and where. With a JSON Pointer, at selects a nested value and match keeps matching rows. Use records git-status to decode git status --porcelain=v1 -z.",
     "options": [],
     "arguments": [
       {
@@ -243,7 +243,8 @@
           "where",
           "at",
           "match",
-          "count"
+          "count",
+          "git-status"
         ],
         "hints": [],
         "variadic": false
@@ -264,8 +265,8 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "JSON Lines",
-    "output": "JSON Lines",
+    "input": "JSON Lines, or NUL-delimited Git porcelain v1 for git-status",
+    "output": "JSON Lines. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes.",
     "effects": [],
     "example": "records match /outcome/code 1"
   },
@@ -975,7 +976,7 @@
     "schema_version": 1,
     "name": "git",
     "kind": "external",
-    "summary": "Work with Git repositories. Common subcommands are shown.",
+    "summary": "Work with Git repositories. For changed files use git status --porcelain=v1 -z --untracked-files=all --renames | records git-status. See help records for selection and path encoding.",
     "options": [],
     "arguments": [
       {

@@ -160,7 +160,7 @@ const index = all('h1,h2,h3,h4').map(heading => {
 
 function usage(entry) {
   if (entry.name === 'home') return 'home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]';
-  if (entry.name === 'records') return 'records [each | get FIELD | where FIELD JSON | at POINTER | match POINTER JSON | count]';
+  if (entry.name === 'records') return 'records [each | get FIELD | where FIELD JSON | at POINTER | match POINTER JSON | count | git-status]';
   function signature(args) {
     let brackets = 0;
     const words = args.map(arg => {

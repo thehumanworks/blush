@@ -217,6 +217,24 @@ priv fn suggest_exclusions(mut result: Suggestions, session: Session, candidates
     }
 }
 
+// Only the explicit decoder establishes these fields. A predicate keeps
+// the input shape, while a projection or external program can change it.
+priv fn git_change_fields(line: CommandLine, stage: u64) -> bool {
+    let index = stage
+    while index > 0 {
+        index -= 1
+        let args = line.stages[index]
+        if args[0] != "records" || line.words[index][0].quoted { return false }
+        if args.len() == 1 { continue }
+        match args[1] {
+            "git-status" => return true,
+            "where" | "match" => continue,
+            _ => return false,
+        }
+    }
+    false
+}
+
 priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Suggestions
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if cursor > text.len() || !text.is_char_boundary(cursor) { fail Problem { error: "invalid_cursor" } }
@@ -350,8 +368,15 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             return result
         }
         let arg = positional[std.num.min(index, last)]
-        if name == "records" && slot.argument == 2 && pointer_op(line.stages[slot.stage][1]) {
-            result.expected = "pointer"
+        if name == "records" && slot.argument == 2 {
+            let pointer = pointer_op(line.stages[slot.stage][1])
+            result.expected = if pointer { "pointer" } else { "field" }
+            if !quoted_operand && git_change_fields(line, slot.stage) {
+                for field in ["status", "path", "original_path"] {
+                    let value = if pointer { "/$field" } else { field.clone() }
+                    if value.starts_with(prefix) { offer(mut result, value, "field", "Git status") }
+                }
+            }
             return result
         }
         result.expected = arg.name.clone()
@@ -393,6 +418,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             }
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
             for choice in arg.choices {
+                if name == "records" && choice == "git-status" && jobs_head(line) { continue }
                 if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
             }
             for hint in arg.hints {

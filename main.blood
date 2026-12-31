@@ -11,6 +11,7 @@ Blush  •  a shell for coding agents
   blush                                     interactive prompt on a terminal
   blush [options] run -- PROGRAM ARG...     literal arguments
   blush records [each|get|where|at|match|count]   filter JSON Lines on stdin
+  blush records git-status                  decode git status --porcelain=v1 -z
   blush interact -- PROGRAM ARG...          give a program the terminal, no capture
   blush [options] start -- PROGRAM ARG...   detached job
   blush [options] -c 'COMMAND | COMMAND &' [ARG...]
@@ -153,9 +154,12 @@ priv fn guidance(error: str) -> str {
         "script_request_id" => "A script can have several effects. Put --id on each retryable launch inside it, as in make test & %tests --id $$1.tests. See help --id.",
         "keyed_file_input" => "A file can change across retries. Pipe a saved stream into the keyed command instead.",
         "request_conflict" => "This key already identifies different work. Check inspect --id KEY before submitting anything else.",
+        "failed_source" => "The saved job failed. Inspect its outcome and err.ref before using its bytes. Git status records require a successful source.",
+        "redirected_source" => "The saved job redirected stdout. Its capture cannot describe the changed files.",
+        "expected_json_filter" => "jobs produces JSON. Use records each, or records at /jobs then records each for history.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
-        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect or wait on a durable job.",
+        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect or wait on a durable job. For saved JSON Lines from %41.out use blush --json --rows inspect 41.",
         _ => "",
     }
 }

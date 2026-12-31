@@ -242,7 +242,7 @@ priv fn submit_locked(mut store: Store, home: str, owner: str, key: str, plan: I
     let guard = std.sys.Fs.lock_path("$dir/dispatch")?
     errdefer std.sys.Fs.Lock.release(move guard)
     let job = Job { id, key: key.clone(), owner: owner.clone(), plan: plan.clone(), phase: .Queued, outcome: .None, history_next }
-    let captures = admit_capture(mut store.db, home, active, id, plan.source)?
+    let captures = admit_capture(mut store.db, home, active, id, plan)?
     let batch = kv.WriteBatch.new()
     batch.put("captures", std.json.encode(captures))
     let value = std.json.encode(id)

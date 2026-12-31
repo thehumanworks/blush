@@ -21,6 +21,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Unix adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
 | JSON Lines | [records](../records.blood) | [filter properties](../records_tests.blood), [pipeline tests](../tests/record_pipelines.py), [nested handoff](../tests/nested_records.py) |
+| Git status | [decoder](../git_status.blood) | [framing properties](../git_status_tests.blood), [worktree and peer replay](../tests/git_status.py) |
 | Job queries | [admission](../jobs.blood), [input](../worker.blood) | [prompt and script](../tests/job_queries.py), [concurrent snapshots](../tests/query_races.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
@@ -256,6 +257,38 @@ The [status test](../runner_tests.blood)
 checks all six phases with no outcome and with each possible exit code.
 Successful background admission and inspection acknowledge the request
 independently of the job's eventual status.
+
+## Decoding a Git change
+
+The caller explicitly selects `records git-status` for
+[porcelain v1 with NUL delimiters](https://git-scm.com/docs/git-status#_porcelain_format_version_1).
+Splitting a byte stream on every NUL would turn a rename or copy into
+two records and could interpret the source name as a status header.
+The [Git writer](https://github.com/git/git/blob/master/wt-status.c)
+emits the destination first. An experiment with a staged removal and
+`git add -N` also produced `DA`, `DR` and `DC` on Git 2.56.1. Unknown
+combinations fail before they can consume another path. There is no
+program-name detection, Git invocation during discovery, or plugin loader.
+
+The JSON and Git paths share one bounded reader and the same backpressure.
+The Git decoder returns a split offset when a second field is needed.
+The reader advances its search past the first NUL while retaining both
+fields in the same buffer. The offset is relative to the unconsumed
+change, so removing earlier records does not invalidate it. Each
+iteration consumes a delimiter, reads more input, or terminates.
+The raw change and encoded row separately respect the 1 MiB limit.
+Only a complete change increments the row counter. Empty input is valid.
+Non-UTF-8 paths become tagged base64 objects. No byte normalization or
+shell parsing occurs.
+
+An unsuccessful stage prevents success of the whole live pipeline.
+For saved input, admission first checks the key and stream retention.
+It also checks the producer's outcome and stdout redirection before
+decoding a saved scan or filtering a saved decoder's stdout. An ordinary
+byte copy is independent work. Blush does not trace data through
+arbitrary external commands. Always inspect the original receipt.
+This adds no stored plan fields. The filter uses the same executable
+selection as the other built-in records operations.
 
 ## Job queries
 

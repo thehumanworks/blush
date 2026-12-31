@@ -438,7 +438,7 @@ bytes. Add [`--rows`](#read-a-small-result-with-its-receipt) for the
 values in the same response. Without `--json`, the first run prints the filtered bytes and a retry
 returns a receipt. A fresh key requests a fresh snapshot.
 
-Only built-in `records` filters can follow `jobs` or
+Only built-in JSON `records` filters can follow `jobs` or
 [`jobs --history`](#find-a-job-when-you-lost-its-id). The last filter can
 redirect stdout. A query leaves stdin alone and rejects `--private`, `&`
 and `<`. To pass the result to another program later, pipe the saved
@@ -486,6 +486,59 @@ one-based line number on stderr. Earlier rows may already have reached the
 next stage. Closing a reader early stops the writer cleanly. Direct
 `blush records` needs no home. In a Blush pipeline, normal job capture and
 `--private` rules apply. Quote the command name to run an external `'records'`.
+
+### Filter changed Git paths
+
+Ask Git for [NUL-delimited porcelain v1](https://git-scm.com/docs/git-status#_porcelain_format_version_1).
+Pipe it into `records git-status` to get one JSON object per change.
+This runs the Git executable on your path. The filter itself reads only stdin.
+
+```sh
+./blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'
+```
+
+| Field | Meaning |
+| --- | --- |
+| `status` | Both Git status characters, including spaces. Examples include `" M"` for a worktree edit, `"M "` for a staged edit, `"UU"` for a conflict and `"??"` for an untracked path. |
+| `path` | Repository-relative path. For a rename or copy this is the destination. |
+| `original_path` | Source of a rename or copy, otherwise JSON `null`. |
+
+A path is a JSON string when its bytes are valid UTF-8. Otherwise the
+value is an object with a `base64` field. For example, the byte 255
+becomes `{"base64":"/w=="}`. Both path fields use this rule. Treat names
+as data. Never splice a filename into a shell command.
+
+To find just the untracked paths and share that selection, first capture
+the changes. This script uses the same result for both operations.
+It sends a reference to the local Blush identity `review`.
+
+```sh
+./blush --json --script-errors script - '"??"' <<'END'
+git status --porcelain=v1 -z --untracked-files=all --renames | records git-status & %changes
+wait %changes
+%changes.out | records where status $1 | records get path & %paths
+wait %paths
+%paths.out | @review "Untracked paths"
+END
+```
+
+Use the exact `out.ref` from a receipt in another shell. If it is
+`%41.out`, use `./blush --json --rows inspect 41` for the array or
+`./blush -c '%41.out | records count'` to count the saved rows. The
+capture holds JSON Lines, so skip `each`. For a saved **raw** Git scan
+use `%41.out | records git-status` first. Do not decode the same stream twice.
+
+Check the job outcome before using any rows. A malformed entry stops the
+stage with a one-based change number in `line`. Earlier rows may already
+have been written. The raw change and encoded row must each fit in 1 MiB
+excluding the final delimiter. Omit branch headers and use `-z`. Blush
+rejects an incomplete last field, an unrecognized status and a missing
+rename source. Saved failed or redirected stdout cannot supply a clean
+Git list to this filter. Ordinary byte reads remain available for diagnosis.
+Copying bytes through another program creates a new job. Its success
+does not establish whether the original Git command succeeded.
+Check for `git-status` in `arguments[0].choices` from
+`./blush --json describe records` before relying on it on older builds.
 
 ### Read a small result with its receipt
 

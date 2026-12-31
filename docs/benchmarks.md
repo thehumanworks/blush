@@ -29,6 +29,27 @@ threshold is used to compare different hosts. The standalone `bench`
 script reports a null toolchain when Blood is absent and a null filesystem
 on macOS. History memory measurements use KiB on both platforms.
 
+## Reading Git status
+
+Run `python3 scripts/bench-git-status ./blush` to compare private
+pipelines in a Git checkout with 500 untracked files. Filenames contain
+spaces, quotes, Unicode and a newline. The probe rotates the order,
+warms up each case three times and reports the median of nine runs.
+It checks the raw bytes or all 500 decoded records outside the timed section.
+
+| Private pipeline | Local Linux median |
+| --- | ---: |
+| Git porcelain v1 with NUL delimiters | 7.30 ms |
+| Same command piped through `records git-status` | 7.68 ms |
+| Same command piped through a short Python converter | 42.45 ms |
+
+These local x86-64 timings include Blush startup, Git, data transfer
+and any converter process. They exclude durable admission and storage.
+The Python control reproduces the single-path UTF-8 case from an agent
+trial. It assumes that every NUL ends a change, so it is unsuitable for
+renames or copies. This measures a specific workflow on a warm checkout.
+Both native archive checks run the same probe.
+
 ## Starting a short command
 
 From a checkout with Python 3.11 and Clang, run

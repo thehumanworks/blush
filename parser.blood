@@ -327,6 +327,7 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<Jo
                 return .Some(ParseDiagnostic { error: "jobs_requires_records", start: head.start,
                                                end: head.end, incomplete: partial })
             }
+            if args.len() > 1 && args[1] == "git-status" { return bad_word("expected_json_filter", words[1]) }
         }
         match head.kind {
             .Job | .Saved => {

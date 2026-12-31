@@ -23,6 +23,7 @@ python3 tests/interact.py $shell
 python3 tests/records.py $shell
 python3 tests/nested_records.py $shell
 python3 tests/record_pipelines.py $shell
+python3 tests/git_status.py $shell
 python3 tests/grants.py $shell
 python3 tests/bindings.py $shell
 python3 tests/script_errors.py $shell

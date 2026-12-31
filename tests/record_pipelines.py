@@ -9,10 +9,12 @@ import tempfile
 binary = str(Path(sys.argv[1]).resolve())
 
 
-def run(*args, code=0, data=b""):
+def run(*args, code=0, data=b"", error=None):
     p = subprocess.run([binary, *args], cwd=root, env=env, input=data,
                        capture_output=True, timeout=12)
-    assert p.returncode == code, (args, p.returncode, p.stdout[:200], p.stderr[:200])
+    assert p.returncode == (1 if error else code), (args, p.returncode, p.stdout[:200], p.stderr[:200])
+    if error:
+        assert not p.stdout and json.loads(p.stderr)["error"] == error, p
     return p.stdout
 
 
@@ -25,18 +27,24 @@ with tempfile.TemporaryDirectory() as directory:
     decoy.chmod(0o755)
     # Invalid operations must stop the whole script before its first effect.
     for bad in ["records bad", "records get", "records count extra", "records where x not-json",
-                "records each extra | cat", "records where x | cat"]:
+                "records each extra | cat", "records where x | cat",
+                "records git-status extra", "jobs | records git-status"]:
         script = root / "bad.blush"
-        script.write_text("touch ran\ncat log | " + bad + "\n")
+        prefix = "" if bad.startswith("jobs") else "cat log | "
+        script.write_text("touch ran\n" + prefix + bad + "\n")
         run("--private", "script", script.name, code=1)
         assert not (root / "ran").exists()
         info = json.loads(run("--json", "parse", bad, code=1))
         assert info["diagnostic"]["incomplete"] == (bad == "records get"), info
+        if bad.startswith("jobs"):
+            assert info["diagnostic"]["error"] == "expected_json_filter"
     cursor = json.loads(run("--json", "parse", "records where key ", code=1))
     assert cursor["diagnostic"]["start"] == len("records where key ")
     for line in ["records count ", "records each ", "records get x ", "records where x 1 "]:
         assert json.loads(run("--json", "complete", line))["expected"] == "end of command"
     assert json.loads(run("--json", "complete", "cat f | records w"))["items"][0]["value"] == "where"
+    assert not json.loads(run("--json", "complete", "jobs | records git-"))["items"]
+    assert json.loads(run("--json", "complete", "records git-status "))["expected"] == "end of command"
     assert run("--private", "-c", "'records' count") == b"external"
     assert run("--private", "-c", "records count", data=b"42\n") == b"1\n"
     assert not home.exists()
@@ -71,5 +79,34 @@ with tempfile.TemporaryDirectory() as directory:
     jobs = run("--json", "jobs")
     ids = run("--private", "-c", "records each | records where code 1 | records get id", data=jobs)
     assert ids.splitlines() == [str(bad["id"]).encode()], ids
+
+    # A saved producer's failure is outside the new pipeline. Never turn
+    # its valid-looking prefix (or redirected stdout) into a clean report.
+    raw = b"?? staged\0"
+    failed = json.loads(run("--json", "-c", "sh -c 'cat; exit 17'", data=raw, code=17))
+    redirected = json.loads(run("--json", "-c", "cat > redirected", data=raw))
+    assert run("-c", failed["out"]["ref"] + " | cat") == raw
+    for job, message in [(failed, "failed_source"), (redirected, "redirected_source")]:
+        for prefix in ["", "cat | "]:
+            query = job["out"]["ref"] + " | " + prefix + "records git-status | records count"
+            run("--json", "--rows", "--id", "unused", "-c", query, error=message)
+    run("--json", "inspect", "--id", "unused", error="request_not_found")
+    partial = json.loads(run("--json", "--rows", "-c", "cat | records git-status",
+                             data=raw + b"R  incomplete\0", code=1))
+    assert partial["failure_stage"] == 2 and partial["out"]["rows_state"] == "failed"
+    assert partial["out"]["rows"] is None
+    ref = partial["out"]["ref"]
+    run("--json", "--rows", "-c", ref + " | records count", error="failed_source")
+    assert json.loads(run("-c", ref + " | cat"))["path"] == "staged"
+    assert run("-c", ref + " | 'records' count") == b"external"
+    assert run("-c", partial["err"]["ref"] + " | records get line") == b"2\n"
+    accepted = json.loads(run("--json", "-c", "cat", data=raw))
+    capture = home / f"run-{accepted['id']}/out"
+    query = accepted["out"]["ref"] + " | records git-status"
+    key = ["--json", "--rows", "--id", "saved-status", "-c", query]
+    result = json.loads(run(*key))
+    capture.write_bytes(raw[:-2])
+    run("--json", "-c", query, error="incomplete_stream")
+    assert json.loads(run(*key)) == dict(result, duplicate=True)
 
 print("Build records, saved pipelines, discovery, preflight, retry and stage status passed.")

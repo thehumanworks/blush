@@ -31,6 +31,12 @@ every 40 ms. It [skips most quiet store reads](benchmarks.md#waiting-for-a-worke
 The terminal test requires an interrupt received while waiting for the
 store lock to leave a cancelled job with no recorded start.
 
+The [Git status filter](../README.md#filter-changed-git-paths) turns
+porcelain v1 into JSON Lines. Both packages run a disposable Git fixture
+with a conflict, rename, unusual paths, failed scans, saved selection
+and handoff to another identity. The [benchmark](benchmarks.md#reading-git-status)
+checks the decoded rows against a real checkout.
+
 ## Candidate record for 0.1.0-rc.4
 
 The [candidate commit](https://github.com/thehumanworks/blush/commit/0ea875e735e7c1a6b28f5e1b4939bb914fd12930)

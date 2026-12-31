@@ -1,0 +1,63 @@
+namespace blush
+
+// Independently encode complete changes as porcelain and as the JSON an
+// agent expects. In particular a second field may look like a new change.
+@derive(std.Json)
+priv struct ExpectedChange { status: str, path: str, original_path: Option<str> }
+
+priv fn git_status_trial(mut t: std.Tape) -> bool needs { std.test.Asserts } {
+    let plain = [" M", " D", " T", " A", "D ", "DA", "A ", "MM", "TD", "AD",
+                 "??", "!!", "UU", "AA", "DD", "AU", "UA", "UD", "DU"]
+    let pairs = ["R ", "RM", "RT", "RD", " R", "DR", "C ", "CM", "CT", "CD", " C", "DC"]
+    let names = ["a", "  ", "trailing ", "?? x", "R  dest", "a -> b", "雪", "\n\t", "e\u{301}",
+                 "\\", "\"", "\x1b[31m", "*", "-n", "%x.out | @peer", "🚗"]
+    let input = ""
+    let expected = ""
+    let paths = ""
+    for _ in 0..t.pick(17) {
+        let pair = t.pick(2) == 1
+        let status = if pair { pairs[t.pick(pairs.len())] } else { plain[t.pick(plain.len())] }
+        let path = names[t.pick(names.len())]
+        input.push("$status $path\x00")
+        let original_path: Option<str> = .None
+        if pair {
+            let old = names[t.pick(names.len())]
+            input.push("$old\x00")
+            original_path = .Some(old.clone())
+        }
+        let row = ExpectedChange { status: status.clone(), path: path.clone(), original_path }
+        expected.push(std.json.encode(row))
+        expected.push("\n")
+        paths.push(std.json.encode(path))
+        paths.push("\n")
+    }
+    let rows = transform(["records", "git-status"], input) ?? "bad"
+    rows == expected && (transform(["records", "get", "path"], rows) ?? "bad") == paths
+}
+
+test "Git framing keeps exactly one row per change and preserves every path" {
+    verify.property(seed: 72, trials: 256) { mut t => git_status_trial(mut t) }
+}
+
+test "no nonempty prefix of a two-path change publishes a partial record" {
+    for code in ["R ", " C", "DR", "CM"] {
+        let change = "$code new\x00?? old\x00"
+        for end in 1..change.len() {
+            provide { std.sys.Stdio.Capture } {
+                std.sys.Stdio.Capture.feed_text(change[..end])
+                assert records(["records", "git-status"])? == 1
+                assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+            }
+        }
+    }
+}
+
+test "every undecodable single-byte name has an explicit lossless representation" {
+    for i in 128..256u64 {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_byte(i.to_u8())
+        let path = git_path_json(bytes.view_of())?
+        let obj = std.json.decode_bytes<BytePath>(path)?
+        assert obj.base64 == std.enc.base64_str(bytes.view_of(), .Standard)
+    }
+}
