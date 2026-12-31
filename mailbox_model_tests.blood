@@ -129,11 +129,13 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
     let args: Vec<str> = match action {
         .Send { .. } => ["send", "reader", "request", body],
         .InvalidSend => ["send", "reader", "request", r#"{"\uD800":1}"#],
-        .InvalidReply => ["reply", "request", "a", r#"["\udfff"]"#],
+        .InvalidReply => ["reply", "request", "+", r#"["\udfff"]"#],
         .Ack => ["ack", "request"],
-        .ReplyA => ["reply", "request", "a", "null"],
+        // The request is the first write in this home. Exercise a generated
+        // reply against a literal competitor, including after either ack.
+        .ReplyA => ["reply", "request", "+", "null"],
         .ReplyB => ["reply", "request", "b", "null"],
-        .AckA => ["ack", "a"],
+        .AckA => ["ack", "r1"],
         .AckB => ["ack", "b"],
     }
     let (receipt, to) = dispatch(mut db, "/", who, args) catch {
@@ -148,7 +150,7 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
     if to != expected_to { return "wrong_recipient" }
     let expected_id = match action {
         .Send { .. } | .InvalidSend | .Ack => "request",
-        .ReplyA | .InvalidReply | .AckA => "a",
+        .ReplyA | .InvalidReply | .AckA => "r1",
         .ReplyB | .AckB => "b",
     }
     if receipt.id != expected_id { return "wrong_receipt_id" }
@@ -202,7 +204,7 @@ test "every mailbox transition agrees with the exhaustive delivery model" {
                 let state = MailState {
                     origin: expected.origin,
                     request: observe(mut db, "request")?,
-                    first: observe(mut db, "a")?,
+                    first: observe(mut db, "r1")?,
                     second: observe(mut db, "b")?,
                 }
                 assert state == expected

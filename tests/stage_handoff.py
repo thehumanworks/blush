@@ -60,6 +60,23 @@ with tempfile.TemporaryDirectory() as directory:
     for bad in ["send-stderr dev report 1", "send-stderr dev report 1 2 extra",
                 "send-stderr dev report 1 2 &", "send-stderr dev report 1 2 | cat"]:
         assert call("parse", bad, code=1)["diagnostic"]
+
+    # The ID slot stays mandatory, including with numeric IDs and bodies.
+    # Check preflight in skipped branches before opening a home.
+    for command, tail in [("send dev", "1"), ("reply req", "null"), ("send-stderr dev", "1 2"),
+                          ("team send dev", "true"), ("team reply req", "2"),
+                          ("team send-stderr dev", "1 2"), ("team send-output dev", "1 out")]:
+        hints = call("complete", command + " ")
+        assert hints["expected"] == "new_id" and [item["value"] for item in hints["items"]] == ["+", "+topic"]
+        assert call("parse", f"{command} {tail}", code=1)["diagnostic"]
+        for key in ["1", "true", "null", "x" * 96, "+", "+a.b_c-2", "+" + "x" * 53]:
+            assert not call("parse", f"{command} {key} {tail}")["diagnostic"]
+        script.write_text(f"touch ran\ntrue || {command} $1 {tail}\n")
+        for key in ["++", "+a/b", "+雪", "+" + "x" * 54]:
+            assert call("script", script, key, reject=True) == "invalid_mail_topic"
+    for bad in ["read +", "team ack +a", "reply +a id 0", "send +a id 0", "await 0 mail:+",
+                "team await 0 mail:+a", "inspect --id +a", "send-stderr dev + task:+a 1"]:
+        assert call("parse", bad, code=1)["diagnostic"]
     assert not (root / "ran").exists()
     assert not home.exists()
 
@@ -135,6 +152,14 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("inbox", who="dev") == dict(messages=expected, more=False)
     assert call("jobs") == jobs
 
+    fresh = ("send-stderr", "docs", "+trace", job, "failure")
+    trace = call(*fresh)["id"]
+    assert call("-c", f"send-stderr docs +trace {job} 2")["id"] != trace
+    assert call("read", trace, "stderr", who="docs") == body
+    assert call("read", trace, who="docs")["message"]["stage_stderr"] == dict(job=job, stage=2)
+    call("ack", trace, who="docs")
+    assert call("send", "docs", trace, compact(body), reject=True) == "id_conflict"
+
     # A stopped job may have unread stderr even if the retained byte count
     # looks complete. A live producer can still append more bytes.
     live = call("start", "--", "sleep", "10")["id"]
@@ -202,6 +227,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call(*diagnostic, who="dev") == dict(id="detail", duplicate=True)
     assert call("team", "send-stderr", "docs", "detail", job, 2, who="dev")["duplicate"]
     assert call(*copy, who="dev")["duplicate"]
+    assert call("team", "send-output", "docs", "+", job, "out", who="dev", reject=True) == "expired"
     assert call("team", "send-output", "docs", "another", job, "out", who="dev", reject=True) == "expired"
     stored = call("team", "read", "example", "out", who="docs")
     assert base64.b64decode(stored["base64"]) == b"private-output\n"
@@ -217,6 +243,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert call(*race) == dict(id="empty", duplicate=True)
     assert call("send-stderr", "dev", "report", job, 3, reject=True) == "id_conflict"
     assert call("send-stderr", "dev", "fresh", job, "failure", reject=True) == "expired"
+    assert call(*fresh, reject=True) == "expired"
+    assert call("send-stderr", "docs", trace, job, 2) == dict(id=trace, duplicate=True)
     assert call("home", "--cursor") == cursor
     letter("report", body, pending=False)
     assert call("inbox", who="dev") == dict(messages=expected[1:], more=False)

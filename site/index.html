@@ -592,7 +592,10 @@ BLUSH_AS=lin ./blush read check-41
 BLUSH_AS=lin ./blush reply check-41 answer-41 '{"seen":true}'
 BLUSH_AS=dev ./blush ack answer-41</code></pre>
       <p><code>inbox</code> lists up to 16 pending messages, oldest first. <code>read</code> keeps the message pending. <code>reply</code> delivers a response and acknowledges the parent together. Only the first reply wins. Use <code>ack</code> when no reply is needed.</p>
-      <p>Choose message IDs unique within the home. Names, IDs and request keys accept 1–96 ASCII letters, digits, dots, underscores or hyphens. A retry must match the participants, IDs and JSON, including member order and numeric spelling. Bodies are limited to 16 KiB and 32 levels of nesting.</p>
+      <p>Acknowledging a message clears the pending entry and keeps its ID. After <code>ack help</code>, use <code>read help</code> to find the sender. Start a new conversation on the same topic with <code>send local +help '{"ok":true}'</code>.</p>
+      <p>Use <code>+</code> or <code>+topic</code> for a fresh ID. Keep the returned ID for <code>read</code>, <code>reply</code>, <code>ack</code> or <code>await</code>. A topic can use up to 53 label characters. This also works for attachments and team mail.</p>
+      <p><strong>Repeating a generated send makes a second delivery.</strong> For safe retries, choose a literal ID before sending. A pending request has one winning reply, so repeating <code>reply review + '{"ok":true}'</code> exactly recovers that receipt.</p>
+      <p>Names, literal IDs and request keys accept 1–96 ASCII letters, digits, dots, underscores or hyphens. A retry must match the participants, IDs and JSON, including member order and numeric spelling. Bodies are limited to 16 KiB and 32 levels of nesting.</p>
 
       <h3 id="send-stderr">Share a diagnostic</h3>
       <p>For a pointer to the combined log, <a href="#first-handoff">send a reference</a> like <code>%41.err | @lin "Check this failure"</code>. The reference can outlive the bytes. To keep one stage’s diagnostic in mail, inspect its contents first. Use the job ID from the <a href="#diagnostics">two-stage failure</a> in place of <code>41</code>.</p>

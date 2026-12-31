@@ -100,6 +100,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("parse", "help records wh", code=1)["diagnostic"]["incomplete"]
     assert call("parse", "describe records bad", code=1)["diagnostic"] == dict(
         error="unknown_operation", start=17, end=20, incomplete=False)
+    for line in ("send lin ++ true", "team reply review ++ true", "team send-output lin ++ 1 out"):
+        at = line.index("++")
+        assert call("parse", line, code=1)["diagnostic"] == dict(
+            error="invalid_mail_topic", start=at, end=at + 2, incomplete=False)
     assert call("records", "--help") == records
     (root / "blush").symlink_to(binary)
     for name, rows in {"each": [1, 2], "get": ["a b"], "at": [7],

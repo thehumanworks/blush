@@ -13,17 +13,104 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
+def fresh_mail(run, inbox):
+    def lose_receipt(who, *args):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as broken:
+            run(who, *args, stdout=broken, error="io_error")
+
+    # Each ordinary send writes four records starting at sequence 1. Even
+    # identical explicit mail cannot turn the next fresh send into a retry.
+    for name in ["note.m9", "note.m9.1"]:
+        run("a", "send", "b", name, "1")
+    parent = "note.m9.2"
+    assert run("a", "-c", "send @b +note 1") == dict(id=parent, duplicate=False)
+    assert run("a", "send", "b", parent, "1") == dict(id=parent, duplicate=True)
+    inbox("b", "note.m9", "note.m9.1", parent)
+
+    # Occupy the first reply candidates with hidden mail and an otherwise
+    # identical reply to a different parent. Lose stdout after commit.
+    run("private-sender", "send", "private-peer", "note.r9", '"private-body"')
+    run("b", "reply", "note.m9", "note.r9.1", "true")
+    answer = ("reply", parent, "+note", "true")
+    lose_receipt("b", *answer)
+    child = "note.r9.2"
+    assert run("a", "read", child)["message"]["reply_to"] == parent
+    run("a", "ack", child)
+    run("b", "ack", "note.m9.1")
+    inbox("b")
+
+    # Retry after acknowledgement cannot create another receipt.
+    cursor = run("b", "home", "--cursor")
+    assert run("b", *answer) == run("b", "reply", parent, child, "true") == dict(id=child, duplicate=True)
+    assert not run("a", "read", child)["pending"]
+    conflict = run("b", *answer[:-1], "false", error="id_conflict")
+    assert conflict == run("b", "send", "a", "note.r9", "0", error="id_conflict")
+    assert set(conflict) == {"error", "hint"} and "private-" not in conflict["hint"]
+    assert all(word in conflict["hint"] for word in ("ack", "team read", "+"))
+    closed = run("b", "reply", parent, "+", "true", error="already_handled")
+    assert closed == run("b", "reply", "note.m9.1", "yes", "true", error="already_handled")
+    assert all(word in closed["hint"] for word in ("ack", "reply", "team read", "team send"))
+    assert run("b", "home", "--cursor") == cursor
+    inbox("b")
+
+    # A lost send receipt is different. Repeating + creates new mail.
+    send = ("send", "local", "+help", "2")
+    lose_receipt("local", *send)
+    new = run("local", *send)
+    first, second = run("local", "inbox")["messages"]
+    assert new == dict(id=second["id"], duplicate=False) and first["id"] != second["id"]
+    assert run("local", "send", "local", first["id"], "2")["duplicate"]
+
+    # Concurrent independent sends get distinct IDs. Identical replies
+    # recover one receipt. An explicit ack can race the first reply.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        sends = list(pool.map(lambda _: run("c", "send", "d", "+", "null"), range(8)))
+        ids = [s["id"] for s in sends]
+        assert len(set(ids)) == 8 and all(not s["duplicate"] for s in sends)
+        assert all(re.fullmatch(r"m[0-9]+", key) for key in ids)
+        inbox("d", *ids)
+        replies = list(pool.map(lambda _: run("d", "reply", ids[0], "+", "2"), range(8)))
+        key = "r" + ids[0][1:]
+        assert replies.count(dict(id=key, duplicate=False)) == 1
+        assert replies.count(dict(id=key, duplicate=True)) == 7
+        ack = pool.submit(run, "d", "ack", ids[1])
+        reply = pool.submit(run, "d", "reply", ids[1], "+", "2", ok=None)
+        winner = reply.result()
+        assert ack.result()["duplicate"] == (winner is not None)
+        if winner:
+            inbox("c", key, winner["id"])
+        else:
+            run("d", "reply", ids[1], "+", "2", error="already_handled")
+            inbox("c", key)
+        inbox("d", *ids[2:])
+
+    # A literal winner can happen to look like a generated reply.
+    # Filling a gap later must never change which request won.
+    base = "r" + ids[3][1:]
+    literal = run("d", "reply", ids[3], base + ".1", "1")
+    run("d", "reply", ids[3], "+", "1", error="already_handled")
+    run("unrelated", "send", "unrelated", base, "null")
+    run("d", "reply", ids[3], "+", "1", error="already_handled")
+    assert run("d", "reply", ids[3], literal["id"], "1")["duplicate"]
+    run("d", "reply", "missing", "++", "1", error="invalid_mail_topic")
+
+
 def handoff(binary, home):
-    def run(who, *args, ok=True, discard=False):
+    def run(who, *args, ok=True, discard=False, error=None, stdout=subprocess.PIPE):
         result = subprocess.run(
             [binary, *args],
             env=dict(os.environ, BLUSH_HOME=home, BLUSH_AS=who),
-            stdout=subprocess.DEVNULL if discard else subprocess.PIPE,
+            stdout=subprocess.DEVNULL if discard else stdout,
             stderr=subprocess.PIPE,
             text=True,
             timeout=10,
         )
         status = result.returncode
+        if error:
+            assert status == 1 and not result.stdout and json.loads(result.stderr)["error"] == error, result
+            return json.loads(result.stderr)
         if status < 0 or (ok is not None and (status == 0) != ok):
             raise AssertionError((who, args, status, result.stdout, result.stderr))
         if status or discard:
@@ -39,6 +126,7 @@ def handoff(binary, home):
         assert sorted(m["id"] for m in messages) == sorted(ids), messages
         return messages
 
+    fresh_mail(run, inbox)
     request = {"shards": [2, 7], "details": {"failed": True, "log": "a\nb"}}
     send = ("send", "tester", "build", json.dumps(request))
     run("lead", "send", "tester", "build", '{"bad":}', ok=False)
@@ -160,6 +248,10 @@ def handoff(binary, home):
     styled = terminal("read", "style")
     plain, count = re.subn(r"\x1b\[[0-9;:]*m", "", styled)
     assert count and json.loads(plain) == run("display", "read", "style"), styled
+    ack = terminal("ack", "style")
+    assert "Acknowledged style" in ack and "ID retained" in ack and "read style" in ack
+    assert "Already handled style" in terminal("ack", "style")
+    assert json.loads(terminal("--json", "ack", "style")) == dict(id="style", duplicate=True)
 
 
 if __name__ == "__main__":

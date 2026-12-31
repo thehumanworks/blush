@@ -64,6 +64,12 @@ a duplicate receipt. Another cell using the same message ID conflicts,
 even if it ran an identical job with the same local number. The starting
 commit identifies the base. It does not describe later working-tree edits.
 
+For an independent report, `team send-stderr @review +case task:verify failure`
+returns a new ID each time. Give the reviewer that ID for `team read`.
+Use a literal ID like `case.1` on the first attempt when a retry might
+be necessary. A reviewer can use `team reply case.1 + '{"confirmed":true}'`
+and repeat that exact reply to recover its receipt.
+
 ## Wait for a teammate or local output
 
 Suppose a review is due while a test runs in your cell. Wait for team

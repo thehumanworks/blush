@@ -1655,15 +1655,38 @@ request is still pending. In a cell, `b inbox` checks the local inbox and
 With `--json` or a pipe, a send returns `id` and `duplicate`, and the
 inbox includes complete messages.
 
-`send TO ID JSON` posts a message. `inbox` lists up to 16 pending messages,
+`send TO NEW_ID JSON` posts a message. `inbox` lists up to 16 pending messages,
 oldest first. Check `more` after handling a page. `read ID` returns a message
 and its pending state. Reading never acknowledges it.
 
 `reply ORIGINAL_ID NEW_ID JSON` delivers a reply and acknowledges the parent in
 one stable write batch. Only the first reply wins. `ack ID` finishes without
 replying. Two readers can still act on the same request before either replies.
-Message IDs are unique per home. Retry with identical participants, reply
-target and JSON, including member order and numeric spelling. Mailbox names,
+An acknowledgement clears the pending entry. The original ID stays taken
+in this home so `read ID`, old references and late retries remain valid.
+
+### Choose a message ID
+
+| Intent | Native prompt |
+| --- | --- |
+| Start a new conversation about an old topic | `send local +help '{"ok":true}'` |
+| Send new mail without naming a topic | `send @lin + '{"ready":true}'` |
+| Reply and close a pending request together | `reply review + '{"ok":true}'` |
+| Retry a delivery safely after a disconnect | Choose a literal key such as `build-41` before the first send and repeat `send lin build-41 '{"job":41}'` exactly. |
+
+`+` and `+topic` ask Blush to generate an ID. For example, two sends with
+`+help` might return `help.m8` and `help.m12`. Keep the returned ID for
+`read`, `ack`, `reply` and `await`. A topic may contain up to 53 label
+characters. Use these forms for `send-stderr` and team mail too.
+
+**Repeating a generated send or attachment creates a new delivery.**
+If you might lose the receipt, choose a literal ID first. An exact
+`reply` retry with the same `+` or `+topic` recovers its original receipt
+because a request can receive only one reply. After `ack help`, use
+`read help` to find the sender and `send` to start a fresh message.
+
+Retry with identical participants, reply target and JSON, including
+member order and numeric spelling. Mailbox names,
 request keys and message IDs accept 1–96 ASCII letters, digits, dots,
 underscores or hyphens.
 Message bodies are limited to 16 KiB and 32 levels of nesting.

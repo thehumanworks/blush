@@ -126,7 +126,7 @@ priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Rec
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if args.len() != 5 { fail Problem { error: "usage" } }
     let to = peer_label(args[1])?
-    let id = label(args[2])?
+    let id = new_mail_id(args[2])?
     let requested = stage_selector(args[4])?
     let (number, stage) = if requested is .Some(n) && !args[3].starts_with("task:") {
         (job_number(args[3])?, n)
@@ -135,7 +135,9 @@ priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Rec
         (job.id, selected_stage(job, requested)?)
     }
     let source = MailSource { job: number, stage: .Some(stage) }
-    if prior_attachment(mut db, who, to, id, source)? { return Receipt { id, duplicate: true } }
+    if !id.starts_with("+") && prior_attachment(mut db, who, to, id, source)? {
+        return Receipt { id, duplicate: true }
+    }
     let job = reconcile(mut db, home, source.job)?
     let body = stage_payload(home, job, stage)?
     post(mut db, who, to, id, body, .None, home, .Some(move source))?

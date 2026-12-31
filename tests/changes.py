@@ -33,22 +33,22 @@ with tempfile.TemporaryDirectory() as root:
         call("lead", "home", *args, code=1)
 
     send = ("send", "lin", "request", '{"body":"secret"}')
-    reply = ("reply", "request", "response", '"secret"')
+    reply = ("reply", "request", "+response", '"secret"')
     call("lead", *send)
     assert call("lead", *send)["duplicate"]
     call("lead", *send[:-1], "null", code=1)
     call("other", "ack", "request", code=1)
     assert since("lin", 0) == since("lead", 0)
     assert call("lin", "home") == dict(identity="lin", pending=["request"], more=False)
-    call("lin", *reply)
+    answer = call("lin", *reply)["id"]
     assert call("lin", *reply)["duplicate"]
-    call("lead", "ack", "response")
-    assert call("lead", "ack", "response")["duplicate"]
+    call("lead", "ack", answer)
+    assert call("lead", "ack", answer)["duplicate"]
     mail = since("lin", 0)
     assert mail == since("lead", 0) == call("lin", "-c", "home --since 0")
     assert [(e["sequence"], e["kind"], e["message"], e["reply_to"]) for e in mail["events"]] == [
-        (1, "sent", "request", None), (2, "replied", "response", "request"),
-        (3, "acknowledged", "response", None),
+        (1, "sent", "request", None), (2, "replied", answer, "request"),
+        (3, "acknowledged", answer, None),
     ]
     assert [(e["sender"], e["recipient"]) for e in mail["events"]] == [
         ("lead", "lin"), ("lin", "lead"), ("lin", "lead"),
@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as root:
 
     # Start just below wraparound. Race duplicate writers with independent reads.
     script = Path(root) / "fill.blush"
-    script.write_text("".join(f"send hidden quiet-{i} null\n" for i in range(244)))
+    script.write_text("send hidden +quiet null\n" * 244)
     call("peer", "script", script)
     cursor = call("lead", "home", "--cursor")["cursor"]
     assert cursor == 250
@@ -78,6 +78,9 @@ with tempfile.TemporaryDirectory() as root:
         snapshot = since("lin", cursor)
         assert sum(r.result()["duplicate"] for r in requests) == 20
     assert since("lin", 0) == dict(events=[], next=270, more=False, oldest=15, latest=270, state="expired")
+    # A lost reply receipt remains recoverable after both ack and event expiry.
+    assert call("lin", *reply) == dict(id=answer, duplicate=True)
+    assert not call("lead", "read", answer)["pending"]
     first = since("lin", cursor)
     assert first == since("lead", cursor) == since("lin", 14)
     assert first["more"] and first["next"] == 266 and len(first["events"]) == 16

@@ -66,12 +66,12 @@ priv fn check_team_args(args: Vec<str>) fails { Problem } {
         "ack" if n == 3 => { let _ = label(args[2])? }
         "send" | "reply" if n == 5 => {
             let _ = if args[1] == "send" { peer_label(args[2])? } else { label(args[2])? }
-            let _ = label(args[3])?
+            let _ = new_mail_id(args[3])?
             let _ = payload(args[4])?
         }
         "send-output" | "send-stderr" if n == 6 => {
             let _ = peer_label(args[2])?
-            let _ = label(args[3])?
+            let _ = new_mail_id(args[3])?
             if args[4].starts_with("task:") { let _ = label(args[4][5..].clone())? }
             else { let _ = job_number(args[4])? }
             if args[1] == "send-output" { check_stream(args[5])? }

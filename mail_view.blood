@@ -59,9 +59,19 @@ priv fn inbox_name(session: Session, team: bool) -> str needs { std.sys.Env } {
     if active_team(session.home).is_empty() { "inbox" } else { "local inbox" }
 }
 
+priv fn mail_reader(session: Session, team: bool) -> str needs { std.sys.Env } {
+    let prefix = if session.interactive { "" } else if std.sys.Env.var("BLUSH") is .Some(_) { "b " } else { "blush " }
+    if team { "${prefix}team read" } else { "${prefix}read" }
+}
+
 priv fn show_receipt(session: Session, receipt: Receipt, to: str, json: bool, team: bool)
     needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    if json || to.is_empty() || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(receipt), json)? }
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(receipt), json)? }
+    if to.is_empty() {
+        let action = if receipt.duplicate { "Already handled" } else { "Acknowledged" }
+        let command = mail_reader(session, team)
+        return std.sys.Stdio.write_out_no_sigpipe("$action ${receipt.id} · ID retained · $command ${receipt.id}\n")?
+    }
     let peer = if to.starts_with("@") { to.clone() } else { "@$to" }
     let action = if receipt.duplicate { "Already saved" } else { "Saved" }
     let target = "${std.text.escape_term_hazards(peer)}’s ${inbox_name(session, team)}"
@@ -75,8 +85,7 @@ priv fn mail_index(session: Session, page: Inbox, team: bool) -> str needs { std
     if page.messages.is_empty() { return "$text empty\n" }
     let more = if page.more { "+" } else { "" }
     text.push(" · ${page.messages.len()}$more pending\n")
-    let prefix = if session.interactive { "" } else if std.sys.Env.var("BLUSH") is .Some(_) { "b " } else { "blush " }
-    let command = if team { "${prefix}team read" } else { "${prefix}read" }
+    let command = mail_reader(session, team)
     for message in page.messages {
         let id = std.text.escape_term_hazards(message.id)
         let sender = std.text.escape_term_hazards(message.sender)

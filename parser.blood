@@ -250,7 +250,8 @@ priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
         "limit" => { check_limit(number(value)?)? }
         "peer" => { let _ = peer_label(value)? }
         "attachment" if !arg.choices.contains(value) => fail Problem { error: "usage" },
-        "message" | "new_id" | "key" => { let _ = label(value)? }
+        "message" | "key" => { let _ = label(value)? }
+        "new_id" => { let _ = new_mail_id(value)? }
         "json" => { let _ = payload(value)? }
         _ => (),
     }
@@ -360,6 +361,8 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         }
         if !symbolic {
             check_session_args(args, words) catch {
+                Problem { error: "invalid_mail_topic" } if spec.name == "team" && words.len() > 3 =>
+                    return bad_word("invalid_mail_topic", words[3]),
                 Problem { error } => return bad_word(error, words[words.len() - 1]),
             }
         }

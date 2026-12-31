@@ -208,13 +208,35 @@ index and checks the entire patch against the original commit. This
 guards against partial output and missing objects. It assumes a
 stationary work tree during review.
 
-For a team delivery, first check the team receipt, then read one
+For a team delivery with a literal key, first check the team receipt, then read one
 complete local stage, then publish the copied bytes to the team. Each
 operation releases its store lock before the next one starts. A racing
 sender may win between the two team observations. The final insert
 rechecks identity inside the same transaction as ordinary mail. Once
 sent, reads and acknowledgements never follow a job number into another
 store. An attachment from outside a cell retains the older wire format.
+
+## Fresh mail and durable identities
+
+A message ID resolves to one immutable envelope for the lifetime of the
+home. Acknowledging it removes only the pending entry. Binding a new
+envelope to an old ID would redirect delayed reads and acknowledgements.
+See the [mail decision](https://github.com/thehumanworks/blush/issues/116#issuecomment-8263060591).
+
+The `+` and `+topic` forms occupy only the new-ID slot. Under the destination
+lock, a fresh send uses the next write position. A generated reply starts
+from its parent's immutable position. Both operations skip occupied names,
+including those created by old clients. The optional topic, separator,
+kind, two decimal 64-bit numbers and collision separator fit the existing
+96-byte limit.
+
+A reply stores its generation request alongside the envelope. The same
+request walks the same occupied names and checks the entire matching
+envelope before consulting pending state. This still works after a lost
+receipt, acknowledgement or event expiry. An earlier literal reply can
+have the same spelling but lacks the generation request. It can be retried
+only with its literal ID. A fresh send has no parent to disambiguate a
+retry, so every execution requests a new delivery.
 
 ## Notifications
 

@@ -84,8 +84,8 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "none",
-    "output": "Use team read ID out or err for the copied stream, or stderr for a single stage. Pipes receive exact bytes. With no action, list the team inbox.",
+    "input": "Choose a literal NEW_ID before sending for safe retries. + or +topic (up to 53 label characters) makes every send or copy new. Repeat an exact team reply to recover its receipt, even with + or +topic. Team ack closes the request and keeps its ID.",
+    "output": "With --json or a pipe, sends and replies return id and duplicate. Use team read ID out or err for the copied stream, or stderr for one stage. Pipes receive exact bytes. With no action, list the team inbox.",
     "effects": [
       "read team presence",
       "read mail",
@@ -99,12 +99,12 @@
       "team inbox",
       "team await TIMEOUT_MS [mail|mail:ID]...",
       "team read ID [out|err|stderr]",
-      "team send PEER ID JSON",
-      "team send-output PEER ID JOB out|err",
-      "team send-output PEER ID task:KEY out|err",
-      "team send-stderr PEER ID JOB STAGE|failure",
-      "team send-stderr PEER ID task:KEY STAGE|failure",
-      "team reply PARENT ID JSON",
+      "team send PEER NEW_ID JSON",
+      "team send-output PEER NEW_ID JOB out|err",
+      "team send-output PEER NEW_ID task:KEY out|err",
+      "team send-stderr PEER NEW_ID JOB STAGE|failure",
+      "team send-stderr PEER NEW_ID task:KEY STAGE|failure",
+      "team reply PARENT NEW_ID JSON",
       "team ack ID"
     ]
   },
@@ -1438,7 +1438,7 @@
     "schema_version": 1,
     "name": "send",
     "kind": "builtin",
-    "summary": "Send a JSON value up to 16 KiB with an ID unique in this home. Address lin or @lin even before they join. Retry the same sender, peer, ID and body to recover a duplicate receipt. Use send-stderr for one stage's diagnostic.",
+    "summary": "Send up to 16 KiB of JSON to a peer such as lin or @lin, even before they join. IDs stay taken in this home after ack or reply. + or +topic makes a new delivery every time. For safe retries, choose a literal ID before sending and repeat the same sender, peer, ID and body.",
     "options": [],
     "arguments": [
       {
@@ -1452,7 +1452,10 @@
         "name": "new_id",
         "required": true,
         "choices": [],
-        "hints": [],
+        "hints": [
+          "+",
+          "+topic"
+        ],
         "variadic": false
       },
       {
@@ -1464,18 +1467,18 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "none",
-    "output": "Saved message ID and destination, or id and duplicate with --json or a pipe",
+    "input": "Use ASCII letters, digits, dots, underscores or hyphens. Up to 96 characters for a literal ID or 53 for the topic after +.",
+    "output": "Saved message ID and destination. With --json or a pipe, id and duplicate. Both peers can read the ID. Only the recipient can ack it.",
     "effects": [
       "send mail"
     ],
-    "example": "send lin review '{\"job\":41}'"
+    "example": "send lin +review '{\"job\":41}'"
   },
   {
     "schema_version": 1,
     "name": "send-stderr",
     "kind": "builtin",
-    "summary": "Copy one complete stage diagnostic to a peer in this home. Use a job or your task:KEY and a stage number or failure for the reported failure_stage. Retry with the same sender, peer, ID, job and resolved stage even after capture expiry.",
+    "summary": "Copy one complete stage diagnostic to a peer in this home. Use a job or your task:KEY and a stage number or failure for the reported failure_stage. + or +topic (up to 53 label characters) makes a new copy each time. For safe retries even after capture expiry, choose a literal ID first and repeat the sender, peer, ID, job and resolved stage.",
     "options": [],
     "arguments": [
       {
@@ -1489,7 +1492,10 @@
         "name": "new_id",
         "required": true,
         "choices": [],
-        "hints": [],
+        "hints": [
+          "+",
+          "+topic"
+        ],
         "variadic": false
       },
       {
@@ -1511,7 +1517,7 @@
     ],
     "arguments_with_option": [],
     "input": "Preview the exact body with blush --json stderr JOB STAGE. Requires a finished job and untruncated JSON of at most 16 KiB including base64.",
-    "output": "message receipt",
+    "output": "Saved message ID and destination. With --json or a pipe, id and duplicate. Both peers can read the ID. Only the recipient can ack it.",
     "effects": [
       "reconcile jobs",
       "read capture",
@@ -1523,7 +1529,7 @@
     "schema_version": 1,
     "name": "reply",
     "kind": "builtin",
-    "summary": "Reply and acknowledge the original message together.",
+    "summary": "Reply once and acknowledge the pending message together. Use a literal ID, + or +topic (up to 53 label characters). Repeat the exact reply to recover its receipt, even after ack. For a later message, use read to find the sender and send to start fresh.",
     "options": [],
     "arguments": [
       {
@@ -1537,7 +1543,10 @@
         "name": "new_id",
         "required": true,
         "choices": [],
-        "hints": [],
+        "hints": [
+          "+",
+          "+topic"
+        ],
         "variadic": false
       },
       {
@@ -1550,18 +1559,18 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "message receipt",
+    "output": "Saved message ID and destination. With --json or a pipe, id and duplicate. Both peers can read the ID. Only the recipient can ack it.",
     "effects": [
       "send mail",
       "acknowledge mail"
     ],
-    "example": "reply review result '{\"ok\":true}'"
+    "example": "reply review + '{\"ok\":true}'"
   },
   {
     "schema_version": 1,
     "name": "ack",
     "kind": "builtin",
-    "summary": "Acknowledge a message without replying.",
+    "summary": "Remove a message from the pending inbox without replying. This closes it to new replies. The ID stays taken in this home and read ID still works.",
     "options": [],
     "arguments": [
       {
@@ -1574,7 +1583,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "message receipt",
+    "output": "Acknowledgement and read command. With --json or a pipe, id and duplicate. A repeated acknowledgement returns duplicate=true.",
     "effects": [
       "acknowledge mail"
     ],

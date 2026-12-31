@@ -251,6 +251,29 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
     assert blush("team", "send-output", "lin", "result", 1, "err", cell="Lin")["duplicate"]
     assert not blush("team", "read", "result", cell="lin")["pending"]
 
+    # Both cells have a local job 1. Generate independent team copies
+    # concurrently. Only the original source can replay a returned ID.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        copies = [(send, "stage_stderr", origin), (copied, "output", message["output"])] * 2
+        deliveries = [pool.submit(blush, *args[:3], "+check", *args[4:], cell="Lin") for args, _, _ in copies]
+        keys = [future.result()["id"] for future in deliveries]
+    assert len(set(keys)) == len(keys) and all(key.startswith("check.m") for key in keys)
+    for key, (args, kind, source) in zip(keys, copies):
+        assert blush("team", "read", key, cell="lin")["message"][kind] == source
+        blush("team", "ack", key, cell="lin")
+        assert blush(*args[:3], key, *args[4:], cell="Lin") == dict(id=key, duplicate=True)
+        blush(*args[:3], key, 1, args[5] if kind == "output" else 1, cell="lin", who="Lin", error="id_conflict")
+
+    question = blush("-c", "team send @lin + true", cell="Lin")["id"]
+    assert not blush("send", "lin", question, "false", cell="lin")["duplicate"]
+    response = ("team", "reply", question, "+checked", "0")
+    answer = blush(*response, cell="lin")["id"]
+    assert blush("team", "read", answer, cell="Lin")["message"]["reply_to"] == question
+    blush("team", "ack", answer, cell="Lin")
+    assert blush(*response, cell="lin") == dict(id=answer, duplicate=True)
+    assert blush("read", question, cell="lin")["pending"]
+    blush("ack", question, cell="lin")
+
     raw = bytes(range(256)) * 46 + bytes(range(224))
     for size, expected in [(12000, None), (12001, "body_too_large")]:
         program = f"import sys; sys.stdout.buffer.write((bytes(range(256))*47)[:{size}])"

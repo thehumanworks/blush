@@ -26,7 +26,13 @@ priv struct Message {
 }
 
 @derive(std.Json)
-priv struct Stored { message: Message, position: u64 }
+priv struct Stored {
+    message: Message,
+    position: u64,
+    // A literal ID can match any generated spelling. Only a reply
+    // actually allocated for this request can recover a generated key.
+    @std.Json(omit_empty) reply_request: str = "",
+}
 
 @derive(std.Json)
 priv struct Inbox { messages: Vec<Message>, more: bool }
@@ -73,9 +79,45 @@ priv fn addressed(mut db: kv.KvDb, who: str, id: str) -> Stored
     move record
 }
 
-priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Value, parent: Option<Stored>,
+// Only NEW_ID accepts a generation request. Leave room in a 96-byte label
+// for a separator, m or r, two decimal u64s and the collision separator.
+priv fn new_mail_id(value: str) -> str fails { Problem } {
+    if !value.starts_with("+") { return label(value)? }
+    let topic = value[1..]
+    if topic.len() > 53 || (!topic.is_empty() && !valid_label(topic)) {
+        fail Problem { error: "invalid_mail_topic" }
+    }
+    value.clone()
+}
+
+// The destination lock covers this lookup through commit. Sends start at a
+// fresh position each time. A reply must retrace the same occupied keys even
+// after both messages leave the inbox. Never skip this parent's own reply.
+priv fn mail_slot(mut db: kv.KvDb, requested: str, parent: Option<Stored>, position: u64)
+    -> (str, Option<Stored>) needs { std.sys.Fs } fails { kv.Error } {
+    if !requested.starts_with("+") { return (requested.clone(), lookup(mut db, requested)?) }
+    let prefix = if requested == "+" { "" } else { "${requested[1..]}." }
+    let base = match parent {
+        .Some(p) => "${prefix}r${p.position}",
+        .None => "${prefix}m$position",
+    }
+    // Each occupied key cost at least one sequence number before position.
+    for n in 0..position {
+        let id = if n == 0 { base.clone() } else { "$base.$n" }
+        let .Some(prior) = lookup(mut db, id)? else { return (move id, .None) }
+        if parent is .Some(p) && prior.reply_request == requested &&
+            prior.message.reply_to is .Some(key) && key == p.message.id {
+            return (move id, .Some(move prior))
+        }
+    }
+    fail kv.Error.Corrupt
+}
+
+priv fn post(mut db: kv.KvDb, sender: str, to: str, requested: str, body: std.json.Value, parent: Option<Stored>,
              home: str, origin: Option<MailSource> = .None)
     -> Receipt needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let position = db.stats().next_seq
+    let (id, prior) = mail_slot(mut db, requested, parent, position)?
     let reply_to: Option<str> = match parent {
         .Some(p) => .Some(p.message.id.clone()),
         .None => .None,
@@ -88,9 +130,9 @@ priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Valu
     }
     // Check the receipt before the parent. After a successful reply the parent
     // has left the inbox, but repeating that same reply must still succeed.
-    if lookup(mut db, id)? is .Some(previous) {
+    if prior is .Some(previous) {
         if previous.message != message { fail Problem { error: "id_conflict" } }
-        return Receipt { id: id.clone(), duplicate: true }
+        return Receipt { id, duplicate: true }
     }
     let batch = kv.WriteBatch.new()
     if parent is .Some(original) {
@@ -98,14 +140,15 @@ priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Valu
         if !db.contains(key)? { fail Problem { error: "already_handled" } }
         batch.delete(key)
     }
-    let record = Stored { message, position: db.stats().next_seq }
+    let reply_request = if parent is .Some(_) && requested.starts_with("+") { requested.clone() } else { "" }
+    let record = Stored { message, position, reply_request }
     batch.put("message/$id", std.json.encode(record))
     batch.put(pending(record), id)
     let kind = if record.message.reply_to is .Some(_) { "replied" } else { "sent" }
     record_change(mut db, mut batch, kind, 0, id, sender, to, record.message.reply_to)?
     let _ = notify_mail(home, to) ?? false
     db.write_batch_with(batch, .Stable)?
-    Receipt { id: id.clone(), duplicate: false }
+    Receipt { id, duplicate: false }
 }
 
 priv fn acknowledge(mut db: kv.KvDb, who: str, id: str) -> Receipt

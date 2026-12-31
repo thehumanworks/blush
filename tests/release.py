@@ -158,8 +158,9 @@ print('#include "main.c"')
         assert diagnostic["body"] == dict(page, id=again["id"])
         assert b"MISSING" in dev(f"stderr %{again['id']} 2")
         dev("git restore -- main.c")
-        assert json.loads(dev("ack reproduced"))["id"] == "reproduced"
-        assert json.loads(dev("ack diagnostic"))["id"] == "diagnostic"
+        assert b"read reproduced" in dev("ack reproduced")
+        assert json.loads(dev("b --json ack diagnostic")) == dict(id="diagnostic", duplicate=False)
+        assert b"MISSING" in dev("read diagnostic stderr")
     fixed = agent("-c", build)
     assert [s["value"] for s in fixed["outcome"]["stages"]] == [0, 0, 0]
     assert launches.read_text() == "xxx"

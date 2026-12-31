@@ -441,7 +441,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert "@checker · team inbox · 1 pending".encode() in index and b"draft" not in index
         assert b"cell @builder job 1" in index and b"b team read sample stderr" in index, index
         assert b"cell-test" in right.command("b team read sample")
-        assert b"sample" in right.command("b team ack sample")
+        assert b"team read sample" in right.command("b team ack sample")
         assert "Saved check in @checker’s team inbox".encode() in left.command("b team send checker check true")
         reply = right.command("b team reply check checked false")
         assert "Saved checked in @builder’s team inbox".encode() in reply and b"false" not in reply, reply

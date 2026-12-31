@@ -28,7 +28,7 @@ priv fn send_team_copy(team: str, session: Session, cell: Option<Cell>, args: Ve
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     if args.len() != 5 { fail Problem { error: "team_usage" } }
     let to = peer_label(args[1])?
-    let id = label(args[2])?
+    let id = new_mail_id(args[2])?
     let stage: Option<u64> = .None
     let stream = ""
     if args[0] == "send-stderr" { stage = stage_selector(args[4])? }
@@ -50,7 +50,7 @@ priv fn send_team_copy(team: str, session: Session, cell: Option<Cell>, args: Ve
         origin.base = member.base.clone()
         origin.instance = member.instance.clone()
     }
-    {
+    if !id.starts_with("+") {
         let shared = connect_store(team)?
         defer release_store(move shared)
         if prior_attachment(mut shared.db, session.who, to, id, origin)? {
