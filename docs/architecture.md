@@ -99,9 +99,9 @@ path has no access to output capture or the job store.
 
 ## The launch boundary
 
-1. Parse the entire line. Only bare references at a stage's command position
-   have special meaning. The editor and `parse` use the same parser as
-   execution. Byte spans are half-open.
+1. Parse the entire line. Bare job names have meaning at the start of a
+   pipeline and in designated job operands. The editor and `parse` use
+   the same parser as execution. Byte spans are half-open.
 2. Serialize admission under a per-home lock. A matching owner and request key
    returns the earlier job before checking the availability of old input.
    Different plans conflict. A new stable KV batch records the queued job,
@@ -131,6 +131,29 @@ A worker may disappear just before or just after an external effect. These
 histories look identical to a recovering shell. Replaying the request could
 repeat a file write or a deployment. A new launch needs a new intent.
 Slot counts apply to supervised jobs. Orphaned children are outside that guarantee.
+
+### Local job names
+
+[The parser](../parser.blood) records a trailing `& %name` as
+`job_binding` with a source span. It records uses in `job_refs` with
+zero-based argument indexes in the first stage. Static inspection can
+describe a single line without knowing the surrounding session.
+[Name checking](../job_names.blood) visits every branch before execution.
+Only a standalone background launch can declare a name. A direct
+handoff creates mail and cannot declare one.
+
+The script compiler uses declarations without IDs. A separate runtime
+table gets an entry after the worker takes the lease and acknowledges
+dispatch. Each source name can be bound once. A failed launch of the
+program itself can still leave a valid receipt with diagnostics.
+Resolution replaces only the parser's marked operands with numeric
+references. It never reparses an expansion or queries recent history.
+For a handoff, preflight allows space for the largest numeric ID.
+
+[Generated checks](../job_names_tests.blood) apply independent launch
+receipts to the same parsed script and check the resulting arguments.
+[Process tests](../tests/named_jobs.py) use two identities and the same
+name, inspect saved bytes, send stage diagnostics and cancel a job.
 
 ### Recovering a keyed request
 

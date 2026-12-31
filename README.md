@@ -6,11 +6,12 @@ You can follow and steer the same work from a terminal.
 Blush combines **Bl**ood and **sh**ell.
 
 ```text
-~/work ❯ make test &
+~/work ❯ make test & %tests
   %41  queued  @dev  make
 
-~/work ❯ %41.err | tail -n 10
-~/work ❯ %41.err | @lin "Can you reproduce this failure?"
+~/work ❯ wait %tests
+~/work ❯ %tests.err | tail -n 10
+~/work ❯ %tests.err | @lin "Can you reproduce this failure?"
 ```
 
 [**0.1.0-rc.1**](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
@@ -750,6 +751,45 @@ The `tail` keyword is for completed output and cannot be used with `--wait`.
   Writers continue draining past that limit.
   New submissions evict the oldest eligible capture, skipping active jobs
   and their inputs. Job metadata and mailbox records remain indefinitely.
+
+## Name a job in a script or prompt
+
+In a Git checkout, launch two checks before waiting for either. Each
+name points to the exact job this shell started, even if a second
+terminal submits work between these lines.
+
+```sh
+./blush --json --script-errors script - <<'END'
+git diff --check & %patch
+git ls-files | wc -l & %files
+wait %files
+wait %patch
+%files.out
+END
+```
+
+The two start receipts contain the numeric IDs. Each wait returns the
+corresponding report and exit code. The last line reads a JSON byte
+window. At the prompt, `%files.out` prints the saved bytes directly.
+You can also use `inspect %patch`, `wait --any 2000 %patch %files`,
+`%patch.err | tail` or `%patch.err | @lin "Check this"`. The recipient
+gets a numeric reference. A script stops on an unhandled failure.
+
+- Use a literal name of 1 to 96 ASCII letters, digits or underscores.
+  Start with a letter or underscore. Names are case-sensitive. Declare
+  each once, on a standalone background line, before use.
+- Blush recognizes bare names in job arguments and at the beginning
+  of a pipeline. The format in `printf %s hello` stays literal. Quote
+  a program name like `'%build'` to invoke an executable with that name.
+  Passing `%build` through `$1` cannot select a named job.
+- Names last for one prompt session or one script and are separate from
+  `let` variables. Their bytes plus eight bytes per ID count toward the
+  local binding limit. Tab offers current names and retained streams.
+  To probe support without launching anything, check that
+  `./blush --json parse 'true & %probe'` reports `line.job_binding.name`.
+- For separate `-c` calls, record the numeric ID or use a request key.
+  Replaying the script can launch the programs again. Naming a job
+  does not extend output retention or make a script safe to retry.
 
 ## Wait for any selected job
 

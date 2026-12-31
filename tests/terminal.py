@@ -102,6 +102,15 @@ with tempfile.TemporaryDirectory() as home:
         tty.command(b"wait " + failed)
         assert b"launch failed  " + failed + b".err" in tty.command(b"jobs")
         assert b"./missing-blush-fixture: command or interpreter not found" in tty.command(failed + b".err | tail -n 20")
+        os.write(tty.fd, "true & %check 雪".encode())
+        tty.until("雪".encode())
+        assert b"misplaced_background" in tty.command(b"")
+        tty.command(b"printf 'remembered' & %check")
+        assert b"printf" in tty.command(b"wait %che\t")
+        assert b"duplicate_job_name" in tty.command(b"touch repeated & %check")
+        assert not (Path(home) / "repeated").exists()
+        assert b"remembered\r\n" in tty.command(b"%check.o\t")
+        assert b"remembered\r\n" in tty.command(b"%check.out | cat")
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
         # Tab and Enter may arrive in one OS read. Completion must use the
@@ -162,7 +171,8 @@ with tempfile.TemporaryDirectory() as home:
         assert disable not in tty.until(b"^C")
         tty.until(disable)
         tty.prompt()
-        tty.command(b"sleep 8 &")
+        tty.command(b"sleep 8 & %nap")
+        assert b"unterminated_single_quote" in tty.command(b"cancel '%na\t")
         active = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
         os.write(tty.fd, f"output --wait 10000 {active['id']} err 0 && touch stale\r".encode())
         tty.until(disable)
@@ -171,12 +181,12 @@ with tempfile.TemporaryDirectory() as home:
         tty.prompt()
         assert not (Path(home) / "stale").exists()
         with (Path(home) / ".mail-v1.lock").open("rb") as lock:
-            for wait, busy in (("wait", False), ("wait --any 10000", False), ("wait", True)):
+            for wait, busy in (("wait %nap", False), (f"wait --any 10000 %{active['id']}", False), ("wait %nap", True)):
                 # Ctrl-C must restore the prompt even while another shell
                 # holds the store lock. Keep it locked through the redraw.
                 if busy:
                     fcntl.flock(lock, fcntl.LOCK_EX)
-                os.write(tty.fd, f"{wait} %{active['id']} && touch stale || touch stale\r".encode())
+                os.write(tty.fd, f"{wait} && touch stale || touch stale\r".encode())
                 tty.until(disable)
                 time.sleep(.06)
                 os.write(tty.fd, b"\x03")
@@ -185,7 +195,7 @@ with tempfile.TemporaryDirectory() as home:
         jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
         assert jobs[0]["phase"] == "Running"
         assert b"Earlier jobs" in tty.command(b"jobs --history")
-        tty.command(f"cancel {active['id']}".encode())
+        tty.command(b"cancel %nap")
         tty.command(b"sh -c 'sleep .2; echo survived' &")
     finally:
         tty.close(clean=False)

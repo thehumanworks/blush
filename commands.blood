@@ -33,7 +33,8 @@ priv fn admit_job(mut session: Session, opts: Options, plan: Invocation) -> (Job
 
 priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>,
                    files: Redirects, background: bool, jobs_snapshot: bool = false,
-                   history: Option<HistoryRequest> = .None, local_filters: Vec<u64> = []) -> u8
+                   history: Option<HistoryRequest> = .None, local_filters: Vec<u64> = [],
+                   binding: Option<JobBinding> = .None) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     check_stages(stages)?
@@ -72,6 +73,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
                 fail err
             }
         }
+        if binding is .Some(target) { bind_job(mut session.locals, target.name, .Some(job.id))? }
         if !opts.json && std.sys.Stdio.is_tty(1) {
             std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
         } else { emit_report(session.home, job, false, opts)? }

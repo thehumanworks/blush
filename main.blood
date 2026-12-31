@@ -21,6 +21,8 @@ Blush  •  a shell for coding agents
   blush complete [--local] LINE             ask for the same suggestions as Tab
   blush parse LINE [ARG...]                 inspect syntax without execution
   blush script FILE [ARG...]                preflight a file or use - for stdin
+    make test & %tests                      name a job in a script or prompt
+    wait %tests                             use %tests.err to read its stderr
   blush jobs | inspect ID | wait ID | cancel ID
   blush wait --any TIMEOUT_MS ID...         first ready job in caller order
   blush inspect --id KEY                    recover my job without submitting it
@@ -137,6 +139,10 @@ priv struct Guidance { error: str, hint: str }
 priv fn guidance(error: str) -> str {
     match error {
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
+        "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
+        "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
+        "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
+        "job_name_scope" => "Use & %name in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
@@ -248,6 +254,7 @@ priv fn cli(move args: Vec<str>) -> u8
     if !interactive && args[0] == "-c" && args.len() >= 2 {
         let scope = arguments(args)
         let parsed = parse_bound(args[1], mut scope)?
+        if parsed.line.job_binding is .Some(_) { fail Problem { error: "job_name_scope" } }
         if opts.rows && (!parsed.following.is_empty() || !reports_job(parsed.line)) {
             fail Problem { error: "rows_require_json_job" }
         }

@@ -113,7 +113,7 @@
     "schema_version": 1,
     "name": "script",
     "kind": "cli",
-    "summary": "Preflight an entire file or use script - for stdin. Stop on failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    "summary": "Preflight an entire file or use script - for stdin. Stop on failure. Start a named job with make test & %tests and use wait %tests on a later line. See help refs. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
     "options": [],
     "arguments": [
       {

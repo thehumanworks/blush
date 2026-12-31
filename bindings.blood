@@ -6,12 +6,15 @@ priv const EXPANSION_LIMIT: u64 = 1_048_576
 
 priv struct Bindings {
     values: Map<str, str>,
+    jobs: Map<str, Option<u64>>,
     symbolic: bool = false,
     local_bytes: u64 = 0,
     remaining: u64 = EXPANSION_LIMIT,
 }
 
-priv fn empty_bindings() -> Bindings { Bindings { values: Map.new<str, str>() } }
+priv fn empty_bindings() -> Bindings {
+    Bindings { values: Map.new<str, str>(), jobs: Map.new<str, Option<u64>>() }
+}
 
 priv fn arguments(args: Vec<str>) -> Bindings {
     let scope = empty_bindings()
@@ -85,6 +88,7 @@ priv fn script_lines(text: str, move scope: Bindings, mut position: u64) -> Vec<
         let clean = std.text.trim(line)
         if clean.is_empty() || clean.starts_with("#") { continue }
         let parsed = parse_bound(line, mut scope)?
+        if parsed.line.job_binding is .Some(binding) { bind_job(mut scope, binding.name, .None)? }
         if !parsed.line.stages.is_empty() && !parsed.line.words[0][0].quoted {
             let first = parsed.line.stages[0]
             if first[0] == "exit" { fail Problem { error: "prompt_only" } }

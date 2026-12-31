@@ -1,0 +1,75 @@
+namespace blush
+
+// Names exist only in the script or prompt which submitted the job. The
+// parser records only job operands in the first stage. Other argv, paths
+// and variable values are never searched for references at execution.
+@derive(std.Json)
+priv struct JobBinding { name: str, start: u64, end: u64 }
+
+@derive(std.Json)
+priv struct JobReference { argument: u64, name: str }
+
+priv fn named_job(text: str) -> bool {
+    text.len() > 1 && text.byte(0) == '%' && name_start(text.byte(1))
+}
+
+priv fn valid_job_name(name: str) -> bool {
+    if name.len() > 96 { return false }
+    check_name(name) catch { Problem { .. } => return false }
+    true
+}
+
+priv fn scan_job_binding(text: str, mut at: u64, mut line: CommandLine) -> Option<ParseDiagnostic> {
+    let start = at
+    while at < text.len() && !gap(text.byte(at)) { at += 1 }
+    let end = at
+    let name = text[start + 1..end].clone()
+    if !valid_job_name(name) {
+        return .Some(ParseDiagnostic { error: "invalid_job_name", start, end, incomplete: name.is_empty() && end == text.len() })
+    }
+    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    // The unexpected suffix may start with a multibyte scalar. The editor
+    // uses both ends of a diagnostic as UTF-8 slice boundaries.
+    if at < text.len() {
+        return .Some(ParseDiagnostic { error: "misplaced_background", start: at, end: text.len(), incomplete: false })
+    }
+    line.job_binding = .Some(JobBinding { name: move name, start, end })
+    .None
+}
+
+// Declarations on background lines cannot be conditional. During script
+// preflight only the existence of an earlier declaration is knowable.
+// A declaration without a receipt cannot be resolved.
+priv fn check_job_names(parsed: LineInspection, scope: Bindings) fails { Problem } {
+    for i in 0..(1 + parsed.following.len()) {
+        let line = pipeline_at(parsed, i)
+        for ref in line.job_refs {
+            if scope.jobs.get_view(ref.name) is .None { fail Problem { error: "unknown_job_name" } }
+        }
+        if line.job_binding is .Some(binding) {
+            check_job_binding(scope, binding.name)?
+        }
+    }
+}
+
+priv fn check_job_binding(scope: Bindings, name: str) fails { Problem } {
+    if scope.jobs.get_view(name) is .Some(_) { fail Problem { error: "duplicate_job_name" } }
+    if scope.local_bytes + name.len() + 8 > EXPANSION_LIMIT { fail Problem { error: "binding_limit" } }
+}
+
+priv fn bind_job(mut scope: Bindings, name: str, id: Option<u64>) fails { Problem } {
+    check_job_binding(scope, name)?
+    scope.local_bytes += name.len() + 8
+    scope.jobs.insert(name.clone(), id)
+}
+
+priv fn resolve_jobs(scope: Bindings, line: CommandLine) -> Vec<str> fails { Problem } {
+    let args = line.stages[0].clone()
+    for ref in line.job_refs {
+        let .Some(.Some(id)) = scope.jobs.get_view(ref.name) else { fail Problem { error: "unknown_job_name" } }
+        let i = ref.argument
+        let suffix = args[i][1 + ref.name.len()..]
+        args[i] = "%$id$suffix"
+    }
+    move args
+}

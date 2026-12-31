@@ -101,7 +101,7 @@ function copyButton(code, line) {
 
 function highlight(code) {
   const source = code.textContent;
-  const tokens = /'[^'\n]*'|"[^"\n]*"|(?:\.\/)?blush\b|(^|(?<=\| ))[\w./-]+|--?[\w-]+|%\d+(?:\.(?:out|err))?/gm;
+  const tokens = /'[^'\n]*'|"[^"\n]*"|(?:\.\/)?blush\b|(^|(?<=\| ))[\w./-]+|--?[\w-]+|%(?:\d+|[A-Za-z_]\w*)(?:\.(?:out|err))?/gm;
   code.replaceChildren();
   let position = 0;
   for (const {0: word, index} of source.matchAll(tokens)) {

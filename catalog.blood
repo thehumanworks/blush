@@ -34,7 +34,7 @@ priv const WAIT_OUTPUT_ARGS: Vec<ArgumentSpec> = [
 ]
 priv const REFERENCES: CommandSpec = CommandSpec {
     name: "refs", kind: "syntax",
-    summary: "Inspect %41 or read its stdout with %41.out and stderr with %41.err. Pipe a complete stream to a command or directly to @peer with an optional quoted note.",
+    summary: "Inspect %41 or read its stdout with %41.out and stderr with %41.err. Pipe a complete stream to a command or directly to @peer with an optional quoted note. In a script or prompt, make test & %tests names the job. Later use wait %tests or %tests.err. Names are local and cannot be reassigned. Share the numeric receipt across shells.",
     input: "a saved reference in the prompt or a -c line",
     output: "A bare stream reads bytes or a JSON window. A filter creates a new job. Share its out.ref in a second command. A direct send returns a message receipt.",
     effects: ["read capture", "execute filter or send reference when piped"],
@@ -81,7 +81,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "-c", kind: "cli", summary: "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
-    CommandSpec { name: "script", kind: "cli", summary: "Preflight an entire file or use script - for stdin. Stop on failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    CommandSpec { name: "script", kind: "cli", summary: "Preflight an entire file or use script - for stdin. Stop on failure. Start a named job with make test & %tests and use wait %tests on a later line. See help refs. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
         arguments: [ArgumentSpec { name: "file", hints: ["-"] }, EXTRA_ARGS], input: "UTF-8, up to 1 MiB. With - close stdin to start execution. Children receive EOF unless redirected or piped. The terminal commands interact and fg require a file script. Use ./- for a file named -. Bind the first argument with let src $$1 and use $$src on a later line.", output: "command results, JSON Lines with --json",
         effects: ["read file or stdin", "execute lines"], example: "blush script checks.blush" },
     CommandSpec { name: "parse", kind: "cli", summary: "Inspect syntax without executing the line.",
@@ -182,7 +182,7 @@ priv fn is_builtin(name: str) -> bool {
 }
 
 priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
-    if name == "refs" || word_kind(name) != .Literal { return REFERENCES }
+    if name == "refs" || word_kind(name) != .Literal || named_job(name) { return REFERENCES }
     for spec in COMMANDS {
         if spec.name == name { return spec.clone() }
     }
@@ -227,6 +227,11 @@ priv fn command_help(spec: CommandSpec) -> str {
     let text = "$prefix${command_usage(spec)}\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
+    if spec.name == "refs" || spec.name == "script" {
+        text.push("\n  make test & %tests\n  make lint & %lint\n  wait --any 30000 %tests %lint\n")
+        text.push("Keep the numeric id from each receipt for later sessions. A name lives\n")
+        text.push("only in this script or prompt. It cannot prevent a second launch on rerun.\n")
+    }
     if spec.name == "jobs" {
         text.push("\n  jobs | records each | records where code 1 | records get id\n")
         text.push("This foreground job sees the 16 most recent jobs plus older active jobs\n")

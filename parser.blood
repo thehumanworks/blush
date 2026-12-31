@@ -29,6 +29,8 @@ priv struct WordSpan {
 priv struct CommandLine {
     stages: Vec<Vec<str>>,
     background: bool,
+    job_binding: Option<JobBinding> = .None,
+    job_refs: Vec<JobReference> = [],
     words: Vec<Vec<WordSpan>> = [],
     operators: Vec<SyntaxSpan> = [],
     files: Redirects = Redirects {},
@@ -164,7 +166,10 @@ priv fn scan_word(text: str, mut scope: Bindings, mut at: u64, mut args: Vec<str
     }
     if at > start {
         let quoted = !parts.is_empty()
-        let kind: WordKind = if target || quoted { .Literal } else { word_kind(value) }
+        let kind: WordKind = if target || quoted { .Literal }
+        else if args.is_empty() && named_job(value) {
+            if value.ends_with(".out") || value.ends_with(".err") { .Saved } else { .Job }
+        } else { word_kind(value) }
         words.push(WordSpan { start, end: at, kind, quoted, parts })
         args.push(move value)
     }
@@ -200,7 +205,7 @@ priv fn matching_prefix(choices: Vec<str>, value: str) -> bool {
 
 // Keep the cursor available for the next argument of an unfinished builtin.
 // Walk the static catalog directly, without cloning a descriptor on each key.
-priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: bool) -> Option<ParseDiagnostic> {
+priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: bool, mut refs: Vec<JobReference>) -> Option<ParseDiagnostic> {
     for spec in COMMANDS {
         if spec.name != args[0] || spec.kind != "builtin" { continue }
         let first = if args.len() > 1 && spec.options.contains(args[1]) { 2u64 } else { 1u64 }
@@ -242,6 +247,11 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             let value = args[first + i]
             let word = words[first + i]
             if symbolic && variable_word(word) { continue }
+            if (arg.name == "job" || arg.name == "before") && !word.quoted && named_job(value) {
+                if !valid_job_name(value[1..]) { return bad_word("invalid_job_name", word) }
+                refs.push(JobReference { argument: first + i, name: value[1..].clone() })
+                continue
+            }
             check_argument(arg, value) catch {
                 Problem { error } => {
                     let partial = word.end == end && ((value == "%" && (arg.name == "job" || arg.name == "before")) ||
@@ -266,7 +276,7 @@ priv fn jobs_head(line: CommandLine) -> bool {
 
 // Check the entire command shape before executing any line in a script.
 // Only unquoted stage heads can refer to jobs, peers or shell builtins.
-priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseDiagnostic> {
+priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<JobReference>) -> Option<ParseDiagnostic> {
     let count = line.stages.len()
     let standalone = count == 1 && !line.background
     let snapshot = count > 1 && jobs_head(line)
@@ -278,7 +288,7 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseD
         if snapshot {
             if i == 0 {
                 if line.background { return bad_word("foreground_jobs_query", head) }
-                let issue = check_builtin(args, words, end, symbolic)
+                let issue = check_builtin(args, words, end, symbolic, mut refs)
                 if issue is .Some(_) { return move issue }
                 continue
             }
@@ -296,11 +306,22 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseD
                 }
                 let name = args[0]
                 let stop = if head.kind == .Saved { name.len() - 4 } else { name.len() }
-                let _ = number(name[1..stop]) catch {
-                    Problem { error } => return bad_word(error, head),
+                if named_job(name) {
+                    if !valid_job_name(name[1..stop]) {
+                        let dot = variable_end(name, 1)
+                        let partial = head.end == end && valid_job_name(name[1..dot]) &&
+                            (".out".starts_with(name[dot..]) || ".err".starts_with(name[dot..]))
+                        return .Some(ParseDiagnostic { error: "invalid_job_name", start: head.start, end: head.end, incomplete: partial })
+                    }
+                    refs.push(JobReference { argument: 0, name: name[1..stop].clone() })
+                } else {
+                    let _ = number(name[1..stop]) catch {
+                        Problem { error } => return bad_word(error, head),
+                    }
                 }
             }
             .Peer => {
+                if line.job_binding is .Some(_) { return bad_word("invalid_handoff", head) }
                 if i != 1 || count != 2 || line.words[0][0].kind != .Saved {
                     return bad_word("invalid_reference", head)
                 }
@@ -308,7 +329,8 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseD
                 // Even a sixfold JSON escape expansion fits below this bound.
                 if args.len() == 2 && args[1].len() > (MAX_BODY - 96) / 6 {
                     let address = line.stages[0][0]
-                    let id = number(address[1..address.len() - 4]) ?? 0
+                    // A named source's numeric ID is known only at launch.
+                    let id = number(address[1..address.len() - 4]) ?? std.u64.MAX
                     let _ = reference_body(id, address[address.len() - 3..], args) catch {
                         Problem { error } => return bad_word(error, words[1]),
                     }
@@ -322,7 +344,7 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseD
                 }
                 if !head.quoted && is_builtin(args[0]) {
                     if !standalone { return bad_word("standalone_builtin", head) }
-                    return check_builtin(args, words, end, symbolic)
+                    return check_builtin(args, words, end, symbolic, mut refs)
                 }
                 if args.len() > MAX_STAGE_WORDS { return bad_word("invalid_command", words[MAX_STAGE_WORDS]) }
                 for j in 0..args.len() {
@@ -370,9 +392,12 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
                 let marker = at
                 at += 1
                 while at < text.len() && gap(text.byte(at)) { at += 1 }
-                if at < text.len() { break .Some(bad_byte("misplaced_background", marker)) }
                 line.background = true
                 completion = .None
+                if at < text.len() {
+                    if text.byte(at) != '%' { break .Some(bad_byte("misplaced_background", marker)) }
+                    break scan_job_binding(text, mut at, mut line)
+                }
                 break .None
             }
             line.stages.push(std.mem.take(mut args))
@@ -387,7 +412,14 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
         line.stages.push(move args)
         line.words.push(move words)
     }
-    if diagnostic is .None { diagnostic = check_line(line, at, scope.symbolic) }
+    if diagnostic is .None {
+        let refs: Vec<JobReference> = []
+        diagnostic = check_line(line, at, scope.symbolic, mut refs)
+        for ref in refs {
+            if ref.argument > 0 { line.words[0][ref.argument].kind = .Job }
+        }
+        line.job_refs = move refs
+    }
     if diagnostic is .Some(d) && !d.incomplete { completion = .None }
     LineInspection { line, diagnostic, completion }
 }
@@ -407,5 +439,6 @@ priv fn parse_line(text: str) -> CommandLine fails { Problem } {
 priv fn parse_bound(text: str, mut scope: Bindings) -> LineInspection fails { Problem } {
     let result = inspect_bound(text, mut scope)
     if result.diagnostic is .Some(d) { fail Problem { error: d.error.clone() } }
+    check_job_names(result, scope)?
     move result
 }

@@ -1,0 +1,89 @@
+namespace blush
+
+test "job-name diagnostics and color runs end at scalar boundaries" {
+    for text in ["true & %check 雪", "true & %check 🪻 bad", "true & %π", "wait %task.猫"] {
+        let assert .Some(issue) = inspect_line(text).diagnostic
+        assert text.get_view(issue.start, issue.end) is .Some(_)
+        let ink = input_colors(text)
+        let shown = ""
+        append_input(mut shown, text, ink, 0, text.len())
+        for i in 1..text.len() {
+            if !text.is_char_boundary(i) { assert ink[i] == ink[i - 1] }
+        }
+    }
+}
+
+test "completing a job operand never strips a quote or escape past the cursor" {
+    provide { std.sys.MemFs } {
+        let session = no_state()
+        bind_job(mut session.locals, "build", .Some(12))?
+        for head in ["cancel ", "wait --any 1 9 ", "jobs --history ", "true && inspect "] {
+            let prefix = "$head%bu"
+            assert suggest(session, prefix, prefix.len(), true)?.items[0].value == "%build"
+            for suffix in ["'ild'", "\\ild", "\"ild\""] {
+                assert suggest(session, "$prefix$suffix", prefix.len(), true)?.items.is_empty()
+            }
+            let partial = "$head'%bu"
+            assert suggest(session, partial, partial.len(), true)?.items.is_empty()
+        }
+    }
+}
+
+// Replay one preflighted script with different launch receipts. Construct
+// expected argv from the receipts alone, independently of parser metadata.
+priv fn check_named_receipts(mut t: std.Tape) -> bool fails { Problem } {
+    let id: u64 = match t.pick(4) {
+        0 => 1, 1 => std.u64.MAX, _ => 1 + t.pick(std.u64.MAX),
+    }
+    let other = if id == 19 { 23u64 } else { 19u64 }
+    let name = "_run${t.pick(10000)}"
+    let script = "true & %$name\ntrue & %later\nwait --any 10 %later 71 %$name\n%$name\n%$name.out | cat %$name\n%$name.err"
+    let position = 0u64
+    let lines = script_lines(script, empty_bindings(), mut position)?
+    if lines.len() != 6 { return false }
+    let .Some(first) = lines[0].parsed.line.job_binding else { return false }
+    let .Some(second) = lines[1].parsed.line.job_binding else { return false }
+    let local = empty_bindings()
+    let peer = empty_bindings()
+    bind_job(mut local, first.name, .Some(id))?
+    bind_job(mut peer, first.name, .Some(other))?
+    bind_job(mut local, second.name, .Some(other))?
+    let rejected = try { bind_job(mut local, first.name, .Some(other))?; false }
+        catch { Problem { error } => error == "duplicate_job_name" }
+    rejected &&
+        resolve_jobs(local, lines[2].parsed.line)? == ["wait", "--any", "10", "%$other", "71", "%$id"] &&
+        resolve_jobs(peer, lines[3].parsed.line)? == ["%$other"] &&
+        resolve_jobs(local, lines[3].parsed.line)? == ["%$id"] &&
+        resolve_jobs(local, lines[4].parsed.line)? == ["%$id.out"] &&
+        lines[4].parsed.line.stages[1] == ["cat", "%$name"] &&
+        resolve_jobs(local, lines[5].parsed.line)? == ["%$id.err"]
+}
+
+test "job references keep their session's first receipt across later launches and failed rebindings" {
+    verify.property(seed: 68, trials: 128) { mut t => check_named_receipts(mut t) ?? false }
+}
+
+test "preflight checks even skipped references and a declaration alone cannot resolve one" {
+    let scope = empty_bindings()
+    for source in ["true || wait %task", "false && %task.err"] {
+        assert (try { let _ = parse_bound(source, mut scope)?; false }
+            catch { Problem { error } => error == "unknown_job_name" })
+    }
+    bind_job(mut scope, "task", .None)?
+    let parsed = parse_bound("true || wait %task", mut scope)?
+    assert (try { let _ = resolve_jobs(scope, parsed.following[0].line)?; false }
+        catch { Problem { error } => error == "unknown_job_name" })
+}
+
+test "job lookalikes in argv and expanded values cannot introduce references or actions" {
+    let scope = arguments(["-c", "", "%task", "%task.err | @peer && cancel %task & %new"])
+    bind_job(mut scope, "task", .Some(42))?
+    let parsed = parse_bound("echo %task '%task.out' $$1 $$2", mut scope)?
+    assert parsed.following.is_empty() && !parsed.line.background && parsed.line.job_binding is .None
+    assert parsed.line.stages.len() == 1 && parsed.line.job_refs.is_empty()
+    assert resolve_jobs(scope, parsed.line)? == ["echo", "%task", "%task.out", "%task", "%task.err | @peer && cancel %task & %new"]
+    for source in ["wait $$1", "wait '%task'", "wait \\%task"] {
+        assert inspect_bound(source, mut scope).diagnostic is .Some(d) && d.error == "invalid_number"
+    }
+    assert inspect_bound("$$1", mut scope).diagnostic is .Some(d) && d.error == "dynamic_command"
+}

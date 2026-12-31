@@ -62,6 +62,27 @@ priv fn suggest_files(mut result: Suggestions, cwd: str, prefix: str, dirs: bool
 // arbitrary executable metadata. A missing home simply has no local candidates.
 priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    if result.expected != "message" && (prefix.is_empty() || prefix == "%" || named_job(prefix)) {
+        if result.expected == "reference" && prefix.contains(".") {
+            let end = variable_end(prefix, 1)
+            if session.locals.jobs.get_view(prefix[1..end]) is .Some(.Some(id)) {
+                suggest_streams(mut result, prefix, id, session.home, prefix[..end])?
+            }
+            return
+        }
+        for name in session.locals.jobs.keys_view() {
+            if prefix.len() > 1 && !name.starts_with(prefix[1..]) { continue }
+            let tag = "%$name"
+            offer(mut result, tag, "job", "session job")
+            if result.expected == "reference" {
+                if session.locals.jobs.get_view(name) is .Some(.Some(id)) {
+                    suggest_streams(mut result, prefix, id, session.home, tag)?
+                }
+            }
+            if result.more { return }
+        }
+        if named_job(prefix) { return }
+    }
     if session.home.is_empty() { return }
     if !std.path.is_abs(session.home) { fail Problem { error: "absolute_home_required" } }
     if !std.sys.Fs.exists(std.path.join(session.home, "mail-v1/CURRENT"))? { return }
@@ -84,7 +105,7 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
         return
     }
     let ids = indexed_ids(store.db, "recent/", 16)?
-    for id in indexed_ids(store.db, "live/", 20)? { if !ids.contains(id) { ids.push(id) } }
+    for id in indexed_ids(store.db, "live/", MAX_LIVE_JOBS)? { if !ids.contains(id) { ids.push(id) } }
     for id in ids {
         let tag = "%$id"
         if result.expected == "job" || result.expected == "before" {
@@ -111,10 +132,10 @@ priv fn stream_prefix(prefix: str) -> Option<(u64, str)> {
     .Some((id, "%$id${prefix[end..]}"))
 }
 
-priv fn suggest_streams(mut result: Suggestions, prefix: str, id: u64, home: str)
+priv fn suggest_streams(mut result: Suggestions, prefix: str, id: u64, home: str, tag: str = "")
     needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     for stream in STREAMS {
-        let value = stream_ref(id, stream)
+        let value = if tag.is_empty() { stream_ref(id, stream) } else { "$tag.$stream" }
         if value.starts_with(prefix) && (home.is_empty() || std.sys.Fs.exists(stream_path(home, id, stream)?)?) {
             offer(mut result, value, "stream", if stream == "out" { "stdout" } else { "stderr" })
         }
@@ -174,11 +195,13 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         return move result
     }
     let quoted = false
+    let quoted_operand = false
     if slot.stage < line.words.len() && !line.words[slot.stage].is_empty() {
         quoted = line.words[slot.stage][0].quoted
     }
     if slot.stage < line.words.len() && slot.argument < line.words[slot.stage].len() {
         let word = line.words[slot.stage][slot.argument]
+        quoted_operand = word.quoted
         if variable_word(word) {
             suggest_variable(mut result, session, text, word, local)
             return result
@@ -192,6 +215,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             let word = current.words[slot.stage][slot.argument]
             if word.start == slot.start && word.end >= cursor {
                 result.end = word.end
+                quoted_operand = word.quoted
                 if slot.argument == 0 { quoted = word.quoted }
             }
         }
@@ -274,6 +298,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             return result
         }
         result.expected = arg.name.clone()
+        // Replacing the whole token would strip quoting and could turn
+        // a literal into an instruction to wait for or cancel a named job.
+        if quoted_operand && (arg.name == "job" || arg.name == "before") { return result }
         if arg.name == "name" {
             if REFERENCES.name.starts_with(prefix) {
                 offer(mut result, REFERENCES.name, REFERENCES.kind, REFERENCES.summary)

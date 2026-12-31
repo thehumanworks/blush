@@ -42,6 +42,17 @@ with tempfile.TemporaryDirectory() as directory:
         "Refresh the docs with ./blush --json describe | python3 -m json.tool --indent 2 > site/catalog.json"
     )
     assert call("describe", "refs") == call("help", "%41.err") == call("help", "@lin")
+    assert call("describe", "refs") == call("help", "%tests.err")
+    assert "& %tests" in call("describe", "script")["summary"]
+    line = "printf 雪 & %tests"
+    job = call("parse", line)["line"]
+    assert job["job_binding"] == dict(name="tests", start=len(line.encode()) - 6, end=len(line.encode()))
+    assert job["background"] and job["stages"] == [["printf", "雪"]]
+    uses = call("parse", "wait --any 100 %tests %lint")["line"]
+    assert uses["job_refs"] == [dict(argument=3, name="tests"), dict(argument=4, name="lint")]
+    assert uses["words"][0][3]["kind"] == "Job"
+    assert call("parse", "%tests.err | cat")["line"]["words"][0][0]["kind"] == "Saved"
+    assert call("parse", "'%tests.err'")["line"]["words"][0][0]["kind"] == "Literal"
     assert values("help ref") == ["refs"] and "refs" not in values("ref")
     problem = call("-c", "%41.err | tail | @lin", code=1)
     assert problem["error"] == "invalid_reference" and "out.ref" in problem["hint"]

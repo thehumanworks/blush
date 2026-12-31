@@ -188,11 +188,11 @@ export PATH="$profile/bin:$PATH"</code></pre>
 
     <section id="shell">
       <h2>Interactive shell</h2>
-      <p>Open <code>./blush</code> in a terminal. The prompt and <code>./blush -c</code> use the same grammar. Try these lines one at a time. Use the ID printed by your prompt in place of <code>%41</code>.</p>
-      <pre data-label="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp;
+      <p>Open <code>./blush</code> in a terminal. Try these lines one at a time. The first line names a job that deliberately exits 17. The name <code>%tests</code> still identifies that job if another terminal starts work.</p>
+      <pre data-label="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp; %tests
 jobs
-wait %41
-%41.err | tail -n 10</code></pre>
+wait %tests
+%tests.err | tail -n 10</code></pre>
       <p>Tab completes commands, paths and local job references. Use the arrow keys to edit or revisit up to 100 in-memory entries. Ctrl-C interrupts a foreground command. Ctrl-D on an empty line or <code>exit</code> leaves the prompt. Background jobs continue.</p>
 
       <h3 id="pipes">Pipes and conditions</h3>
@@ -271,6 +271,18 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <pre><code>./blush --json parse 'printf %s $1' 'a | b'
 ./blush -c 'printf %s $1' 'a | b'</code></pre>
       <p>Double quotes allow substitution. Single quotes keep the dollar literal. <code>let name $1</code> binds a value for subsequent lines in this script or prompt. Blush does not expand environment variables implicitly, glob paths or support command substitution or semicolon separators.</p>
+
+      <h3 id="named-jobs">Name parallel jobs</h3>
+      <p>In a Git checkout, start both checks before waiting for either. Use a literal name after <code>&amp;</code>. Each wait returns the original job’s report. The last line reads a window of saved stdout.</p>
+      <pre><code>./blush --json --script-errors script - &lt;&lt;'END'
+git diff --check &amp; %patch
+git ls-files | wc -l &amp; %files
+wait %files
+wait %patch
+%files.out
+END</code></pre>
+      <p>Names belong to one script or prompt. Declare each once before use. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores. Save the numeric <code>id</code> to resume in a new shell. Use <a href="#request-key">request keys</a> when retrying a launch. Rerunning a script can repeat its effects.</p>
+      <p>Check support with <code>./blush --json parse 'true &amp; %probe'</code>. Look for <code>line.job_binding.name</code>. The parser checks syntax without starting the job.</p>
 
       <h3 id="stdin">Send a script over stdin</h3>
       <p>Use <code>script FILE</code> or pass UTF-8 source to <code>script -</code> and close the writer. Blush checks the entire script, up to 1 MiB, before running any line. With stdin source, children receive EOF unless given another input.</p>

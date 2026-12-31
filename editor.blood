@@ -169,6 +169,9 @@ priv fn color_pipeline(mut ink: Vec<Ink>, line: CommandLine) {
         }
     }
     for op in line.operators { ink[op.start] = .Accent }
+    if line.job_binding is .Some(binding) {
+        for j in binding.start..binding.end { ink[j] = .Literal }
+    }
     for target in line.targets {
         for i in target.operator.start..target.operator.end { ink[i] = .Accent }
         for i in target.word.start..target.word.end { ink[i] = .Literal }

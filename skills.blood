@@ -41,6 +41,8 @@ If you lost the job ID, use `blush --json inspect --id KEY` with the original BL
 
 ## Rejoin parallel checks
 
+Inside one script or prompt, start checks with `make test & %tests` and `make lint & %lint` on separate lines. Use `wait --any 2000 %tests %lint` on a later line. Read saved output with `%tests.out` or `%tests.err`. These names stay in that session and cannot be reassigned. Retain numeric IDs to resume later. Rerunning a script can repeat effects.
+
 Take the exact id from each start receipt. Run `blush --json wait --any 2000 JOB JOB` with 1 to 20 IDs. Read stdout even on a nonzero exit. Save the report before removing its id from your set. The first ready argument wins each time. A report with phase Unknown means an effect may already have happened.
 
 Empty stdout and wait_timeout on stderr mean no result was ready. On store_busy the reader could not observe the jobs. Retry either wait within your remaining budget. Leave the workers alone.
