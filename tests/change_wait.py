@@ -98,14 +98,35 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Original bookmark, not the last invisible event, determines expiry.
     home = root / "rollover"
-    reader = listen(0, 10000)
-    script.write_text("".join(f"send other hidden-{n} null\n" for n in range(256)))
-    fill = start("script", script, who="peer")
-    out, err = fill.communicate(timeout=8)
-    assert fill.returncode == 0 and len(out.splitlines()) == 256, err
-    call("send", "lin", "visible", "null", who="peer")
-    expired = finish(reader)
-    assert expired == call("home", "--since", 0) and expired["state"] == "expired"
+
+    def hidden_batch(first, count):
+        script.write_text("".join(f"send other hidden-{n} null\n" for n in range(first, first + count)))
+        with start("script", script, who="peer") as fill:
+            try:
+                out, err = fill.communicate(timeout=8)
+            except subprocess.TimeoutExpired:
+                fill.kill()
+                raise
+            assert fill.returncode == 0 and len(out.splitlines()) == count, err
+
+    # Populate the prefix outside the wait deadline. Leave the last 16
+    # hidden writes and the first visible write for the registered reader.
+    hidden_batch(0, 120)
+    hidden_batch(120, 120)
+    # Require a wakeup. A deadline rescan could otherwise mask a missed
+    # notification. finish() bounds the response to six seconds.
+    with listen(0, 2**64 - 1) as reader:
+        try:
+            hidden_batch(240, 16)
+            full = dict(events=[], next=256, more=False, oldest=1, latest=256, state="ok")
+            assert call("home", "--since", 0) == full
+            assert reader.poll() is None
+            call("send", "lin", "visible", "null", who="peer")
+            expired = dict(events=[], next=257, more=False, oldest=2, latest=257, state="expired")
+            assert finish(reader) == call("home", "--since", 0) == expired
+        finally:
+            if reader.poll() is None:
+                reader.kill()
 
     for busy in [False, True]:
         home = root / f"lost-{busy}"
