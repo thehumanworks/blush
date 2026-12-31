@@ -6,7 +6,16 @@ case "$binary" in /*) ;; *) binary=$PWD/$binary ;; esac
 cd "$(dirname "$0")/.."
 "$binary" --version
 uname -smr
-python3 scripts/bench-launch "$binary"
+if [ -n "${BLUSH_BENCH_BASE:-}" ] &&
+    ! git diff --quiet "$BLUSH_BENCH_BASE" HEAD -- scripts/bench-launch scripts/bench-candidate tests/bench_child.c; then
+    # Keep archive checks short on unrelated pushes. On probe changes,
+    # put each mode first in one pair, with a fresh state tree per block.
+    for control in off on on off; do
+        python3 scripts/bench-launch "$binary" --storage-control "$control"
+    done
+else
+    python3 scripts/bench-launch "$binary"
+fi
 python3 scripts/bench "$binary" >/dev/null
 python3 scripts/bench "$binary" --redraw-only --samples 500 --warmup 20 >/dev/null
 python3 scripts/bench-rows "$binary"

@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  BLUSH_BENCH_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+
 concurrency:
   group: check-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true

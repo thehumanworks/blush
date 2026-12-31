@@ -147,6 +147,48 @@ and final receipt. Reuse an existing home for related work. Creating
 a different home for every command also prevents agents from recovering
 prior jobs by request key. Use separate homes for distinct trust boundaries.
 
+### Separating storage waits from launch time
+
+Use the same executable for four runs. Each block gets fresh temporary
+homes. Switch the extra filesystem operations off, on, on and off so
+neither mode always goes first. To place the homes and the control on
+a particular volume, pass the same `--state-dir DIR` in every block.
+
+```sh
+results=$(mktemp -d) || exit 1
+for block in 1-off 2-on 3-on 4-off; do
+  python3 scripts/bench-launch ./blush --storage-control "${block#*-}" > "$results/$block.json" || exit 1
+done
+echo "$results"
+```
+
+Both modes record the SHA-256 of the measured binary, kernel release
+and state filesystem type. `same_device` compares the temporary working
+directory to the state directory. Compare the same revision and configuration. For each
+measured round, `rounds[i].order` lists cases in execution order and
+`start_ns` gives their offsets from that round's start. Offsets include
+setup and validation between timed cases. The ordinary timings are still
+in `measurements[case][i]`. Without the flag the original report stays
+unchanged.
+
+With the control on, an independent random sequence inserts one extra
+case among the same ten commands. In a sibling directory on the state
+filesystem, it creates a new file, writes 4 KiB, calls `fsync` on the
+file, closes it, renames it, then calls `fsync` on the directory twice.
+`rounds[i].storage` reports nanoseconds for `create`, `write`, `file_sync`,
+`rename`, `directory_sync` and `repeat_sync`. The second directory call
+has no intervening write by the probe. File close and the readback check
+are outside these intervals. Results depend on the filesystem and the
+host's write load. A control is a separate operation and may influence
+later measurements.
+
+The package checks run these four blocks on pushes and pull requests that change the
+launch probe, its compiled child or the candidate driver. Inspect
+individual blocks as well as pooled percentiles. A slow control near a
+slow job suggests a storage investigation. Only a trace of the actual
+job can locate its waits. Memory-backed storage is useful for comparison
+but cannot validate crash persistence.
+
 ### Comparing two builds on one machine
 
 To reproduce [the rc.5 investigation](https://github.com/thehumanworks/blush/issues/77)

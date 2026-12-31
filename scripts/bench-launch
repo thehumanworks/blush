@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure the same tiny effect directly, in a fresh shell and in a script."""
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -41,6 +42,43 @@ def cli(env, *words):
 def require(ok, case):
     if not ok:
         raise RuntimeError(f"{case} produced an unexpected result")
+
+
+def storage_control(folder, index):
+    # Measure a real file and a separate metadata change. A sync of the
+    # new file may already have persisted the original directory entry.
+    path = folder / f"tmp-{index}"
+    final = folder / f"file-{index}"
+    payload = struct.pack("=Q", index) * 512
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        start = now()
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            opened = now()
+            n = os.write(fd, payload)
+            written = now()
+            os.fsync(fd)
+            synced = now()
+        finally:
+            os.close(fd)
+        before = now()
+        os.rename(path, final)
+        renamed = now()
+        os.fsync(directory)
+        committed = now()
+        os.fsync(directory)
+        repeated = now()
+    finally:
+        os.close(directory)
+    require(n == len(payload) and final.read_bytes() == payload and not path.exists(), "storage control")
+    return dict(create=opened - start, write=written - opened, file_sync=synced - written,
+                rename=renamed - before, directory_sync=committed - renamed, repeat_sync=repeated - committed)
+
+
+def percentiles(values, digits=3):
+    ordered = sorted(values)
+    return [round(ordered[math.ceil(len(ordered) * p) - 1] / 1e6, digits) for p in (.50, .95)]
 
 
 def probe(case, index):
@@ -125,6 +163,8 @@ parser.add_argument("binary", nargs="?", default="./blush")
 parser.add_argument("--samples", type=int, default=20)
 parser.add_argument("--batch", type=int, default=4)
 parser.add_argument("--observe-wal", action="store_true", help="record log names in reused durable homes")
+parser.add_argument("--storage-control", choices=("off", "on"),
+                    help="record build and round order, optionally timing same-filesystem writes")
 parser.add_argument("--state-dir", type=Path, help="parent for disposable Blush homes")
 args = parser.parse_args()
 if args.samples < 1 or not 2 <= args.batch <= 16:
@@ -152,20 +192,54 @@ with tempfile.TemporaryDirectory(prefix="blush launch ") as directory, \
     meta = dict(version=version, system=platform.system(), arch=platform.machine(), batch=args.batch,
                 samples=args.samples, unit="ns", warmups=2, seed=55,
                 filesystem=subprocess.check_output(fs, text=True).strip())
+    if args.storage_control:
+        observed = args.storage_control == "on"
+        # Use an independent shuffle so the control never changes command
+        # order. Include warmups in the schedule, as in the ordinary probe.
+        placement = random.Random(85)
+        control = state / "storage"
+        if observed:
+            control.mkdir()
+            require(control.stat().st_dev == state.stat().st_dev, "storage filesystem")
+        meta.update(storage_control=args.storage_control, kernel=platform.release(),
+                    binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                    same_device=root.stat().st_dev == state.stat().st_dev)
+        rounds = []
     for index in range(args.samples + 2):
         rng.shuffle(cases)
-        for case in cases:
+        order = cases
+        if args.storage_control:
+            order = cases.copy()
+            if observed:
+                order.insert(placement.randrange(len(order) + 1), "storage")
+            start = now()
+            offsets = []
+            row = dict(order=order, start_ns=offsets)
+        for case in order:
+            if args.storage_control:
+                offsets.append(now() - start)
+            if case == "storage":
+                row["storage"] = storage_control(control, index)
+                continue
             sample = probe(case, index)
             if index >= 2:
                 measurements[case].append(sample)
+        if args.storage_control and index >= 2:
+            rounds.append(row)
     for case, samples in measurements.items():
         summary = {}
         for key in samples[0]:
             divisor = args.batch if key == "elapsed" and case.endswith("script") else len(samples[0][key])
-            values = sorted(sum(s[key]) / divisor for s in samples)
-            summary[key] = [round(values[math.ceil(len(values) * p) - 1] / 1e6, 3) for p in (.50, .95)]
+            summary[key] = percentiles(sum(s[key]) / divisor for s in samples)
         print(case, "batch means p50/p95 ms", json.dumps(summary), file=sys.stderr)
     report = dict(meta=meta, measurements=measurements)
     if wal:
         report["wal"] = wal
+    if args.storage_control:
+        require(hashlib.sha256(binary.read_bytes()).hexdigest() == meta["binary_sha256"], "binary identity")
+        report["rounds"] = rounds
+        if observed:
+            summary = {k: percentiles((r["storage"][k] for r in rounds), digits=6)
+                       for k in rounds[0]["storage"]}
+            print("storage p50/p95 ms", json.dumps(summary), file=sys.stderr)
     print(json.dumps(report, separators=(",", ":")))
