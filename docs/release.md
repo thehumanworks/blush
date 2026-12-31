@@ -100,6 +100,29 @@ conflicts, and old-client reads of a newly created job. This exercises
 one published release against development. Use the profile
 exercise in the [install guide](install.md) to verify rollback separately.
 
+On a supported glibc host, `nix develop -c ./scripts/check-upgrade --portable`
+also checks the archive digest, loader, runtime dependencies and installer.
+Both builds must pass the live upgrade, roll back to each old version,
+read the same job and stage mail, then upgrade again without redelivery.
+The extracted binary also runs the terminal, agent skills, rows, stage
+delivery and real compiler fixtures.
+
+For a minimal filesystem test on Linux with unprivileged user namespaces,
+run these commands from a checkout. The test mounts only the executable,
+the loader, glibc, a disposable work directory, `/dev` and `/proc`. It
+uses the build environment's glibc to exercise a filesystem without
+`/nix`. This complements the native loader check on Ubuntu.
+
+```sh
+mkdir -p .blood
+nix build --out-link .blood/portable .#portable
+dir=$(mktemp -d) || exit 1
+tar -xzf .blood/portable/*.tar.gz -C "$dir" --strip-components=1
+nix develop -c python3 tests/portable.py "$dir/blush"
+rm "$dir/blush" "$dir/install" "$dir/README.md"
+rmdir "$dir"
+```
+
 For every release candidate run `nix develop -c ./scripts/check` on a clean
 checkout, repeat the benchmark, and record the version, platform, review
 findings and unresolved limitations. Keep timings separate from functional

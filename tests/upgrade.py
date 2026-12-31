@@ -12,7 +12,7 @@ import time
 
 old, new = [Path(p).resolve(strict=True) for p in sys.argv[1:3]]
 assert old.read_bytes() != new.read_bytes()
-installer = Path(__file__).resolve().parents[1] / "scripts/install"
+installer = Path(sys.argv[4]) if len(sys.argv) > 4 else Path(__file__).resolve().parents[1] / "scripts/install"
 
 with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
     root = Path(directory)
@@ -244,6 +244,14 @@ print("built")
     call("ack", "legacy-key", who="reader")
     assert not call("read", "legacy-key", binary=old)["pending"]
 
+    # Exercise a real rollback using the managed prefix, including the
+    # stage mail delivered by the newer executable.
+    install("--replace", old)
+    assert call("--version")["version"] == old_version
+    assert call("inspect", job)["outcome"]["code"] == 17
+    assert call("read", "diagnostic", who="reader")["message"]["body"] == preview
+    install("--replace", new)
+    assert call(*forward) == dict(id="diagnostic", duplicate=True)
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]
     print(f"Live upgrade {old_version} to {version} passed with distinct builds and no repeated effects.")

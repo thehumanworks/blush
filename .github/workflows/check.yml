@@ -23,4 +23,4 @@ jobs:
           fetch-depth: 0
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix develop -c ./scripts/check
-      - run: nix develop -c ./scripts/check-upgrade
+      - run: nix develop -c ./scripts/check-upgrade --portable

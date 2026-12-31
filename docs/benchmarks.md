@@ -20,6 +20,24 @@ the timed interval. A failed command or unexpected payload aborts the run.
 Use `--samples 100 --warmup 10` for longer runs. Pass `--mode dev` to label
 a development build. Build mode is supplied by the caller.
 
+## Generic x86-64 Linux packages
+
+For 0.1.0-rc.2-dev, a local comparison alternated 100 short-lived
+`--help` invocations per build after ten warmups. Each measurement
+included process creation and reading all stdout with an empty environment
+on the same x86-64 Linux host with glibc 2.44. These are warm startup
+measurements. The archive also includes the guide and installer.
+
+| Executable | Bytes | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Earlier Nix package at `e710143` | 2,034,080 | 0.773 ms | 0.932 ms |
+| Nix package with generic CPU target | 2,079,136 | 0.803 ms | 1.518 ms |
+| Extracted Linux binary | 2,083,161 | 0.826 ms | 0.973 ms |
+
+The compressed package was 991,240 bytes. Rebuilding the executable
+and archive separately with Nix's `--rebuild` produced identical outputs
+on this machine.
+
 ## Three-page history scan
 
 Run `./scripts/bench-rows ./blush` against a release build. It pins the

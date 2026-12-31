@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run the extracted distribution on a host with a standard Linux loader.
+set -eu
+cd "$(dirname "$0")/.."
+dir=$(realpath "${1:?Pass the extracted directory}")
+binary="$dir/blush"
+test -x "$dir/install"
+test -s "$dir/README.md"
+test "$(patchelf --print-interpreter "$binary")" = /lib64/ld-linux-x86-64.so.2
+test "$(patchelf --print-needed "$binary")" = libc.so.6
+test -z "$(patchelf --print-rpath "$binary")"
+if grep -aFq '/nix/store/' "$binary"; then exit 1; fi
+env -i /lib64/ld-linux-x86-64.so.2 --version | head -1
+env -i "$binary" --version
+env -i "$binary" skills blush-triage >/dev/null
+python3 tests/install.py "$binary" "$dir/install"
+for suite in skills rows stage_handoff terminal release; do
+    python3 "tests/$suite.py" "$binary"
+done

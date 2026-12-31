@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-installer = Path(__file__).resolve().parents[1] / "scripts/install"
+installer = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[1] / "scripts/install"
 binary = Path(sys.argv[1]).resolve()
 
 with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:

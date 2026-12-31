@@ -4,6 +4,40 @@ Use x86-64 Linux and a recent Nix with `nix-command` and `flakes` enabled.
 Blush 0.1.0-rc.1 is a release candidate. Install only from a repository or revision
 you trust. You can run it alongside your usual shell.
 
+## Run on a machine without Nix
+
+The development branch can build a portable archive on an x86-64 Linux
+machine with Nix. The target needs x86-64 Linux, glibc 2.39 or newer,
+`/lib64/ld-linux-x86-64.so.2` and `/proc`. Use the Nix profile below on
+NixOS. Alpine's default musl runtime and ARM are outside this build.
+
+From a trusted checkout of `main`, create a directory containing the
+archive and its checksum.
+
+```sh
+mkdir -p .blood
+nix build --out-link .blood/portable .#portable
+ls .blood/portable/
+```
+
+Copy the two files to an empty directory on the target. Verify the digest
+against the one from the trusted build. A checksum delivered with an
+archive alone cannot establish who built it. From that directory run
+
+```sh
+sha256sum --check ./*.tar.gz.sha256
+tar -xzf ./*.tar.gz
+cd blush-*-linux-x86_64
+./blush skills
+./blush --private -c 'printf hello'
+```
+
+Use the executable in place or run `./install --prefix "$HOME/tools"`.
+The installer needs GNU coreutils and `/bin/sh`. Keep a copy of the
+previous archive for rollback. The same installer supports `--replace`
+and `--remove`. See the [included guide](portable.md) for details.
+The existing 0.1.0-rc.1 tag predates this packaging option.
+
 ## Install from GitHub
 
 Give Blush its own Nix profile so upgrades and rollbacks affect only Blush.

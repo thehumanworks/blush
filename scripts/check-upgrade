@@ -1,6 +1,10 @@
 #!/bin/sh
 # Run inside the pinned development shell with local Git history available.
 set -eu
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --portable ]; }; then
+    echo "Usage: scripts/check-upgrade [--portable]" >&2
+    exit 1
+fi
 cd "$(dirname "$0")/.."
 : "${BLUSH_BLOOD_DEPS:?Run nix develop -c ./scripts/check-upgrade}"
 dev=787c3c0f9836b53b17f2bca899749fa9a7b3ec6f
@@ -15,6 +19,15 @@ dir=$(realpath "$(mktemp -d)")
 trap 'rm -rf "$dir"' EXIT
 # Keep a GC root while the new package builds and tests both older checkouts.
 nix build --out-link "$dir/current" .#blush
+portable=
+if [ "${1-}" = --portable ]; then
+    nix build --out-link "$dir/archive" .#portable
+    portable="$dir/portable"
+    mkdir "$portable"
+    (cd "$dir/archive" && sha256sum --check ./*.sha256)
+    tar -xzf "$dir/archive/"*.tar.gz --strip-components=1 -C "$portable"
+    ./scripts/check-portable "$portable"
+fi
 build_script="$PWD/scripts/build.blush"
 export BLOOD_OFFLINE=1 BLOOD_PKG_CACHE="$dir/pkgs"
 cp -r "$BLUSH_BLOOD_DEPS" "$BLOOD_PKG_CACHE"
@@ -32,6 +45,9 @@ check_upgrade() {
         "$dir/current/bin/blush" --private script "$build_script" "$source_dir/blush"
     )
     python3 tests/upgrade.py "$source_dir/blush" "$dir/current/bin/blush" "$2"
+    if [ -n "$portable" ]; then
+        python3 tests/upgrade.py "$source_dir/blush" "$portable/blush" "$2" "$portable/install"
+    fi
 }
 
 check_upgrade "$dev" 0.1.0-dev

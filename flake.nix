@@ -58,6 +58,9 @@
         nativeBuildInputs = [ blood pkgs.clang ];
         allowedReferences = [ pkgs.glibc ];
         inherit BLOOD_LIBLLVM;
+        # Blood's default x86-64 target assumes AVX2. A distributed shell
+        # must also run on the baseline CPUs seen in small VMs.
+        BLOOD_CPU = "generic";
         BLOOD_OFFLINE = "1";
         buildPhase = ''
           runHook preBuild
@@ -83,13 +86,34 @@
         '';
         meta.mainProgram = "blush";
       };
+      bundle = "blush-${blush.version}-linux-x86_64";
+      portable = pkgs.runCommand bundle {
+        nativeBuildInputs = [ pkgs.patchelf pkgs.gnutar pkgs.gzip ];
+        allowedReferences = [];
+      } ''
+        set -o pipefail
+        mkdir -p "$out" ${bundle}
+        install -m755 ${blush}/bin/blush ${bundle}/blush
+        install -m755 ${./scripts/install} ${bundle}/install
+        install -m644 ${./docs/portable.md} ${bundle}/README.md
+        # Clear the bytes of the old path before removing its ELF entry.
+        patchelf --set-rpath "" ${bundle}/blush
+        patchelf --remove-rpath --set-interpreter /lib64/ld-linux-x86-64.so.2 ${bundle}/blush
+        test "$(patchelf --print-needed ${bundle}/blush)" = libc.so.6
+        if grep -aFq /nix/store/ ${bundle}/blush; then exit 1; fi
+        tar --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner --mode=go-w \
+            -cf - ${bundle} | gzip -n > "$out/${bundle}.tar.gz"
+        cd "$out"
+        sha256sum ${bundle}.tar.gz > ${bundle}.tar.gz.sha256
+      '';
     in {
       packages.${system} = {
-        inherit blush;
+        inherit blush portable;
         default = blush;
       };
       devShells.${system}.default = pkgs.mkShellNoCC {
         inherit BLOOD_LIBLLVM;
+        BLOOD_CPU = "generic";
         BLUSH_BLOOD_DEPS = bloodDeps;
         packages = [ blood pkgs.clang pkgs.git pkgs.python3 pkgs.bubblewrap pkgs.tmux ];
       };

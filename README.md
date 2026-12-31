@@ -26,7 +26,9 @@ no model. The [design sketch](VISION.md) explores where the shell could go next.
 On x86-64 Linux with Nix and flakes enabled, try
 `nix run 'github:thehumanworks/blush/v0.1.0-rc.1#blush'` or [install a profile](docs/install.md).
 To follow the examples below, build from a checkout. The flake pins Blood
-0.0.28 and supplies Clang and Python.
+0.0.28 and supplies Clang and Python. You can also
+[build a small archive](docs/install.md#run-on-a-machine-without-nix)
+on one machine and copy it to an x86-64 Linux agent with glibc 2.39 or newer.
 
 ```sh
 nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
