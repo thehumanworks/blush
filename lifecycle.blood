@@ -25,6 +25,12 @@ priv fn terminal(phase: Phase) -> bool {
     phase is .Done | .Cancelled | .Unknown
 }
 
+// A queued job may already have a supervisor but cannot have started
+// a child. Check the actual lease too before treating it as a parent.
+priv fn reserved_phase(phase: Phase) -> bool {
+    phase is .Running | .Cancelling
+}
+
 @derive(Copy, Eq)
 priv enum Submission { Create, Existing, Conflict }
 

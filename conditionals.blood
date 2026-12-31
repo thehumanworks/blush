@@ -86,7 +86,7 @@ priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -
         Problem { error } if opts.script_errors => {
             // Defer output until the chain has had a chance to recover.
             session.failure.error = move error
-            1
+            problem_status(session.failure.error)
         }
         Problem { error } => report(Problem { error }),
         _ => ?,

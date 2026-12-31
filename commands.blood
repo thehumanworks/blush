@@ -18,18 +18,51 @@ priv struct Dispatch {
     guard: std.sys.Fs.Lock, snapshot: str, ready: Option<Reservation>,
 }
 
+// Keep the reservation from the last capacity check through publication.
+// A duplicate never needs a free worker. Resolve it under the same lock
+// even on the final attempt, before declining a fresh submission.
 priv fn admit_job(mut session: Session, opts: Options, plan: Invocation) -> (Job, Option<Dispatch>)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let started: Option<u64> = .None
+    loop {
+        {
+            let store = connect_store(session.home)?
+            defer release_store(move store)
+            if plan.background || worker_parent(mut store.db, session.home) is .None ||
+                (!opts.key.is_empty() && store.db.contains(request_path(session.who, opts.key))?) {
+                return publish_job(mut store, mut session, opts, plan, .None)?
+            }
+            if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+            if try_slot(session.home)? is .Some(slot) {
+                return publish_job(mut store, mut session, opts, plan, .Some(move slot))?
+            }
+            if started is .None { started = .Some(std.sys.Clock.now()) }
+            if wait_remaining(started ?? 0, NESTED_GRACE_MS) == 0 {
+                fail Problem { error: "nested_capacity" }
+            }
+        }
+        // This attempt has published no job, key or capture. In particular,
+        // never sleep with the store lock needed by the worker finishing.
+        std.sys.Clock.sleep(std.time.millis(40))
+    }
+}
+
+priv fn publish_job(mut store: Store, mut session: Session, opts: Options, plan: Invocation,
+                     move prepared: Option<std.sys.Fs.Lock>) -> (Job, Option<Dispatch>)
     needs { std.sys.Fs, Native } fails { kv.Error, std.sys.IoError, Problem } {
-    let store = connect_store(session.home)?
-    defer release_store(move store)
-    let (job, guard, snapshot) = submit_locked(mut store, session.home, session.who, opts.key, plan)?
+    let (job, guard, snapshot) = submit_locked(mut store, session.home, session.who, opts.key, plan) catch {
+        err => { release_slot(move prepared); fail err }
+    }
     if opts.script_errors { session.failure.job = .Some(job.id) }
-    let .Some(lock) = move guard else { return (move job, .None) }
+    let .Some(lock) = move guard else {
+        release_slot(move prepared)
+        return (move job, .None)
+    }
     errdefer std.sys.Fs.Lock.release(move lock)
     // Reading the prompt signal consumes it. Cancel this queued job in the
     // same critical section, without passing it to another supervisor.
     let interrupted = !plan.background && Native.interrupted() != 0
-    let ready = reserve_now(mut store.db, session.home, mut job, interrupted)?
+    let ready = reserve_now(mut store.db, session.home, mut job, interrupted, move prepared)?
     (move job, .Some(Dispatch { guard: move lock, snapshot: move snapshot, ready: move ready }))
 }
 

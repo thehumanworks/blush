@@ -34,7 +34,7 @@ priv fn submitted(s: JobState) -> bool { s.a != .Fresh || s.b != .Fresh }
 
 // Stop the real admission path before it can launch. Losing the lease
 // here must have the same recovery rule as losing it after a child ran.
-priv fn lose_admission(background: bool, interrupted: bool)
+priv fn lose_admission(background: bool, interrupted: bool, nested: bool = false)
     needs { std.sys.Fs, std.test.Asserts } fails { kv.Error, std.sys.IoError, Problem } {
     let home = "/test"
     std.sys.Fs.make_dir_all(home)?
@@ -47,7 +47,8 @@ priv fn lose_admission(background: bool, interrupted: bool)
         let .Some(dispatch) = move guard else { fail kv.Error.Corrupt }
         defer std.sys.Fs.Lock.release(move dispatch)
         assert job.phase == .Queued && change_cursor(mut store.db)? == 1
-        let ready = reserve_now(mut store.db, home, mut job, interrupted)?
+        let held: Option<std.sys.Fs.Lock> = if nested { try_slot(home)? } else { .None }
+        let ready = reserve_now(mut store.db, home, mut job, interrupted, move held)?
         if move ready is .Some(locks) {
             let Reservation { lease, slot } = move locks
             defer std.sys.Fs.Lock.release(move lease)
@@ -61,6 +62,10 @@ priv fn lose_admission(background: bool, interrupted: bool)
     }
     let store = connect_store(home)?
     defer release_store(move store)
+    // Losing the supervisor before acknowledgement must free the slot
+    // without making the already committed key eligible for another launch.
+    let .Some(free) = std.sys.Fs.try_lock_path("$home/slot-0")? else { fail kv.Error.Corrupt }
+    defer std.sys.Fs.Lock.release(move free)
     let (again, guard, _) = submit_locked(mut store, home, "dev", "key", plan)?
     if move guard is .Some(lock) {
         std.sys.Fs.Lock.release(move lock)
@@ -79,6 +84,7 @@ test "admission loss never gives a keyed retry a new dispatch guard" {
     for background in [false, true] {
         for interrupted in [false, true] {
             provide { std.sys.MemFs } { lose_admission(background, interrupted)? }
+            if !background { provide { std.sys.MemFs } { lose_admission(false, interrupted, true)? } }
         }
     }
 }
@@ -282,6 +288,7 @@ priv fn replay_decision(s: JobState, action: JobAction) needs { std.test.Asserts
     assert actual == expected_phase(s.phase, action)
     if terminal(s.phase) { assert actual is .None }
     if actual is .Some(.Running) { assert s.attempt == .Free }
+    if s.attempt != .Free { assert actual != .Some(.Queued) }
 }
 
 test "every reachable job decision agrees with the single-attempt contract" {
@@ -304,6 +311,9 @@ test "every reachable job decision agrees with the single-attempt contract" {
         let _ = reach.sometimes("worker A", s.attempt == .ReservedA)
         let _ = reach.sometimes("worker B", s.attempt == .ReservedB)
         assert terminal(s.phase) == (s.phase is .Done | .Cancelled | .Unknown)
+        // The nested guard must ignore queued supervisors and finished
+        // work, even if a dispatch or lease descriptor is still present.
+        assert reserved_phase(s.phase) == (s.attempt != .Free && !terminal(s.phase))
         for action in job_actions(s) { replay_decision(s, action) }
     }
     reach.assert_all()

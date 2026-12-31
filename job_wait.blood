@@ -21,7 +21,7 @@ priv fn watch_job(mut reader: ChangeReader, path: str, watched: str = "") -> i32
 }
 
 priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None, request: str = "") -> Job
-    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let targets: Vec<Target> = []
     for id in ids { targets.push(.Job { id, request: request.clone() }) }
     let selected = wait_targets(home, targets, budget)?
@@ -50,6 +50,15 @@ priv fn observe_team(mut reader: ChangeReader, team: str, path: str, start: u64,
     MailWatch { fd: reader.fd, path: slot.clone(), hint: arm_mail(slot) ?? .None }
 }
 
+priv fn all_queued(mut db: kv.KvDb, targets: Vec<Target>) -> bool
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    for target in targets {
+        let .Job { id, request } = target else { return false }
+        if stored_job(mut db, id, request)?.phase != .Queued { return false }
+    }
+    true
+}
+
 // A shared deadline can pass while the second store is busy. Observe both
 // once more without waiting before declaring a timeout on stale evidence.
 priv fn final_observation(started_in_budget: bool, remaining: u64, ready: bool) -> bool {
@@ -60,7 +69,11 @@ priv fn final_observation(started_in_budget: bool, remaining: u64, ready: bool) 
 // publication remains queued while we check the local store. A preceding
 // local commit is visible to the second check. There is no shared snapshot.
 priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>, team: str = "") -> Selection
-    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    // Only implicit waits need a guard. Explicit await and wait --any
+    // deadlines belong to the caller.
+    let check_parent = budget is .None
+    let holder: Option<u64> = .None
     let timeout_ms = budget ?? std.u64.MAX
     let jobs = false
     for target in targets { if !(target is .Mail { .. }) { jobs = true } }
@@ -89,6 +102,23 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>, team:
                 if !other.is_empty() && targets[i] is .Mail { team: true, .. } { continue }
                 let candidate = observe_target(mut store.db, home, targets[i], i, mut reads)?
                 consider(mut ready, i, move candidate)
+            }
+            if check_parent && ready is .None {
+                holder = worker_parent(mut store.db, home)
+                check_parent = false
+            }
+            if ready is .None && holder is .Some(id) {
+                if targets.len() == 1 && targets[0] is .Job { id: target, .. } && target == id {
+                    fail Problem { error: "nested_self_wait" }
+                }
+                if wait_remaining(start, NESTED_GRACE_MS) == 0 {
+                    // These jobs have just been reconciled under this lock.
+                    // Once one runs it can never return to the queue.
+                    if all_queued(mut store.db, targets)? && worker_parent(mut store.db, home) == .Some(id) {
+                        fail Problem { error: "nested_wait_pending" }
+                    }
+                    holder = .None
+                }
             }
             // Every terminal capture yields a window, including empty EOF,
             // a gap or missing bytes. This observation cannot need to sleep.
@@ -138,7 +168,7 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>, team:
 }
 
 priv fn wait_command(home: str, args: Vec<str>) -> Job
-    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     if args.len() == 2 && args[1] != "--any" { return await_jobs(home, [job_number(args[1])?])? }
     if args.len() < 4 || args[1] != "--any" || args.len() > MAX_LIVE_JOBS + 3 {
         fail Problem { error: "usage" }
@@ -211,7 +241,7 @@ priv fn job_selection(args: Vec<str>, mut operand: u64) -> JobSelection fails { 
 }
 
 priv fn select_job(home: str, args: Vec<str>) -> Job
-    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let operand = 0u64
     let choice = job_selection(args, mut operand)?
     let ids: Vec<u64> = []

@@ -46,6 +46,6 @@ if [ -n "${BLUSH_BENCH_BASE:-}" ] && ! git diff --quiet "$BLUSH_BENCH_BASE" HEAD
         python3 tests/previews.py "$binary" "$prefix/bin/blood-browser"
     )
 fi
-for suite in skills rows stage_output stage_handoff terminal interact script_stdin request_lookup invocation directory stranded wait_any named_jobs keyed_launches recover_names queue_wait select_jobs git_status release; do
+for suite in skills rows stage_output stage_handoff terminal interact script_stdin request_lookup invocation directory stranded wait_any named_jobs keyed_launches recover_names queue_wait nested select_jobs git_status release; do
     python3 "tests/$suite.py" "$binary"
 done

@@ -240,6 +240,9 @@ priv struct Guidance { error: str, hint: str }
 
 priv fn guidance(error: str) -> str {
     match error {
+        "nested_capacity" => "All four slots stayed busy. This call submitted no job. Check the key before retrying from outside the parent task. Run Blush scripts directly and key the child tasks.",
+        "nested_wait_pending" => "The requested work is still queued. It may run after this caller exits. Rejoin with tasks or jobs and wait outside the parent task.",
+        "nested_self_wait" => "This job cannot wait for itself. Inspect it or wait from another prompt.",
         "invalid_exit_status" => "Use exit to return the last status or exit STATUS with decimal digits from 0 to 255.",
         "invalid_shell" => "Set BLUSH_SHELL to native or bash. You can also choose explicitly with blush --native or blush bash.",
         "terminal_required" => "Use a controlling terminal with stdin, stdout and stderr in the foreground. On a tool PTY without job control, try bash and start the program there.",
@@ -340,11 +343,20 @@ priv fn guidance(error: str) -> str {
     }
 }
 
+// Scheduling refusals are supervisor failures. A native recovery branch
+// must not mistake them for a nonzero exit from the requested program.
+priv fn problem_status(error: str) -> u8 {
+    match error {
+        "nested_capacity" | "nested_wait_pending" | "nested_self_wait" => 125,
+        _ => 1,
+    }
+}
+
 priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
     let hint = guidance(problem.error)
     if hint.is_empty() { std.sys.Stdio.eprintln(std.json.encode(problem)) }
     else { std.sys.Stdio.eprintln(std.json.encode(Guidance { error: problem.error.clone(), hint })) }
-    1
+    problem_status(problem.error)
 }
 
 priv fn emit(output: str, plain: bool) needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {

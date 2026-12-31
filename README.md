@@ -1793,6 +1793,40 @@ a file change still identifies the old job.
   in `./blush --json parse 'true & %probe --id check'`. If unavailable,
   submit each job with a separate `./blush --json --id KEY start -- PROGRAM ARG...`.
 
+## Run parallel work without blocking the workers
+
+Use `b script checks.blush RUN_ID` in the native prompt. Launch the individual
+checks with [their own keys](#retry-a-script-launch). The script driver can
+wait without taking a worker. Wrapping that driver in another task costs a
+worker for as long as the task lives.
+
+Four pipelines can run in one home. If all four hold their slots while
+waiting for child commands, none of those children can start. For a nested Blush invocation
+in the same home, a new foreground request gets about one second to obtain
+a slot. This allows a brief overlap. The execution deadline starts once the
+job can run. Ordinary top-level commands can still queue as long as necessary.
+
+If a parent task exits 125, inspect `task KEY err`. Read the actual failure
+before deciding whether to try again. A program can also return 125.
+
+| Nested diagnostic | What the agent knows | Next action |
+| --- | --- | --- |
+| `nested_capacity` | This call submitted no child. The parent receipt and any earlier effects remain. | Inspect the child's key. Another caller may have submitted it. After capacity returns, retry only the intended step with its original key. |
+| `nested_wait_pending` | The job or batch members were still queued when the nested wait stopped. They can still run. | Rejoin outside the parent and use `task KEY wait` or `wait %N`. Inspect a batch with `batch NAME` and repeat the original batch command to resume the rest. |
+| `nested_self_wait` | A job tried to wait for itself, repeat its own foreground request or resume its own batch. | Inspect it from a separate prompt. Give distinct work distinct keys. |
+
+These failures stop a native conditional, including `||`. Wrappers such as
+Make or Bash have their own error handling. A failed parent's key continues
+to identify that failure. Changing it can repeat every earlier step.
+
+Blush recognizes the immediate supervised parent through an inherited
+`BLUSH_WORKER` hint. A private wrapper can carry that hint through. Explicit
+finite waits keep their deadlines. For long-running services prefer
+`await 5000 task:KEY` to an indefinite wait, or use separate cells.
+Clearing the environment, switching homes or waiting indirectly can hide
+a dependency. Two already running commands can also wait on one another.
+See [the scheduling limits](docs/architecture.md#nested-work).
+
 ## Resume a script from request keys
 
 On `main`, give a new script just the run ID from the [previous example](#retry-a-script-launch).
@@ -1977,7 +2011,7 @@ Choose a unique `--id KEY` for each retryable job. Retry a lost confirmation
 with the same identity, key, arguments, directory, input reference, timeout
 and foreground/background mode. You get the original job. A foreground retry
 waits for its outcome and returns a receipt. Changing the request conflicts.
-Unkeyed commands are new work.
+Unkeyed commands are new work. [Nested work](#run-parallel-work-without-blocking-the-workers) has a separate capacity check.
 
 A keyed foreground job reads a saved stream, a `jobs` snapshot or EOF.
 When the source would be stdin, Blush rejects nonempty or still-open piped

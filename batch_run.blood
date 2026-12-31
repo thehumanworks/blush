@@ -39,7 +39,7 @@ priv fn load_batch(mut db: kv.KvDb, owner: str, name: str, seed: Option<BatchInd
 // lock. Terminal rows cannot change, so only a new or unfinished job needs
 // to be reloaded on successive passes in one process.
 priv fn batch_step(mut store: Store, home: str, plan: Option<BatchPlan>, seed: Option<BatchIndex>,
-                   stop: bool, mut report: BatchReport) -> BatchAction
+                   stop: bool, mut report: BatchReport, holder: Option<u64> = .None) -> BatchAction
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     let index = load_batch(mut store.db, report.owner, report.name, seed)?
     if report.items.is_empty() {
@@ -93,6 +93,11 @@ priv fn batch_step(mut store: Store, home: str, plan: Option<BatchPlan>, seed: O
         else if failed { "failed" }
         else { "succeeded" }
     let .Some(input) = plan else { return .Return }
+    // Even with siblings to wait for, an active driver ultimately needs
+    // every member to finish. A member cannot resume its own batch.
+    if !index.stopped && holder is .Some(id) && live.contains(id) {
+        fail Problem { error: "nested_self_wait" }
+    }
     match batch_turn(index.keys.len(), index.limit, index.ids.len(), live.len(), unknown, index.stopped) {
         .Return => .Return,
         .Wait => .Wait { ids: move live },
@@ -147,7 +152,8 @@ priv fn batch_command(opts: Options, args: Vec<str>) -> u8
         let action = {
             let store = connect_store(session.home)?
             defer release_store(move store)
-            batch_step(mut store, session.home, plan, seed, stop, mut report)?
+            let holder: Option<u64> = if plan.is_some() { worker_parent(mut store.db, session.home) } else { .None }
+            batch_step(mut store, session.home, plan, seed, stop, mut report, holder)?
         }
         match move action {
             .Start { id, guard } => {

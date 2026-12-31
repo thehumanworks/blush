@@ -348,6 +348,37 @@ histories look identical to a recovering shell. Replaying the request could
 repeat a file write or a deployment. A new launch needs a new intent.
 Slot counts apply to supervised jobs. Orphaned children are outside that guarantee.
 
+### Nested work
+
+A recorded stage inherits `BLUSH_WORKER` with its job number and the device
+and inode of the open capture directory. The launcher sets it only in the
+child environment. [The parent check](../worker_parent.blood) rebuilds a
+numeric path in the current home, checks the directory identity, a reserved
+phase and a held lease. The marker confers no permissions. Its absence or
+a stale or foreign value leaves ordinary scheduling in place.
+
+[Foreground admission](../commands.blood) resolves existing keys and
+conflicts before refusing capacity. With a live parent, a fresh request
+takes an actual slot before publishing. It passes that same lock to
+the normal reservation path. While the pool is full it releases the
+store between attempts, rechecks the key under the lock and gives up
+after about a second. No capture is evicted for a refused attempt.
+Another caller can still publish that key. Storage delays can extend
+elapsed time. Execution timeouts apply separately.
+
+[Implicit waits](../job_wait.blood) on the parent itself fail immediately.
+A batch member can inspect its batch but cannot resume an active batch
+that needs that very member to finish. A nested wait on an existing queued job or a set of queued batch members
+can stop after the same grace period. The wait observes all targets under
+the lock before declining. A job that has started can never return to
+the queue. Giving up on the wait leaves the job alone. A detached child
+can survive parent cancellation and produce effects later.
+
+An explicit finite wait uses the caller's deadline. This guard covers
+direct same-home nesting with the inherited hint. It cannot infer all
+dependencies in running pipelines, across multiple ancestors or homes,
+or after an environment reset. The slot count stays at four.
+
 ### Local job names
 
 [The parser](../parser.blood) records a trailing `& %name` as
@@ -980,7 +1011,9 @@ each reachable decision with production code.
 - The job model covers 137 states and 1,396 transitions for one key, two
   callers, two workers, lost responses, conflicts, cancellation and recovery.
   It checks launch uniqueness and terminal stability against the pure
-  decisions in `lifecycle.blood`. A deliberately unsafe retry rule must
+  decisions in `lifecycle.blood`. Only a nonterminal reservation can
+  count as an active parent. Recovery checks cover slots acquired
+  before and after publication. A deliberately unsafe retry rule must
   produce a second launch in seven actions.
 - The batch model explores three items, two slots, two resumers, lost
   replies, worker loss and cancellation using the production admission

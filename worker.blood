@@ -3,6 +3,11 @@ namespace blush
 // Each background worker supervises one pipeline. Slots are advisory file
 // locks, released by the kernel even if the supervising process dies.
 priv const WORKERS: u64 = 4
+priv const NESTED_GRACE_MS: u64 = 1000
+
+priv fn release_slot(move held: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    if move held is .Some(lock) { std.sys.Fs.Lock.release(move lock) }
+}
 
 priv struct Reservation { lease: std.sys.Fs.Lock, slot: std.sys.Fs.Lock }
 
@@ -16,8 +21,8 @@ priv fn try_slot(home: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fail
 // Admission still holds the store and dispatch lock. Only try nonblocking
 // acquisitions. A busy slot pool leaves the job queued. A lease conflict
 // on a fresh foreground job means this submitter cannot safely launch it.
-priv fn reserve_now(mut db: kv.KvDb, home: str, mut job: Job, interrupted: bool) -> Option<Reservation>
-    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+priv fn foreground_lease(mut db: kv.KvDb, home: str, mut job: Job, interrupted: bool)
+    -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fails { kv.Error, std.sys.IoError } {
     if job.plan.background { return .None }
     let candidate: Option<std.sys.Fs.Lock> = if interrupted { .None } else {
         std.sys.Fs.try_lock_path("${job_dir(home, job.id)}/lease")?
@@ -26,8 +31,19 @@ priv fn reserve_now(mut db: kv.KvDb, home: str, mut job: Job, interrupted: bool)
         let _ = commit_phase(mut db, mut job, .Cancel)?
         return .None
     }
+    .Some(move lease)
+}
+
+priv fn reserve_now(mut db: kv.KvDb, home: str, mut job: Job, interrupted: bool,
+                    move prepared: Option<std.sys.Fs.Lock> = .None) -> Option<Reservation>
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let candidate = foreground_lease(mut db, home, mut job, interrupted) catch {
+        err => { release_slot(move prepared); fail err }
+    }
+    let .Some(lease) = move candidate else { release_slot(move prepared); return .None }
     errdefer std.sys.Fs.Lock.release(move lease)
-    let .Some(slot) = try_slot(home)? else {
+    let ready: Option<std.sys.Fs.Lock> = if move prepared is .Some(held) { .Some(move held) } else { try_slot(home)? }
+    let .Some(slot) = move ready else {
         std.sys.Fs.Lock.release(move lease)
         return .None
     }

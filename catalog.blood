@@ -547,6 +547,12 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("The message ID is automatic. For an explicit ID, put --id before -c.\n")
         text.push("  blush --json --id ci42.note -c '%41.err | @lin'\n")
     }
+    if spec.name == "task" || spec.name == "script" || spec.name == "wait" {
+        text.push("\nEach home runs four pipelines at once. Run b script FILE directly.\n")
+        text.push("Give each child a key and wait for it. A task wrapping a script holds a slot.\n")
+        text.push("If a nested command returns 125, inspect task KEY err. A capacity refusal\n")
+        text.push("leaves the parent and earlier steps recorded. Pending work may still run.\n")
+    }
     if spec.name == "refs" || spec.name == "script" {
         text.push("\n  make test & %tests\n  make lint & %lint\n  let --any %first 30000 %tests %lint\n  wait %first\n")
         text.push("Selection can bind a failed job. Use wait to propagate its exit code. See help let.\n")

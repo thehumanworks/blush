@@ -31,6 +31,7 @@ python3 tests/web.py $shell
 python3 tests/batches.py $shell
 python3 tests/recover_names.py $shell
 python3 tests/queue_wait.py $shell
+python3 tests/nested.py $shell
 python3 tests/select_jobs.py $shell
 python3 tests/tails.py $shell
 python3 tests/interact.py $shell

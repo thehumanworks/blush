@@ -131,6 +131,7 @@ priv fn tasks(mut session: Session, opts: Options, move args: Vec<str>) -> u8
         return 0
     }
     if action == "wait" && !terminal(job.phase) {
+        if opts.script_errors { session.failure.job = .Some(job.id) }
         job = await_jobs(session.home, [job.id], .None, request_path(session.who, key))?
     }
     if action == "wait" && !opts.json && std.sys.Stdio.is_tty(1) {

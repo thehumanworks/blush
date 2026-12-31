@@ -175,7 +175,7 @@ priv fn reconcile(mut db: kv.KvDb, home: str, id: u64, request: str = "") -> Job
                 let _ = commit_phase(mut db, mut job, .Lost)?
             }
         }
-    } else if job.phase is .Running | .Cancelling {
+    } else if reserved_phase(job.phase) {
         if std.sys.Fs.try_lock_path("${job_dir(home, id)}/lease")? is .Some(lock) {
             defer std.sys.Fs.Lock.release(move lock)
             let _ = commit_phase(mut db, mut job, .Lost)?
@@ -323,7 +323,7 @@ priv fn cancel_locked(mut db: kv.KvDb, home: str, mut job: Job)
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError } {
     // Publish the signal first. A crash after the write still reaches the
     // worker, which may finish directly from Running with a Stopped event.
-    if job.phase is .Running | .Cancelling {
+    if reserved_phase(job.phase) {
         std.sys.Fs.write_atomic("${job_dir(home,job.id)}/cancel", "")?
     }
     let _ = commit_phase(mut db, mut job, .Cancel)?

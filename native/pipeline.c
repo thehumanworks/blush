@@ -670,18 +670,42 @@ static int launch(pid_t *pid, pid_t group, char **argv,
     return rc;
 }
 
-// Give the child the session's PWD without mutating the shell's environment.
-static char **child_environment(const char *cwd, char **pwd) {
+// Publish only the run number and physical identity of the opened capture
+// directory. Private and interactive wrappers preserve the outer marker.
+enum { WORKER_SIZE = sizeof("BLUSH_WORKER=") + 3 * 20 + 2 };
+static void worker_marker(char *marker, const char *dir, int root) {
+    const char *leaf = strrchr(dir, '/');
+    struct stat st;
+    if (!leaf || strncmp(leaf, "/run-", 5) || fstat(root, &st)) return;
+    const char *id = leaf + 5;
+    size_t len = strspn(id, "0123456789");
+    if (!len || len > 20 || id[len]) return;
+#ifdef __APPLE__
+    // Blood reads Darwin's signed dev_t as an unsigned 32-bit word.
+    uint32_t dev = (uint32_t)st.st_dev;
+#else
+    dev_t dev = st.st_dev;
+#endif
+    snprintf(marker, WORKER_SIZE, "BLUSH_WORKER=%s:%llu:%llu", id,
+             (unsigned long long)dev, (unsigned long long)st.st_ino);
+}
+
+// Replace every duplicate in the child's vector, never the supervisor's.
+static char **child_environment(const char *cwd, char **pwd, char *worker) {
     size_t envc = 0;
     while (environ[envc]) envc++;
-    char **env = calloc(envc + 2, sizeof(*env));
+    char **env = calloc(envc + 3, sizeof(*env));
     *pwd = malloc(strlen(cwd) + 5);
     if (!env || !*pwd) { free(*pwd); free(env); return NULL; }
     strcpy(*pwd, "PWD=");
     strcat(*pwd, cwd);
     size_t at = 0;
-    for (size_t i = 0; i < envc; i++)
-        if (strncmp(environ[i], "PWD=", 4)) env[at++] = environ[i];
+    for (size_t i = 0; i < envc; i++) {
+        if (!strncmp(environ[i], "PWD=", 4)) continue;
+        if (worker && !strncmp(environ[i], "BLUSH_WORKER=", 13)) continue;
+        env[at++] = environ[i];
+    }
+    if (worker) env[at++] = worker;
     env[at] = *pwd;
     return env;
 }
@@ -784,7 +808,7 @@ int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc, int32_t 
     }
     if (words != end) { free(argv); return -4096; }
     char *pwd;
-    char **env = child_environment(cwd, &pwd);
+    char **env = child_environment(cwd, &pwd, NULL);
     if (!env) { free(argv); return -4096; }
     int32_t result = foreground(cwd, argv, env, guest);
     free(pwd);
@@ -834,7 +858,8 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     if (words != end) { free(args); return IO_ERROR; }
 
     char *pwd;
-    char **env = child_environment(cwd, &pwd);
+    char worker[WORKER_SIZE] = "BLUSH_WORKER=";
+    char **env = child_environment(cwd, &pwd, *dir ? worker : NULL);
     if (!env) { free(args); return IO_ERROR; }
 
     pid_t pids[MAX_STAGES] = {0}, tty_group = -1;
@@ -872,6 +897,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     if (*dir) {
         root = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (root < 0) goto cleanup;
+        worker_marker(worker, dir, root);
         for (int i = 0; i < 2; ++i) {
             save[i] = create_capture(root, i ? "err" : "out");
             if (save[i] < 0) goto cleanup;

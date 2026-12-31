@@ -107,7 +107,7 @@ priv fn run_script(opts: Options, args: Vec<str>) -> u8
     let position = 0u64
     if !opts.script_errors { return run_steps(mut session, opts, args, form, mut position)? }
     let code = run_steps(mut session, opts, args, form, mut position) catch {
-        Problem { error } => { session.failure.error = move error; 1u8 }
+        Problem { error } => { session.failure.error = move error; problem_status(session.failure.error) }
         std.sys.IoError { .. } => { session.failure.error = "io_error"; 1u8 }
         other => {
             session.failure.error = if other is kv.Error.CommitUnknown { "commit_unknown" } else { "store_error" }
