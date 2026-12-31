@@ -106,6 +106,8 @@
     in {
       packages.${system} = {
         inherit blush portable;
+        blush-box = import ./box { inherit pkgs blush; };
+        blush-vm = import ./vm { inherit pkgs blush; };
         default = blush;
       };
       devShells.${system}.default = pkgs.mkShellNoCC {
