@@ -279,8 +279,15 @@ With `--json`, streams return their first 4 KiB as a [byte window](#jobs-and-sav
 Use `--json --rows` with inspection or waiting for a small JSON Lines result.
 An expired stream stays expired even if you repeat the launch.
 
+On the terminal, `done 0` means a recorded success. `exit 124` is the
+pipeline’s status. `timeout 124` means Blush stopped the job at its deadline.
+Similarly, `launch failed 127` points to the job’s saved diagnostic, while
+`exit 127` can come from the program. Use `task check.1` for stage details.
+A cancelled job can have no recorded program status. Treat `unknown` as
+unresolved and check effects before retrying.
+
 **Does an earlier pass apply to this checkout?** Use `invocation --id check.1`
-to verify the original program, arguments and directory. An exact retry
+to verify the requested program, arguments and directory. An exact retry
 can still return a passing result after you edit the source. Blush does
 not fingerprint working files when you launch a task.
 

@@ -164,13 +164,21 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd
             assert b"is empty" in tty.command(job + b".err")
         task = br"task check -- printf 'done\n'"
         assert task in guide and b"printf" in tty.command(task)
-        assert b"done" in tty.command(b"task check wait")
+        assert b"done 0" in tty.command(b"task check wait")
         resume = tty.command(b"home --res\t")
         assert b"home --resume" in guide and b"review" in resume and b"check" in resume
         assert b"printf" in resume and b"home --since" in resume
         tty.command(b"let --id %demo check")
         assert b"0..4" in tty.command(b"search done %demo.o\t")
         assert b"done\r\n" in tty.command(b"output %demo.o\t0 4")
+
+        # The same numeric wait status can mean different things.
+        tty.command(b"task chose -- sh -c 'exit 124'")
+        tty.command(b"b --timeout-ms 100 task deadline -- sleep 5")
+        assert b"exit 124" in tty.command(b"task chose wait")
+        assert b"timeout 124" in tty.command(b"task deadline wait")
+        resumed = tty.command(b"home --resume")
+        assert b"exit 124  task chose" in resumed and b"timeout 124  task deadline" in resumed, resumed
 
         mail = tty.command(b"help ma\t")
         assert b"read review" in mail and b"review" in tty.command(b"inbox")
@@ -220,7 +228,7 @@ with tempfile.TemporaryDirectory() as home:
         missing = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
         failed = f"%{missing['id']}".encode()
         tty.command(b"wait " + failed)
-        assert b"launch failed  " + failed + b".err" in tty.command(b"jobs")
+        assert b"launch failed 127  " + failed + b".err" in tty.command(b"jobs")
         assert b"./missing-blush-fixture: command or interpreter not found" in tty.command(failed + b".err | tail -n 20")
         os.write(tty.fd, "true & %check 雪".encode())
         tty.until("雪".encode())

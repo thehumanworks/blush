@@ -261,6 +261,7 @@ tasks
 task unit.1 wait
 task unit.1 err | tail -n 20</code></pre>
       <p>Rejoin the same home and identity to use a task key. Job numbers belong to the home. For example, if <code>%41</code> failed, inspect it with <code>%41</code> or read <code>%41.err</code>. Type <code>peers</code> to find another session. Press Tab to discover commands, local task keys and references.</p>
+      <p><code>done 0</code> records a success. <code>timeout 124</code> means Blush stopped the job. <code>exit 124</code> is the pipeline’s own status.</p>
       <p>A task key can recover an old pass after the files change. Use <code>invocation --id unit.1</code> to confirm the command. Check inputs separately before claiming the current checkout passed. Type <code>help task</code> for the workflow.</p>
       <p>For an unrecorded foreground program use <code>b --private run -- PROGRAM</code>. To select a program whose name is also a Blush command, quote it as in <code>'task' build</code>. This is an ordinary <em>recorded</em> program.</p>
 
@@ -378,7 +379,7 @@ b %41.err | tail -n 10
 b --json %41.err</code></pre>
       <p>A terminal shows a 4,096-byte preview with controls escaped. Bash pipes and redirects receive complete saved bytes. JSON returns a window. Bare <code>%41</code> belongs to Bash job control.</p>
       <p>In the native editor or <code>-c</code>, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its saved stdout and stderr. Piping a complete reference to a native filter creates a new job with <code>source</code> pointing back to the original.</p>
-      <p>Use the ID on the failed job’s row. If <code>jobs</code> shows <code>%15  launch failed  %15.err  @local  make</code>, read <code>%15.err</code>. Job <code>%1</code> could be a successful <code>clear</code> with empty stderr. An <code>exit 127</code> row means the program ran and returned 127. Agents can check <code>outcome.reason</code>, <code>err.ref</code> and <code>err.state</code> in the JSON report.</p>
+      <p>Use the ID on the failed job’s row. If <code>jobs</code> shows <code>%15  launch failed 127  %15.err  @local  make</code>, read <code>%15.err</code>. Job <code>%1</code> could be a successful <code>clear</code> with empty stderr. An <code>exit 127</code> row means the program ran and returned 127. Agents can check <code>outcome.reason</code>, <code>err.ref</code> and <code>err.state</code> in the JSON report.</p>
       <pre><code>./blush -c '%41.err | tail -n 10'
 ./blush output 41 err tail 4096
 ./blush --json output --wait 2000 41 out 0 4096</code></pre>

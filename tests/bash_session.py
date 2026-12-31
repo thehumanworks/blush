@@ -466,10 +466,10 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         reply = right.command("b team reply check checked false")
         assert "Saved checked in @builder’s team inbox".encode() in reply and b"false" not in reply, reply
         assert b"queued" in left.command("b task price -- printf '90\\n'")
-        assert b"done" in left.command("b task price wait")
+        assert b"done 0" in left.command("b task price wait")
         line = r"""printf '%s\n' '[{"key":"build","argv":["true"]},{"key":"lint","argv":["false"]}]' | b batch verify --jobs 2 -"""
         report = left.command(line)
-        assert b"2/2 admitted" in report and b"build  done" in report and b"lint  exit 1" in report, report
+        assert b"2/2 admitted" in report and b"build  done 0" in report and b"lint  exit 1" in report, report
         assert b"verify  failed" in left.command("b batch verify")
         assert b"batch_not_found" in right.command("b batch verify")
         sent = left.command("b team send-output @checker example task:price out")

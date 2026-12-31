@@ -52,12 +52,28 @@ priv fn job_status(id: u64, phase: Phase, code: Option<u8>, reason: Option<str>)
         .Queued => "queued",
         .Running => "running",
         .Cancelling => "stopping",
+        .Cancelled if code == .Some(130) && (reason ?? "") == "cancelled" => "cancelled 130",
         .Cancelled => "cancelled",
         .Unknown => "unknown",
-        .Done if (reason ?? "") == "input_error" || (reason ?? "") == "output_error" => "file error  %$id.err",
-        .Done if (reason ?? "") == "launch_error" => "launch failed  %$id.err",
-        .Done if (code ?? 0) == 0 => "done",
-        .Done => "exit ${code ?? 0}",
+        .Done => {
+            let .Some(n) = code else { return "unknown" }
+            // A shell timeout and a program returning 124 must not look alike.
+            // Missing evidence can never stand in for a successful exit.
+            match reason ?? "" {
+                "finished" if n == 0 => "done 0",
+                "finished" => "exit $n",
+                "input_error" => "input error $n  %$id.err",
+                "output_error" => "output error $n  %$id.err",
+                "launch_error" => "launch failed $n  %$id.err",
+                "timeout" => "timeout $n",
+                "interrupted" => "interrupted $n",
+                "io_error" => "I/O error $n",
+                "check_changed" => "check changed $n",
+                "check_unavailable" => "check unavailable $n",
+                _ if n != 0 && reason.is_some() => "status $n",
+                _ => "unknown",
+            }
+        }
     }
 }
 

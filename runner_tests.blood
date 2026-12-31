@@ -189,16 +189,25 @@ test "foreground success requires a finished job with a recorded zero exit code"
         let job = Job { id: 1, key: "", owner: "agent", plan, phase, outcome: .None }
         let fallback = if phase == .Cancelled { 130u8 } else { 125u8 }
         assert exit_status(job) == fallback
+        let absent = job_status(job.id, phase, .None, .None)
+        assert !absent.starts_with("done")
+        // A batch can carry the shell's fallback status without a stage result.
+        assert job_status(job.id, phase, .Some(fallback), .None) == absent
         for reason in ["timeout", "io_error", "unrecognized"] {
             job.outcome = .Some(Outcome { reason: reason.clone(), code: 0, stages: [],
                                           stdout_bytes: 0, stderr_bytes: 0 })
             assert exit_status(job) == fallback
+            assert !job_status(job.id, phase, .Some(0), .Some(reason.clone())).starts_with("done")
         }
         for raw in 0..256u64 {
             let code = raw.to_u8()
             job.outcome = .Some(Outcome { reason: "finished", code, stages: [stage_result(raw.to_i32())],
                                           stdout_bytes: 0, stderr_bytes: 0 })
             assert exit_status(job) == (if phase == .Done { code } else { fallback })
+            let view = summary(job)
+            let label = job_status(job.id, phase, view.code, view.reason)
+            assert (label == "done 0") == (exit_status(job) == 0)
+            if phase == .Done && code != 0 { assert label == "exit $code" }
         }
     }
 }

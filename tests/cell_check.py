@@ -125,6 +125,18 @@ echo fake > left""", 125, "changed"),
         assert not result["passed"] and result["observation"]["state"] == state, result
         assert result["job"] == waited
         assert waited["outcome"]["stages"] == [dict(kind="exit", value=23 if key == "fail" else 0)]
+        if key in ("edit", "gone"):
+            # The process exited zero. Its checkout still failed verification.
+            master, slave = os.openpty()
+            try:
+                p = subprocess.run([binary, "task", key, "wait"], cwd=source, env=env,
+                                   input=b"", stdout=slave, timeout=5)
+                assert p.returncode == 125
+                os.set_blocking(master, False)
+                assert f"check {state} 125".encode() in os.read(master, 4096)
+            finally:
+                os.close(slave)
+                os.close(master)
         offer(key, error="cell_check_failed")
     assert not (root / "filter").exists() and git("for-each-ref") == refs
 
