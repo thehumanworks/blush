@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from waiting import registered
+from results import validator
 
 BIN = str(Path(sys.argv[1]).resolve())
 
@@ -242,6 +243,7 @@ sys.exit(17)
 
 
 def queue_capacity(gate):
+    validate = validator(run("describe", "result"))
     # Keep all four slots occupied through cancellation and replay,
     # independent of how quickly the host can create 16 workers.
     fcntl.flock(gate, fcntl.LOCK_EX)
@@ -271,7 +273,10 @@ def queue_capacity(gate):
         assert run("cancel", queued)["phase"] == "Cancelled"
         assert run("wait", queued, code=130)["outcome"] is None
         assert run("jobs", "--history")["jobs"][0]["phase"] == "Cancelled"
-        assert run("inspect", queued)["err"]["state"] == "unavailable"
+        stopped = validate(run("--rows", "inspect", queued))
+        assert stopped["err"]["state"] == "unavailable" and stopped["out"]["state"] == "unavailable"
+        assert stopped["out"]["rows_state"] == "failed" and stopped["out"]["rows"] is None
+        assert validate(run("await", 0, f"job:{queued}"), "wake")["code"] == 130
         assert page(queued)[0]["state"] == "unavailable"
         assert run("output", "--wait", 3000, queued)["state"] == "unavailable"
         for _ in range(16):
@@ -375,7 +380,8 @@ def retention():
     run("run", "--", "true")
     assert page(first)[0]["state"] == "expired"
     assert run("inspect", "--id", "first") == run("inspect", first)
-    assert run("inspect", first)["out"] == {"ref": f"%{first}.out", "state": "expired"}
+    validate = validator(run("describe", "result"))
+    assert validate(run("inspect", first))["out"] == {"ref": f"%{first}.out", "state": "expired"}
     assert not run("complete", "--local", f"%{first}.")["items"]
     assert run("output", "--wait", 3000, first)["state"] == "expired"
     assert run("wait", "--any", 0, first, second) == run("wait", first)

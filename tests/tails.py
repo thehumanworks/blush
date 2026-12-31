@@ -9,6 +9,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from results import validator
+
 
 def call(*words, code=0, raw=False):
     result = subprocess.run([binary, *([] if raw else ["--json"]), *map(str, words)],
@@ -37,9 +39,10 @@ sys.exit(17)
 """
 with TemporaryDirectory() as home:
     env = dict(os.environ, BLUSH_HOME=home)
+    validate = validator(call("describe", "result"))
     for extra in (0, 1, capacity, capacity + 1, 7 * capacity + 123):
         size = prefix + extra
-        job = call("run", "--", sys.executable, "-c", fixture, size, code=17)["id"]
+        job = validate(call("run", "--", sys.executable, "-c", fixture, size, code=17))["id"]
         for stream, end in [("out", b"passed"), ("err", b"last failure")]:
             expected = (bytes(range(251)) * (size // 251 + 1))[:size - len(end)] + end
             args = ("output", job, stream)
@@ -52,10 +55,10 @@ with TemporaryDirectory() as home:
                 assert data["tail_offset"] is None and data["retained"] == size
                 assert call("-c", f"%{job}.{stream} | tail -c 25", raw=True) == expected[-25:]
                 continue
-            first = call(*args, prefix - 10, 4096)
+            first = validate(call(*args, prefix - 10, 4096), "window")
             assert base64.b64decode(first["base64"]) == expected[prefix - 10:prefix]
             assert first["state"] == "gap" and first["next"] == prefix
-            blocked = call("await", 0, f"job:{job}:{stream}:{prefix-10}", "mail")
+            blocked = validate(call("await", 0, f"job:{job}:{stream}:{prefix-10}", "mail"), "wake")
             assert blocked["output"] == first and blocked["next"] == ["mail"]
             hole = call(*args, prefix)
             assert hole["state"] == "gap" and hole["base64"] == ""

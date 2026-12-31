@@ -1,0 +1,144 @@
+namespace blush
+
+// Only links live in the command catalog. The schemas are read on explicit
+// request. The shell does not need a validator, a file lookup or a network.
+@derive(std.Json)
+priv struct ResultActions { out: str = WINDOW_REF, err: str = WINDOW_REF }
+
+@derive(std.Json)
+priv struct ResultLink {
+    version: u64 = 1,
+    describe: Vec<str> = ["describe", "result"],
+    schema: str = r#"#/$defs/report"#,
+    @std.Json(omit_empty) with_private: str = "",
+    @std.Json(omit_empty) actions: Option<ResultActions> = .None,
+}
+
+priv const WINDOW_REF: str = r#"#/$defs/window"#
+priv const JOB_RESULT: Option<ResultLink> = .Some(ResultLink {})
+priv const RUN_RESULT: Option<ResultLink> = .Some(ResultLink { with_private: r#"#/$defs/outcome"# })
+priv const TASK_RESULT: Option<ResultLink> = .Some(ResultLink { actions: .Some(ResultActions {}) })
+priv const WINDOW_RESULT: Option<ResultLink> = .Some(ResultLink { schema: WINDOW_REF })
+priv const WAKE_RESULT: Option<ResultLink> = .Some(ResultLink { schema: r#"#/$defs/wake"# })
+
+priv const RESULT_HELP: str = r##"Read a job receipt
+
+  blush --json describe inspect    Find the result version and schema fragment
+  blush --json describe result     Get the whole schema offline
+  blush --json inspect --id build  Recover this identity's job
+  blush --json output 41 err       Read a window using that receipt's id
+
+A receipt's out.ref and err.ref address that exact job in this home.
+Use a returned reference like %41.err with blush -c or the native editor.
+An empty stream at eof has zero bytes. A gap or expired capture cannot
+prove the absence of errors. A null outcome has no recorded program status.
+A cancellation before launch still makes wait exit 130.
+If outcome.reason is launch_error, inspect err.ref for Blush's diagnostic.
+A finished program can itself exit 127. Check reason before assigning blame.
+
+A null failure_stage means no stage was identified. With --json --rows
+use out.rows only when rows_state is complete. An empty array is valid.
+Without --rows those fields are absent. Older builds can omit other fields.
+If describe inspect has no result link, check for each field before use.
+"##
+
+// Keep local references so a caller can validate a response offline.
+// Extra fields are allowed for additive evolution of the wire format.
+priv const RESULT_SCHEMA: str = r##"{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"https://thehumanworks.github.io/blush/result.v1.json",
+  "title":"Blush job report",
+  "description":"JSON stdout from a durable job. A failing command can still return a receipt. A diagnostic on stderr is a separate response.",
+  "x-blush-result-version":1,
+  "$ref":"#/$defs/report",
+  "$defs":{
+    "report":{
+      "type":"object",
+      "required":["id","owner","program","phase","outcome","duplicate","failure_stage","out","err","stdout_redirected","source","jobs_snapshot","history","pipeline"],
+      "properties":{
+        "id":{"$ref":"#/$defs/id","description":"Use this job number in this home. IDs need not be consecutive."},
+        "owner":{"type":"string"},
+        "program":{"type":"string","description":"First program label. Labels can be shortened."},
+        "phase":{"$ref":"#/$defs/phase"},
+        "outcome":{"anyOf":[{"$ref":"#/$defs/outcome"},{"type":"null"}],"description":"Null if no program outcome was recorded. A job cancelled while queued still makes wait exit 130."},
+        "duplicate":{"type":"boolean","description":"True when submission returned an existing request. Inspection itself returns false."},
+        "failure_stage":{"type":["integer","null"],"minimum":1,"description":"One-based stage that determined the failure. Null if none was attributed. With launch_error read err.ref for the shell diagnostic."},
+        "out":{"$ref":"#/$defs/stdout"},
+        "err":{"$ref":"#/$defs/stderr"},
+        "stdout_redirected":{"type":"boolean","description":"The plan requested file output. Check the destination separately."},
+        "source":{"type":["string","null"],"pattern":"^%[1-9][0-9]*[.](out|err)$","description":"Input reference or null."},
+        "jobs_snapshot":{"type":"boolean"},
+        "history":{"type":["object","null"],"required":["before","next","more"],"properties":{
+          "before":{"type":["integer","null"]},"next":{"type":["integer","null"]},"more":{"type":"boolean"}
+        }},
+        "pipeline":{"type":"array","minItems":1,"items":{"type":"object","required":["stage","program"],"properties":{
+          "stage":{"type":"integer","minimum":1},"program":{"type":"string"}
+        }}}
+      }
+    },
+    "id":{"type":"integer","minimum":1},
+    "phase":{"enum":["Queued","Running","Cancelling","Done","Cancelled","Unknown"],"description":"Done includes failed commands. Unknown leaves external effects uncertain. Avoid automatic retries."},
+    "outcome":{
+      "type":"object","required":["reason","code","stages","stdout_bytes","stderr_bytes","stage_stderr_bytes"],
+      "properties":{
+        "reason":{"enum":["finished","launch_error","input_error","output_error","timeout","cancelled","interrupted","io_error"],"description":"Check before code. An exit of 127 from a finished program differs from a launch_error."},
+        "code":{"type":"integer","minimum":0,"maximum":255},
+        "setup_error":{"enum":["directory_replaced","directory_unavailable"],"description":"Present only for a directory setup failure."},
+        "stages":{"type":"array","items":{"type":"object","required":["kind","value"],"properties":{
+          "kind":{"enum":["exit","signal","launch_error","not_started"]},
+          "value":{"type":"integer","description":"Exit status, signal number, launch error number or zero for not_started."}
+        }}},
+        "stdout_bytes":{"$ref":"#/$defs/count"},"stderr_bytes":{"$ref":"#/$defs/count"},
+        "stage_stderr_bytes":{"type":"array","items":{"$ref":"#/$defs/count"},"description":"May be empty for a job stored by an earlier build."}
+      }
+    },
+    "count":{"type":"integer","minimum":0},
+    "capture":{
+      "enum":["live","eof","gap","expired","unavailable","unknown"],
+      "description":"live can grow. eof is complete, including zero bytes. gap has missing bytes. expired lost its saved file. unavailable has no recorded total. unknown cannot establish completeness."
+    },
+    "stderr":{"type":"object","required":["ref","state"],"properties":{
+      "ref":{"type":"string","pattern":"^%[1-9][0-9]*[.]err$","description":"Pass this exact reference to -c for aggregate stderr, or use output ID err."},
+      "state":{"$ref":"#/$defs/capture"}
+    }},
+    "stdout":{"type":"object","required":["ref","state"],"properties":{
+      "ref":{"type":"string","pattern":"^%[1-9][0-9]*[.]out$","description":"Pass this exact reference to -c for stdout, or use output ID out."},
+      "state":{"$ref":"#/$defs/capture"},
+      "rows_state":{"enum":["complete","unknown","live","failed","redirected","gap","expired","too_large","invalid_utf8","invalid_json"]},
+      "rows":{"type":["array","null"],"description":"Only with --rows. An array requires successful complete JSON Lines up to 16384 bytes. Empty stdout gives []. Check rows_state on null."}
+    },"dependentRequired":{"rows":["rows_state"],"rows_state":["rows"]},
+      "if":{"required":["rows_state"],"properties":{"rows_state":{"const":"complete"}}},
+      "then":{"properties":{"rows":{"type":"array"},"state":{"const":"eof"}}},
+      "else":{"properties":{"rows":{"type":"null"}}}
+    },
+    "window":{
+      "type":"object","required":["id","stream","offset","next","retained","total","tail_offset","state","base64"],
+      "properties":{
+        "id":{"$ref":"#/$defs/id"},"stream":{"enum":["out","err"]},
+        "offset":{"$ref":"#/$defs/count"},"next":{"$ref":"#/$defs/count","description":"Offset plus the decoded byte count."},
+        "retained":{"$ref":"#/$defs/count","description":"Contiguous prefix length."},
+        "total":{"type":["integer","null"],"minimum":0},
+        "tail_offset":{"type":["integer","null"],"minimum":0,"description":"Start of a separate retained suffix. Never bridge a gap implicitly."},
+        "state":{"anyOf":[{"$ref":"#/$defs/capture"},{"enum":["more","timeout"]}],"description":"more has another page. timeout leaves next unchanged. eof ends this extent. Check offset and tail_offset for earlier gaps."},
+        "base64":{"type":"string","contentEncoding":"base64","description":"Decode as bytes. Even a final window may carry data."}
+      }
+    },
+    "wake":{
+      "type":"object","required":["state","source","message","pending","job","phase","code","next"],
+      "properties":{
+        "state":{"enum":["ready","timeout"]},"source":{"type":["string","null"],"description":"Original winning selector. team and mail address separate inboxes inside a cell."},
+        "message":{"type":["string","null"]},"pending":{"type":["boolean","null"]},
+        "job":{"type":["integer","null"],"minimum":1},"phase":{"anyOf":[{"$ref":"#/$defs/phase"},{"type":"null"}]},
+        "code":{"type":["integer","null"],"minimum":0,"maximum":255,"description":"Terminal job status. The await process itself exits 0 for readiness, 124 for timeout."},
+        "output":{"$ref":"#/$defs/window","description":"Present for a byte selector only."},
+        "stdout_redirected":{"type":"boolean"},
+        "next":{"type":"array","items":{"type":"string"},"description":"Remaining sources to resume in order. Stop on []. A timeout preserves all inputs."}
+      },"dependentRequired":{"output":["stdout_redirected"],"stdout_redirected":["output"]}
+    }
+  }
+}"##
+
+priv fn result_schema() -> str fails { Problem } {
+    let schema = std.json.decode_value_bytes(RESULT_SCHEMA, 32) catch { _ => fail Problem { error: "invalid_schema" } }
+    std.json.encode(schema)
+}

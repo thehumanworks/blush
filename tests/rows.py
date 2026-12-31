@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+from results import validator
+
 binary = Path(sys.argv[1]).resolve(strict=True)
 
 
@@ -21,7 +23,7 @@ def record(*args, code=0):
 
 
 def check(*args, rows=None, state="complete", code=0):
-    report = record("--rows", *args, code=code)
+    report = validate(record("--rows", *args, code=code))
     job = report["id"]
     stream = "live" if state == "live" else "eof"
     assert report["out"] == dict(ref=f"%{job}.out", state=stream, rows_state=state, rows=rows), report
@@ -35,6 +37,7 @@ def output(job):
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
+    validate = validator(record("describe", "result"))
     env = dict(os.environ, HOME=directory, BLUSH_HOME=str(root / "state"), BLUSH_AS="reader")
     for args in [
         ["-c", "touch ran"], ["--json"], ["--json", "--private", "-c", "touch ran"],

@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from waiting import registered
+from results import validator
 
 old, new = [Path(p).resolve(strict=True) for p in sys.argv[1:3]]
 assert old.read_bytes() != new.read_bytes()
@@ -39,6 +40,9 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
     install(old)
     old_version = call("--version")["version"]
     assert old_version == sys.argv[3]
+    assert "result" not in call("describe", "inspect")
+    link = call("describe", "inspect", binary=new)["result"]
+    validate = validator(call(*link["describe"], binary=new))
     legacy = old_version == "0.1.0-dev"
     worker = """
 from pathlib import Path
@@ -152,7 +156,7 @@ print("built")
         call("reply", "before", "after", '{"status":"watching"}', who="reader")
     finally:
         (root / "finish").touch()
-    result = call("wait", job, code=17)
+    result = validate(call("wait", job, code=17))
     assert rejoin() == dict(result, duplicate=True)
     assert call("wait", "--any", 0, job, code=17) == result
     assert call("inspect", "--id", "release-test") == result

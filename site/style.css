@@ -134,7 +134,7 @@ strong { color: var(--ink); font-weight: 700; }
 main p a, dd a { color: var(--rose); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #89515d; }
 main p a:hover, dd a:hover { color: #ffd4d8; text-decoration-color: currentColor; }
 .permalink { margin-left: 9px; vertical-align: middle; opacity: 0; color: var(--rose); }
-:is(h2, h3, summary):hover .permalink, .permalink:focus-visible { opacity: 1; }
+:is(h2, h3, summary, dt):hover .permalink, .permalink:focus-visible { opacity: 1; }
 dl { margin: 24px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 26% 1fr; font-size: 15px; }
 dt, dd { margin: 0; padding: 14px 0; border-bottom: 1px solid var(--line); }
 dt { font: 14px/1.7 var(--mono); color: #ffb7bf; padding-right: 16px; }
@@ -237,15 +237,19 @@ pre code { font: inherit; }
 .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--line); }
 .tabs button { font-size: 15px; font-weight: 500; padding: 4px 4px 10px; margin-bottom: -1px; border-bottom: 2px solid transparent; }
 .tabs [aria-pressed=true] { color: var(--rose); border-color: var(--rose); }
+#shapes dl { margin: 0 0 16px; }
+#shapes dt { padding-right: 10px; scroll-margin-top: 90px; }
+#shapes dd code { display: block; margin-bottom: 4px; background: none; padding: 0; color: var(--muted); }
+#shapes dt[aria-current] code { color: var(--ink); background: #8c263e; }
 #catalog dd code { background: none; padding: 0; white-space: pre-wrap; }
-#catalog details { border-bottom: 1px solid var(--line); }
-#catalog summary { display: flex; align-items: center; padding: 13px 0; gap: 8px; }
-#catalog summary::-webkit-details-marker { display: none; }
-#catalog summary::before { content: "+"; font: 19px var(--mono); color: var(--muted); width: 24px; }
-#catalog [open] > summary::before { content: "−"; }
+:is(#catalog, #shapes) details { border-bottom: 1px solid var(--line); }
+:is(#catalog, #shapes) summary { display: flex; align-items: center; padding: 13px 0; gap: 8px; }
+:is(#catalog, #shapes) summary::-webkit-details-marker { display: none; }
+:is(#catalog, #shapes) summary::before { content: "+"; font: 19px var(--mono); color: var(--muted); width: 24px; }
+:is(#catalog, #shapes) [open] > summary::before { content: "−"; }
 #catalog details details { margin-left: 12px; }
-#catalog summary code { font-size: 16px; background: none; color: var(--ink); }
-#catalog small { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
+:is(#catalog, #shapes) summary code { font-size: 16px; background: none; color: var(--ink); }
+:is(#catalog, #shapes) small { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
 
 dialog {
   width: min(620px, 94vw); margin: min(12vh, 100px) auto 0; padding: 0; color: var(--text);

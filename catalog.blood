@@ -25,6 +25,7 @@ priv struct CommandSpec {
     @std.Json(omit_empty) option_forms: Vec<OptionForm> = [],
     input: str = "none",
     output: str,
+    @std.Json(omit_empty) result: Option<ResultLink> = .None,
     effects: Vec<str> = [],
     example: str,
     @std.Json(omit_empty) operations: Vec<RecordSpec> = [],
@@ -68,7 +69,7 @@ priv struct Overview {
     options: Vec<str> = ["--json", "--rows", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox and request keys. Use inspect --id KEY to find a job without submitting it.",
-    discovery: str = "Use skills for agent workflows, describe NAME for arguments and effects, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
+    discovery: str = "Use skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
     commands: Vec<str> = [],
 }
 
@@ -118,7 +119,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "Use team read ID out or err for the copied stream, or stderr for a single stage. Pipes receive exact bytes. With no action, list the team inbox.",
         effects: ["read team presence", "read mail", "read capture", "send mail", "acknowledge mail"],
         example: "blush team send-stderr @review failure task:test.1 1" },
-    CommandSpec { name: "await", kind: "cli",
+    CommandSpec { name: "await", kind: "cli", result: WAKE_RESULT,
         summary: "Wait for output, mail or completion of an existing task or job. mail selects the oldest pending message. Use team for the parent inbox from inside a cell. mail:ID and team:ID also match acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
         arguments: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "source", required: false, variadic: true }],
         forms: ["await TIMEOUT_MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...",
@@ -146,13 +147,13 @@ priv const COMMANDS: Vec<CommandSpec> = [
         input: "Terminal. This editor shares the Blush script grammar and -c syntax.",
         output: "Interactive job output, receipts and notices.", effects: ["execute input", "save jobs unless private"],
         example: "blush --native" },
-    CommandSpec { name: "run", kind: "cli", summary: "Run a program with literal arguments.",
+    CommandSpec { name: "run", kind: "cli", result: RUN_RESULT, summary: "Run a program with literal arguments.",
         arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON job report with out.ref and err.ref. Private runs return only the outcome. $ROW_OUTPUT",
         effects: ["execute program", "save job unless private"], example: "blush run -- printf hello" },
-    CommandSpec { name: "start", kind: "cli", summary: "Start a detached job with closed input.",
+    CommandSpec { name: "start", result: JOB_RESULT, kind: "cli", summary: "Start a detached job with closed input.",
         arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
-    CommandSpec { name: "task", kind: "cli",
+    CommandSpec { name: "task", kind: "cli", result: TASK_RESULT,
         summary: "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY. Add wait, out, err or cancel in any session. A changed launch conflicts. Use a fresh key for new work.",
         arguments: [ArgumentSpec { name: "key" }, ArgumentSpec { name: "action", required: false, choices: TASK_ACTIONS }, EXTRA_ARGS],
         input: "Literal program arguments after --. The detached command receives EOF.",
@@ -208,7 +209,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
         output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. $ROW_OUTPUT",
         effects: ["reconcile jobs", "submit a foreground job when piped"], example: "jobs" },
-    CommandSpec { name: "inspect", summary: "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Use invocation JOB to check your saved arguments, stderr ID failure to select failure_stage and err.ref for launch_error.",
+    CommandSpec { name: "inspect", result: JOB_RESULT, summary: "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Use invocation JOB to check your saved arguments, stderr ID failure to select failure_stage and err.ref for launch_error.",
         options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }],
         arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. $ROW_OUTPUT",
         effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
@@ -216,16 +217,16 @@ priv const COMMANDS: Vec<CommandSpec> = [
         options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }], arguments: [JOB_ARG],
         output: "saved stage argument arrays, cwd, files, source, timeout_ms, background, jobs_snapshot and history. local_filter_stages lists one-based executable substitutions. No original source text, environment or file contents.",
         effects: ["read own saved invocation"], example: "invocation --id ci42.tests" },
-    CommandSpec { name: "wait", summary: "Return a job's report and status. With --any, return the first ready job in argument order from 1 to 20 IDs. Remove its ID before waiting again. Use 0 ms for one attempt. With no report, wait_timeout or store_busy on stderr exits 1 and leaves jobs running.",
+    CommandSpec { name: "wait", result: JOB_RESULT, summary: "Return a job's report and status. With --any, return the first ready job in argument order from 1 to 20 IDs. Remove its ID before waiting again. Use 0 ms for one attempt. With no report, wait_timeout or store_busy on stderr exits 1 and leaves jobs running.",
         options: ["--any"], arguments_with_option: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "job", variadic: true }],
         arguments: [JOB_ARG], output: "job report with failure_stage (one-based or null). $ROW_OUTPUT", effects: ["reconcile jobs", "check captures"], example: "wait %41" },
-    CommandSpec { name: "cancel", summary: "Request cancellation of a job.",
+    CommandSpec { name: "cancel", result: JOB_RESULT, summary: "Request cancellation of a job.",
         arguments: [JOB_ARG], output: "job report", effects: ["cancel job"], example: "cancel %41" },
     CommandSpec { name: "stderr", summary: "Read the last 16 KiB of one program's stderr. Use a stage number starting at 1 or failure for the job's failure_stage. With --id, look up a request in this home under BLUSH_AS. A null failure_stage returns no_failure_stage. For launch_error read err.ref. Preview with --json before send-stderr.",
         options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }, READ_STAGE],
         arguments: [JOB_ARG, READ_STAGE], output: "raw bytes or JSON with id, stage, offset, total, truncated and base64",
         effects: ["reconcile jobs", "read capture"], example: "stderr --id ci42.tests failure" },
-    CommandSpec { name: "output", summary: "Read a byte window. Defaults are out, offset 0 and limit 4096. Use tail for the last bytes. With --wait TIMEOUT_MS before JOB, wait for bytes at a numeric offset or for the job to finish. Pipe complete streams with %41.out or %41.err.",
+    CommandSpec { name: "output", result: WINDOW_RESULT, summary: "Read a byte window. Defaults are out, offset 0 and limit 4096. Use tail for the last bytes. With --wait TIMEOUT_MS before JOB, wait for bytes at a numeric offset or for the job to finish. Pipe complete streams with %41.out or %41.err.",
         options: ["--wait"], arguments_with_option: WAIT_OUTPUT_ARGS,
         arguments: [JOB_ARG, OUTPUT_STREAM, ArgumentSpec { name: "offset", required: false, hints: ["tail"] }, OUTPUT_LIMIT],
         output: "raw bytes or JSON window with base64 data. Resume at next. A timeout returns state timeout with next unchanged.", effects: ["reconcile jobs", "read capture"],
@@ -251,11 +252,11 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [MESSAGE_ARG], output: "message receipt", effects: ["acknowledge mail"], example: "ack review" },
 
     CommandSpec { name: "skills", summary: "List built-in agent workflows or read one as SKILL.md. Reading instructions does not execute them.",
-        arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW] }],
+        arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW, CELLS] }],
         output: "names and descriptions, or a portable skill document. With --json the document is in markdown.", example: "skills blush-triage" },
-    CommandSpec { name: "help", summary: "Show command help. Use help refs for saved streams. Only records accepts an operation.",
+    CommandSpec { name: "help", summary: "Show command help. Use help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
         arguments: [NAME_ARG, OPERATION_ARG], output: "help text or JSON descriptions", example: "help records where" },
-    CommandSpec { name: "describe", summary: "Describe one command or list the catalog. Only records accepts an operation.",
+    CommandSpec { name: "describe", summary: "Describe one command or list the catalog. Use describe result for JSON Schema. Only records accepts an operation.",
         arguments: [NAME_ARG, OPERATION_ARG], output: "versioned command and operation descriptions", example: "describe records paths0" },
     CommandSpec { name: "complete", summary: "Suggest completions without executing the line.",
         options: ["--local"], arguments: [ArgumentSpec { name: "line" }], output: "completion candidates",
@@ -339,6 +340,12 @@ priv fn command_help(spec: CommandSpec) -> str {
     let text = "$prefix$usage\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
+    if spec.result is .Some(link) {
+        text.push("\n  JSON Schema    blush --json describe result    ${link.schema}\n")
+        if spec.name == "run" { text.push("  With --private the response is only an outcome.\n") }
+        if spec.name == "task" { text.push("  With out or err the response is a window.\n") }
+        text.push("  Read help result for saved streams, null fields and --rows.\n")
+    }
     if spec.name == "refs" || spec.name == "--id" {
         text.push("\n  %tests.err | @lin 'Check this failure'\n")
         text.push("In a script or prompt, repeat the same handoff to retry delivery.\n")

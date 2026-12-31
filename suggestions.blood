@@ -418,6 +418,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             }
         }
         if arg.name == "name" {
+            if "result".starts_with(prefix) {
+                offer(mut result, "result", "schema", "learn the JSON shapes of job receipts, output and awaits")
+            }
             if REQUEST_ID.name.starts_with(prefix) {
                 offer(mut result, REQUEST_ID.name, REQUEST_ID.kind, "retry or recover a request")
             }
@@ -477,6 +480,9 @@ priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
             return 0
         }
         fail Problem { error: "unknown_operation" }
+    } else if args.len() == 2 && args[1] == "result" {
+        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(RESULT_HELP)? }
+        else { emit(result_schema()?, opts.json)? }
     } else if args.len() == 2 {
         let spec = describe_command(args[1])?
         if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(command_help(spec))? }

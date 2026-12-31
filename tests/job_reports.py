@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from results import validator
+
 binary = str(Path(sys.argv[1]).resolve(strict=True))
 
 
@@ -19,6 +21,7 @@ def run(*args, who="builder", code=0):
 
 
 def check(report, *programs, source=None, redirected=False):
+    validate(report)
     assert "secret" not in json.dumps(report)
     assert report["source"] == source and report["stdout_redirected"] is redirected
     assert [(s["stage"], s["program"]) for s in report["pipeline"]] == list(enumerate(programs, 1))
@@ -34,6 +37,9 @@ def data(page):
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
+    link = run("describe", "inspect")["result"]
+    validate = validator(run(*link["describe"]))
+    assert not (root / "state").exists()
     rows = ['{"severity":1,"message":"trace-secret"}', '{"severity":2,"message":"invalid return type"}']
     build = ("--id", "compile", "-c", r"printf '%s\n' $1 $2 | "
              "sh -c 'echo x >> starts; cat >&2; echo output-secret; exit 17' arg-secret | cat", *rows)
@@ -78,9 +84,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert missing["outcome"]["stages"][1]["kind"] == "launch_error"
     assert missing["outcome"]["stages"][2]["kind"] == "not_started"
     assert missing["failure_stage"] == 2
-    diagnostic = data(run("-c", missing["err"]["ref"]))
+    silent = validate(run("run", "--", "true"))
+    assert silent["outcome"]["stderr_bytes"] == 0 and not data(run("-c", silent["err"]["ref"]))
+    diagnostic = data(validate(run("-c", missing["err"]["ref"]), "window"))
     assert data(run("output", "--wait", 3000, missing["id"], "err")) == diagnostic
     assert b"stage 2: ./missing-tool:" in diagnostic and b"arg-secret" not in diagnostic
+    same_code = validate(run("run", "--", "sh", "-c", "exit 127", code=127))
+    assert same_code["outcome"]["reason"] == "finished" and missing["outcome"]["reason"] == "launch_error"
+    wake = validate(run("await", 0, f"job:{missing['id']}:err:0"), "wake")
+    assert data(wake["output"]) == diagnostic and wake["code"] == 127
+    assert validate(run("await", 0, "mail:absent", code=124), "wake")["state"] == "timeout"
 
     stopped = run("-c", "printf hi | sh -c 'cat; kill -TERM $$' | cat", code=143)
     check(stopped, "printf", "sh", "cat")
@@ -106,6 +119,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert failed_open["stdout_redirected"] and not (root / "no-output").exists()
     assert failed_open["failure_stage"] is None
     private = run("--private", "run", "--", "false", code=1)
+    validate(private, "outcome")
     assert "out" not in private and "failure_stage" not in private
 
 print("Job reports, stage diagnostics, saved input, cross-process review and retry passed.")

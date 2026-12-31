@@ -138,8 +138,12 @@ function snippet(pre) {
 all('pre').forEach(snippet);
 
 function revealAnchor() {
+  // A fragment can precede the asynchronous schema. Browsers need not
+  // apply :target to nodes inserted after the initial navigation.
+  $('#shapes [aria-current]')?.removeAttribute('aria-current');
   const target = document.getElementById(location.hash.slice(1));
   if (!target) return;
+  if (target.matches('#shapes dt')) target.setAttribute('aria-current', 'location');
   if (platforms.includes(target)) platform(target.id);
   for (let panel = target.closest('details'); panel; panel = panel.parentElement.closest('details')) {
     panel.open = true;
@@ -195,6 +199,70 @@ function usage(entry) {
   return base;
 }
 
+const shapes = {report: 'Job receipt', outcome: 'Program outcome', window: 'Byte window', wake: 'Await result'};
+
+function shapeLink(ref) {
+  const name = ref.split('/').pop();
+  const link = element('a', shapes[name] || name);
+  link.href = '#result-' + name;
+  return link;
+}
+
+// The same offline schema powers CLI discovery and this field guide.
+function addFields(panel, defs, spec, prefix = '') {
+  for (const [name, field] of Object.entries(spec.properties)) {
+    const target = field.$ref?.split('/').pop();
+    if (target === 'stdout' || target === 'stderr') {
+      addFields(panel, defs, defs[target], name + '.');
+      continue;
+    }
+    const path = prefix + name;
+    const description = element('dd');
+    const value = target ? defs[target] : field;
+    function kind(rule) {
+      if (rule.anyOf) return rule.anyOf.map(kind).join(' or ');
+      if (rule.$ref) return rule.$ref.split('/').pop();
+      if (rule.enum) return rule.enum.join(' · ');
+      return [rule.type].flat().join(' or ');
+    }
+    const required = spec.required.includes(name);
+    const type = element('code', (required ? '' : 'optional · ') + kind(value));
+    description.append(type);
+    const note = field.description || value.description;
+    if (note) description.append(' ', note);
+    const nested = field.$ref || field.anyOf?.[0].$ref;
+    if (nested && shapes[nested.split('/').pop()]) description.append(' ', shapeLink(nested));
+    const term = element('dt');
+    term.append(element('code', path));
+    term.id = panel.parentElement.id + '-' + path;
+    permalink(term, term.id);
+    panel.append(term, description);
+    index.push({id: term.id, title: path, context: panel.parentElement.firstElementChild.textContent,
+                body: description.textContent});
+  }
+}
+
+async function loadShapes() {
+  const response = await fetch('result.v1.json');
+  if (!response.ok) throw Error('Schema unavailable');
+  const {$defs} = await response.json();
+  for (const [name, title] of Object.entries(shapes)) {
+    const panel = element('details');
+    panel.id = 'result-' + name;
+    const summary = element('summary', title);
+    permalink(summary, panel.id);
+    const fields = element('dl');
+    panel.append(summary, fields);
+    addFields(fields, $defs, $defs[name]);
+    $('#shapes').append(panel);
+  }
+  if (location.hash.startsWith('#result-')) revealAnchor();
+  if (dialog.open) results();
+}
+loadShapes().catch(() => {
+  $('#shapes').append(element('p', 'For field descriptions, run b --json describe result.'));
+});
+
 function addCommand(parent, entry) {
   const title = entry.operation ? entry.command + ' ' + entry.operation : entry.name;
   const kind = entry.operation ? 'operation' : entry.kind;
@@ -213,6 +281,15 @@ function addCommand(parent, entry) {
     ['Input', entry.input], ['Output', entry.output],
     entry.operation ? ['Errors', entry.errors.join(', ')] : ['Effects', entry.effects.join(', ') || 'none']
   ]) info.append(element('dt', label), element('dd', value));
+  if (entry.result) {
+    const shape = element('dd');
+    shape.append(shapeLink(entry.result.schema));
+    if (entry.result.with_private) shape.append(' · with --private ', shapeLink(entry.result.with_private));
+    if (entry.result.actions) {
+      for (const [action, ref] of Object.entries(entry.result.actions)) shape.append(' · ' + action + ' ', shapeLink(ref));
+    }
+    info.append(element('dt', 'JSON fields'), shape);
+  }
   const example = element('pre');
   example.dataset.label = entry.operation ? 'Blush pipeline' : ['cli','external'].includes(entry.kind) ? 'Shell' : 'Blush prompt';
   example.append(element('code', entry.example));

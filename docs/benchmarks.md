@@ -62,6 +62,25 @@ Blush. Median builtin round trips were 75 and 94 µs. Median RSS was
 2,784 and 2,848 KiB respectively. These figures include the named
 session's home creation and presence registration at startup.
 
+## Offline discovery
+
+Linux x86-64, 100 fresh processes per query with one warmup. The launch
+order reversed every five rounds. Each process ran in an empty directory
+with an empty search path, a missing home and an invalid identity.
+Timings include collecting stdout. Each response parsed as JSON and
+the directory stayed empty.
+
+| Query with `--json` | Before bytes | With result links | Before median | With links median | With links p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `--help` | 1,197 | 1,231 | 1.89 ms | 2.04 ms | 2.92 ms |
+| `describe inspect` | 1,124 | 1,206 | 2.08 ms | 2.05 ms | 3.02 ms |
+| `describe` | 34,335 | 35,165 | 2.18 ms | 2.35 ms | 2.95 ms |
+| `describe result` | — | 6,572 | — | 2.40 ms | 2.93 ms |
+
+The baseline was [5cf26ce](https://github.com/thehumanworks/blush/commit/5cf26ce5bbe8ddb750cd0eb25dd742bf1f4f3c25).
+The full catalog grew 2.4% including the new cell skill. The schema is
+returned only on request. All sizes include the final newline.
+
 ## Concurrent mail readers
 
 ```sh

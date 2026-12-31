@@ -123,6 +123,14 @@
     "arguments_with_option": [],
     "input": "none",
     "output": "Exit 0 with the first ready source. Append :out:OFFSET or :err:OFFSET to a task or job for an output window up to 4096 bytes. Pass next as separate sources to resume. Stop at an empty list. Exit 124 preserves all sources. Reading never acknowledges mail.",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/wake"
+    },
     "effects": [
       "read mail",
       "read capture",
@@ -267,6 +275,15 @@
     "arguments_with_option": [],
     "input": "stdin",
     "output": "program output or JSON job report with out.ref and err.ref. Private runs return only the outcome. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/report",
+      "with_private": "#/$defs/outcome"
+    },
     "effects": [
       "execute program",
       "save job unless private"
@@ -307,6 +324,14 @@
     "arguments_with_option": [],
     "input": "none",
     "output": "job receipt with id, out.ref and err.ref",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/report"
+    },
     "effects": [
       "execute program",
       "save job"
@@ -351,6 +376,18 @@
     "arguments_with_option": [],
     "input": "Literal program arguments after --. The detached command receives EOF.",
     "output": "Job report or launch receipt. wait returns the job status. out and err read a saved stream or its first JSON window. Use --rows only with task KEY or task KEY wait. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/report",
+      "actions": {
+        "out": "#/$defs/window",
+        "err": "#/$defs/window"
+      }
+    },
     "effects": [
       "execute program only after --",
       "save job",
@@ -1015,6 +1052,14 @@
     ],
     "input": "none",
     "output": "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/report"
+    },
     "effects": [
       "reconcile jobs",
       "check captures"
@@ -1089,6 +1134,14 @@
     ],
     "input": "none",
     "output": "job report with failure_stage (one-based or null). With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/report"
+    },
     "effects": [
       "reconcile jobs",
       "check captures"
@@ -1113,6 +1166,14 @@
     "arguments_with_option": [],
     "input": "none",
     "output": "job report",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/report"
+    },
     "effects": [
       "cancel job"
     ],
@@ -1255,6 +1316,14 @@
     ],
     "input": "none",
     "output": "raw bytes or JSON window with base64 data. Resume at next. A timeout returns state timeout with next unchanged.",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/window"
+    },
     "effects": [
       "reconcile jobs",
       "read capture"
@@ -1466,7 +1535,8 @@
         "required": false,
         "choices": [
           "blush-triage",
-          "blush-follow"
+          "blush-follow",
+          "blush-cells"
         ],
         "hints": [],
         "variadic": false
@@ -1482,7 +1552,7 @@
     "schema_version": 1,
     "name": "help",
     "kind": "builtin",
-    "summary": "Show command help. Use help refs for saved streams. Only records accepts an operation.",
+    "summary": "Show command help. Use help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
     "options": [],
     "arguments": [
       {
@@ -1519,7 +1589,7 @@
     "schema_version": 1,
     "name": "describe",
     "kind": "builtin",
-    "summary": "Describe one command or list the catalog. Only records accepts an operation.",
+    "summary": "Describe one command or list the catalog. Use describe result for JSON Schema. Only records accepts an operation.",
     "options": [],
     "arguments": [
       {

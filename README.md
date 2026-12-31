@@ -302,6 +302,39 @@ On `main`, `--json` by itself or with `--help` returns a short overview.
 `describe` without a name returns the versioned catalog. `help refs`
 explains the syntax behind a job report's `out` and `err` fields.
 
+### Learn the result before launching work
+
+```bash
+b help result
+b --json describe inspect
+b --json describe result
+```
+
+The first command explains how to read a receipt. The second includes
+a small `result` link. Pass its `describe` array as arguments after
+`--json` to get the last command's [offline schema](site/result.v1.json).
+Resolve the `schema` fragment there. For version 1, `#/$defs/report`
+selects the [job report](#follow-a-job-report). For a private `run`,
+use `with_private` to get the outcome alone. For `task KEY out` or
+`task KEY err`, use `actions.out` or `actions.err` to get the byte window.
+
+The links cover `run`, `start`, `inspect`, `task`, `wait`, `cancel`,
+`output` and `await`. They describe JSON on stdout, including job
+failures. Empty stdout and a diagnostic on stderr require error handling.
+The schema records which fields are required and which can hold null.
+For example, `failure_stage: null` means no stage was identified, while
+`out.rows` is absent unless you request `--rows`. With `--rows`, empty
+successful stdout gives `[]`, and `null` comes with a reason in
+`out.rows_state`.
+
+Check `result.version` independently of `schema_version` on the command.
+If the link is absent or the version unfamiliar, check fields individually
+or stop before relying on them. Use the same executable for discovery and
+work. The [field guide](https://thehumanworks.github.io/blush/#result)
+tracks `main`.
+
+### Discover a filter
+
 To look up one filter, use `help records where` at the Blush prompt. From
 another shell, ask for the same help or request the JSON description.
 
@@ -348,12 +381,14 @@ that document.
 ./blush --json skills
 ./blush skills blush-triage
 ./blush --json skills blush-follow
+./blush skills blush-cells
 ```
 
 | Skill | When to use it |
 | --- | --- |
 | `blush-triage` | Diagnose a saved pipeline failure and hand off a single stage's diagnostic without relaunching the build. |
 | `blush-follow` | Wait for readiness across byte windows, resume after a disconnect and check the final exit status. |
+| `blush-cells` | Work across independent checkouts, verify the origin and bytes of a shared result, and test the combination. |
 
 The JSON index contains `skills` with names and descriptions. A named
 lookup returns the full `markdown`. Both include `schema_version`, the
@@ -837,7 +872,7 @@ In every other state, `out.rows` is null.
 | `redirected` | Read the file you selected when launching the job. |
 | `too_large` | Read `out.ref` from byte zero. No prefix has been included. |
 | `invalid_utf8`, `invalid_json` | Read the original bytes via `out.ref`. |
-| `gap`, `expired`, `unavailable`, `unknown` | Check stream retention and job status before drawing conclusions. |
+| `gap`, `expired`, `unknown` | Check stream retention and job status before drawing conclusions. |
 
 For large results, `blush -c '%41.out'` reads a complete stream. With
 `--json output`, start at offset zero, carry unfinished lines across byte

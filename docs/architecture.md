@@ -811,6 +811,22 @@ reads neither payload.
 
 ## Command discovery
 
+The command catalog links to one [JSON Schema](../result_schema.blood)
+for durable reports, outcomes, byte windows and wake results. Links use
+local fragments under [Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-core).
+An ordinary job never serializes a schema. `describe result` works
+offline, and the [field guide](../site/docs.js) reads the same
+[definition](../site/result.v1.json) as an agent. Only advertise a shape
+when it describes a single result on stdout. A native `-c` line can
+contain multiple commands with different outputs.
+
+Treat additions as compatible and bump the result version before removing
+or reinterpreting fields. The [contract checks](../tests/results.py)
+reject undocumented top-level keys in this checkout. The Nix development
+shell also validates real replies using `jsonschema`, including a job
+accepted by a pre-schema build. Neither the runtime nor building the
+native Mac executable requires a validator.
+
 `catalog.blood` supplies static versioned descriptions, builtin recognition,
 help and positional hints. The parser checks builtin arity from this table.
 After a leading option, use the matching `option_forms` entry's

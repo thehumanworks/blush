@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert [item["value"] for item in choices] == spec["arguments"][0]["choices"]
     assert [(item["value"], item["summary"]) for item in choices] == [
         (skill["name"], skill["description"]) for skill in index["skills"]]
-    assert {"blush-triage", "blush-follow"} <= {item["value"] for item in choices}
+    assert {"blush-triage", "blush-follow", "blush-cells"} <= {item["value"] for item in choices}
 
     for skill in index["skills"]:
         assert set(skill) == {"name", "description"}
@@ -60,10 +60,12 @@ with tempfile.TemporaryDirectory() as directory:
             assert doc[key] == index[key]
         assert doc["name"] == name and doc["description"] == skill["description"]
         raw = run("skills", name)
-        assert b"inspect --id KEY" in raw
+        assert b"inspect --id" in raw
         if name == "blush-follow":
             assert b"%tests --id $1.tests" in raw and b"let --id %tests $1.tests" in raw
-        else:
+        elif name == "blush-cells":
+            assert b'"$BLUSH"' in raw and b"b --json inspect --id check" in raw
+        elif name == "blush-triage":
             assert b"stderr --id KEY failure" in raw and b"stderr JOB failure" in raw
             assert b"directory_unavailable" in raw and b"invocation JOB" in raw
             assert b"directory_replaced" in raw and b"no_working_directory" in raw
@@ -73,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
         header, body = raw.decode().removeprefix("---\n").split("\n---\n\n", 1)
         key, desc = header.splitlines()
         assert key == "name: " + name and json.loads(desc.removeprefix("description: ")) == skill["description"]
-        assert body.startswith("# ") and "blush --json" in body
+        assert body.startswith("# ") and "--json" in body
 
     script = root / "unknown.blush"
     script.write_text("skills\ntrue || skills $1\n")
@@ -88,6 +90,8 @@ with tempfile.TemporaryDirectory() as directory:
     cmd = "sh -c 'echo unrelated >&2; echo x >> launches' | sh -c 'echo failure >&2; exit 17' | cat"
     build = record("--id", "ci.test", "-c", cmd, who="builder", code=17)
     report = record("inspect", build["id"], who="reviewer")
+    combined = record("-c", report["err"]["ref"], who="reviewer")
+    assert sorted(base64.b64decode(combined["base64"]).splitlines()) == [b"failure", b"unrelated"]
     number = report["failure_stage"]
     assert number == build["failure_stage"] == 2
     stage = record("stderr", build["id"], "failure", who="reviewer")
@@ -103,4 +107,54 @@ with tempfile.TemporaryDirectory() as directory:
     assert delivered["body"] == stage and delivered["stage_stderr"] == dict(job=build["id"], stage=2)
     assert (root / "launches").read_text() == "x\n"
 
-print("Single-binary skill discovery, portable export and scoped handoff passed.")
+    # Every call rejoins. Both local checks pass, but together they exceed the budget.
+    project = root / "project"
+    project.mkdir()
+    env = dict(HOME=directory, BLUSH_HOME=str(root / "team"), PATH=os.environ["PATH"],
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    for name in ("build", "review"):
+        (project / name).write_text("1\n")
+    (project / "check").write_text(
+        'sum=$(($(cat build) + $(cat review)))\n'
+        'printf "%s\\000%s\\n" "$BLUSH_CELL" "$sum"\ntest "$sum" -le 3\n')
+    for args in (["init", "-q", "--template="], ["add", "."],
+                 ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"]):
+        subprocess.run(["git", *args], cwd=project, env=env, check=True, timeout=10)
+
+    def joined(*args, cell=None, code=0):
+        entry = ["cell", "enter", cell] if cell else ["join", "lead"]
+        cmd = [binary, *entry, "--", "bash", "-c", 'b "$@"', "b", *args]
+        p = subprocess.run(cmd, cwd=project, env=env, input=b"", capture_output=True, timeout=15)
+        assert p.returncode == code and not p.stderr, (cmd, p)
+        return p.stdout
+
+    def b(*args, **kwargs):
+        return json.loads(joined("--json", *args, **kwargs))
+
+    cells = {name: b("cell", "new", name) for name in ("build", "review")}
+    jobs = {}
+    for name, cell in cells.items():
+        (Path(cell["work"]) / name).write_text("2\n")
+        jobs[name] = b("task", "check", "--", "sh", "check", cell=name)["id"]
+        assert b("inspect", "--id", "check", cell=name)["id"] == jobs[name]
+        assert b("task", "check", "wait", cell=name)["outcome"]["code"] == 0
+
+    assert jobs["build"] == jobs["review"]
+    b("team", "send-output", "@review", "result.1", "task:check", "out", cell="build")
+    assert not b("inbox", cell="review")["messages"]
+    assert b("await", "0", "team:result.1", cell="review")["source"] == "team:result.1"
+    message = b("team", "read", "result.1", cell="review")["message"]
+    origin = cells["build"]
+    assert message["sender"] == "build"
+    assert message["output"] == dict(cell="build", base=origin["base"], instance=origin["instance"],
+                                     job=jobs["build"], stream="out")
+    body = message["body"]
+    data = base64.b64decode(body["base64"], validate=True)
+    assert body["state"] == "eof" and body["offset"] == 0 and body["total"] == len(data)
+    assert data == b"build\x003\n"
+    b("team", "ack", "result.1", cell="review")
+    fit = b("cell", "fit", "candidate", "build", "review")["fit"]
+    assert b("cell", "show", "candidate")["cell"]["fit"] == fit
+    assert joined("cell", "enter", "candidate", "--", "sh", "check", code=1) == b"candidate\x004\n"
+
+print("Single-binary skill discovery, portable export, handoff and cell fit passed.")

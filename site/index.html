@@ -17,6 +17,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="blush.svg" type="image/svg+xml">
   <link rel="alternate" href="catalog.json" type="application/json" title="Blush command catalog">
+  <link rel="alternate" href="result.v1.json" type="application/schema+json" title="Blush result schemas">
   <link rel="preload" href="assets/Blood-Bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/BloodSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -501,11 +502,18 @@ b cell enter candidate -- make test</code></pre>
 
       <p>For a single filter, try <a href="#cmd-records-where"><code>help records where</code></a> or <code>./blush records --help where</code>. The JSON result of <code>describe records where</code> has a Blush pipeline fragment in <code>example</code> and a command for a calling shell in <code>shell_example</code>. Check <code>shell_note</code> for any saved references to replace.</p>
 
+      <h3 id="result">Know the result before running a command</h3>
+      <p>Check <code>result</code> in <code>describe inspect</code>. Follow its <code>schema</code> fragment in the <a href="result.v1.json">version 1 JSON Schema</a>. The same definitions ship with the executable. If the link is absent, check each field before relying on it.</p>
+      <pre><code>b --json describe inspect
+b --json describe result</code></pre>
+      <p>Read <code>err.ref</code> from the failed job’s receipt. If <code>outcome.reason</code> is <code>launch_error</code>, its diagnostic comes from the shell. A program that ran can also exit 127. A null <code>failure_stage</code> means Blush could not attribute a failure to a stage.</p>
+      <div id="shapes"></div>
       <h3 id="skills">Load a built-in skill</h3>
-      <p>Read the built-in index and request a workflow by name. <code>blush-triage</code> locates the failed stage of a saved pipeline. <code>blush-follow</code> follows a running job and tracks a readiness marker across byte windows.</p>
+      <p>Read the built-in index and request a workflow by name. <code>blush-triage</code> locates the failed stage of a saved pipeline. <code>blush-follow</code> tracks a readiness marker across byte windows. <code>blush-cells</code> walks through an evidence handoff and a combined check in independent checkouts.</p>
       <pre><code>./blush --json skills
 ./blush --json skills blush-triage
-./blush skills blush-follow</code></pre>
+./blush skills blush-follow
+./blush skills blush-cells</code></pre>
       <p>The JSON document includes <code>schema_version</code>, <code>version</code>, <code>source</code> and, for a named skill, <code>markdown</code>. Plain named lookup emits a portable <code>SKILL.md</code>. Reading a skill neither installs it nor executes instructions.</p>
     </section>
 

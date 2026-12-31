@@ -36,8 +36,32 @@ with tempfile.TemporaryDirectory() as directory:
     assert "plaintext" in intro["storage"] and "--private" in intro["options"]
     assert "inspect --id KEY" in intro["identity"]
     catalog = call("describe")
+    # Discover before opening a home or choosing an executable to run.
+    link = call("describe", "inspect")["result"]
+    schema = call(*link["describe"])
+    assert schema == call("--private", "-c", "help result") == call("help", "result")
+    assert schema["x-blush-result-version"] == link["version"] == 1 and schema["$ref"] == link["schema"]
+    assert "result" in values("describe res") and b"failure_stage" in call("help", "result", plain=True)
+    assert not home.exists()
+    for entry in catalog:
+        if "result" not in entry:
+            continue
+        info = entry["result"]
+        assert info["version"] == link["version"] and info["describe"] == link["describe"]
+        refs = [info["schema"], *info.get("actions", {}).values()]
+        if "with_private" in info:
+            refs.append(info["with_private"])
+        assert all(ref in {"#/$defs/" + key for key in schema["$defs"]} for ref in refs)
+    for name in ("run", "start", "inspect", "wait", "task", "cancel"):
+        assert call("describe", name)["result"]["schema"] == link["schema"]
+    assert call("describe", "run")["result"]["with_private"] == "#/$defs/outcome"
+    assert call("describe", "task")["result"]["actions"] == dict(out="#/$defs/window", err="#/$defs/window")
+    assert call("describe", "await")["result"]["schema"] == "#/$defs/wake"
+    assert call("describe", "output")["result"]["schema"] == "#/$defs/window"
     assert intro["commands"] == [s["name"] for s in catalog if s["kind"] != "external"]
     published = Path(__file__).resolve().parents[1] / "site" / "catalog.json"
+    assert schema == json.loads(published.with_name("result.v1.json").read_text(encoding="utf-8")), \
+        "Refresh with ./blush --json describe result | python3 -m json.tool --indent 2 > site/result.v1.json"
     assert catalog == json.loads(published.read_text(encoding="utf-8")), (
         "Refresh the docs with ./blush --json describe | python3 -m json.tool --indent 2 > site/catalog.json"
     )
