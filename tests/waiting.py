@@ -1,7 +1,9 @@
-"""Synchronize black-box readers on actual Linux watch registration."""
+"""Synchronize black-box readers on kernel watch registration."""
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 
@@ -20,6 +22,11 @@ def finish(child, code=0):
 def registered(child, watches=1):
     deadline = time.monotonic() + 3
     while child.poll() is None and time.monotonic() < deadline:
+        if sys.platform == "darwin":
+            if subprocess.call([os.environ["BLUSH_TEST_PROCESS"], str(child.pid), str(watches)]) == 0:
+                return child
+            time.sleep(.002)
+            continue
         for fd in Path(f"/proc/{child.pid}/fdinfo").glob("*"):
             try:
                 if fd.read_bytes().count(b"inotify wd:") >= watches:

@@ -1,5 +1,4 @@
 """Query a bounded snapshot of jobs through native records stages."""
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -50,6 +49,12 @@ def at_prompt(expected):
                 assert command(query) == expected
                 assert command(query.replace("jobs", "jobs --history | records at /jobs")) == expected
                 os.write(master, b"\x04")
+                data = b""
+                while b"\r\n" not in data.partition(b"\x1b[?2004l")[2]:
+                    assert select.select([master], [], [], 5)[0], data[-500:]
+                    chunk = os.read(master, 8192)
+                    assert chunk, data[-500:]
+                    data += chunk
                 assert shell.wait(timeout=5) == 0
             finally:
                 shell.kill()
@@ -137,7 +142,7 @@ with tempfile.TemporaryDirectory() as directory:
     # A literal executable with the same argv as the first filter must
     # never opt into reading workspace state or alias the query.
     single = record("--id", "single", "-c", "jobs | records count")
-    literal = ("run", "--", "/proc/self/exe", "--private", "records", "count")
+    literal = ("run", "--", "/proc/self/exe" if sys.platform == "linux" else binary, "--private", "records", "count")
     run("--id", "single", *literal, reject=True)
     plain = record(*literal)
     assert single["jobs_snapshot"] and not plain["jobs_snapshot"]
@@ -164,8 +169,10 @@ with tempfile.TemporaryDirectory() as directory:
     # A consumer that never drains stdout cannot pin the worker or store.
     reader, writer = os.pipe()
     with os.fdopen(reader, "rb") as source, os.fdopen(writer, "wb", buffering=0) as sink:
-        capacity = fcntl.fcntl(sink, fcntl.F_GETPIPE_SZ)
-        assert sink.write(b"x" * capacity) == capacity
+        os.set_blocking(writer, False)
+        while sink.write(b"x" * 4096):
+            pass
+        os.set_blocking(writer, True)
         timed = subprocess.run([binary, "--timeout-ms", "150", "-c", "jobs | records"],
                                cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=sink,
                                stderr=subprocess.PIPE, timeout=5)

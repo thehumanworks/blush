@@ -133,6 +133,7 @@ with tempfile.TemporaryDirectory() as home:
         term.prompt()
         term.send(b"\x04")
         term.until(disable)
+        term.until(b"\r\n")
         assert term.child.wait(timeout=5) == 0
         assert termios.tcgetattr(term.fd) == term.modes
         assert term.output.count(b"review-1") == 1, term.output
@@ -164,6 +165,7 @@ with tempfile.TemporaryDirectory() as home:
             term.until(b"^C")
             term.until(mark)
             term.send(b"\x04")
+            term.until(b"\r\n")
             assert term.child.wait(timeout=5) == 0
             assert b"\x1b" not in term.output
         finally:

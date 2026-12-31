@@ -51,6 +51,7 @@ class Terminal:
             if clean:
                 os.write(self.fd, b"\x04")
                 self.until(disable)
+                self.until(b"\r\n")
             else:
                 os.close(self.fd)
             deadline = time.monotonic() + 3
@@ -122,9 +123,13 @@ with tempfile.TemporaryDirectory() as home:
         tty.until(disable)
         tty.prompt()
         # The shell must regain the terminal after interrupting the foreground group.
-        os.write(tty.fd, b"sh -c 'echo awake; sleep 8' || touch stale\r")
+        # Signal a process known to be sleeping. A shell printing before
+        # spawning sleep can receive SIGINT in the middle of that launch.
+        os.write(tty.fd, b"python3 -c 'import signal,time; signal.signal(signal.SIGINT,signal.SIG_DFL); "
+                         b"print(\"awake\",flush=True); time.sleep(8)' || touch stale\r")
         tty.until(disable)
         tty.until(b"awake\r\n")
+        assert os.tcgetpgrp(tty.fd) != tty.pid
         os.write(tty.fd, b"\x03")
         tty.prompt()
         assert b"back\r\n" in tty.command(b"echo back")

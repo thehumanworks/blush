@@ -58,14 +58,17 @@ with tempfile.TemporaryDirectory() as directory:
         assert stream.tell() == 0
     assert call("read", "request")["pending"] and call("jobs") == []
 
-    # Unrelated writes wake inotify but neither satisfy nor restart the wait.
+    # Change directory entries on every iteration so both inotify and
+    # Darwin's directory vnode see repeated unrelated work.
     call("send", "other", "hidden", "null", who="peer")
     reader = listen(2, 250)
     stop = time.monotonic() + 2
     # Continue to wake the watcher without taking the lock at the deadline.
     # A real writer may hold the lock then and legitimately cause store_busy.
     while reader.poll() is None and time.monotonic() < stop:
-        (home / "mail-v1" / "wake").write_bytes(b"hint")
+        hint = home / "mail-v1" / "wake"
+        hint.write_bytes(b"hint")
+        hint.unlink()
         time.sleep(.02)
     assert reader.poll() is not None
     timeout = finish(reader)

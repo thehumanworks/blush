@@ -10,6 +10,8 @@ export TMPDIR="$build_dir"
 binary="$build_dir/blush"
 export MACOSX_DEPLOYMENT_TARGET=15.0
 clang -std=c11 -Wall -Wextra -Werror -fsyntax-only native/pipeline.c
+export BLUSH_TEST_PROCESS="$build_dir/test-process"
+clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCESS"
 ./scripts/with-source sh -eux -c '
     blood --frozen check
     blood --frozen lint
@@ -20,9 +22,9 @@ clang -std=c11 -Wall -Wextra -Werror -fsyntax-only native/pipeline.c
 # Collect every independent failure from the same native build.
 status=0
 for suite in install skills native_process terminal interact handoff inputs records nested_records \
-    record_pipelines changes stage_output stage_handoff job_reports job_history \
-    history_queries rows query_races discovery bindings redirection conditionals \
-    script_errors notices release; do
+    record_pipelines changes change_wait output_wait stage_output stage_handoff job_reports job_history \
+    job_queries history_queries rows query_races discovery bindings redirection conditionals \
+    script_errors notices release shell; do
     echo "Checking $suite"
     python3 "tests/$suite.py" "$binary" || status=1
 done

@@ -286,7 +286,12 @@ def supervision():
     job = run(*args)["id"]
     wait_for(lambda: pidfile.exists() and pidfile.read_text().strip())
     pid = int(pidfile.read_text())
-    assert pid > 1 and Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
+    assert pid > 1
+    if sys.platform == "darwin":
+        executable = subprocess.check_output([os.environ["BLUSH_TEST_PROCESS"], str(pid), "path"], text=True)
+        assert Path(executable.strip()).resolve() == Path(BIN)
+    else:
+        assert Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
     cursor = run("home", "--cursor")["cursor"]
     # A lost lease has no corresponding WAL write to wake a sleeping reader.
     def listen(*args):

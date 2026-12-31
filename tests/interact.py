@@ -1,5 +1,6 @@
 """Exercise direct terminal ownership with a real session, process group and PTY."""
 import json
+from contextlib import closing
 import os
 import select
 import signal
@@ -179,7 +180,7 @@ with tempfile.TemporaryDirectory() as directory:
         term.send(b"\x1a")
         assert b"suspended" in term.prompt()
         if sys.platform == "darwin":
-            with select.kqueue() as queue:
+            with closing(select.kqueue()) as queue:
                 event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
                                       flags=select.KQ_EV_ADD, fflags=select.KQ_NOTE_EXIT)
                 queue.control([event], 0)
@@ -200,6 +201,8 @@ with tempfile.TemporaryDirectory() as directory:
         term.send(b"\x1a")
         assert b"suspended" in term.prompt()
         term.send(b"\x04")
+        term.until(b"\x1b[?2004l")
+        term.until(b"\r\n")
         term.finish()
         end = time.monotonic() + 5
         while not (work / "hung-up").exists():
@@ -208,12 +211,14 @@ with tempfile.TemporaryDirectory() as directory:
     # Suspension ends the chain even after a one-shot shell hangs up the group.
     with Terminal("--private", "-c", "interact sh -c 'kill -STOP $$' || touch unexpected") as term:
         term.until(b"suspended outside a prompt")
+        term.until(b"\n")
         assert term.finish() == 128 + signal.SIGSTOP and not (work / "unexpected").exists()
     # There is no prompt to resume a stopped one-shot invocation.
     with Terminal(*args) as term:
         term.ready()
         term.send(b"\x1a")
         term.until(b"suspended outside a prompt")
+        term.until(b"\n")
         assert term.finish() == 128 + signal.SIGTSTP
     assert json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5)) == []
 

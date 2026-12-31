@@ -57,6 +57,10 @@ def terminal():
             assert os.tcgetpgrp(master) == child.pid
             yield enter
             os.write(master, b"\x04")
+            # A real terminal keeps draining through the final mode change.
+            # Darwin can wait for queued PTY output during session teardown.
+            until(b"\x1b[?2004l")
+            until(b"\r\n")
             assert child.wait(timeout=5) == 0
         finally:
             if child.poll() is None:
