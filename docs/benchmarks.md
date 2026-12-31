@@ -298,6 +298,37 @@ During a separate one-second pause after registration, all counters in
 Live jobs can require periodic lease checks. These timings describe one
 machine and do not impose a CI threshold.
 
+## Waiting for a quiet job
+
+Two optimized Linux x86-64 builds ran `--json wait JOB` concurrently
+against the same silent worker in an isolated tmpfs home. A script
+first ran the indicated number of `true` jobs. The worker blocked on
+a file lock. After a 330 ms warmup we sampled each reader's
+`/proc/PID/io` twice, two seconds apart. Releasing the lock produced
+identical final receipts and exit codes.
+
+| Prior jobs | [14f7e73](https://github.com/thehumanworks/blush/commit/14f7e7326f87d18cd00ee6e6138366d2354767bc) read calls | Watched read calls | Previous bytes | Watched bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 50 | 650 | 80 | 1,113,775 | 137,080 |
+| 500 | 520 | 64 | 2,806,505 | 345,416 |
+
+The counters measure read calls and bytes returned, including cache hits.
+This sample saw about 88% fewer reads. Ordinary completion wakes the
+watcher. If a supervisor dies silently, detection can take up to the
+next 250 ms lease check plus scheduling and store access time. The
+previous loop checked every 30 ms. [Process tests](../tests/wait_any.py)
+check registration and completion on both operating systems without
+imposing a timing target.
+
+In a second run both readers waited on the same job. After observing
+inotify registration we held the worker for another 15 to 45 ms,
+varying the delay to sample different points in the polling cycle.
+We measured from releasing the worker to the first readable report
+bytes of each process. After six warmups, all 30 receipt pairs matched.
+The old reader took 19.78 ms at p50 and 35.43 ms at p95. The watched
+reader took 6.73 ms and 12.44 ms respectively. These times include
+worker exit, durable publication in tmpfs and contention between readers.
+
 ## Live output on main
 
 A local producer wrote one byte to stderr roughly every 0.5 ms. Three

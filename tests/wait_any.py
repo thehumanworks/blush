@@ -1,9 +1,10 @@
-"""Join the first finished job in a set, independently in each shell."""
+"""Join jobs independently through wait, wait --any and foreground retries."""
 from contextlib import contextmanager
 import fcntl
 import json
 import os
 from pathlib import Path
+import resource
 import subprocess
 import sys
 import tempfile
@@ -14,16 +15,17 @@ from waiting import finish, registered
 binary = Path(sys.argv[1]).resolve(strict=True)
 worker = """
 import fcntl, sys
-with open(sys.argv[1], "rb") as gate:
+with open(sys.argv[1], "a+b", buffering=0) as gate:
+    gate.write(b"x")
     fcntl.flock(gate, fcntl.LOCK_SH)
     print(42)
     sys.exit(int(sys.argv[2]))
 """
 
 
-def start(*args, who="lin", stdin=subprocess.DEVNULL):
+def start(*args, who="lin", stdin=subprocess.DEVNULL, preexec_fn=None):
     return subprocess.Popen([binary, "--json", *map(str, args)], cwd=root, stdin=stdin,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=preexec_fn,
                             env=dict(os.environ, HOME=str(root), BLUSH_HOME=str(home), BLUSH_AS=who))
 
 
@@ -50,12 +52,16 @@ def held(name, code, who):
 
 
 @contextmanager
-def listen(ms, *jobs, **options):
-    with start("wait", "--any", ms, *jobs, **options) as reader:
+def watching(*args, **options):
+    with start(*args, **options) as reader:
         try:
             yield registered(reader, home)
         finally:
             reader.kill()
+
+
+def listen(ms, *jobs, **options):
+    return watching("wait", "--any", ms, *jobs, **options)
 
 
 def problem(reader, error):
@@ -66,6 +72,61 @@ def problem(reader, error):
             reader.kill()
             raise
     assert reader.returncode == 1 and not out and json.loads(err)["error"] == error, (reader.args, out, err)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    launches = root / "launches"
+    request = ("--id", "busy", "--timeout-ms", 30000, "run", "--", sys.executable, "-c", worker, launches, 23)
+    with launches.open("wb") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        original = start(*request)
+        try:
+            # Each launch appends one byte before blocking on the gate.
+            deadline = time.monotonic() + 5
+            while not launches.stat().st_size:
+                assert original.poll() is None and time.monotonic() < deadline
+                time.sleep(.01)
+            live = call("inspect", "--id", "busy")
+            assert live["phase"] == "Running"
+            with watching(*request) as retry, watching("wait", live["id"]) as reader:
+                assert retry.poll() is None and reader.poll() is None
+                gate.close()
+                repeated = finish(retry, code=23)
+                waited = finish(reader, code=23)
+        finally:
+            gate.close()
+            first = finish(original, code=23)
+    assert first["phase"] == "Done" and first["outcome"]["code"] == 23
+    assert waited == first and not first["duplicate"]
+    assert repeated == dict(first, duplicate=True)
+    assert launches.read_bytes() == b"x"
+
+
+if sys.platform == "linux":
+    def limit_reader():
+        # stdio, the store lock, KV lock and WAL leave one slot for the
+        # lease probe. Giving that slot to inotify breaks the next check.
+        resource.setrlimit(resource.RLIMIT_NOFILE, (7, 7))
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        home = root / "state"
+        with held("limited", 0, "lin") as (job, complete):
+            with start("wait", job, preexec_fn=limit_reader) as limited:
+                problem(start("wait", "--any", 3000, job, preexec_fn=limit_reader), "watch_unavailable")
+                # Keep the gate shut through repeated reads. Releasing it
+                # before the first check would exercise only the fast path.
+                io = Path(f"/proc/{limited.pid}/io")
+                deadline = time.monotonic() + 3
+                for _ in range(3):
+                    before = io.read_bytes()
+                    while io.read_bytes() == before:
+                        assert limited.poll() is None and time.monotonic() < deadline
+                        time.sleep(.01)
+                complete()
+                assert finish(limited) == call("inspect", job)
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -98,10 +159,11 @@ with tempfile.TemporaryDirectory() as directory:
             assert reader.poll() is not None and time.monotonic() - began >= .55
             problem(reader, "wait_timeout")
 
-        with listen(15000, *jobs) as reader:
+        with listen(15000, *jobs) as reader, watching("wait", slow) as single:
             moved = store.rename(home / "moved")
             try:
                 problem(reader, "watch_unavailable")
+                problem(single, "watch_unavailable")
                 assert not store.exists()
             finally:
                 moved.rename(store)
@@ -137,4 +199,4 @@ with tempfile.TemporaryDirectory() as directory:
         assert rows == call("--rows", "wait", slow) and rows["out"]["rows"] == [42]
         assert call("home", "--since", 0) == events
 
-print("Independent wait sets, caller order, job status, stdin, deadlines and watch failures passed.")
+print("Independent wait sets, foreground retries, job status, stdin, deadlines and watch failures passed.")

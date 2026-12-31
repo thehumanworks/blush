@@ -54,7 +54,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
     }
     let (job, dispatch) = admit_job(mut session, opts, plan)?
     let .Some(pending) = move dispatch else {
-        if !background && !terminal(job.phase) { job = wait_job(session.home, job.id)? }
+        if !background && !terminal(job.phase) { job = await_jobs(session.home, [job.id])? }
         emit_report(session.home, job, true, opts)?
         return if background { 0 } else { exit_status(job) }
     }

@@ -1,4 +1,5 @@
 """Drive an actual controlling terminal, including control keys and disconnect."""
+import fcntl
 import json
 import os
 import pty
@@ -169,13 +170,18 @@ with tempfile.TemporaryDirectory() as home:
         os.write(tty.fd, b"\x03")
         tty.prompt()
         assert not (Path(home) / "stale").exists()
-        for wait in ("wait", "wait --any 10000"):
-            os.write(tty.fd, f"{wait} %{active['id']} && touch stale || touch stale\r".encode())
-            tty.until(disable)
-            time.sleep(.06)
-            os.write(tty.fd, b"\x03")
-            tty.prompt()
-            assert not (Path(home) / "stale").exists()
+        with (Path(home) / ".mail-v1.lock").open("rb") as lock:
+            for wait, busy in (("wait", False), ("wait --any 10000", False), ("wait", True)):
+                # Ctrl-C must restore the prompt even while another shell
+                # holds the store lock. Keep it locked through the redraw.
+                if busy:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                os.write(tty.fd, f"{wait} %{active['id']} && touch stale || touch stale\r".encode())
+                tty.until(disable)
+                time.sleep(.06)
+                os.write(tty.fd, b"\x03")
+                tty.prompt()
+                assert not (Path(home) / "stale").exists()
         jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
         assert jobs[0]["phase"] == "Running"
         assert b"Earlier jobs" in tty.command(b"jobs --history")

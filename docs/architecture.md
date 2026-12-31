@@ -301,6 +301,18 @@ are reconciled once. The reader releases the lock before reporting or
 sleeping. Completion remains visible to all peers. The caller keeps the
 outstanding set. There is no new cursor, queue or durable reader state.
 
+`wait JOB` and a duplicate live foreground request use this observer with
+a single ID and no time limit. An already terminal job needs no watch.
+At registration the reader tests for enough spare descriptors for a
+dispatch and lease check plus a batch of new level-zero tables. KV
+keeps a descriptor per table. If the initial watch would consume that
+space, an unbounded reader polls every 30 ms for the rest of the call.
+A bounded reader reports `watch_unavailable`.
+After successful registration, both fail on watch loss. Falling back
+then could silently follow a different store at the old path.
+The check covers ordinary table rotation. A growing store can still
+exceed the process file limit and cause an I/O error.
+
 `output --wait` watches both the store and the job directory on one
 inotify or kqueue descriptor. The reader records each watch ID by role and checks
 both before reopening the store. That also catches a parent rename or an

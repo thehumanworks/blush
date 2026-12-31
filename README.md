@@ -777,6 +777,13 @@ Use `0` to try once. Positive budgets cover lock retries and sleeping.
 Store access and rendering can take additional time. Ctrl-C interrupts
 the wait. Use `cancel ID` separately to stop a job.
 
+For one job without a deadline, use `wait JOB`. On `main` this also
+[sleeps between changes](docs/benchmarks.md#waiting-for-a-quiet-job)
+and can fall back to polling if the OS cannot create a watch.
+If the watcher detects a moved or replaced store, both forms report
+`watch_unavailable`. A missing home can also cause `io_error`. Check
+that the original home is still in place before trying again.
+
 ## Recover a job by request key
 
 When a process loses its receipt, it may still know the key it chose.

@@ -136,13 +136,3 @@ priv fn start_worker(id: u64) needs { std.sys.Process, Native } fails { std.sys.
         }
     }
 }
-
-priv fn wait_job(home: str, id: u64) -> Job needs { std.sys.Fs, std.sys.Clock, Native }
-    fails { kv.Error, std.sys.IoError, Problem } {
-    loop {
-        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
-        let job = find_job(home, id)?
-        if terminal(job.phase) { return job }
-        std.sys.Clock.sleep(std.time.millis(30))
-    }
-}
