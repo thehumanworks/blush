@@ -139,12 +139,50 @@ test "cancellation wins between admission and a delayed slot reservation" {
         defer std.sys.Fs.Lock.release(move dispatch)
         let cancelled = cancel_job(home, queued.id)?
         assert queued.phase == .Queued && cancelled.phase == .Cancelled
-        let (current, granted) = reserve(home, queued.id)?
-        assert !granted && current.phase == .Cancelled
         let store = connect_store(home)?
         defer release_store(move store)
+        let current = load_job(mut store.db, home, queued.id)?
+        let granted = reserve(mut store.db, mut current, false)?
+        assert !granted && current.phase == .Cancelled
         let page = change_page(mut store.db, "dev", 0)?
         assert page.events.len() == 2 && page.events[1].kind == "cancelled"
+    }
+}
+
+test "an interrupt at delayed reservation cancels without recording a launch" {
+    provide { std.sys.MemFs } {
+        let home = "/test"
+        std.sys.Fs.make_dir_all(home)?
+        let store = connect_store(home)?
+        defer release_store(move store)
+        let plan = Invocation { stages: [["never"]], cwd: "/", source: .None, timeout_ms: 0, background: false }
+        let (job, guard, _) = submit_locked(mut store, home, "dev", "key", plan)?
+        let .Some(dispatch) = move guard else { fail kv.Error.Corrupt }
+        defer std.sys.Fs.Lock.release(move dispatch)
+        assert !reserve(mut store.db, mut job, true)?
+        let later = load_job(mut store.db, home, job.id)?
+        assert later.phase == .Cancelled && !reserve(mut store.db, mut later, false)?
+        let page = change_page(mut store.db, "dev", 0)?
+        assert page.events.len() == 2 && page.events[1].kind == "cancelled"
+    }
+}
+
+// Every hint sequence spanning two full observation periods. A quiet
+// period may defer a read but must not defer the next tick's slot probe.
+test "queued workers refresh on hints and after at most six silent ticks" {
+    for mask in 0..4096u64 {
+        let quiet = 0u64
+        let last = 0u64
+        for tick in 1..13u64 {
+            let changed = (mask >> (tick - 1)) & 1 != 0
+            let hint = if changed { 1i32 } else { 0i32 }
+            let observed = queue_refresh(mut quiet, hint)?
+            assert observed == (changed || tick - last == 6)
+            if observed { last = tick }
+            assert tick - last < 6
+        }
+        assert (try { let _ = queue_refresh(mut quiet, -1)?; false }
+            catch { Problem { error } => error == "watch_unavailable" })
     }
 }
 

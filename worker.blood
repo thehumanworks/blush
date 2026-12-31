@@ -36,12 +36,14 @@ priv fn reserve_now(mut db: kv.KvDb, home: str, mut job: Job, interrupted: bool)
     .Some(Reservation { lease: move lease, slot: move slot })
 }
 
-priv fn reserve(home: str, id: u64) -> (Job, bool) needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
-    let store = connect_store(home)?
-    defer release_store(move store)
-    let job = load_job(mut store.db, home, id)?
-    let granted = commit_phase(mut store.db, mut job, .Reserve)?
-    (move job, granted)
+priv fn reserve(mut db: kv.KvDb, mut job: Job, interrupted: bool) -> bool
+    needs { std.sys.Fs } fails { kv.Error } {
+    if job.phase != .Queued { return false }
+    if interrupted {
+        let _ = commit_phase(mut db, mut job, .Cancel)?
+        return false
+    }
+    commit_phase(mut db, mut job, .Reserve)?
 }
 
 priv fn finish(home: str, id: u64, move result: Outcome) -> Job needs { std.sys.Fs }
@@ -89,19 +91,72 @@ priv fn supervise(home: str, id: u64, echo: bool, background: bool, snapshot: st
         if initial.phase != .Queued { return initial }
         if !initial.plan.background { fail Problem { error: "invalid_worker" } }
     }
-    // The store was released. Re-read under the lock before accepting
-    // or rejecting a delayed reservation.
+    let (job, granted) = await_slot(home, id, background)?
+    let .Some(slot) = move granted else { return job }
+    defer std.sys.Fs.Lock.release(move slot)
+    run_reserved(home, job, echo, snapshot)?
+}
+
+// Check on every hint and at least once in six ticks even if the
+// filesystem stays silent. Never follow an invalidated watch.
+priv fn queue_refresh(mut quiet: u64, hint: i32) -> bool fails { Problem } {
+    if hint < 0 { fail Problem { error: "watch_unavailable" } }
+    if hint == 0 && quiet < 5 {
+        quiet += 1
+        return false
+    }
+    quiet = 0
+    true
+}
+
+// A slot can open without a store write. Probe the locks and Ctrl-C at
+// the usual cadence. While full, coalesce writes over one tick and skip
+// quiet reads. Never carry the observer into the program being launched.
+priv fn await_slot(home: str, id: u64, background: bool) -> (Job, Option<std.sys.Fs.Lock>)
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let path = std.path.join(home, "mail-v1")
+    let reader = ChangeReader {}
+    defer release_reader(move reader)
+    let quiet = 0u64
+    let polling = false
     loop {
-        if !background && Native.interrupted() != 0 { return cancel_job(home, id)? }
-        if try_slot(home)? is .Some(lock) {
-            defer std.sys.Fs.Lock.release(move lock)
-            let (job, granted) = reserve(home, id)?
-            if !granted { return job }
-            return run_reserved(home, job, echo, snapshot)?
+        let stop = !background && Native.interrupted() != 0
+        if !stop && try_slot(home)? is .Some(slot) {
+            errdefer std.sys.Fs.Lock.release(move slot)
+            let store = observed_store(mut reader, path, "", std.sys.Fs.lock_path(path)?)?
+            defer release_store(move store)
+            // A foreground interrupt can arrive while acquiring the store
+            // after the slot. Sample it again at the reservation boundary.
+            let job = load_job(mut store.db, home, id)?
+            let granted = reserve(mut store.db, mut job, !background && Native.interrupted() != 0)?
+            if granted { return (move job, .Some(move slot)) }
+            std.sys.Fs.Lock.release(move slot)
+            return (move job, .None)
         }
-        std.sys.Clock.sleep(std.time.millis(40))
-        let current = find_job(home, id)?
-        if current.phase != .Queued { return current }
+        let tick = std.sys.Clock.now()
+        if !stop && reader.fd >= 0 {
+            if !queue_refresh(mut quiet, Native.change_wait(reader.fd, 40, 0))? { continue }
+        }
+        {
+            let store = observed_store(mut reader, path, "", std.sys.Fs.lock_path(path)?)?
+            defer release_store(move store)
+            let current = load_job(mut store.db, home, id)?
+            if current.phase != .Queued { return (move current, .None) }
+            if stop {
+                let _ = commit_phase(mut store.db, mut current, .Cancel)?
+                return (move current, .None)
+            }
+            // Register under the same lock as the first observation. If
+            // descriptors are scarce, continue checking every tick.
+            if reader.fd < 0 && !polling {
+                reader.fd = watch_job(mut reader, path)
+                polling = reader.fd < 0
+            }
+        }
+        // An unrelated write can wake us early. Finish the tick outside
+        // the lock so that a busy home cannot drive unbounded rereads.
+        let left = wait_remaining(tick, 40)
+        if left > 0 { std.sys.Clock.sleep(std.time.millis(left.to_i64())) }
     }
 }
 

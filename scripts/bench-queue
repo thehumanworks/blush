@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Measure one queued supervisor on Linux. Print one JSON object per trial.
+
+syscr and rchar are read calls and bytes over held_ms. lease_ms runs from
+slot unlock or cancel invocation until the supervisor relinquishes its lease.
+ack_ms measures the cancel command from the same start.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def parked(lease):
+    # Match only our private lease, including the device. The PID of 'start'
+    # is the submitter, and the first foreground admission lease is transient.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if lease.exists():
+            st = lease.stat()
+            key = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+            for line in Path("/proc/locks").read_text().splitlines():
+                fields = line.split()
+                if fields[1:4] == ["FLOCK", "ADVISORY", "WRITE"] and fields[5] == key:
+                    proc = Path("/proc") / fields[4]
+                    if (proc / "stat").read_text().rsplit(")", 1)[1].split()[0] == "S":
+                        return proc
+        time.sleep(.002)
+    raise TimeoutError(f"no sleeping lease holder for {lease}")
+
+
+def reads(proc):
+    counters = dict(line.split(": ") for line in (proc / "io").read_text().splitlines())
+    return {key: int(counters[key]) for key in ("syscr", "rchar")}
+
+
+def expired(_signal, _frame):
+    raise TimeoutError("supervisor did not release the lease")
+
+
+def trial(root, mode, action, hold_ms):
+    home = Path(root) / "state"
+    home.mkdir(mode=0o700)
+    env = dict(os.environ, HOME=root, BLUSH_HOME=str(home), BLUSH_AS="probe")
+    options = dict(cwd=root, env=env, stdin=subprocess.DEVNULL)
+    command = [binary, "--json"]
+
+    if args.history:
+        seed = Path(root) / "seed.blush"
+        seed.write_text("true\n" * args.history)
+        lines = subprocess.check_output([*command, "script", seed], timeout=300, **options).splitlines()
+        if len(lines) != args.history or any(json.loads(line)["outcome"]["code"] for line in lines):
+            raise RuntimeError("failed to seed job history")
+
+    def call(*words):
+        return json.loads(subprocess.check_output([*command, *words], timeout=5, **options))
+
+    def cancel():
+        start = time.monotonic_ns()
+        reply = call("cancel", job)
+        return start, time.monotonic_ns(), reply
+
+    with ExitStack() as children, ExitStack() as slots:
+        for i in range(4):
+            slot = slots.enter_context((home / f".slot-{i}.lock").open("a"))
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if mode == "start":
+            queued = call(mode, "--", "true")
+            if queued["phase"] != "Queued":
+                raise RuntimeError(queued)
+        else:
+            child = children.enter_context(subprocess.Popen(
+                [*command, mode, "--", "true"], stdout=subprocess.PIPE, **options))
+            deadline = time.monotonic() + 5
+            while True:
+                jobs = call("jobs")
+                if jobs and jobs[0]["phase"] == "Queued":
+                    queued = jobs[0]
+                    break
+                if child.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("foreground job did not queue")
+                time.sleep(.002)
+        job = str(queued["id"])
+        lease = home / f"run-{job}/.lease.lock"
+        proc = parked(lease)
+        if mode == "run" and int(proc.name) != child.pid:
+            raise RuntimeError(queued)
+
+        # No store access during the observation window. Unlock without closing
+        # or writing a file, so releasing capacity generates no database event.
+        with lease.open("rb") as guard:
+            before = reads(proc)
+            begin = time.monotonic_ns()
+            time.sleep(hold_ms / 1000)
+            after = reads(proc)
+            result = dict(mode=mode, action=action, history=args.history,
+                          held_ms=(time.monotonic_ns() - begin) / 1e6,
+                          **{key: after[key] - before[key] for key in before})
+            if action == "release":
+                start = time.monotonic_ns()
+                fcntl.flock(slot, fcntl.LOCK_UN)
+            else:
+                # The worker can relinquish the lease before the CLI returns.
+                ack = pool.submit(cancel)
+            signal.alarm(5)
+            try:
+                fcntl.flock(guard, fcntl.LOCK_EX)
+                end = time.monotonic_ns()
+            finally:
+                signal.alarm(0)
+
+        if action == "cancel":
+            start, received, reply = ack.result()
+            if reply["phase"] != "Cancelled":
+                raise RuntimeError(reply)
+            result["ack_ms"] = (received - start) / 1e6
+        result["lease_ms"] = (end - start) / 1e6
+        if mode == "run" and child.wait(timeout=5) != (130 if action == "cancel" else 0):
+            raise RuntimeError(child.stdout.read())
+        final = call("inspect", job)
+        if action == "cancel":
+            ok = final["phase"] == "Cancelled" and final["outcome"] is None
+        else:
+            ok = final["phase"] == "Done" and final["outcome"]["code"] == 0
+        if not ok or end < start:
+            raise RuntimeError(final)
+        return result
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", nargs="?", default="./blush")
+parser.add_argument("--samples", type=int, default=1)
+parser.add_argument("--hold-ms", type=int, default=1000)
+parser.add_argument("--history", type=int, default=0, help="completed jobs to seed before each trial")
+args = parser.parse_args()
+if sys.platform != "linux":
+    parser.error("requires Linux procfs")
+if args.samples < 1 or args.hold_ms < 1 or args.history < 0:
+    parser.error("use positive --samples and --hold-ms and nonnegative --history")
+binary = Path(args.binary).resolve(strict=True)
+signal.signal(signal.SIGALRM, expired)
+with ThreadPoolExecutor(max_workers=1) as pool:
+    for sample in range(args.samples):
+        # Spread repeated observations across one 40 ms slot tick.
+        hold_ms = args.hold_ms + 40 * sample / args.samples
+        for mode in ("run", "start"):
+            for action in ("release", "cancel"):
+                with tempfile.TemporaryDirectory() as root:
+                    print(json.dumps(trial(root, mode, action, hold_ms)), flush=True)

@@ -26,6 +26,11 @@ pair. The extracted builds exercise concurrent retries after a disconnect.
 Numeric receipts and request keys still work
 across shells. An older shell can read the resulting job records.
 
+With all slots occupied, the supervisor still checks for a free slot
+every 40 ms. It [skips most quiet store reads](benchmarks.md#waiting-for-a-worker-slot).
+The terminal test requires an interrupt received while waiting for the
+store lock to leave a cancelled job with no recorded start.
+
 ## Candidate record for 0.1.0-rc.4
 
 The [candidate commit](https://github.com/thehumanworks/blush/commit/0ea875e735e7c1a6b28f5e1b4939bb914fd12930)

@@ -19,23 +19,28 @@ def finish(child, code=0):
     return json.loads(out or err)
 
 
+def armed(pid, home, watches=1, readers=1):
+    if sys.platform == "darwin":
+        status = subprocess.call([os.environ["BLUSH_TEST_PROCESS"], str(pid),
+                                  home / ".mail-v1.lock", str(readers)])
+        assert status in (0, 1), status
+        return status == 0
+    for fd in Path(f"/proc/{pid}/fdinfo").glob("*"):
+        try:
+            if fd.read_bytes().count(b"inotify wd:") >= watches:
+                readers -= 1
+                if readers == 0:
+                    return True
+        except FileNotFoundError:
+            pass
+    return False
+
+
 def registered(child, home, watches=1):
     deadline = time.monotonic() + 3
     while child.poll() is None and time.monotonic() < deadline:
-        if sys.platform == "darwin":
-            status = subprocess.call([os.environ["BLUSH_TEST_PROCESS"], str(child.pid), home / ".mail-v1.lock"])
-            if status == 0 and child.poll() is None:
-                return child
-            if status not in (0, 1):
-                break
-            time.sleep(.002)
-            continue
-        for fd in Path(f"/proc/{child.pid}/fdinfo").glob("*"):
-            try:
-                if fd.read_bytes().count(b"inotify wd:") >= watches:
-                    return child
-            except FileNotFoundError:
-                pass
+        if armed(child.pid, home, watches) and child.poll() is None:
+            return child
         time.sleep(.002)
     if child.poll() is None:
         child.kill()

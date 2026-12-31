@@ -217,6 +217,23 @@ the store before waiting and reads the current job again before making
 a delayed reservation. A duplicate receives no dispatch guard and
 cannot enter either launch path.
 
+While all slots are busy, foreground and detached supervisors probe
+the slot locks every 40 ms. A process can release a slot without writing
+anything. The first failed wait also checks for cancellation and arms
+the store watch under the same lock. Thereafter a hint prompts a read
+on that tick. Six quiet ticks force a read even without a hint. These
+intervals exclude scheduling delays and time spent acquiring locks.
+If registration would exhaust available descriptors the supervisor
+continues polling every tick. Losing an armed watch stops the attempt.
+
+A slot alone never authorizes launch. The supervisor checks the watched
+store under lock, reloads the job and samples a pending foreground
+interrupt before committing the reservation. It drops the watch before
+starting the pipeline. The [queue tests](../tests/queue_wait.py) release
+a slot without a write, cancel with all slots occupied, and race both
+conditions. The [terminal test](../tests/terminal.py) interrupts the shell
+after it has a slot but before it can read the store.
+
 This removes one store reopen and the directory sync it requires.
 Observers may first see the job already running. They still receive the
 ordered queued and running events. A crash between commits leaves

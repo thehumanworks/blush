@@ -37,6 +37,17 @@ priv fn wait_hint(fd: i32, ms: u64, stream: i32 = 0) needs { Native, std.sys.Clo
     }
 }
 
+// Check a pinned watch before opening the store. An invalidated reader
+// must not silently follow a replacement at the old path.
+priv fn observed_store(mut reader: ChangeReader, path: str, watched: str, move guard: std.sys.Fs.Lock) -> Store
+    needs { std.sys.Fs, Native } fails { kv.Error, Problem } {
+    if reader.fd >= 0 && watch_reader(mut reader, path, watched) < 0 {
+        std.sys.Fs.Lock.release(move guard)
+        fail Problem { error: "watch_unavailable" }
+    }
+    locked_store(path, move guard)?
+}
+
 // An observation may sleep waiting for the lock, but never while holding it.
 // An optional second watch tracks one live capture alongside the store.
 priv fn wait_store(mut reader: ChangeReader, path: str, watched: str, start: u64, timeout_ms: u64) -> Store
@@ -51,12 +62,7 @@ priv fn wait_store(mut reader: ChangeReader, path: str, watched: str, start: u64
             }
             continue
         }
-        // An invalidated watch must not silently follow a replacement home.
-        if reader.fd >= 0 && watch_reader(mut reader, path, watched) < 0 {
-            std.sys.Fs.Lock.release(move guard)
-            fail Problem { error: "watch_unavailable" }
-        }
-        return locked_store(path, move guard)?
+        return observed_store(mut reader, path, watched, move guard)?
     }
 }
 

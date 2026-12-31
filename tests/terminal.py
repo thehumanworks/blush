@@ -1,4 +1,5 @@
 """Drive an actual controlling terminal, including control keys and disconnect."""
+from contextlib import ExitStack
 import fcntl
 import json
 import os
@@ -10,6 +11,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from waiting import armed
 
 binary = str(Path(sys.argv[1]).resolve())
 enable = b"\x1b[?2004h"
@@ -74,11 +77,48 @@ class Terminal:
                 pass
 
 
+def interrupt_reservation(tty, home, env):
+    def changes(*args):
+        return json.loads(subprocess.check_output([binary, "--json", "home", *args], env=env, timeout=5))
+
+    cursor = changes("--cursor")["cursor"]
+    with ExitStack() as slots:
+        for n in range(4):
+            slot = slots.enter_context((home / f".slot-{n}.lock").open("a"))
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.write(tty.fd, b"touch unexpected\r")
+        tty.until(disable)
+        deadline = time.monotonic() + 4
+        # The running prompt owns its own watch. Wait for the queue's second one.
+        while not armed(tty.pid, home, readers=2):
+            assert time.monotonic() < deadline
+            time.sleep(.002)
+        with (home / ".mail-v1.lock").open("rb") as store:
+            fcntl.flock(store, fcntl.LOCK_EX)
+            fcntl.flock(slot, fcntl.LOCK_UN)
+            while True:
+                time.sleep(.004)
+                assert time.monotonic() < deadline
+                try:
+                    fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    break
+                fcntl.flock(slot, fcntl.LOCK_UN)
+            # The shell has the slot but cannot have committed Running.
+            os.write(tty.fd, b"\x03")
+            time.sleep(.04)
+        tty.prompt()
+    assert not (home / "unexpected").exists()
+    events = changes("--since", str(cursor))["events"]
+    assert [e["kind"] for e in events] == ["queued", "cancelled"], events
+
+
 with tempfile.TemporaryDirectory() as home:
     env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm-256color")
     env.pop("NO_COLOR", None)
     tty = Terminal(env)
     try:
+        interrupt_reservation(tty, Path(home), env)
         os.write(tty.fd, b"echo 'ready' | cat")
         styled = tty.until(b"cat")
         assert b"38;5;203" in styled and b"38;5;110" in styled

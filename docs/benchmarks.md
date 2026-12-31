@@ -329,6 +329,47 @@ The old reader took 19.78 ms at p50 and 35.43 ms at p95. The watched
 reader took 6.73 ms and 12.44 ms respectively. These times include
 worker exit, durable publication in tmpfs and contention between readers.
 
+## Waiting for a worker slot
+
+The [queue probe](../scripts/bench-queue) measures one supervisor while
+all four slots are held. It runs on Linux with procfs. Run these commands
+for each optimized binary. Each trial uses a fresh home.
+
+```sh
+TMPDIR=/dev/shm scripts/bench-queue ./blush --hold-ms 2000
+TMPDIR=/dev/shm scripts/bench-queue ./blush --hold-ms 2000 --history 500
+TMPDIR=/dev/shm scripts/bench-queue ./blush --hold-ms 325 --samples 5
+```
+
+This local x86-64 comparison used [bf872d4](https://github.com/thehumanworks/blush/commit/bf872d43c26938046982aad18773e7b3ecdc8cc7)
+and the watched queue. The probe finds the supervisor holding the job
+lease and samples `/proc/PID/io`. Each row spans four two-second windows,
+one for each combination of foreground or detached execution and release
+or cancellation. The ranges show read calls and bytes returned to the
+process per window, including cache hits.
+
+| Prior jobs | Earlier reads | Watched reads | Earlier bytes | Watched bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 294 | 48 | 36,162–36,260 | 5,904–5,920 |
+| 500 | 384–392 | 64 | 2,036,544–2,079,070 | 339,424–339,440 |
+
+In a second run the probe varied the hold from 325 to 357 ms in
+8 ms steps, covering different points in the slot polling cycle. These
+are medians in milliseconds over ten observations each, five per mode.
+
+| Interval | Earlier | Watched |
+| --- | ---: | ---: |
+| Silent slot release to completion of `true` and lease release | 27.71 | 24.75 |
+| Cancel invocation to CLI acknowledgement | 3.38 | 3.73 |
+| Cancel invocation to supervisor lease release | 15.07 | 3.84 |
+
+The two cancellation intervals share a start time. Acknowledgement and
+lease release can arrive in either order. The longest observed time
+from a free slot to lease release rose from 41.68 to 46.41 ms in this
+small sample. Store contention, scheduling and watch teardown affect
+the timings. A busy home can still trigger a read every 40 ms. These
+measurements cover an idle queue on one Linux machine.
+
 ## Live output on main
 
 A local producer wrote one byte to stderr roughly every 0.5 ms. Three
