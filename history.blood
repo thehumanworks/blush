@@ -1,0 +1,67 @@
+namespace blush
+
+@derive(std.Json)
+priv struct JobPage {
+    jobs: Vec<JobSummary> = [],
+    next: Option<u64> = .None,
+    more: bool = false,
+}
+
+// Fixed width and descending IDs let the index seek straight into an old
+// page. A cursor is an exclusive bound, not a row count or an existing job.
+priv fn recent_key(id: u64) -> str {
+    let key = "recent/"
+    std.text.push_u64_pad_start(mut key, std.u64.MAX - id, 20, std.text.Char('0'))
+    key
+}
+
+priv fn history_ids(db: kv.KvDb, before: Option<u64>) -> Vec<u64>
+    needs { std.sys.Fs } fails { kv.Error } {
+    let first = match before {
+        .None => std.u64.MAX,
+        .Some(0) => return [],
+        .Some(id) => id - 1,
+    }
+    let lower = recent_key(first)
+    let upper = recent_key(0)
+    let ids: Vec<u64> = []
+    // Read one extra index entry to answer "more" without loading its job.
+    let _ = db.scan_each_while(.Some(lower), .Some(upper)) { key, value =>
+        let id = std.json.decode_bytes<u64>(value) ?? 0
+        ids.push(if std.bytes.eq(key, recent_key(id)) { id } else { 0 })
+        ids.len() <= PAGE_SIZE
+    }?
+    if ids.contains(0) { fail kv.Error.Corrupt }
+    ids
+}
+
+priv fn history_page(mut db: kv.KvDb, home: str, before: Option<u64>) -> JobPage
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let ids = history_ids(db, before)?
+    let page = JobPage { more: ids.len() > PAGE_SIZE }
+    for id in ids {
+        if page.jobs.len() == PAGE_SIZE { break }
+        page.jobs.push(summary(reconcile(mut db, home, id)?))
+    }
+    if page.more { page.next = .Some(ids[PAGE_SIZE - 1]) }
+    page
+}
+
+priv fn job_history(home: str, args: Vec<str>, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
+    if args.len() > 3 || args[1] != "--history" { fail Problem { error: "usage" } }
+    let before: Option<u64> = if args.len() == 3 { .Some(job_number(args[2])?) } else { .None }
+    let page = {
+        let store = connect_store(home)?
+        defer release_store(move store)
+        history_page(mut store.db, home, before)?
+    }
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(page), json)? }
+    if page.jobs.is_empty() && before is .Some(_) {
+        return std.sys.Stdio.write_out_no_sigpipe("  No earlier jobs.\n")?
+    }
+    print_jobs(page.jobs, .None)?
+    if page.next is .Some(id) {
+        std.sys.Stdio.write_out_no_sigpipe("  Earlier jobs · jobs --history %$id\n")?
+    }
+}

@@ -179,11 +179,9 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
     let captures = admit_capture(mut store.db, home, active, id, plan.source)?
     let batch = kv.WriteBatch.new()
     batch.put("captures", std.json.encode(captures))
-    let index = "recent/"
-    std.text.push_u64_pad_start(mut index, std.u64.MAX - id, 20, std.text.Char('0'))
     let value = std.json.encode(id)
     batch.put("job/$id", std.json.encode(job))
-    batch.put(index, value)
+    batch.put(recent_key(id), value)
     batch.put("live/$id", value)
     if !key.is_empty() { batch.put(request_key, value) }
     record_change(mut store.db, mut batch, "queued", job.id, "", owner, "", .None, job.plan.background)?

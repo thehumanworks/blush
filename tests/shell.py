@@ -264,6 +264,7 @@ def supervision():
         assert run("inspect", queued)["phase"] == "Queued"
         assert run("cancel", queued)["phase"] == "Cancelled"
         assert run("wait", queued, code=130)["outcome"] is None
+        assert run("jobs", "--history")["jobs"][0]["phase"] == "Cancelled"
         assert run("inspect", queued)["err"]["state"] == "unavailable"
         assert page(queued)[0]["state"] == "unavailable"
         assert run("output", "--wait", 3000, queued)["state"] == "unavailable"
@@ -305,6 +306,7 @@ def supervision():
     lost = run("wait", job, code=125)
     assert lost["phase"] == "Unknown" and lost["outcome"] is None
     assert lost["out"]["state"] == lost["err"]["state"] == "unknown"
+    assert run("jobs", "--history")["jobs"][0]["phase"] == "Unknown"
     assert page(job)[0]["state"] == "unknown"
     again = run(*args)
     assert again["duplicate"] and again["id"] == job and again["phase"] == "Unknown"

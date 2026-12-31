@@ -180,7 +180,7 @@ priv fn bad_word(error: str, word: WordSpan) -> Option<ParseDiagnostic> {
 priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
     match arg.name {
         "variable" => check_name(value)?,
-        "job" => { let _ = job_number(value)? }
+        "job" | "before" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,
         "stage" => { let _ = stage_number(value)? }
         "cursor" | "timeout_ms" => { let _ = number(value)? }
@@ -218,6 +218,9 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             return .None
         }
         if count > positional.len() {
+            if positional.is_empty() && first == 1 && words[1].end == end && matching_prefix(spec.options, args[1]) {
+                return .Some(ParseDiagnostic { error: "usage", start: words[1].start, end, incomplete: true })
+            }
             return bad_word("usage", words[first + positional.len()])
         }
         if spec.name == "home" && count != 0 {
@@ -236,7 +239,7 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             if symbolic && variable_word(word) { continue }
             check_argument(arg, value) catch {
                 Problem { error } => {
-                    let partial = word.end == end && ((value == "%" && arg.name == "job") ||
+                    let partial = word.end == end && ((value == "%" && (arg.name == "job" || arg.name == "before")) ||
                         (first + i == 1 && matching_prefix(spec.options, value)) ||
                         matching_prefix(arg.choices, value) || matching_prefix(arg.hints, value))
                     return .Some(ParseDiagnostic { error, start: word.start, end: word.end, incomplete: partial })

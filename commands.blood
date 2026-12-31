@@ -171,6 +171,10 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
     let home = session.home.clone()
     let result = match args[0] {
         "home" if args.len() > 1 => changes(session, args)?,
+        "jobs" if args.len() > 1 => {
+            job_history(home, args, opts.json)?
+            return 0
+        }
         "home" | "jobs" if args.len() == 1 => {
             if session.interactive && Native.stopped() != 0 {
                 std.sys.Stdio.eprintln("  suspended · type fg to resume")

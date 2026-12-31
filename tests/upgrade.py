@@ -112,6 +112,9 @@ print("built")
         version = call("--version")["version"]
         assert version != old_version
         assert call("inspect", job)["phase"] == "Running"
+        history = call("jobs", "--history")
+        assert history["jobs"] == call("jobs", binary=old)
+        assert history["jobs"][0]["id"] == job and history["next"] is None
         receipt = call(*request)
         assert receipt["duplicate"] and receipt["id"] == job
         before = call("read", "before", who="reader")

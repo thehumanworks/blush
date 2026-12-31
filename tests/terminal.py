@@ -112,6 +112,8 @@ with tempfile.TemporaryDirectory() as home:
         assert b"one file\r\n" in tty.command(b"false || cd tw\t && cat 'safe|name'")
         tty.command(b"cd ..")
         assert b"printf" in tty.command(b"jo\t")
+        assert b"printf" in tty.command(b"jobs --hi\t")
+        assert b"No earlier jobs." in tty.command(b"jobs --history %1")
         assert b"Read a byte window" in tty.command(b"help outp\t")
         os.write(tty.fd, b"touch ignored\x03")
         tty.until(disable)
@@ -159,6 +161,7 @@ with tempfile.TemporaryDirectory() as home:
         tty.prompt()
         jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
         assert jobs[0]["phase"] == "Running"
+        assert b"Earlier jobs" in tty.command(b"jobs --history")
         tty.command(f"cancel {active['id']}".encode())
         tty.command(b"sh -c 'sleep .2; echo survived' &")
     finally:

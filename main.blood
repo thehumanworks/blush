@@ -21,6 +21,7 @@ Blush  •  a shell for coding agents
   blush parse LINE [ARG...]                 inspect syntax without execution
   blush script FILE [ARG...]                one command per line
   blush jobs | inspect ID | wait ID | cancel ID
+  blush jobs --history [BEFORE]             page back through saved job receipts
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
   blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
   blush stderr JOB STAGE                    last 16 KiB from one stage

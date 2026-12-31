@@ -87,9 +87,12 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
     for id in indexed_ids(store.db, "live/", 20)? { if !ids.contains(id) { ids.push(id) } }
     for id in ids {
         let tag = "%$id"
-        if result.expected == "job" {
+        if result.expected == "job" || result.expected == "before" {
             let value = if prefix.is_empty() || prefix.starts_with("%") { tag } else { "$id" }
-            if value.starts_with(prefix) { offer(mut result, value, "job", "inspect or control") }
+            if value.starts_with(prefix) {
+                let action = if result.expected == "before" { "list jobs before this ID" } else { "inspect or control" }
+                offer(mut result, value, "job", action)
+            }
         } else {
             if tag.starts_with(prefix) { offer(mut result, tag, "job", "inspect") }
             suggest_streams(mut result, prefix, id, session.home)?
@@ -233,6 +236,18 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         let index = slot.argument - (if option { 2u64 } else { 1u64 })
         let alternate = option && !spec.arguments_with_option.is_empty()
         let positional = if alternate { spec.arguments_with_option } else { spec.arguments }
+        if slot.argument == 1 && !spec.arguments_with_option.is_empty() {
+            for flag in spec.options {
+                if flag.starts_with(prefix) {
+                    let action = if flag == "--history" { "page through older jobs" } else { "wait for output" }
+                    offer(mut result, flag, "option", action)
+                }
+            }
+            if prefix.starts_with("-") || positional.is_empty() {
+                result.expected = "option"
+                return result
+            }
+        }
         if positional.is_empty() { return result }
         let last = positional.len() - 1
         if index > last && !positional[last].variadic {
@@ -240,15 +255,6 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             return result
         }
         let arg = positional[std.num.min(index, last)]
-        if slot.argument == 1 && name == "output" {
-            for flag in spec.options {
-                if flag.starts_with(prefix) { offer(mut result, flag, "option", "wait for output") }
-            }
-            if prefix.starts_with("-") {
-                result.expected = "option"
-                return result
-            }
-        }
         result.expected = arg.name.clone()
         if arg.name == "name" {
             if REFERENCES.name.starts_with(prefix) {
@@ -265,7 +271,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                 if hint.starts_with(prefix) { offer(mut result, hint, "hint", arg.name) }
             }
         } else if local {
-            if arg.name == "job" || arg.name == "message" { suggest_records(mut result, session, prefix)? }
+            if arg.name == "job" || arg.name == "before" || arg.name == "message" { suggest_records(mut result, session, prefix)? }
             else if arg.name == "directory" || arg.name == "arg" { suggest_files(mut result, session.cwd, prefix, arg.name == "directory")? }
         }
         return result

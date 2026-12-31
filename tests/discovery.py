@@ -69,6 +69,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("parse", "output $1 1 %1", "--wait", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert call("parse", "output --wait $1 $2 $3 $4 $5", "0", "%1", "err", "4", "2")["diagnostic"] is None
     assert values("jo") == ["jobs"]
+    assert values("jobs ") == values("jobs --hi") == ["--history"]
+    assert call("complete", "jobs --history ")["expected"] == "before"
+    assert call("describe", "jobs")["arguments_with_option"][0]["name"] == "before"
+    assert call("parse", "jobs --history $1", "%41")["diagnostic"] is None
+    assert call("--private", "jobs", "--history", code=1)["error"] == "private_job_only"
     assert values("'ex'") == [] and values("'git' st") == []
     assert call("complete", "complete --local ")["expected"] == "line"
     for name in ["unknown", "", "git status", "../git"]:
@@ -92,6 +97,7 @@ with tempfile.TemporaryDirectory() as directory:
     page = call("complete", "--local", "cat many-")
     assert page["more"] and len(page["items"]) == 24
     for invalid in ["%1.err | @lin " + "x" * 16400, "%1.err | @lin '" + '"' * 8400 + "'",
+                    "jobs --history -1", "jobs --history 18446744073709551616", "jobs --history 1 2",
                     "echo hi | @lin", "%1.err | @lin one two", "exit", "send @lin id 1",
                     "send lin id nope", "output 1 invalid", "output 1 out 0 0", "wait 1 2"]:
         script = root / "broken.blush"
@@ -102,7 +108,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("-c", "cat " + replacement, plain=True) == b"safe"
     assert not (root / "injected").exists()
     job = call("jobs")[0]["id"]
-    assert values("inspect %", local=True) == [f"%{job}"]
+    assert values("jobs --history %", local=True) == values("inspect %", local=True) == [f"%{job}"]
     assert values("output --wait 0 %", local=True) == values("output %", local=True) == [f"%{job}"]
     assert not values("output --wait 0 %")
     assert values(f"%{job}.e", local=True) == [f"%{job}.err"]

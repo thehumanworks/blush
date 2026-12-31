@@ -14,6 +14,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Linux adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood) |
+| Receipt history | [history](../history.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py) |
 | Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
@@ -179,6 +180,17 @@ Run `nix develop -c ./scripts/check` for the full check. During development,
 the job model. For a behavior change, add a counterexample or regression at
 the smallest boundary that exhibits it, then exercise the real shell. Use a
 temporary private home for manual tests.
+
+## Receipt history
+
+A durable submission already indexes the ID under `recent/` followed by
+the 20-digit, zero-padded decimal representation of `u64.MAX - id`.
+This sorts the newest jobs first. For an exclusive numeric boundary B,
+seek to the key for B − 1. Zero gives an empty page. Stop after the
+seventeenth index entry, loading at most 16 job records. The extra ID
+determines whether to return a continuation. A later submission always
+sorts ahead of that range. The historical view omits the extra live-job
+append that keeps the short `jobs` list useful for intervention.
 
 ## Job reports
 

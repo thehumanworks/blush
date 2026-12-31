@@ -315,6 +315,28 @@ cursor is ahead of this home. In either case, get a fresh cursor **before**
 reading `home` and `inbox`, then resume from that cursor. A home upgraded
 from an older build starts at zero with no events for earlier activity.
 
+## Find a job when you lost its ID
+
+`jobs` is a short working list. On `main`, `jobs --history` walks all
+saved receipts, including jobs whose captured bytes have expired. Start
+without a boundary. For another page, use the returned `next` value.
+
+```sh
+./blush --json jobs --history
+./blush --json jobs --history 213
+```
+
+If the first page ends with job 213, the next page starts strictly before
+213. Each page has at most 16 jobs in descending ID order. Stop when
+`more` is false and `next` is null. New submissions appear ahead of the
+first page and cannot shift older pages. Job status can still change.
+An ID is a boundary, so gaps in the numbering are harmless.
+
+Use `inspect ID` to check which streams are still available. Reading these
+pages never relaunches a job. Private commands have no receipt. History
+is shared within the home and is independent of prompt editing history
+and the 256-event change feed.
+
 ## Follow a job report
 
 On `main`, start with the JSON result of a durable command, `inspect ID`

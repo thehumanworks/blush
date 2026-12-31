@@ -1,0 +1,49 @@
+namespace blush
+
+// Check the same range scan that runs against the durable index. IDs need
+// not be contiguous, and the bound may sit between two stored keys.
+priv fn compare_history(mut t: std.Tape) -> bool needs { std.sys.Fs } fails { kv.Error } {
+    let db = kv.KvDb.open("/history")?
+    defer kv.KvDb.close_quiet(move db)
+    let batch = kv.WriteBatch.new()
+    let ids: Vec<u64> = [std.u64.MAX]
+    let count = t.pick(50)
+    for i in 0..count {
+        ids.push((count - i) * 100 + t.pick(100))
+    }
+    ids.push(1)
+    for id in ids { batch.put(recent_key(id), std.json.encode(id)) }
+    db.write_batch_with(batch, .Stable)?
+    let pivot = ids[t.pick(ids.len())]
+    let bounds: Vec<Option<u64>> = [.None, .Some(0), .Some(1), .Some(pivot), .Some(pivot - 1), .Some(std.u64.MAX)]
+    for before in bounds {
+        let expected: Vec<u64> = []
+        for id in ids {
+            if before is .Some(b) && id >= b { continue }
+            expected.push(id)
+            if expected.len() > PAGE_SIZE { break }
+        }
+        if history_ids(db, before)? != expected { return false }
+    }
+    true
+}
+
+test "descending job pages agree with sparse numeric bounds including both u64 extremes" {
+    verify.property(seed: 37, trials: 64) { mut t =>
+        provide { std.sys.MemFs } { compare_history(mut t) ?? false }
+    }
+}
+
+test "a mismatched history key cannot silently redirect a cursor to a different job" {
+    provide { std.sys.MemFs } {
+        let db = kv.KvDb.open("/history")?
+        defer kv.KvDb.close_quiet(move db)
+        let batch = kv.WriteBatch.new()
+        batch.put(recent_key(20), std.json.encode(19u64))
+        db.write_batch_with(batch, .Stable)?
+        assert (try { let _ = history_ids(db, .None)?; false } catch {
+            kv.Error.Corrupt => true,
+            _ => ?,
+        })
+    }
+}

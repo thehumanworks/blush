@@ -184,3 +184,20 @@ The package also completed 50 key-to-redraw samples with a 0.066 ms
 median and a 0.086 ms p95. These are local measurements. The
 [live window tests](../tests/output_wait.py) gate byte and timeout
 semantics independently of the benchmark.
+
+## Traversing job history
+
+A local Nix build ran 1,000 scripted `true` jobs in an isolated home.
+We saved the original IDs as an independent check and timed 15 fresh
+`--json jobs --history` calls per boundary. Each returned exactly the
+expected 16 IDs and continuation. Times include process launch, store
+open and stdout capture.
+
+| Newer jobs above the page | JSON bytes | Median ms |
+| ---: | ---: | ---: |
+| 0 | 1,460 | 5.90 |
+| 480 | 1,443 | 5.15 |
+| 976 | 1,426 | 5.34 |
+
+The query seeks to an ID and visits at most 17 index rows. These measurements
+do not bound store opening, file access or lock contention on other machines.
