@@ -133,7 +133,7 @@ cd blush
 ./blush --version</code></pre>
         </div>
       </div>
-      <p>For the public Linux prerelease, a persistent install or a portable archive, see <a href="#installation">Installation</a>.</p>
+      <p>For a pinned Linux build, a persistent install or a portable archive, see <a href="#installation">Installation</a>.</p>
 
       <h3 id="first-job">Start a job</h3>
       <p>Use a fresh temporary directory for the job store. The first job in this empty home gets ID <code>1</code>. A detached job receives EOF on stdin and keeps running after the submitting process exits.</p>
@@ -163,9 +163,9 @@ BLUSH_AS=lin ./blush reply review result '{"ok":true}'
       <h2>Installation</h2>
       <p>These examples use <code>./blush</code> from a <a href="#quickstart">source checkout</a>. Substitute the installed path if you use one of the options below.</p>
 
-      <h3 id="public">Try the Linux prerelease</h3>
-      <p>On x86-64 Linux with Nix and flakes enabled, launch the published <a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> prompt. Enter <code>exit</code> to leave. Follow the <a href="https://github.com/thehumanworks/blush/tree/v0.1.0-rc.1">matching guide</a> for this older release.</p>
-      <pre><code>nix run 'github:thehumanworks/blush/v0.1.0-rc.1#blush'</code></pre>
+      <h3 id="public">Try a pinned Linux build</h3>
+      <p>On x86-64 Linux with Nix and flakes enabled, launch this development revision. Enter <code>exit</code> to leave. It includes both <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md#directory-fixes">directory fixes</a>. On rc.1 and rc.5 an empty <code>cd</code> can leave a script writing in the previous directory, and an absolute redirect can truncate a file after the directory loses search permission.</p>
+      <pre><code>nix run 'github:thehumanworks/blush/f3d7271aa1579ef047a97f153d7a4922d7fccbb6#blush'</code></pre>
 
       <h3 id="profile">Install a Linux profile</h3>
       <p>A dedicated Nix profile keeps the binary and its dependencies together. This one tracks <code>main</code>. Add the profile to your current shell’s path after checking the version.</p>
@@ -493,7 +493,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
     <section id="releases">
       <img class="ruby" src="assets/ruby.webp" width="4096" height="4096" alt="" loading="lazy">
       <h2>Releases</h2>
-      <p>This guide follows <strong>0.1.0-rc.6-dev</strong> on <code>main</code>, which adds <a href="#recover-names">job recovery inside scripts</a> and <a href="#diagnostics">failed stage diagnostics by key</a>. The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.5 source candidate</a> targets x86-64 Linux and Apple Silicon on macOS 15+.</p>
+      <p>This guide follows <strong>0.1.0-rc.6-dev</strong> on <code>main</code> for x86-64 Linux and Apple Silicon on macOS 15+. It adds <a href="#recover-names">job recovery inside scripts</a> and <a href="#diagnostics">failed stage diagnostics by key</a>. The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.5 source candidate</a> is withheld. Use a <a href="#public">build with the directory fixes</a> for scripts that write files.</p>
       <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> is the public prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>
       <p>For contributors, see the <a href="https://github.com/thehumanworks/blush/blob/main/docs/architecture.md">architecture guide</a>, <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md">benchmarks</a> and <a href="https://github.com/thehumanworks/blush">source repository</a>.</p>
     </section>

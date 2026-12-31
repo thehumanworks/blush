@@ -7,6 +7,11 @@ macOS and portable Linux instructions use the development branch
 `main`. The [release record](release.md) distinguishes tested builds
 from published downloads.
 
+**Use a build with the [directory fixes](release.md#directory-fixes) for
+scripts that write files.** On rc.1 and rc.5, an empty `cd` can leave a
+script writing in the previous directory. On Linux a redirect can also
+truncate a file after the working directory loses search permission.
+
 ## Apple Silicon on macOS
 
 Use macOS 15 or newer and Xcode Command Line Tools. From a checkout,
@@ -68,7 +73,7 @@ included notices when moving the archive.
 
 ## Run on a machine without Nix
 
-The source candidate can build a portable archive on an x86-64 Linux
+The development branch can build a portable archive on an x86-64 Linux
 machine with Nix. The target needs x86-64 Linux, glibc 2.39 or newer,
 `/lib64/ld-linux-x86-64.so.2` and `/proc`. Use the Nix profile below on
 NixOS. Alpine's default musl runtime and ARM are outside this build.
@@ -140,9 +145,8 @@ Use x86-64 Linux and a recent Nix with `nix-command` and `flakes` enabled.
 
 Give Blush its own Nix profile so upgrades and rollbacks affect only Blush.
 Run these commands in your usual shell, from any directory. They track
-development on `main`. To stay on the public prerelease instead, replace
-the flake reference with `github:thehumanworks/blush/v0.1.0-rc.1#blush`.
-Upgrading a profile pinned to this tag keeps that tag.
+development on `main`. A profile pinned to the rc.1 tag stays on that tag
+when upgraded. Use a separate profile below to try the fixes.
 
 ```sh
 profile="$HOME/.local/state/nix/profiles/blush"
@@ -156,21 +160,23 @@ Keep using the full path or run `export PATH="$profile/bin:$PATH"` in the
 shell where you want to use `blush`. In a new terminal set `profile` again.
 These commands leave your login shell and startup files alone.
 
-To try the candidate, pin the 0.1.0-rc.5 commit from the
-[candidate record](https://github.com/thehumanworks/blush/issues/51).
-Use a separate profile. The following probe leaves the job store alone.
+### Pin a tested revision
+
+Use this exact revision for both directory fixes. Earlier builds can also
+report `0.1.0-rc.6-dev`. On x86-64 Linux with Nix and flakes enabled, the
+following probe uses a separate profile and leaves the job store alone.
 
 ```sh
-rev=454e284f2b87a20b5f14d2808a7a71e32a958b70
-candidate="$HOME/.local/state/nix/profiles/blush-rc5"
-mkdir -p "$(dirname "$candidate")" &&
-nix profile add --profile "$candidate" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&
-"$candidate/bin/blush" --json skills &&
-"$candidate/bin/blush" --json describe records where &&
-printf '%s\n' 'printf %s $1' | "$candidate/bin/blush" --private script - 'ready'
+rev=f3d7271aa1579ef047a97f153d7a4922d7fccbb6
+pin="$HOME/.local/state/nix/profiles/blush-$rev"
+mkdir -p "$(dirname "$pin")" &&
+nix profile add --profile "$pin" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&
+"$pin/bin/blush" --json skills &&
+"$pin/bin/blush" --json describe invocation &&
+printf '%s\n' 'printf %s $1' | "$pin/bin/blush" --private script - 'ready'
 ```
 
-Use `"$candidate"` as the profile path to list or remove this generation.
+Use `"$pin"` as the profile path to list or remove this generation.
 The upgrade commands below apply to the separate profile tracking `main`.
 
 The first build needs network access for uncached inputs. Nix pins the Blood

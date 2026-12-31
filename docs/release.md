@@ -24,12 +24,34 @@ distinguishes a Python invocation with assertions from one using `-O`.
 The [upgrade test](../tests/upgrade.py) reads a live request from each
 supported baseline and checks the original fields again after completion.
 
+### Directory fixes
+
+Use [f3d7271](https://github.com/thehumanworks/blush/commit/f3d7271aa1579ef047a97f153d7a4922d7fccbb6)
+or later. The [install guide](install.md#pin-a-tested-revision) includes the
+exact pin. [Linux and Apple Silicon checks](https://github.com/thehumanworks/blush/actions/runs/52938794727)
+passed on this revision. Two scripts reproduced unintended writes on x86-64 Linux with both
+the public rc.1 tag and the rc.5 source candidate.
+
+- An empty `cd "$1"` left the script in the previous package. A subsequent
+  write succeeded there. [#80](https://github.com/thehumanworks/blush/issues/80)
+  rejects the empty path before the first script effect.
+- After the working directory lost search permission, an absolute `>`
+  redirect truncated an existing file before the program failed to start.
+  [#81](https://github.com/thehumanworks/blush/issues/81) checks directory
+  traversal before opening the file. A subsequent failure can still leave
+  redirect effects. Check the files before retrying.
+
+The [directory tests](../tests/directory.py) also cover a renamed checkout,
+redirects, symlink loops, recovery and matching retries after restoration.
+
 ## Source candidate for 0.1.0-rc.5
+
+**Withheld** because of the [directory bugs](#directory-fixes).
 
 The [pinned revision](https://github.com/thehumanworks/blush/commit/454e284f2b87a20b5f14d2808a7a71e32a958b70)
 passed [both native checks](https://github.com/thehumanworks/blush/actions/runs/52925547243).
 
-Build this revision for x86-64 Linux or Apple Silicon on macOS 15 or
+It targeted x86-64 Linux and Apple Silicon on macOS 15 or
 newer. Check [the candidate record](https://github.com/thehumanworks/blush/issues/51)
 for the exact commit, native results and publication decision. The public
 prerelease remains [0.1.0-rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
@@ -143,11 +165,9 @@ passed [hosted Linux checks](https://github.com/thehumanworks/blush/actions/runs
 and a local clean checkout with 56 native tests and 18 integration suites.
 The [published tag](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
 points to `4c7c557`, which adds documentation and passed [the same checks](https://github.com/thehumanworks/blush/actions/runs/52869028598).
-To try the prerelease without installing it, run
-
-```sh
-nix run 'github:thehumanworks/blush/v0.1.0-rc.1#blush'
-```
+This tag predates the [directory fixes](#directory-fixes). Use the
+[tested development revision](install.md#pin-a-tested-revision) for scripts
+that write files.
 
 A separate temporary Nix profile upgraded from public revision `a43498d`
 to the candidate, rolled back, upgraded again and removed the executable.
