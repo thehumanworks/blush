@@ -62,6 +62,9 @@ with tempfile.TemporaryDirectory() as directory:
     for blocking in (False, True):
         read, write = os.pipe()
         with os.fdopen(read, "rb") as sink, os.fdopen(write, "wb") as target:
+            # Prime Darwin's FWASWRITTEN before taking a flag snapshot.
+            os.write(write, b".")
+            assert os.read(read, 1) == b"."
             os.set_blocking(write, blocking)
             command = [binary, "--private", "--timeout-ms", "1000", "run", "--", sys.executable, "-c", gated]
             with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=target, stderr=subprocess.PIPE,

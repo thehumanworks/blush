@@ -18,8 +18,7 @@ def race(executable, mode):
         reader, writer = os.pipe()
         control, gate = socket.socketpair()
         with control, gate, os.fdopen(reader, "rb", 0) as sink, os.fdopen(writer, "wb", 0) as other:
-            flags = fcntl.fcntl(writer, fcntl.F_GETFL)
-            assert not flags & os.O_NONBLOCK
+            assert os.get_blocking(writer)
             size = os.fpathconf(writer, "PC_PIPE_BUF")
             # Grow the pipe to its actual limit before sharing the descriptor.
             # A readiness check alone cannot rule out a later capacity increase.
@@ -33,7 +32,10 @@ def race(executable, mode):
                 os.set_blocking(writer, True)
             drained = sink.read(size)
             assert filled and drained == bytes(size)
-            assert fcntl.fcntl(writer, fcntl.F_GETFL) == flags
+            # Darwin sets FWASWRITTEN on first use. Compare the complete
+            # flag word after priming, before Blush can touch the pipe.
+            flags = fcntl.fcntl(writer, fcntl.F_GETFL)
+            assert not flags & os.O_NONBLOCK
             control.settimeout(3)
             with subprocess.Popen([executable, mode, str(gate.fileno())], cwd=root,
                                   pass_fds=[gate.fileno()], stdin=subprocess.DEVNULL, stdout=other) as child:
