@@ -144,8 +144,8 @@ with tempfile.TemporaryDirectory(prefix="blush wrapping ", dir="/tmp") as root:
 
         tmux("send-keys", "-l", "echo b")
         submit("echo b", "out", "b\n")
-        # Here the glyph already starts its own row. tmux reflows a
-        # 12-cell row beginning with 雪 into two rows when shrinking.
+        # The glyph starts its own row. tmux 3.8 reflows that row into
+        # two on shrink, while 3.8a keeps it on one. Preserve the same b.
         tmux("send-keys", "-l", "0123456789012雪abcdefghij")
         expect_screen(transcript + ["❯ 0123456789012", "雪abcdefghij"], (12, len(transcript) + 1))
         resize(12)

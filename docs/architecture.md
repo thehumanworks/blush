@@ -76,9 +76,12 @@ terminal auto-wrap at each prompt without modifying program output.
 The [narrow terminal test](../tests/wrapping.py) checks rendered rows, cursor
 position and scrollback separately from the captured bytes.
 
-When tmux changes width it counts the padding cells of wide glyphs again
-during reflow. Blush accounts for those cells only when locating the old
-frame in a tmux pane. The new draft always uses normal display widths.
+On resize, tmux 3.6 through 3.8 count the padding cells of wide glyphs
+again during reflow. [3.8a restored their zero width](https://github.com/tmux/tmux/blob/3.8a/grid.c#L645-L648).
+Blush reads the version set by the pane and compensates only when
+locating the old frame on those affected releases. All versions account
+for an empty cell before a wide glyph at the margin. The new draft always
+uses normal display widths.
 If a terminal has already moved rows into scrollback before reporting a
 resize, the editor can only repaint the rows still on screen.
 

@@ -162,9 +162,32 @@ test "tmux reflow counts padding only on resize and up to the cursor" {
     let frame = PromptFrame {}
     let edit = Editor { text: "a雪b雪c", cursor: 4 }
     let _ = redraw(edit, "雪", 0, false, true, 16, 8, .Editing, mut frame)
-    reflow_tmux(mut frame, 16)
+    reflow_tmux(mut frame, 16, true)
     assert frame.col == 8 && frame.widths[0] == 12
-    reflow_tmux(mut frame, 12)
+    reflow_tmux(mut frame, 12, true)
     assert frame.col == 10 && frame.widths[0] == 16
     assert erase_prompt(mut frame, true, 12).starts_with("\r\x1b[K")
+}
+
+test "tmux 3.8a preserves the output row above a resized wide draft" {
+    for version in ["3.5a", "3.6", "3.7c", "3.8", "3.8a", "3.9", ""] {
+        let legacy = version == "3.6" || version == "3.7c" || version == "3.8"
+        let frame = PromptFrame {}
+        let text = "0123456789012雪abcdefghij"
+        let edit = Editor { text: text.clone(), cursor: text.len() }
+        let _ = redraw(edit, "/long-directory", 0, false, true, 16, 24, .Editing, mut frame)
+        reflow_tmux(mut frame, 12, tmux_counts_padding(version))
+        let up = if legacy { 3u64 } else { 2u64 }
+        assert erase_prompt(mut frame, true, 12).starts_with("\r\x1b[${up}A")
+    }
+}
+
+test "tmux still leaves a gap before a wide glyph at the margin" {
+    let frame = PromptFrame {}
+    let text = "0123雪abcdef"
+    let edit = Editor { text: text.clone(), cursor: text.len() }
+    let _ = redraw(edit, "/long-directory", 0, false, true, 16, 24, .Editing, mut frame)
+    reflow_tmux(mut frame, 7, false)
+    assert frame.col == 15 && frame.widths == [15u64]
+    assert erase_prompt(mut frame, true, 7).starts_with("\r\x1b[2A")
 }

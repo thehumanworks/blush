@@ -69,23 +69,32 @@ priv fn note_wide(mut frame: PromptFrame, text: str, offset: u64) {
     }
 }
 
-// On width changes tmux counts the padding cell of each wide glyph again.
-// A glyph at the last column also leaves a gap *before* it. Account for
-// both when locating the old frame, including a cursor just before a gap.
-priv fn reflow_tmux(mut frame: PromptFrame, cols: u64) requires cols > 0 {
+// These releases widened zero-width padding cells during grid reflow.
+// tmux 3.8a restored their width. Unknown versions use normal cell widths.
+priv fn tmux_counts_padding(version: str) -> bool {
+    match version {
+        "3.6" | "3.6a" | "3.6b" | "3.7" | "3.7a" | "3.7b" | "3.7c" | "3.8" => true,
+        _ => false,
+    }
+}
+
+// Every version may leave a gap before a wide glyph at the last column.
+// A cursor just before that glyph follows the gap but not its padding.
+priv fn reflow_tmux(mut frame: PromptFrame, cols: u64, counts_padding: bool) requires cols > 0 {
     if frame.cols == cols { return }
     frame.cols = cols
     let cursor = frame.col
     let row = 0u64
     let padding = 0u64
+    let extra = if counts_padding { 1u64 } else { 0u64 }
     for glyph in frame.wide {
         if glyph.row != row { row = glyph.row; padding = 0 }
         let gap = if (glyph.col + padding) % cols == cols - 1 { 1u64 } else { 0u64 }
-        frame.widths[row] += 1 + gap
-        padding += 1 + gap
+        frame.widths[row] += extra + gap
+        padding += extra + gap
         if row == frame.row && glyph.col <= cursor {
             frame.col += gap
-            if glyph.col < cursor { frame.col += 1 }
+            if glyph.col < cursor { frame.col += extra }
         }
     }
 }
