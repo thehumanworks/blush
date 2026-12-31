@@ -29,6 +29,9 @@ no model. The [design sketch](VISION.md) explores where the shell could go next.
 
 [Documentation](https://thehumanworks.github.io/blush/) · [Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
 
+For contributors, start with the [handover](docs/handover.md) and the
+[prioritized feature list](docs/roadmap.md).
+
 ## Take it for a spin
 
 An agent with a current build can discover the shell and its bundled

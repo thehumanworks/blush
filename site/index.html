@@ -116,20 +116,19 @@
 
     <section id="quickstart">
       <h2>Quickstart</h2>
-      <p>Build the <a href="#releases">development version</a> from <code>main</code> in your usual shell.</p>
+      <p>Start in your usual shell. To try the <a href="#releases">reviewed rc.6 revision</a>, clone it into a new directory. If you already have a checkout, enter it and skip to the build for your platform.</p>
+      <pre data-label="Reviewed source · both platforms"><code>git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc6 &amp;&amp;
+cd blush-rc6 &amp;&amp;
+git checkout --detach 2a3d410564499d4d9d25297fa660f8df5aa5b690</code></pre>
       <div id="platforms">
         <div id="linux">
           <h4>Linux</h4>
-          <pre data-label="x86-64 · Nix with flakes"><code>git clone https://github.com/thehumanworks/blush
-cd blush
-nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
+          <pre data-label="x86-64 · Nix with flakes"><code>nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush" &amp;&amp;
 ./blush --version</code></pre>
         </div>
         <div id="macos">
           <h4>macOS</h4>
-          <pre data-label="Apple Silicon · macOS 15+ · Xcode Command Line Tools"><code>git clone https://github.com/thehumanworks/blush
-cd blush
-./scripts/build-macos
+          <pre data-label="Apple Silicon · macOS 15+ · Xcode Command Line Tools"><code>./scripts/build-macos &amp;&amp;
 ./blush --version</code></pre>
         </div>
       </div>
@@ -137,8 +136,9 @@ cd blush
 
       <h3 id="first-job">Start a job</h3>
       <p>Use a fresh temporary directory for the job store. The first job in this empty home gets ID <code>1</code>. A detached job receives EOF on stdin and keeps running after the submitting process exits.</p>
-      <pre><code>home=$(mktemp -d) &amp;&amp; export BLUSH_HOME="$home" BLUSH_AS=dev
-printf 'Blush home %s\n' "$BLUSH_HOME"
+      <pre><code>home=$(mktemp -d) &amp;&amp;
+export BLUSH_HOME="$home" BLUSH_AS=dev &amp;&amp;
+printf 'Blush home %s\n' "$BLUSH_HOME" &amp;&amp;
 ./blush --json --id demo start -- printf 'ready\n'</code></pre>
       <p><code>start</code> returns a receipt. Look for <code>id</code>, <code>out.ref</code> and <code>err.ref</code>. The key <code>demo</code> lets you recover that receipt if you lose it.</p>
 
@@ -239,6 +239,7 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
 
       <h3 id="streams">Read saved streams</h3>
       <p>At the prompt, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its complete saved stdout and stderr. Piping a complete reference to a filter creates a new job with <code>source</code> pointing back to the original.</p>
+      <p>Use the ID on the failed job’s row. If <code>jobs</code> shows <code>%15  launch failed  %15.err  @local  make</code>, read <code>%15.err</code>. Job <code>%1</code> could be a successful <code>clear</code> with empty stderr. An <code>exit 127</code> row means the program ran and returned 127. Agents can check <code>outcome.reason</code>, <code>err.ref</code> and <code>err.state</code> in the JSON report.</p>
       <pre><code>./blush -c '%41.err | tail -n 10'
 ./blush output 41 err tail 4096
 ./blush --json output --wait 2000 41 out 0 4096</code></pre>
@@ -432,6 +433,15 @@ END</code></pre>
 
     <section id="resume">
       <h2>Resume a session</h2>
+      <p>Restore the original <code>BLUSH_HOME</code> and <code>BLUSH_AS</code>. Start with the smallest piece of evidence you still have.</p>
+      <dl>
+        <dt>Request key</dt><dd><a href="#request-key"><code>inspect --id KEY</code></a> recovers the job number without submitting work. A miss can race a submission.</dd>
+        <dt>Job number</dt><dd><code>inspect ID</code> gives the current phase. For a finished failure, check <a href="#diagnostics"><code>failure_stage</code></a>. If the phase is <code>Unknown</code>, check the external effect before considering another launch.</dd>
+        <dt>Output offset</dt><dd><a href="#streams"><code>output --wait</code></a> resumes one stream at its saved byte position. Handle a gap explicitly.</dd>
+        <dt>No receipt</dt><dd>Check the <a href="#history">job history</a> and compare your <a href="#invocation">saved arguments</a> before choosing a result.</dd>
+      </dl>
+
+      <h3 id="change-cursor">Follow workspace changes</h3>
       <p>Keep a change cursor for each home and identity. Read the cursor before submitting work. When you reconnect, replace <code>42</code> below with the saved value.</p>
       <pre><code>./blush --json home --cursor
 ./blush --json home --since 42
@@ -501,7 +511,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
       <p>The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.6 source candidate</a> targets x86-64 Linux and Apple Silicon on macOS 15+. It adds <a href="#recover-names">job recovery inside scripts</a>, <a href="#diagnostics">failed stage diagnostics by key</a> and <a href="#invocation">saved invocation lookup</a>. Queued jobs <a href="#directory">refuse a replacement checkout</a>.</p>
       <p>The 0.1.0-rc.5 source candidate is withheld. Use a <a href="#public">build with the directory fixes</a> for scripts that write files.</p>
       <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> is the public prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>
-      <p>For contributors, see the <a href="https://github.com/thehumanworks/blush/blob/main/docs/architecture.md">architecture guide</a>, <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md">benchmarks</a> and <a href="https://github.com/thehumanworks/blush">source repository</a>.</p>
+      <p>Contributors can start with the <a href="https://github.com/thehumanworks/blush/blob/main/docs/handover.md">handover</a> and <a href="https://github.com/thehumanworks/blush/blob/main/docs/roadmap.md">proposed features</a>. See the <a href="https://github.com/thehumanworks/blush/blob/main/docs/architecture.md">architecture guide</a>, <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md">benchmarks</a> and <a href="https://github.com/thehumanworks/blush">source repository</a> for details.</p>
     </section>
 
     <footer><a href="#overview">Back to top ↑</a><a href="https://github.com/thehumanworks/blush/blob/main/site/index.html">Edit this page <svg><use href="#external"/></svg></a></footer>

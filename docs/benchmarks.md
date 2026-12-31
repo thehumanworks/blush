@@ -189,6 +189,34 @@ slow job suggests a storage investigation. Only a trace of the actual
 job can locate its waits. Memory-backed storage is useful for comparison
 but cannot validate crash persistence.
 
+#### First-open measurements for rc.6
+
+The [hosted comparison](https://github.com/thehumanworks/blush/actions/runs/52946400059)
+ran the extracted archives. A separate local Linux run used the Nix
+executable. Each cell below gives a median in milliseconds over 40
+measured rounds per mode, pooled across two blocks. The last two
+columns time the control itself with the probe enabled.
+
+| Machine | First command, off | First command, on | Initialized empty home, on | File sync | Directory sync |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hosted Linux x86-64 | 3.76 | 3.65 | 2.24 | 0.225 | 0.066 |
+| Hosted macOS arm64 | 48.60 | 47.26 | 30.55 | 0.313 | 0.002 |
+| Local Linux x86-64 | 67.11 | 66.33 | 30.57 | 3.370 | 3.215 |
+
+Even the direct child varied between blocks. On macOS its median went
+from 2.40 to 3.42 ms between the two enabled blocks. These measurements
+do not establish a speedup from enabling the probe.
+
+On the local Linux machine a trace counted 13 calls to `fsync` for a
+fresh `home --cursor` and one for the same query immediately afterward.
+A first foreground job took 21 calls in a new home and nine in an
+initialized empty one. In a separate traced experiment, delaying each
+call by 6 ms increased the median fresh launch by 129 ms and the
+initialized launch by 55 ms. The direct child changed by 0.33 ms.
+Tracing adds overhead. The original [251 ms block](https://github.com/thehumanworks/blush/issues/85)
+did not recur, so its cause remains open. [#86](https://github.com/thehumanworks/blush/issues/86)
+tracks recovery tests before any change to the write path.
+
 ### Comparing two builds on one machine
 
 To reproduce [the rc.5 investigation](https://github.com/thehumanworks/blush/issues/77)
