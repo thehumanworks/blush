@@ -797,7 +797,10 @@ identical JSON can appear to them as a duplicate.
 
 On Apple Silicon, `./scripts/build-macos --check` runs native Blood tests
 and integration suites in a temporary build. Install Python 3.11 or newer
-for the integration tests. On x86-64 Linux run
+for the integration tests. The Mac runner also exercises the extracted
+archive in a 12 to 16 column tmux pane. To repeat that screen check with
+a local build and tmux installed, run `python3 tests/wrapping.py ./blush`.
+The test uses its own server and disposable home. On x86-64 Linux run
 
 ```sh
 nix develop -c ./scripts/check

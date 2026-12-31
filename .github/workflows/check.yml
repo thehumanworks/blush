@@ -25,6 +25,13 @@ jobs:
           ./scripts/build-macos --package "$RUNNER_TEMP/blush-dist"
           cd "$RUNNER_TEMP/blush-dist"
           shasum -a 256 -c ./*.sha256
+      - name: Check narrow screens with the packaged shell
+        run: |
+          command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux
+          tmux -V
+          mkdir "$RUNNER_TEMP/screen test"
+          tar -xzf "$RUNNER_TEMP"/blush-dist/*.tar.gz -C "$RUNNER_TEMP/screen test" --strip-components=1
+          python3 tests/wrapping.py "$RUNNER_TEMP/screen test/blush"
       - if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

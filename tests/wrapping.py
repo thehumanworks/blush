@@ -79,10 +79,13 @@ def submit(command, stream, output, visible=None):
     assert request("output", str(job["id"]), stream) == output.encode()
 
 
-# Keep the directory name too long for the abbreviated path in the prompt.
-with tempfile.TemporaryDirectory(prefix="blush-wrapping-") as root:
+# Keep the socket under Darwin's path limit even with a long TMPDIR.
+# The directory name must still be too wide to show in the prompt.
+with tempfile.TemporaryDirectory(prefix="blush wrapping ", dir="/tmp") as root:
     socket = str(Path(root) / "tmux")
-    env = dict(os.environ, BLUSH_HOME=str(Path(root) / "home"), BLUSH_AS="reader")
+    home = Path(root) / "user"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), BLUSH_HOME=str(home / "state"), BLUSH_AS="reader")
     for name in ("TMUX", "TMUX_PANE", "NO_COLOR"):
         env.pop(name, None)
     transcript = []
