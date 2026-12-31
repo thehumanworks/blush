@@ -78,8 +78,8 @@ Values below are single-machine observations on the same Linux environment.
 | `home --since 2984` | 1,000 | 1,800 | 20.88 |
 
 The byte budget held as the home grew. Latency increased substantially.
-The outstanding [performance work](https://github.com/thehumanworks/blush/issues/24)
-tracks the cost of reopening state. A page contains at most 16 recent jobs
+The [subsequent measurements](https://github.com/thehumanworks/blush/issues/24)
+tracked the cost of reopening state. A page contains at most 16 recent jobs
 plus up to 20 other active jobs and 16 pending message IDs. A change page
 holds at most 16 events. The test fixture uses short program and owner names.
 
@@ -121,3 +121,29 @@ The combined child high-water mark including the type check stayed below
 not establish an upper bound on latency. A flush or compaction can still
 make a single write slower, and an old large journal can persist until the
 next mutation.
+
+## 0.1.0-rc.1
+
+This local run used the Nix package on x86-64 Linux 6.18.63 with glibc 2.44
+and Blood 0.0.28, five warmups and 50 samples. Times in milliseconds include
+process startup for every row except the warm PTY. At this sample count p99
+is the maximum observation.
+
+| Scenario | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Help | 1.749 | 2.027 | 2.072 |
+| Empty home | 2.727 | 3.057 | 3.315 |
+| Durable send | 10.255 | 10.808 | 11.192 |
+| Home with 16 messages | 5.099 | 5.821 | 6.369 |
+| Inbox with 16 messages | 3.713 | 5.367 | 5.663 |
+| Private true | 4.595 | 5.757 | 5.875 |
+| Durable true | 34.717 | 59.838 | 61.754 |
+| Capture 1 MiB | 37.657 | 42.490 | 84.348 |
+| Key to redraw | 0.047 | 0.057 | 0.072 |
+
+The separate history run measured 5.69 ms median for `home` with 16 jobs
+and 5.92 ms with 1,000. The last change page took 5.53 ms median at 1,000
+jobs. Commands 17 through 1,000 averaged 38.71 ms each. The final project
+type check took 1.13 s and the cumulative child high-water mark reached
+241 MiB including the compiler. Compiler cache warmth was uncontrolled.
+These runs do not isolate shell memory from compiler memory.

@@ -90,7 +90,7 @@
       };
       devShells.${system}.default = pkgs.mkShellNoCC {
         inherit BLOOD_LIBLLVM;
-        packages = [ blood pkgs.clang pkgs.git pkgs.python3 ];
+        packages = [ blood pkgs.clang pkgs.git pkgs.python3 pkgs.bubblewrap ];
       };
     };
 }

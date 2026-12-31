@@ -29,9 +29,25 @@ their roles reversed.
    people can still account for the old results. Remove the binary without
    touching the project or destroying the workspace.
 
+## Run the handoff
+
+The [release fixture](../tests/release.py) creates a temporary Git project.
+A developer starts a three-stage build in a controlling terminal and leaves
+before compilation. A second reader resumes by cursor. The compiler fails
+between a noisy producer and a successful consumer. An agent receives the
+stored reference, isolates the stage 2 diagnostic, reproduces the failure and retries a
+lost receipt. A launch marker counts actual effects. The developer inspects
+the reply, restores the tracked source and acknowledges the message. The
+agent rebuilds, links and runs the program. The original diagnostic must
+remain readable. Run the fixture on a local candidate with this command.
+
+```sh
+nix develop -c python3 tests/release.py ./blush
+```
+
 ## Release gates
 
-The development build is for trusted local participants on x86-64 Linux.
+Candidate 0.1.0-rc.1 targets trusted local participants on x86-64 Linux.
 The following checks define what must work before a stable everyday release.
 A passing test covers its stated boundary. Incomplete capabilities stay visible.
 
@@ -39,9 +55,9 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | --- | --- | --- |
 | Install, upgrade and remove | `tests/install.py`, [install guide](install.md) | Repeat with two published release versions |
 | Discover without execution | `tests/discovery.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
-| Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/interact.py` | Repeat the [build](../scripts/build.blush) and [integration](../scripts/integration.blush) scripts on release candidates |
-| Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, crash fixtures in `tests/shell.py` | Repeat the live upgrade drill across each supported data format |
-| Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py`, `tests/records.py`, `tests/record_pipelines.py`, `grant_tests.blood`, `tests/grants.py` | Test an external sandbox deployment against the [pipe contract](grants.md) |
+| Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/notices.py`, `tests/interact.py`, `tests/release.py` | Repeat the [build](../scripts/build.blush) and [integration](../scripts/integration.blush) scripts on release candidates |
+| Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, `tests/stage_output.py`, crash fixtures in `tests/shell.py` | Repeat the live upgrade drill across each supported data format |
+| Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py`, `tests/records.py`, `tests/record_pipelines.py`, `grant_tests.blood`, `tests/grants.py` | Repeat the [Bubblewrap exercise](grants.md#check-the-recipient-boundary) where user namespaces are available |
 | Keep work responsive | [Local measurements](benchmarks.md), `scripts/bench` | Repeat the [history probe](benchmarks.md) on release hardware |
 
 ## Upgrade rehearsal
@@ -53,7 +69,7 @@ While it is still running, the fixture replaces the executable, retries the
 request, receives a message and replies. After a deliberate build failure,
 both binaries must read the same outcome. The new one must filter the old
 log and uninstall cleanly. A separate marker counts launches independently.
-Both revisions may report the same development version. Use the profile
+The baseline identifies itself as `0.1.0-dev`. Use the profile
 exercise in the [install guide](install.md) to verify rollback separately.
 
 For every release candidate run `nix develop -c ./scripts/check` on a clean

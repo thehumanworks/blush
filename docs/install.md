@@ -1,7 +1,7 @@
 # Install Blush on Linux
 
 Use x86-64 Linux and a recent Nix with `nix-command` and `flakes` enabled.
-Blush is a development build. Install only from a repository or revision
+Blush 0.1.0-rc.1 is a release candidate. Install only from a repository or revision
 you trust. You can run it alongside your usual shell.
 
 ## Install from GitHub

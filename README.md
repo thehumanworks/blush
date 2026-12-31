@@ -12,7 +12,8 @@ Blush combines **Bl**ood and **sh**ell.
 ~/work ❯ %41.err | @lin "Can you reproduce this failure?"
 ```
 
-Blush is an early Linux MVP built in [Blood](https://github.com/anomalyco/blood).
+**0.1.0-rc.1** is a release candidate for x86-64 Linux, built in
+[Blood](https://github.com/anomalyco/blood).
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
@@ -26,7 +27,8 @@ To follow the examples below, build from a checkout. The flake pins Blood
 0.0.28 and supplies Clang and Python.
 
 ```sh
-nix develop -c blood build -o ./blush
+nix develop -c blood pkg fetch
+nix develop -c blood --frozen build -o ./blush
 export BLUSH_HOME="$(mktemp -d)"
 BLUSH_AS=dev ./blush
 ```
@@ -399,11 +401,14 @@ Message bodies are limited to 16 KiB and 32 levels of nesting.
 
 ```sh
 nix develop -c ./scripts/check
+nix develop -c ./scripts/check-upgrade
 ```
 
-The same command runs in CI. It checks the pinned dependencies, Blood code,
-C adapter, lint and native tests, builds a fresh release binary and exercises
-real processes and pseudo-terminals. See [architecture and verification](docs/architecture.md)
+CI runs both commands. The first checks the pinned dependencies, Blood
+code, C adapter, lint and native tests. A fresh binary then runs the
+integration suites, including a [two-terminal release drill](tests/release.py).
+The second builds the Nix package and replaces an older executable while
+a job runs. It needs Git history through `787c3c0`. See [architecture and verification](docs/architecture.md)
 for the invariants, proof boundaries and targeted checks.
 
 See the [performance baseline](docs/benchmarks.md) for a repeatable local benchmark.

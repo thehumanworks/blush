@@ -4,12 +4,32 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
 binary = str(Path(sys.argv[1]).resolve())
+sandbox = sys.argv[2:] == ["--sandbox"]
+assert sandbox or len(sys.argv) == 2
+
+
+def client_command():
+    # The optional Linux release exercise mounts only Python's Nix closure.
+    # Neither the owner's home nor the checkout is part of this filesystem.
+    python = Path(sys.executable).resolve()
+    if not sandbox:
+        return [python, "-I", "-c"]
+    bwrap = shutil.which("bwrap")
+    assert bwrap and str(python).startswith("/nix/store/"), "run in nix develop"
+    paths = subprocess.check_output(["nix-store", "--query", "--requisites", python.parents[1]],
+                                    text=True, timeout=10).splitlines()
+    args = [bwrap, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+            "--die-with-parent", "--clearenv", "--dev", "/dev", "--tmpfs", "/tmp"]
+    for path in paths:
+        args.extend(["--ro-bind", path, path])
+    return [*args, python, "-I", "-c"]
 
 
 def call(*args, data=b"", error=None):
@@ -47,8 +67,7 @@ with tempfile.TemporaryDirectory() as directory:
         denied = subprocess.run([binary, *grant, "5000"], input=request, env=env, cwd=root,
                                 stdout=subprocess.PIPE, stderr=full, timeout=5)
         assert denied.returncode == 1 and not denied.stdout
-    # Exercise the protocol without credentials, source IDs or a path.
-    # This is a separate pipe client, not a same-UID isolation guarantee.
+    command = client_command()
     with launch() as broker:
         client = """
 import sys, json, base64
@@ -57,7 +76,10 @@ r = json.loads(sys.stdin.readline())
 assert set(r) == {'offset', 'next', 'base64'}
 assert base64.b64decode(r['base64']) == bytes([255, 97, 98, 99])
 """
-        subprocess.run([sys.executable, "-I", "-c", client], stdin=broker.stdout,
+        if sandbox:
+            client = ("import os\nassert not os.listdir('/tmp') and not os.path.exists('/home')\n"
+                      "assert 'BLUSH_HOME' not in os.environ and os.getcwd() == '/'\n" + client)
+        subprocess.run([*command, client], stdin=broker.stdout,
                        stdout=broker.stdin, env={}, cwd=root, check=True, timeout=5)
         assert json.loads(broker.stderr.readline()) == dict(event="read", offset=1, next=5)
         broker.terminate()
@@ -95,4 +117,5 @@ assert base64.b64decode(r['base64']) == bytes([255, 97, 98, 99])
         assert b"before" not in audit and b"after" not in audit
     assert len(json.loads(call("--json", "jobs"))) == 2
 
-print("Read grants, isolated protocol, range checks, expiry, revocation and eviction passed.")
+print("Read grants, range checks, expiry, revocation and eviction passed.",
+      "Bubblewrap filesystem isolation passed." if sandbox else "Protocol-only client.")

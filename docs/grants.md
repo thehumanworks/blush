@@ -64,3 +64,18 @@ request pipe normally ends the reader after pending requests.
   corresponding response. The owner decides whether to retain these events. No audit file is created
   by Blush. Reaping the reader releases the in-memory copy. The original
   capture keeps its usual retention policy.
+
+## Check the recipient boundary
+
+On Linux with unprivileged user namespaces available, run this in a checkout
+with a local Blush build.
+
+```sh
+nix develop -c python3 tests/grants.py ./blush --sandbox
+```
+
+The release exercise runs the client in Bubblewrap with the Nix Python
+runtime mounted read-only, a fresh temporary directory and no shared home
+or checkout. It reads a binary subrange over the two pipes. The test covers
+filesystem visibility and the grant protocol. It does not isolate networking.
+The normal CI suite runs the pipe client without requiring user namespaces.
