@@ -24,11 +24,14 @@ if [ "$(uname -sm)" != "Darwin arm64" ]; then
     exit 1
 fi
 if [ "$upgrade" = yes ]; then
-    baseline=313b5f478d75f7d3e51e551d642260f09cd03775
-    git cat-file -e "$baseline^{commit}" || {
-        echo "Upgrade check needs the original Blush history through $baseline." >&2
-        exit 1
-    }
+    rc3=313b5f478d75f7d3e51e551d642260f09cd03775
+    rc6=2a3d410564499d4d9d25297fa660f8df5aa5b690
+    for baseline in "$rc3" "$rc6"; do
+        git cat-file -e "$baseline^{commit}" || {
+            echo "Upgrade check needs the original Blush history through $baseline." >&2
+            exit 1
+        }
+    done
 fi
 xcrun --find clang >/dev/null
 build_dir=$(mktemp -d)
@@ -72,20 +75,27 @@ tar -xzf "$archive/$bundle.tar.gz" -C "$build_dir"
 cmp "$binary" "$build_dir/$bundle/blush"
 ./scripts/bench-candidate "$build_dir/$bundle/blush"
 
-if [ "$upgrade" = yes ]; then
+build_previous() {
     # Use the pinned compiler for both generations. Keep the old checkout
     # outside the build of the current shell, even with a local TMPDIR.
-    git archive --format=tar -o "$build_dir/base.tar" "$baseline"
-    mkdir "$build_dir/base"
-    tar -xf "$build_dir/base.tar" -C "$build_dir/base"
+    source_dir="$build_dir/$2"
+    git archive --format=tar -o "$build_dir/base.tar" "$1"
+    mkdir "$source_dir"
+    tar -xf "$build_dir/base.tar" -C "$source_dir"
     # The macOS 27 SDK declares pipe2. Give the baseline's private
     # implementation a distinct C name on those SDKs too. Change only
     # the scratch copy. Keep its flags, implementation and data format.
     if grep -Eq 'pipe2[[:space:]]*\(' "$(xcrun --show-sdk-path)/usr/include/sys/unistd.h"; then
-        sed -i '' 's/pipe2(/blush_legacy_pipe2(/g' "$build_dir/base/native/macos.h" \
-            "$build_dir/base/native/pipeline.c"
+        sed -i '' 's/pipe2(/blush_legacy_pipe2(/g' "$source_dir/native/macos.h" \
+            "$source_dir/native/pipeline.c"
     fi
-    (cd "$build_dir/base" && ./scripts/with-source blood --frozen build -o "$build_dir/previous")
+    (cd "$source_dir" && ./scripts/with-source blood --frozen build -o "$source_dir/blush")
+}
+
+if [ "$upgrade" = yes ]; then
+    build_previous "$rc3" 0.1.0-rc.3
+    build_previous "$rc6" 0.1.0-rc.6
+    python3 tests/upgrade.py "$build_dir/0.1.0-rc.6/blush" "$binary" 0.1.0-rc.6
 fi
 
 # Exercise the installed distribution after removing the build toolchain.
@@ -93,7 +103,9 @@ export PATH="$original_path"
 rm -r "$toolchain"
 ./scripts/check-portable "$build_dir/$bundle"
 if [ "$upgrade" = yes ]; then
-    python3 tests/upgrade.py "$build_dir/previous" "$build_dir/$bundle/blush" 0.1.0-rc.3 "$build_dir/$bundle/install"
+    for previous in 0.1.0-rc.3 0.1.0-rc.6; do
+        python3 tests/upgrade.py "$build_dir/$previous/blush" "$build_dir/$bundle/blush" "$previous" "$build_dir/$bundle/install"
+    done
 fi
 unset BLUSH_TEST_PROCESS
 if [ -n "$destination" ]; then

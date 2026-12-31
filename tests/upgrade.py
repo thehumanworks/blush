@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,6 +118,42 @@ print("built")
         body = dict(job=saved, stream="err", note="Review failure")
         handoff = ["--id", "before", "-c", f"%{saved}.err | @reader 'Review failure'"]
 
+    rc6 = old_version == "0.1.0-rc.6"
+    if rc6:
+        # Leave an actual compiler diagnostic pending through both swaps.
+        clang = shutil.which("clang")
+        assert clang
+        (root / "prepare.py").write_text("""
+from pathlib import Path
+with open("launches", "a") as log:
+    log.write("x")
+print(Path("main.c").read_text())
+""")
+        source_file = root / "main.c"
+        source_file.write_text("int main(void) { return MISSING; }")
+        build = f"./python prepare.py | {shlex.quote(clang)} -x c -S -emit-llvm -o - -"
+        broken = ("--id", "broken", "-c", build)
+        failed = call(*broken, code=1)
+        assert failed["failure_stage"] == 2 and not failed["duplicate"]
+        invocation = call("invocation", "--id", "broken")
+        assert invocation["id"] == failed["id"] and invocation["stages"] == [
+            ["./python", "prepare.py"], [clang, "-x", "c", "-S", "-emit-llvm", "-o", "-", "-"]]
+        diagnostic = call("stderr", failed["id"], 2)
+        assert b"MISSING" in base64.b64decode(diagnostic["base64"]) and not diagnostic["truncated"]
+        send = ("send-stderr", "reader", "compiler", failed["id"], 2)
+        assert call(*send) == dict(id="compiler", duplicate=False)
+
+        def check_compiler():
+            assert call(*broken, code=1) == dict(failed, duplicate=True)
+            assert call("invocation", "--id", "broken") == invocation
+            assert call("stderr", failed["id"], 2) == diagnostic
+            mail = call("read", "compiler", who="reader")
+            assert mail["pending"] and mail["message"]["body"] == diagnostic
+            assert mail["message"]["stage_stderr"] == dict(job=failed["id"], stage=2)
+            assert call(*send) == dict(id="compiler", duplicate=True)
+            assert call(*send[:-1], 1, code=1)["error"] == "id_conflict"
+            assert call("read", "compiler", who="reader") == mail
+
     cursor = call("home", "--cursor")["cursor"]
     assert call(*handoff) == dict(id="before", duplicate=False)
     job = call(*request)["id"]
@@ -128,6 +165,8 @@ print("built")
         install("--replace", new)
         version = call("--version")["version"]
         assert version != old_version
+        if rc6:
+            check_compiler()
         active = call("inspect", job)
         assert active["phase"] == "Running" and active["failure_stage"] is None
         assert call("wait", "--any", 0, job, code=1)["error"] == "wait_timeout"
@@ -291,29 +330,45 @@ print("built")
     script_job = call("script", "-", "after upgrade", source=b"./python -c 'import sys; print(sys.argv[1])' $1\n")
     assert script_job["outcome"]["code"] == 0
 
-    # Keep the candidate waiting on stdin until the prefix points to a
-    # different build. Admit the request only after rollback. The Linux
-    # baseline 787c3c0 predates records, so running its worker would fail.
+    # Hold the installed script open until its executable has been replaced.
+    def launch_after_swap(replacement, key, line):
+        with subprocess.Popen([target, "--json", "--script-errors", "script", "-"], cwd=root, env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as live:
+            try:
+                install("--replace", replacement)
+                source = f"{line} %late --id {key}\nwait %late\n".encode()
+                out, err = live.communicate(source, timeout=10)
+            finally:
+                if live.poll() is None:
+                    live.kill()
+        assert live.returncode == 0 and not err, (live.returncode, out, err)
+        launched, finished = map(json.loads, out.splitlines())
+        assert not launched["duplicate"] and launched["id"] == finished["id"]
+        return finished
+
+    # The Linux baseline 787c3c0 predates records, so running its worker would fail.
     late = "./python -c 'print(42)' | records count &"
-    with subprocess.Popen([target, "--json", "--script-errors", "script", "-"], cwd=root, env=env,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as live:
-        try:
-            install("--replace", old)
-            source = f"{late} %late --id after-rollback\nwait %late\n".encode()
-            out, err = live.communicate(source, timeout=10)
-        finally:
-            if live.poll() is None:
-                live.kill()
-    assert live.returncode == 0 and not err, (live.returncode, out, err)
-    launched, finished = map(json.loads, out.splitlines())
-    assert not launched["duplicate"] and launched["id"] == finished["id"]
+    finished = launch_after_swap(old, "after-rollback", late)
     assert base64.b64decode(call("output", finished["id"])["base64"]) == b"1\n"
     assert call("--version")["version"] == old_version
     assert call("inspect", job)["outcome"]["code"] == 17
     assert call("read", "diagnostic", who="reader")["message"]["body"] == preview
     page = call("output", script_job["id"])
     assert base64.b64decode(page["base64"]) == b"after upgrade\n"
-    install("--replace", new)
+    if rc6:
+        check_compiler()
+        source_file.write_text("int main(void) { return 0; }")
+        fixed = launch_after_swap(new, "fixed", build + " &")
+        for binary in (target, old):
+            assert call("--id", "fixed", "-c", build + " &", binary=binary) == dict(fixed, duplicate=True)
+            assert call("--id", "fixed", "-c", build, binary=binary, code=1)["error"] == "request_conflict"
+        output = call("output", fixed["id"])
+        assert b"@main(" in base64.b64decode(output["base64"])
+        assert call("output", fixed["id"], binary=old) == output
+        check_compiler()
+        assert (root / "launches").read_text() == "xx"
+    else:
+        install("--replace", new)
     assert call("--version")["version"] == version
     assert call("--id", "after-rollback", "-c", late) == dict(finished, duplicate=True)
     assert call("inspect", "--id", "release-test") == result
