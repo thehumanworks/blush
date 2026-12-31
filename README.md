@@ -1372,13 +1372,15 @@ program’s stderr in one call. Try this from a checkout with a fresh
 Start another session with the same `BLUSH_HOME` and `BLUSH_AS`.
 
 ```sh
-./blush --json stderr --id demo.compile failure
+./blush --json stderr task:demo.compile failure
 ```
 
 The preview identifies the original job and stage 2. Decode `base64` to
 get just `test\n`. The first program's progress message stays out.
-Without `--json` the command writes the saved bytes directly. A script can
-use `stderr --id $1 failure` with a key passed as data. With a job number
+Without `--json` the command writes the saved bytes directly. Use the
+same `task:demo.compile failure` in `send-stderr` after review. The
+`stderr --id demo.compile failure` form still works. In scripts, use
+`stderr task:$1 failure` or `stderr --id $1 failure` to pass a key as data. With a job number
 or local name use `stderr %41 failure` or `stderr %tests failure`.
 To select a particular program, replace `failure` with a one-based number.
 

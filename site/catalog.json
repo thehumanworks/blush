@@ -1337,7 +1337,7 @@
     "schema_version": 1,
     "name": "stderr",
     "kind": "builtin",
-    "summary": "Read the last 16 KiB of one program's stderr. Use a stage number starting at 1 or failure for the job's failure_stage. With --id, look up a request in this home under BLUSH_AS. A null failure_stage returns no_failure_stage. For launch_error read err.ref. Preview with --json before send-stderr.",
+    "summary": "Read the last 16 KiB of one program's stderr. Use a stage number starting at 1 or failure for the job's failure_stage. Use task:KEY or --id KEY to look up a request in this home under BLUSH_AS. A null failure_stage returns no_failure_stage. For launch_error read err.ref. Preview with --json before send-stderr.",
     "options": [
       "--id"
     ],
@@ -1383,7 +1383,12 @@
       "reconcile jobs",
       "read capture"
     ],
-    "example": "stderr --id ci42.tests failure"
+    "example": "stderr task:translate failure",
+    "forms": [
+      "stderr JOB STAGE|failure",
+      "stderr task:KEY STAGE|failure",
+      "stderr --id KEY STAGE|failure"
+    ]
   },
   {
     "schema_version": 1,

@@ -430,11 +430,14 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"checker" in left.command("b cell show chec\t")
         assert b"queued" in left.command("b task first -- bash -c 'echo cell-test >&2; exit 17'")
         assert b"exit 17" in left.command("b task fir\twait")
+        for prefix in ("task:", "task:fir"):
+            error = left.command(f"b stderr {prefix}\tfai\t")
+            assert b"cell-test" in error, error
         assert "@checker · local inbox empty".encode() in right.command("b inbox")
         assert "@checker · team inbox empty".encode() in right.command("b team inbox")
         sent = right.command("b send checker draft 42")
         assert "Saved draft in @checker’s local inbox".encode() in sent, sent
-        sent = left.command("b team send-stderr @check\tsample task:first fai\t")
+        sent = left.command("b team send-stderr @check\tsample task:fir\tfai\t")
         assert "Saved sample in @checker’s team inbox".encode() in sent and b"cell-test" not in sent, sent
         local = right.command("b inbox")
         assert "@checker · local inbox · 1 pending".encode() in local and b"draft" in local and b"sample" not in local

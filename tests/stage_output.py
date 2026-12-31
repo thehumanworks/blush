@@ -63,6 +63,7 @@ sys.exit(int(code))
     assert report["failure_stage"] == 3
     check(job, 3, parts[2], f"%{job}", "failure")
     check(job, 3, parts[2], "--id", "build", "failure")
+    check(job, 3, parts[2], "task:build", "failure")
     check(job, 1, parts[0], "--id", "build", 1)
     sidecar = home / f"run-{job}" / "stages.err"
     assert sidecar.read_bytes() == b"".join(data[-limit:] for data in parts)
@@ -130,6 +131,7 @@ sys.exit(int(code))
     assert run("home", "--cursor") == cursor and (root / "starts").read_bytes() == b"ab"
     # A numeric key and the earlier failure in the same pipeline must not
     # redirect the selector or turn a different stage into a duplicate.
+    assert run("stderr", f"task:{key}", "failure") == expected[1]
     send = ("send-stderr", "peer", "report", f"task:{key}", "failure")
     assert run(*send) == dict(id="report", duplicate=False)
     assert run("read", "report", "stderr", who="peer") == expected[1]

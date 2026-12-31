@@ -256,7 +256,7 @@ with tempfile.TemporaryDirectory() as home:
         assert b"no_failure_stage" in tty.command(b"stderr %saved fail\t")
         tty.command(b"sh -c 'echo unrelated >&2' | sh -c 'echo target >&2; exit 3' & %broken --id demo.fail")
         tty.command(b"wait %broken")
-        for line in [b"stderr %bro\tfai\t", b"stderr --i\tdemo.fail failure"]:
+        for line in [b"stderr %bro\tfai\t", b"stderr --i\tdemo.fail failure", b"stderr task:demo.\tfai\t"]:
             seen = tty.command(line)
             assert b"target\r\n" in seen and b"unrelated" not in seen, seen
         assert b"trace" in tty.command(b"send-stderr peer trace %bro\tfai\t")

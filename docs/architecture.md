@@ -729,7 +729,9 @@ diagnostic size and permission to share remain separate checks. Compact
 job summaries and private outcomes keep their existing shape.
 
 The [stage reader](../stage_output.blood) resolves either a job ID or
-the caller’s indexed request. It selects `failure` from the same receipt
+the caller’s indexed request. Both `stderr task:KEY` and `stderr --id KEY`
+use that same request lookup. The `task:KEY` selector also works with
+`send-stderr` in the same job position. Blush selects `failure` from the receipt
 used to locate the capture. A key that looks like a number is still a key.
 If attribution is absent, the read returns `no_failure_stage` without
 opening the capture. The ordinary numeric reader then enforces stage

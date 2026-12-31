@@ -57,6 +57,9 @@ with tempfile.TemporaryDirectory() as directory:
     script.write_text("touch ran\ntrue || send-stderr dev report $1 $2\n")
     for job, stage_no in [("1 | cat", "1"), ("task:", "failure"), ("1", "0"), ("1", "33"), ("1", "bad")]:
         call("script", script, job, stage_no, reject=True)
+    script.write_text("touch ran\ntrue || stderr task:$1 failure\n")
+    for key in ["", "build:err", "bad/key", "x" * 97]:
+        assert call("script", script, key, reject=True) == "invalid_label"
     for bad in ["send-stderr dev report 1", "send-stderr dev report 1 2 extra",
                 "send-stderr dev report 1 2 &", "send-stderr dev report 1 2 | cat"]:
         assert call("parse", bad, code=1)["diagnostic"]
@@ -95,11 +98,17 @@ with tempfile.TemporaryDirectory() as directory:
     small = b"a" * 12231
     (root / "fits").write_bytes(small)
     (root / "over").write_bytes(small + b"b")
-    sizes = call("-c", "sh -c 'cat fits >&2' | cat | sh -c 'cat over >&2'")["id"]
+    sizes = call("--id", "build", "-c", "sh -c 'cat fits >&2' | cat | sh -c 'cat over >&2'", who="docs")["id"]
     fits = stage(sizes, 1, small)
     over = stage(sizes, 3, small + b"b")
     empty = stage(sizes, 2, b"")
     assert len(compact(fits)) <= 16384 < len(compact(over))
+    # Both requests exist in this home. Only dev's pipeline failed.
+    assert call("stderr", "task:build", "failure", who="dev") == body
+    assert call("-c", "stderr task:build 2", who="dev") == body
+    assert call("stderr", "task:build", 1, who="docs") == fits
+    assert call("stderr", "task:build", "failure", who="docs", reject=True) == "no_failure_stage"
+    assert call("stderr", "task:build", "failure", reject=True) == "request_not_found"
     missing = call("-c", "true | ./missing-stage | cat", code=127)["id"]
     jobs = call("jobs")
     cursor = call("home", "--cursor")
@@ -212,6 +221,8 @@ with tempfile.TemporaryDirectory() as directory:
         pool.submit(call, "-c", "true").result()
     assert reader.result() in (body, None)
     assert call("stderr", job, 2, reject=True) == "expired"
+    assert call("stderr", "task:build", "failure", who="dev", reject=True) == "expired"
+    assert call("read", "detail", "stderr", who="docs") == body
     if delivery.result() is None:
         assert call("inbox", who="other") == dict(messages=[], more=False)
         assert call(*forward, reject=True) == "expired"

@@ -149,10 +149,12 @@ priv fn read_stage_error(home: str, who: str, args: Vec<str>, mut buf: std.bytes
     let first = if keyed { 2u64 } else { 1u64 }
     if args.len() != first + 2 { fail Problem { error: "usage" } }
     let requested = stage_selector(args[first + 1])?
-    let job = if keyed {
-        inspect_request(home, who, label(args[first])?)?
+    let source = args[first]
+    let job = if keyed || source.starts_with("task:") {
+        let key = if keyed { source } else { source[5..].clone() }
+        inspect_request(home, who, label(key)?)?
     } else {
-        find_job(home, job_number(args[first])?)?
+        find_job(home, job_number(source)?)?
     }
     stage_error(home, job, selected_stage(job, requested)?, mut buf)?
 }

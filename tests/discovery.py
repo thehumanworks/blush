@@ -246,7 +246,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert "launch_error" in diagnostic["summary"] and diagnostic["options"] == ["--id"]
     assert [arg["name"] for arg in diagnostic["arguments_with_option"]] == ["key", "stage"]
     assert diagnostic["arguments_with_option"][1] == diagnostic["arguments"][1]
-    assert values("stderr %build f") == values("stderr --id --id f") == ["failure"]
+    assert b"stderr task:translate failure" in call("help", "stderr", plain=True)
+    assert values("stderr %build f") == values("stderr --id --id f") == values("stderr task:build f") == ["failure"]
+    assert call("parse", "stderr task:$1 2", "build")["line"]["job_refs"] == []
+    for command in ["inspect", "wait", "cancel", "output", "invocation"]:
+        assert call("parse", command + " task:build", code=1)["diagnostic"]["error"] == "invalid_number"
     assert values("stderr --i") == ["--id"] and not values("stderr --id ", local=True)
     assert diagnostic["arguments"][1]["hints"] == ["failure"]
     assert call("describe", "send-stderr")["arguments"][-2:] == diagnostic["arguments"]
@@ -416,7 +420,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert not call("--private", "complete", "--local", "task ci.")["items"]
     assert values("b --json task ci.", local=True) == values("tasks ci", local=True) == ["ci.test"]
     assert values("await 5 task:ci.", local=True) == ["task:ci.test"]
-    assert values("send-stderr @lin report task:ci.", local=True) == ["task:ci.test"]
+    assert not values("stderr task:ci.")
+    assert values("stderr task:ci.", local=True) == values("send-stderr @lin report task:ci.", local=True) == ["task:ci.test"]
     line = "printf 雪 && blush team send-output @lin report task:ci."
     result = call("complete", "--local", line)
     assert result["start"] == line.encode().index(b"task:") and result["argument"] == 4
@@ -426,6 +431,7 @@ with tempfile.TemporaryDirectory() as directory:
     env["BLUSH_AS"] = "reader0"
     assert not values("task ", local=True)
     assert not values("team send-stderr @lin report task:ci.", local=True)
+    assert not values("stderr task:ci.", local=True)
 
     # These names still run executables on PATH when typed without a prefix.
     (root / "check.py").write_text("print(42)")

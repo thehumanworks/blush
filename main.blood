@@ -102,7 +102,7 @@ Blush  •  a shell for coding agents
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
   blush output %41.err [OFFSET|tail [LIMIT]]
   blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
-  blush stderr JOB STAGE                    stage number or failure, last 16 KiB
+  blush stderr JOB|task:KEY STAGE           stage number or failure, last 16 KiB
   blush stderr --id KEY STAGE               same read by request key
   blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
   blush home --resume                      find your tasks, recent results and wait positions

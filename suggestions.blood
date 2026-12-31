@@ -625,7 +625,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             if (name == "task" || name == "tasks") && slot.argument == 1 {
                 suggest_keys(mut result, session, prefix)?
             } else if prefix.starts_with("task:") && ((name == "await" && arg.name == "source" &&
-                       slot.argument < MAX_LIVE_JOBS + 2) || (name == "send-stderr" && arg.name == "job")) {
+                       slot.argument < MAX_LIVE_JOBS + 2) || accepts_task_job(name, arg)) {
                 suggest_keys(mut result, session, prefix, true)?
             } else if arg.name == "job" || arg.name == "before" || arg.name == "message" {
                 suggest_records(mut result, session, prefix, name == "invocation")?
