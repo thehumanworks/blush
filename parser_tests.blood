@@ -1,5 +1,21 @@
 namespace blush
 
+test "the jobs source consumes no executable stage and accepts only literal records filters" {
+    let full = "jobs${std.text.repeat(" | records", MAX_STAGES)}"
+    let line = parse_line(full)?
+    assert jobs_head(line) && line.stages.len() == MAX_STAGES + 1
+    assert inspect_line("$full | records").diagnostic is .Some(bad) && bad.error == "invalid_pipeline"
+    assert !jobs_head(parse_line("'jobs' | cat")?)
+    verify.property(seed: 40, trials: 128) { mut t =>
+        let extras: Vec<str> = ["cat", "@peer", "%1.out", "'records'", "jobs", "home", "exit", "./records"]
+        let before = std.text.repeat(" | records each", t.pick(10))
+        let after = std.text.repeat(" | records count", t.pick(10))
+        let stage = extras[t.pick(extras.len())]
+        let issue = inspect_line("jobs$before | $stage$after").diagnostic
+        issue is .Some(d) && d.error == "jobs_requires_records" && d.start == 7 + before.len()
+    }
+}
+
 test "whitespace, empty arguments and adjacent quoted fragments" {
     assert parse_line("")?.stages.is_empty()
     assert parse_line(" \t ")?.stages.is_empty()

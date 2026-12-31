@@ -17,14 +17,15 @@ priv fn check_stages(stages: Vec<Vec<str>>) fails { Problem } {
     }
 }
 
-priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>, files: Redirects, background: bool) -> u8
+priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>,
+                   files: Redirects, background: bool, jobs_snapshot: bool = false) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     check_stages(stages)?
     if !opts.key.is_empty() && !files.input.is_empty() { fail Problem { error: "keyed_file_input" } }
-    if !background && !opts.key.is_empty() && source is .None { check_keyed_input()? }
+    if !background && !jobs_snapshot && !opts.key.is_empty() && source is .None { check_keyed_input()? }
     let plan = Invocation { stages: stages.clone(), cwd: session.cwd.clone(), source: source.clone(),
-                            files: files.clone(), timeout_ms: opts.timeout, background }
+                            files: files.clone(), timeout_ms: opts.timeout, background, jobs_snapshot }
     if opts.ephemeral {
         if background { fail Problem { error: "private_background" } }
         let result = run_native(plan, "", "", !opts.json, true)
@@ -35,7 +36,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
         if opts.script_errors { session.failure.stage = failure_stage(result) }
         return result.code
     }
-    let (job, guard) = submit(session.home, session.who, opts.key, plan)?
+    let (job, guard, snapshot) = submit(session.home, session.who, opts.key, plan)?
     if opts.script_errors { session.failure.job = .Some(job.id) }
     let .Some(dispatch_lock) = move guard else {
         if !background && !terminal(job.phase) { job = wait_job(session.home, job.id)? }
@@ -55,7 +56,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
         } else { emit_report(session.home, job, false, opts.json)? }
         return 0
     }
-    job = supervise(session.home, job.id, !opts.json, false)?
+    job = supervise(session.home, job.id, !opts.json, false, snapshot)?
     if opts.json {
         emit_report(session.home, job, false, true)?
     } else if job.outcome is .Some(result) && result.reason != "finished" {

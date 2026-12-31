@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
@@ -21,7 +22,7 @@
 #include <unistd.h>
 
 enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED, INPUT_ERROR, OUTPUT_ERROR };
-enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, FOREGROUND = 4, MAX_STAGES = 32 };
+enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, FOREGROUND = 4, INLINE_INPUT = 8, MAX_STAGES = 32 };
 static volatile sig_atomic_t interrupted;
 static void interrupt(int signal_number) { interrupted = signal_number; }
 
@@ -515,7 +516,7 @@ int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc) {
     return result;
 }
 
-// Packed fields: absolute cwd, saved source, capture directory, input file,
+// Packed fields: absolute cwd, saved path or inline JSON, capture directory, input file,
 // output file, output mode, then argv vectors. Empty optional fields mean none.
 // Per-stage status is exit, 256+signal, -errno, or -4096 for an unlaunched
 // stage. Totals are final stdout, combined stderr, then each stage's stderr.
@@ -526,7 +527,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
                        uint64_t timeout_ms, uint64_t limit, uint32_t flags) {
     if (!words || !sizes || !codes || !total || !len || len > PTRDIFF_MAX ||
         !count || count > MAX_STAGES || n_codes != count || n_total != 2 + count ||
-        (flags & ~(ECHO_OUTPUT | INHERIT_STDIN | FOREGROUND)))
+        (flags & ~(ECHO_OUTPUT | INHERIT_STDIN | FOREGROUND | INLINE_INPUT)))
         return IO_ERROR;
     const uint8_t *end = words + len;
     char *cwd = word(&words, end), *source = word(&words, end), *dir = word(&words, end);
@@ -534,6 +535,8 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     if (!cwd || *cwd != '/' || !source || !dir || !in || !out || !mode ||
         (*source && *in) || (!!*out != !!*mode) ||
         (*mode && strcmp(mode, "write") && strcmp(mode, "append"))) return IO_ERROR;
+    if ((flags & INLINE_INPUT) && (!(flags & FOREGROUND) || (flags & INHERIT_STDIN) ||
+                                  !*source || strlen(source) > 65536)) return INPUT_ERROR;
     // Validate the entire request before creating files or starting any stage.
     size_t argc = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -606,6 +609,14 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         input = open_regular(base, in, O_RDONLY, &file);
         if (input < 0 || conflicts(save[0], &file) || conflicts(save[1], &file)) {
             reason = INPUT_ERROR;
+            goto cleanup;
+        }
+    } else if (flags & INLINE_INPUT) {
+        // A pipe could block before the first filter exists. Keep the
+        // snapshot out of argv, the environment and the workspace.
+        input = memfd_create("blush-input", MFD_CLOEXEC);
+        if (input < 0 || write_all(input, source, strlen(source)) || lseek(input, 0, SEEK_SET) < 0) {
+            reason = interrupted ? INTERRUPTED : INPUT_ERROR;
             goto cleanup;
         }
     } else if (*source) input = open_regular(AT_FDCWD, source, O_RDONLY, &file);

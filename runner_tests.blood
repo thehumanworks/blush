@@ -1,5 +1,28 @@
 namespace blush
 
+test "the dashboard input is part of retry identity and defaults off for older jobs" {
+    let raw = r#"{"stages":[["/proc/self/exe","--private","records"]],"cwd":"/","source":null,"timeout_ms":0,"background":false}"#
+    let original = std.json.decode_bytes<Invocation>(raw)?
+    assert !original.jobs_snapshot
+    let snapshot = original.clone()
+    snapshot.jobs_snapshot = true
+    assert submission(true, original == snapshot) is .Conflict
+    assert std.json.decode_bytes<Invocation>(std.json.encode(snapshot))? == snapshot
+}
+
+test "an invalid snapshot cannot fall back to stdin or launch a program" {
+    provide { Native } {
+        let plan = Invocation { stages: [["true"]], cwd: "/", source: .None,
+                                jobs_snapshot: true, timeout_ms: 0, background: false }
+        for invalid in ["", std.text.repeat("a", 65_537)] {
+            let result = run_native(plan, "", invalid, false, false)
+            assert result.reason == "input_error" && result.stages[0].kind == "not_started"
+            assert launch_message(plan, result).contains("jobs snapshot")
+        }
+        assert run_native(plan, "", "[]\n", false, true).reason == "input_error"
+    }
+}
+
 test "direct pipeline preserves stage status and closes unused pipe ends" {
     provide { Native } {
         let plan = Invocation {

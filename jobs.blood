@@ -64,6 +64,11 @@ priv fn load_job(mut db: kv.KvDb, home: str, id: u64) -> Job
         if stage.is_empty() || stage[0].is_empty() { fail kv.Error.Corrupt }
     }
     if job.plan.source is .Some(saved) && !STREAMS.contains(saved.stream) { fail kv.Error.Corrupt }
+    // RC.1 may cancel or reconcile a live job and write the plan back
+    // without newer fields. Never infer an input source from argv alone.
+    if !job.plan.jobs_snapshot && private_filter(job.plan.stages[0]) {
+        job.plan.jobs_snapshot = db.contains("jobs-snapshot/$id")?
+    }
     if job.outcome is .Some(old) && setup_failed(old.reason) && old.stderr_bytes == 0 {
         let result = old.clone()
         capture_launch_error(job_dir(home, id), job.plan, mut result)?
@@ -145,7 +150,7 @@ priv fn recent(mut db: kv.KvDb, home: str) -> Vec<JobSummary> needs { std.sys.Fs
     results
 }
 
-priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Option<std.sys.Fs.Lock>)
+priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Option<std.sys.Fs.Lock>, str)
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let store = connect_store(home)?
     defer release_store(move store)
@@ -157,7 +162,7 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
             if submission(true, existing.plan == plan) is .Conflict {
                 fail Problem { error: "request_conflict" }
             }
-            return (move existing, .None)
+            return (move existing, .None, "")
         }
     }
     let active = indexed_ids(store.db, "live/", 20)?
@@ -167,6 +172,15 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
             if !terminal(reconcile(mut store.db, home, id)?.phase) { live += 1 }
         }
         if live >= 20 { fail Problem { error: "queue_full" } }
+    }
+    // Sample exactly once under the admission lock, after resolving retries
+    // and before allocating an ID. Reconciliation can advance next_seq.
+    let snapshot = ""
+    if plan.jobs_snapshot {
+        let rows = recent(mut store.db, home)?
+        snapshot = std.json.encode(rows)
+        snapshot.push("\n")
+        if snapshot.len() > 65_536 { fail Problem { error: "snapshot_too_large" } }
     }
     let id = store.db.stats().next_seq
     // A crash before publication can leave an empty directory for this sequence.
@@ -181,12 +195,13 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
     batch.put("captures", std.json.encode(captures))
     let value = std.json.encode(id)
     batch.put("job/$id", std.json.encode(job))
+    if plan.jobs_snapshot { batch.put("jobs-snapshot/$id", value) }
     batch.put(recent_key(id), value)
     batch.put("live/$id", value)
     if !key.is_empty() { batch.put(request_key, value) }
     record_change(mut store.db, mut batch, "queued", job.id, "", owner, "", .None, job.plan.background)?
     store.db.write_batch_with(batch, .Stable)?
-    (move job, .Some(move guard))
+    (move job, .Some(move guard), move snapshot)
 }
 
 priv fn cancel_job(home: str, id: u64) -> Job

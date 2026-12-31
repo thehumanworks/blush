@@ -254,16 +254,33 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
     .None
 }
 
+priv fn jobs_head(line: CommandLine) -> bool {
+    !line.stages.is_empty() && line.stages[0].len() == 1 &&
+        line.stages[0][0] == "jobs" && !line.words[0][0].quoted
+}
+
 // Check the entire command shape before executing any line in a script.
 // Only unquoted stage heads can refer to jobs, peers or shell builtins.
 priv fn check_line(line: CommandLine, end: u64, symbolic: bool) -> Option<ParseDiagnostic> {
     let count = line.stages.len()
     let standalone = count == 1 && !line.background
+    let snapshot = count > 1 && jobs_head(line)
     let programs: u64 = 0
     for i in 0..count {
         let args = line.stages[i]
         let words = line.words[i]
         let head = words[0]
+        if snapshot {
+            if i == 0 {
+                if line.background { return bad_word("foreground_jobs_query", head) }
+                continue
+            }
+            if head.quoted || args[0] != "records" {
+                let partial = !head.quoted && head.end == end && "records".starts_with(args[0])
+                return .Some(ParseDiagnostic { error: "jobs_requires_records", start: head.start,
+                                               end: head.end, incomplete: partial })
+            }
+        }
         match head.kind {
             .Job | .Saved => {
                 let must_stand_alone = head.kind == .Job || count == 1

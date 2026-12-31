@@ -1,5 +1,7 @@
 """Swap in a distinct build while a detached supervisor owns the old job."""
 import base64
+from contextlib import ExitStack
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -162,6 +164,42 @@ print("built")
         conflicts(old, "next", ">", ">>")
         assert report.read_text() == "built\nkeep\n"
         assert effects.read_text().splitlines() == ["saved", "release-test", "next"]
+
+        # RC.1 ignores new plan fields. It must still distinguish an
+        # ordinary records pipeline from a query with the same filters.
+        key = ("--id", "jobs-snapshot", "-c")
+        query = "jobs | records count"
+        snapshot = call(*key, query)
+        assert snapshot["jobs_snapshot"] and call(*key, query) == dict(snapshot, duplicate=True)
+        assert call(*key, "records count", binary=old, code=1)["error"] == "request_conflict"
+        assert call("inspect", snapshot["id"])["jobs_snapshot"]
+
+        # A client that predates snapshot queries can still cancel jobs.
+        # Its phase update must not erase the original request identity.
+        with ExitStack() as slots:
+            for i in range(4):
+                lock = slots.enter_context((home / f".slot-{i}.lock").open("a"))
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            request = ["--id", "cancel-query", "-c", query]
+            with subprocess.Popen([target, "--json", *request], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pending:
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        latest = call("jobs")[0]
+                        if latest["id"] > snapshot["id"]:
+                            break
+                        assert time.monotonic() < deadline
+                        time.sleep(.01)
+                    assert latest["phase"] == "Queued"
+                    assert call("cancel", latest["id"], binary=old)["phase"] == "Cancelled"
+                    out, err = pending.communicate(timeout=5)
+                    assert pending.returncode == 130 and not err, (out, err)
+                finally:
+                    pending.kill()
+            cancelled = json.loads(out)
+            assert cancelled["jobs_snapshot"] and cancelled["outcome"] is None
+            assert call(*request, code=130) == dict(cancelled, duplicate=True)
 
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]

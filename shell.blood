@@ -49,12 +49,15 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
     fails { kv.Error, std.sys.IoError, Problem } {
     if line.stages.is_empty() { return 0 }
     let first = line.stages[0]
-    if is_builtin(first[0]) && !line.words[0][0].quoted {
+    let snapshot = line.stages.len() > 1 && jobs_head(line)
+    if snapshot && opts.ephemeral { fail Problem { error: "private_job_only" } }
+    if !snapshot && is_builtin(first[0]) && !line.words[0][0].quoted {
         return builtin(mut session, opts, first)?
     }
     let stages: Vec<Vec<str>> = []
     let source: Option<Saved> = .None
     for i in 0..line.words.len() {
+        if snapshot && i == 0 { continue }
         match line.words[i][0].kind {
             .Job => {
                 return builtin(mut session, opts, ["inspect", first[0].clone()])?
@@ -87,6 +90,10 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
                 // source, only the validated literal operation and its args.
                 if !line.words[i][0].quoted && stage[0] == "records" {
                     let command: Vec<str> = ["/proc/self/exe"]
+                    // The filter receiving the snapshot never needs a home.
+                    // Its argv must also differ from a plain records pipeline
+                    // on older builds that ignore the new plan field.
+                    if snapshot && stages.is_empty() { command.push("--private") }
                     for arg in stage { command.push(arg.clone()) }
                     stages.push(move command)
                 } else { stages.push(move stage) }
@@ -94,7 +101,7 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
             _ => fail Problem { error: "invalid_reference" },
         }
     }
-    launch_job(mut session, opts, stages, source, line.files, line.background)?
+    launch_job(mut session, opts, stages, source, line.files, line.background, snapshot)?
 }
 
 priv fn repl(mut session: Session, opts: Options) -> u8

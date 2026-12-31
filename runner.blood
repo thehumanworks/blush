@@ -34,6 +34,7 @@ priv struct Invocation {
     stages: Vec<Vec<str>>,
     cwd: str,
     source: Option<Saved>,
+    jobs_snapshot: bool = false,
     files: Redirects = Redirects {},
     timeout_ms: u64,
     background: bool,
@@ -119,6 +120,7 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
     let mode: u32 = if echo { 1 } else { 0 }
     if inherit { mode += 2 }
     if !plan.background { mode += 4 }
+    if plan.jobs_snapshot { mode += 8 }
     let rc = Native.pipeline(data.view_of(), sizes, mut codes.view_of_mut(), mut totals.view_of_mut(),
                              plan.timeout_ms, STREAM_LIMIT, mode)
     let stages: Vec<Stage> = []
@@ -152,6 +154,7 @@ priv fn setup_failed(reason: str) -> bool {
 priv fn launch_message(plan: Invocation, result: Outcome) -> str {
     if result.reason == "input_error" || result.reason == "output_error" {
         let input = result.reason == "input_error"
+        if input && plan.jobs_snapshot { return "blush: could not prepare jobs snapshot" }
         let path = if input { plan.files.input.clone() } else { plan.files.output.clone() }
         let direction = if input { "input" } else { "output" }
         return "blush: could not open $direction file: ${std.text.escape_term_hazards(program_name(path))}"
@@ -174,7 +177,12 @@ priv fn program_name(command: str) -> str {
     if end == command.len() { command.clone() } else { "${command[..end]}…" }
 }
 
+priv fn private_filter(first: Vec<str>) -> bool {
+    first.len() > 2 && first[0] == "/proc/self/exe" && first[1] == "--private" && first[2] == "records"
+}
+
 priv fn stage_program(first: Vec<str>) -> str {
+    if private_filter(first) { return "records" }
     if first[0] == "/proc/self/exe" && first.len() > 1 && first[1] == "records" { return "records" }
     program_name(first[0])
 }

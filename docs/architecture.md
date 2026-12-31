@@ -20,6 +20,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Linux adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
 | JSON Lines | [records](../records.blood) | [filter properties](../records_tests.blood), [pipeline tests](../tests/record_pipelines.py), [nested handoff](../tests/nested_records.py) |
+| Job queries | [admission](../jobs.blood), [input](../worker.blood) | [prompt and script](../tests/job_queries.py), [concurrent snapshots](../tests/query_races.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
 
@@ -100,6 +101,39 @@ A worker may disappear just before or just after an external effect. These
 histories look identical to a recovering shell. Replaying the request could
 repeat a file write or a deployment. A new launch needs a new intent.
 Slot counts apply to supervised jobs. Orphaned children are outside that guarantee.
+
+## Job queries
+
+In `jobs | records each`, the dashboard supplies input and the first
+filter is stage 1. Only unquoted native filters can follow this source.
+The parser checks the entire pipeline before the shell opens a home.
+Standalone `jobs` keeps its terminal table and creates no query job.
+
+Admission resolves a request key first. For a new query the store lock
+covers reading the 16 most recent IDs and up to 20 additional live IDs,
+reconciling their phases, then assigning and publishing the query ID.
+The resulting array contains only dashboard summaries. Encoding includes
+a final LF and has a 64 KiB limit. A later job cannot enter the snapshot,
+even if the query waits for a worker slot.
+
+The foreground supervisor holds the array in memory. The Linux adapter
+writes it to a close-on-exec memfd, rewinds it and duplicates it onto
+the first filter's stdin. This avoids blocking on a full pipe before
+the reader exists. No snapshot file, argv payload or environment variable
+is needed. Normal output capture and redirection rules apply. A filter
+that copies its input saves the array in the job's output.
+
+The plan compares `jobs_snapshot` and the filter argv, independent of the
+changing dashboard. The field defaults to false for older jobs. The first
+filter runs as `--private records` so a plain `records` pipeline still
+conflicts on RC.1, which ignores new fields. An immutable marker in the
+same admission batch preserves the source if an older client rewrites
+the job during cancellation or recovery. The executable name alone cannot
+authorize a snapshot. Use a query-aware build for retries. RC.1 cannot
+distinguish a literal invocation of the internal filter with identical
+arguments. A retry reads the original receipt even after output
+expiry. The existing lease rules apply if the supervisor disappears.
+Background queries would require transferring the input to another process.
 
 ## Locating a script failure
 

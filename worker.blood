@@ -23,7 +23,7 @@ priv fn finish(home: str, id: u64, move result: Outcome) -> Job needs { std.sys.
     job
 }
 
-priv fn supervise(home: str, id: u64, echo: bool, background: bool) -> Job
+priv fn supervise(home: str, id: u64, echo: bool, background: bool, snapshot: str = "") -> Job
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let dir = job_dir(home, id)
     let .Some(lease) = std.sys.Fs.try_lock_path("$dir/lease")? else { return find_job(home, id)? }
@@ -47,11 +47,13 @@ priv fn supervise(home: str, id: u64, echo: bool, background: bool) -> Job
                 defer std.sys.Fs.Lock.release(move lock)
                 let (job, granted) = reserve(home, id)?
                 if !granted { return job }
-                let source = if job.plan.source is .Some(input) {
+                let source = if job.plan.jobs_snapshot {
+                    snapshot.clone()
+                } else if job.plan.source is .Some(input) {
                     stream_path(home, input.job, input.stream)?
                 } else { "" }
-                // A keyed job can only read its recorded source or /dev/null.
-                let outcome = run_native(job.plan, dir, source, echo, !background && job.key.is_empty())
+                let inherit = !background && !job.plan.jobs_snapshot && job.key.is_empty()
+                let outcome = run_native(job.plan, dir, source, echo, inherit)
                 if setup_failed(outcome.reason) {
                     capture_launch_error(dir, job.plan, mut outcome)?
                 }

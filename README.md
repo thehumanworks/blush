@@ -129,7 +129,8 @@ quotes and backslash escapes. Quote wildcard characters to pass them literally.
 Blush rejects unsupported syntax such as globbing, command
 substitution and `;`. Scripts can contain blank lines and whole-line
 `#` comments and are limited to 1 MiB. `cd PATH` changes the current session.
-Builtins can run between conditions, outside byte pipes. Use `run --` to bypass parsing and builtin names.
+Builtins can run between conditions. The `jobs` builtin can also feed
+`records` filters. Use `run --` to bypass parsing and builtin names.
 
 Live pipelines connect up to 32 programs with ordinary byte pipes. Each stage
 has its own status. The final stdout and combined stderr are captured separately.
@@ -257,7 +258,8 @@ inspect the job and read its `err.ref`. The command's exit code is unchanged.
 
 Lines, conditional branches and pipeline stages start at 1. Blank lines,
 comments, local bindings and skipped branches count in their source positions.
-A saved input is not a program stage. A recovered error produces no stopping
+Only executable stages count. A saved stream or `jobs` snapshot supplies
+input to stage 1. A recovered error produces no stopping
 diagnostic. Preflight failures have no branch or job. A file read failure
 has no line. Builtins and timeouts can have no attributable stage.
 `--private` keeps the job ID null. The diagnostic omits script text, paths
@@ -292,12 +294,33 @@ read the receipt but cannot distinguish the new file fields.
 
 ## Filter structured output
 
-Find the job IDs of commands that exited with status 1, using Blush from
-another shell. Each line of the result is a JSON number.
+Find recent jobs with exit code 1 directly in a Blush prompt or script.
+Each line of the result is a JSON number.
+
+```text
+jobs | records each | records where code 1 | records get id
+```
+
+From another shell, pass the code as data with `$1`.
 
 ```sh
-./blush --json jobs | ./blush records each | ./blush records where code 1 | ./blush records get id
+./blush -c 'jobs | records each | records where code $1 | records get id' 1
 ```
+
+The first filter receives the same JSON array as `blush --json jobs`, even
+at a terminal. It contains the 16 most recent jobs plus older active jobs.
+Blush takes the snapshot before it queues the query, so the query cannot
+include itself. Each filter counts as one stage of a single foreground job.
+
+Use `--json` with `--id` to get a receipt on both first run and retry.
+The receipt has `jobs_snapshot: true` and `out.ref` points to the filtered
+bytes. Without `--json`, the first run prints the filtered bytes and a retry
+returns a receipt. A fresh key requests a fresh snapshot.
+
+Only built-in `records` filters can follow the plain `jobs` source. The
+last filter can redirect stdout. A query leaves stdin alone and rejects
+`--private`, `&`, `<` and `jobs --history`. To pass the result to another
+program later, pipe the saved `%N.out` reference.
 
 Inside Blush the same filters work between programs or on saved bytes.
 For example, if job 41 wrote one test result per line, select failing tests
@@ -531,11 +554,12 @@ and foreground/background mode. You get the original job. A foreground retry
 waits for its outcome and returns a receipt. Changing the request conflicts.
 Unkeyed commands are new work.
 
-A keyed foreground job reads a saved stream or EOF. Direct nonempty or still-open
-piped input is rejected before submission. A terminal is left untouched. To
+A keyed foreground job reads a saved stream, a `jobs` snapshot or EOF.
+When the source would be stdin, Blush rejects nonempty or still-open piped
+input before submission. A terminal is left untouched. To
 process bytes once and retry safely, capture them in a job, then use its ID
 in a command such as `./blush --id count -c '%1.out | wc -c'`. An unkeyed
-foreground pipeline continues to inherit stdin.
+foreground pipeline inherits stdin unless it names an input source.
 
 The environment is inherited at launch and
 is outside the comparison. Never rely on automatic retries of external effects.

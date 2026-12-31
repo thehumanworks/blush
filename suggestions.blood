@@ -207,6 +207,12 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     if slot.argument == 0 {
         // Never turn an escaped or quoted executable into a builtin or reference.
         if quoted { return result }
+        if slot.stage > 0 && jobs_head(line) {
+            if "records".starts_with(prefix) {
+                offer(mut result, "records", "filter", "Filter the jobs snapshot as a JSON array.")
+            }
+            return result
+        }
         if prefix.starts_with("%") && slot.stage == 0 {
             result.expected = "reference"
             if local { suggest_records(mut result, session, prefix)? }

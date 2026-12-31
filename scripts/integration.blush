@@ -24,4 +24,6 @@ python3 tests/notices.py $shell
 python3 tests/stage_output.py $shell
 python3 tests/job_reports.py $shell
 python3 tests/job_history.py $shell
+python3 tests/job_queries.py $shell
+python3 tests/query_races.py $shell
 python3 tests/release.py $shell

@@ -1,0 +1,89 @@
+"""Freeze worker slots to compare concurrent job queries at their admission points."""
+from contextlib import ExitStack
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+binary = str(Path(sys.argv[1]).resolve(strict=True))
+signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
+def call(*args, code=0):
+    proc = subprocess.run([binary, *map(str, args)], capture_output=True, timeout=5, **options)
+    assert proc.returncode == code and not proc.stderr, (args, proc)
+    return json.loads(proc.stdout)
+
+
+def query(key):
+    return ["--json", "--id", key, "-c", "jobs | records"]
+
+
+def start(key):
+    proc = children.enter_context(subprocess.Popen([binary, *query(key)], stdout=subprocess.PIPE,
+                                                   stderr=subprocess.PIPE, **options))
+    children.callback(proc.kill)
+    return proc
+
+
+def queued(n):
+    deadline = time.monotonic() + 5
+    while True:
+        jobs = call("--json", "jobs")
+        if len(jobs) == n + 1:
+            assert jobs[-1:] == seed and all(j["phase"] == "Queued" for j in jobs[:-1]), jobs
+            return jobs
+        assert time.monotonic() < deadline and len(jobs) <= n, jobs
+        time.sleep(.01)
+
+
+with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
+    home = Path(directory) / "state"
+    env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS="builder")
+    options = dict(cwd=directory, env=env, stdin=subprocess.DEVNULL)
+    call("--json", "-c", "true")
+    seed = call("--json", "jobs")
+
+    with ExitStack() as slots:
+        for index in range(4):
+            slot = slots.enter_context((home / f".slot-{index}.lock").open("a"))
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        first = start("interrupted")
+        oldest = queued(1)[0]
+
+        # Contend for admission together. The order of publication, not the
+        # order of process creation, determines the contents of each array.
+        with (home / ".mail-v1.lock").open("rb") as store:
+            # The first submitter briefly takes this lock while it polls.
+            fcntl.flock(store, fcntl.LOCK_EX)
+            readers = [start(f"reader-{i}") for i in range(6)]
+        before = queued(1 + len(readers))
+        assert before[-2] == oldest
+        assert [j["id"] for j in before] == sorted((j["id"] for j in before), reverse=True)
+
+        # Change a previously visible phase before any reader can execute.
+        first.send_signal(signal.SIGINT)
+        assert first.wait(timeout=5) in (-signal.SIGINT, 130)
+        lost = call("--json", "wait", oldest["id"], code=130)
+        assert lost["phase"] == "Cancelled" and lost["outcome"] is None
+
+    expected = {job["id"]: before[i + 1:] for i, job in enumerate(before[:-2])}
+    for reader in readers:
+        out, err = reader.communicate(timeout=5)
+        assert reader.returncode == 0 and not err, (reader.args, out, err)
+        report = json.loads(out)
+        assert not report["duplicate"]
+        snapshot = call("-c", report["out"]["ref"])
+        prior = expected.pop(report["id"])
+        assert snapshot == prior, (report["id"], snapshot, prior)
+    assert not expected
+    retry = call(*query("interrupted"), code=130)
+    assert retry == dict(lost, duplicate=True)
+    assert len(call("--json", "jobs")) == len(before)
+
+print("Concurrent job snapshots, queued input, interruption and retry passed.")

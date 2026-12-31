@@ -111,10 +111,10 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--cursor", "--since", "--wait"] },
                     ArgumentSpec { name: "cursor", required: false }, ArgumentSpec { name: "timeout_ms", required: false }],
         output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
-    CommandSpec { name: "jobs", summary: "List recent and active jobs. Use --history for up to 16 jobs newest first. Pass next as BEFORE to continue with strictly older IDs.",
+    CommandSpec { name: "jobs", summary: "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
         output: "array of job summaries, or {jobs, next, more} with --history. Use inspect ID for pipeline and stream details.", effects: ["reconcile jobs"], example: "jobs" },
-    CommandSpec { name: "inspect", summary: "Pair pipeline programs with outcome.stages in order. Use stderr ID STAGE for one program. Follow source to the saved input.",
+    CommandSpec { name: "inspect", summary: "Pair pipeline programs with outcome.stages in order. Use stderr ID STAGE for one program. Follow source for saved input. jobs_snapshot identifies a jobs query.",
         arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Use refs with -c or at the prompt.",
         effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
     CommandSpec { name: "wait", summary: "Wait for a job and return its exit status.",
@@ -216,6 +216,12 @@ priv fn command_help(spec: CommandSpec) -> str {
     let text = "$prefix${command_usage(spec)}\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
+    if spec.name == "jobs" {
+        text.push("\n  jobs | records each | records where code 1 | records get id\n")
+        text.push("This foreground job sees the 16 most recent jobs plus older active jobs\n")
+        text.push("before its own submission. Only records filters may follow jobs.\n")
+        text.push("Use --json with --id to get a receipt on both first run and retry.\n")
+    }
     if spec.name == "records" {
         text.push("\nat selects one value and fails on a missing path. match keeps whole rows\n")
         text.push("whose selected value equals JSON and skips missing paths.\n")
