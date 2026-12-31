@@ -5,11 +5,12 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
-## Candidate record for 0.1.0-rc.2
+## Candidate record for 0.1.0-rc.3
 
 This source candidate targets Apple Silicon on macOS 15 or newer and
 x86-64 Linux. It adds the two offline agent skills, stage-specific
-diagnostic delivery, cursor-based job queries, bounded JSON row results,
+diagnostic delivery, a direct `failure_stage` number on job reports,
+cursor-based job queries, bounded JSON row results,
 multiline prompt editing and standalone archives. See the
 [install guide](install.md) for platform requirements.
 
@@ -25,6 +26,16 @@ their own sender names without authentication. Jobs can outlive the
 initiating terminal. A host failure can leave the outcome unknown.
 Reusing a request key recovers the original receipt. Blush cannot undo
 external effects or prove that an interrupted process made no changes.
+
+## Why 0.1.0-rc.2 was withheld
+
+The [initial rehearsal](https://github.com/thehumanworks/blush/actions/runs/52894158760)
+passed on both platforms. A subsequent
+[Mac screen check](https://github.com/thehumanworks/blush/actions/runs/52894969178/job/163755822517)
+showed that a resize in tmux 3.8a could erase the line of output above a
+wide draft. The same case failed on Linux with 3.8a. Captured bytes were
+unaffected. The next candidate accounts for the different reflow rules
+and requires the narrow-screen test on both platforms.
 
 ## Candidate record for 0.1.0-rc.1
 
