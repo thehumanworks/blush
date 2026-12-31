@@ -291,6 +291,8 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"Read a job receipt" in sh.command("b help res\t")
         assert b"b team inbox" in sh.command("b help mai\t")
         assert b'"failure_stage":1' in sh.command(f"b --json {ref}")
+        empty = sh.command("b stderr task:check failure")
+        assert f"{ref} stage 1 stderr  ·  complete  ·  0 bytes\r\n".encode() in empty, empty
         assert b'"rows_state":"failed"' in sh.command("b --json --rows %\t")
         sh.command("set +u")
         # Bash jobs remain in their own namespace while b reads a receipt.
@@ -314,6 +316,11 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"bad\\x1b[2J" in preview and b"\x1b[2J" not in preview
         assert f'b --json output {report["id"]} err 4096'.encode() in preview
         assert b"70010" in sh.command(f"b {err} | wc -c")
+        stage = f"b stderr %{report['id']} 1"
+        suffix = sh.command(stage)
+        header = f"%{report['id']} stage 1 stderr  ·  truncated  ·  last 16384 of 70010 bytes\r\n"
+        assert header.encode() + b"x" * 16384 + b"\r\n" in suffix
+        assert b"16384" in sh.command(stage + " | wc -c")
         sh.command(f"b {err} > saved.err")
         assert (root / "saved.err").read_bytes() == b'bad\x1b[2J\r\xff\n' + b'x'*70000
         sh.finish(0)
@@ -359,10 +366,19 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
                 other.finish(0)
             assert b"@ada" in sh.command("b peers")
             assert b"queued" in sender.command(
-                r"""b task report -- bash -c 'printf "bad\\033[2J\\nline two\\n" >&2; exit 9'""")
+                r"""b task report -- bash -c 'printf "bad\\033[2J\\nline two\\377" >&2; exit 9'""")
             assert b"exit 9" in sender.command("b task report wait")
             report = json.loads(
                 run(binary, "--json", "task", "report", env=dict(environment, BLUSH_AS="ada")).stdout)
+            stage = "b stderr task:report failure"
+            preview = sender.command(stage)
+            raw = b"bad\x1b[2J\nline two\xff"
+            assert f"%{report['id']} stage 1 stderr  ·  complete  ·  {len(raw)} bytes\r\n".encode() in preview
+            assert "bad\\x1b[2J\r\nline two\ufffd\r\n".encode() in preview and b"\x1b[2J" not in preview, preview
+            document = sender.command("b --json stderr task:report failure")
+            assert b'"truncated":false' in document and b"stage 1 stderr" not in document, document
+            sender.command(stage + " > report.err")
+            assert (root / "report.err").read_bytes() == raw
             sent = sender.command(f"b send-stderr @west trace %{report['id']} fai\t")
             assert "Saved trace in @west’s inbox".encode() in sent and b"bad" not in sent, sent
             assert b"note" in sender.command("b send @wes\tnote 'true'")

@@ -1377,11 +1377,18 @@ Start another session with the same `BLUSH_HOME` and `BLUSH_AS`.
 
 The preview identifies the original job and stage 2. Decode `base64` to
 get just `test\n`. The first program's progress message stays out.
-Without `--json` the command writes the saved bytes directly. Use the
-same `task:demo.compile failure` in `send-stderr` after review. The
+In the native terminal, run `stderr task:demo.compile failure` for the
+job number, stage, byte count and text in one read. Bash uses
+`b stderr task:demo.compile failure`. The label `complete` means a finished
+job with all observed bytes for that stage. `truncated` gives the retained
+suffix length. `incomplete` gives the stop reason even if the saved bytes
+fit. The terminal escapes controls and replaces invalid UTF-8. A pipe or
+file gets just the exact retained bytes.
+
+After review, reuse `task:demo.compile failure` in `send-stderr`. The
 `stderr --id demo.compile failure` form still works. In scripts, use
-`stderr task:$1 failure` or `stderr --id $1 failure` to pass a key as data. With a job number
-or local name use `stderr %41 failure` or `stderr %tests failure`.
+`stderr task:$1 failure` or `stderr --id $1 failure` to pass a key as data.
+With a job number or local name use `stderr %41 failure` or `stderr %tests failure`.
 To select a particular program, replace `failure` with a one-based number.
 
 The selector follows `failure_stage` exactly. A null value gives

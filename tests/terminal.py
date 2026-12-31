@@ -254,11 +254,13 @@ with tempfile.TemporaryDirectory() as home:
         assert all(c not in plain for c in "\x1b\x7f\x9b\u202e\u2028"), plain
         assert json.loads(plain)["stages"] == [["true", unusual]]
         assert b"no_failure_stage" in tty.command(b"stderr %saved fail\t")
-        tty.command(b"sh -c 'echo unrelated >&2' | sh -c 'echo target >&2; exit 3' & %broken --id demo.fail")
+        started = tty.command(b"sh -c 'echo unrelated >&2' | sh -c 'echo target >&2; exit 3' & %broken --id demo.fail")
+        broken = re.search(rb"%[0-9]+", started)[0]
         tty.command(b"wait %broken")
         for line in [b"stderr %bro\tfai\t", b"stderr --i\tdemo.fail failure", b"stderr task:demo.\tfai\t"]:
             seen = tty.command(line)
-            assert b"target\r\n" in seen and b"unrelated" not in seen, seen
+            assert broken + " stage 2 stderr  ·  complete  ·  7 bytes\r\ntarget\r\n".encode() in seen, seen
+            assert b"unrelated" not in seen
         assert b"trace" in tty.command(b"send-stderr peer trace %bro\tfai\t")
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
@@ -307,17 +309,31 @@ with tempfile.TemporaryDirectory() as home:
         assert not (Path(home) / "stale").exists()
         jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
         assert jobs[0]["code"] == 130 and jobs[0]["reason"] == "interrupted"
+        # A zero offset alone cannot prove that a stopped runner drained the pipes.
+        job = f"%{jobs[0]['id']}"
+        stopped = tty.command(f"stderr {job} failure".encode())
+        assert f"{job} stage 1 stderr  ·  incomplete (interrupted)  ·  0 bytes\r\n".encode() in stopped, stopped
         os.write(tty.fd, b"\x1b[200~touch bad\nexit\x1b[201~")
         tty.until(b"discarded")
         tty.until(mark)
         tty.command(b"sleep 8 & %nap")
         assert b"unterminated_single_quote" in tty.command(b"cancel '%na\t")
-        assert b"wait_timeout" in tty.command(b"let --any %next 50 %nap")
+        # The background acknowledgement can precede reservation. A short
+        # selection during that write can correctly report store_busy.
+        # Exercise the timeout with the sleeping worker already running.
+        deadline = time.monotonic() + 5
+        while True:
+            active = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
+            if active["phase"] == "Running":
+                break
+            assert active["phase"] == "Queued" and time.monotonic() < deadline, active
+            time.sleep(.005)
+        timeout = tty.command(b"let --any %next 50 %nap")
+        assert b"wait_timeout" in timeout, timeout
         assert b"unknown_job_name" in tty.command(b"inspect %next")
         assert b"printf" in tty.command(b"let --a\t%next 2000 %nap %check")
         assert b"remembered\r\n" in tty.command(b"%next.out")
         assert b"duplicate_job_name" in tty.command(b"let --any %next 0 %nap")
-        active = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
         os.write(tty.fd, f"output --wait 10000 {active['id']} err 0 && touch stale\r".encode())
         tty.interrupt_wait(home)
         assert not (Path(home) / "stale").exists()

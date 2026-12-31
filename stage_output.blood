@@ -40,7 +40,7 @@ priv struct StageError {
     id: u64, stage: u64, offset: u64, total: u64, truncated: bool, base64: str = "",
 }
 
-priv fn stage_error(home: str, job: Job, stage: u64, mut buf: std.bytes.Bytes) -> StageError
+priv fn stage_error(home: str, job: Job, stage: u64, mut buf: std.bytes.Bytes) -> (StageError, Option<str>)
     needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     if stage == 0 || stage > job.plan.stages.len() { fail Problem { error: "invalid_stage" } }
     let .Some(result) = job.outcome else { fail Problem { error: "stream_unavailable" } }
@@ -76,7 +76,11 @@ priv fn stage_error(home: str, job: Job, stage: u64, mut buf: std.bytes.Bytes) -
             if buf.len() != range.length { fail Problem { error: "stage_unavailable" } }
         }
     }
-    StageError { id: job.id, stage, offset: total - buf.len(), total, truncated: total > buf.len() }
+    let page = StageError { id: job.id, stage, offset: total - buf.len(), total, truncated: total > buf.len() }
+    // A forced stop can leave unread bytes even when the entire observed
+    // stream fits. Keep that distinction out of the wire document.
+    let stopped: Option<str> = if result.reason == "finished" { .None } else { .Some(result.reason.clone()) }
+    (move page, move stopped)
 }
 
 priv fn stage_document(move page: StageError, buf: std.bytes.Bytes) -> str {
@@ -100,12 +104,8 @@ priv fn prior_attachment(mut db: kv.KvDb, who: str, to: str, id: str, source: Ma
 priv fn stage_payload(home: str, job: Job, stage: u64) -> std.json.Value
     needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let buf = std.bytes.Bytes.new()
-    let page = stage_error(home, job, stage, mut buf)?
-    // A forced stop can leave unread bytes in the pipes, even if the
-    // retained suffix happens to cover every byte the runner counted.
-    if !(job.outcome is .Some(outcome) && outcome.reason == "finished") {
-        fail Problem { error: "stage_incomplete" }
-    }
+    let (page, stopped) = stage_error(home, job, stage, mut buf)?
+    if stopped is .Some(_) { fail Problem { error: "stage_incomplete" } }
     if page.truncated { fail Problem { error: "stage_truncated" } }
     payload(stage_document(move page, buf))?
 }
@@ -143,7 +143,7 @@ priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Rec
     post(mut db, who, to, id, body, .None, home, .Some(move source))?
 }
 
-priv fn read_stage_error(home: str, who: str, args: Vec<str>, mut buf: std.bytes.Bytes) -> StageError
+priv fn read_stage_error(home: str, who: str, args: Vec<str>, mut buf: std.bytes.Bytes) -> (StageError, Option<str>)
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let keyed = args.len() > 1 && args[1] == "--id"
     let first = if keyed { 2u64 } else { 1u64 }
@@ -162,16 +162,14 @@ priv fn read_stage_error(home: str, who: str, args: Vec<str>, mut buf: std.bytes
 priv fn show_stage_error(session: Session, args: Vec<str>, json: bool)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, std.sys.IoError, Problem } {
     let buf = std.bytes.Bytes.new()
-    let page = read_stage_error(session.home, session.who, args, mut buf)?
-    if json {
-        emit(stage_document(move page, buf), true)?
-    } else {
-        if session.interactive && page.truncated {
-            std.sys.Stdio.eprintln("  stage ${page.stage} · last ${buf.len()} of ${page.total} bytes")
-        }
-        std.sys.Stdio.write_out_no_sigpipe(buf.view_of())?
-        if session.interactive && buf.len() > 0 && buf.view_of()[buf.len() - 1] != '\n' {
-            std.sys.Stdio.write_out_no_sigpipe("\n")?
-        }
-    }
+    let (page, stopped) = read_stage_error(session.home, session.who, args, mut buf)?
+    if json { return emit(stage_document(move page, buf), true)? }
+    if !std.sys.Stdio.is_tty(1) { return std.sys.Stdio.write_out_no_sigpipe(buf.view_of())? }
+    let state = if stopped is .Some(reason) {
+        "incomplete (${std.text.escape_term_hazards(reason)})"
+    } else if page.truncated { "truncated" } else { "complete" }
+    let size = if page.truncated { "last ${buf.len()} of ${page.total} bytes" }
+        else if page.total == 1 { "1 byte" } else { "${page.total} bytes" }
+    std.sys.Stdio.write_out_no_sigpipe("  %${page.id} stage ${page.stage} stderr  ·  $state  ·  $size\n")?
+    std.sys.Stdio.write_out_no_sigpipe(diagnostic_text(buf.view_of()))?
 }

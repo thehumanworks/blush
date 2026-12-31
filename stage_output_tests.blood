@@ -70,8 +70,8 @@ priv fn saved_failure_trial(mut t: std.Tape) -> bool needs { std.sys.Fs }
         store.db.write_batch_with(batch, .Stable)?
     }
     let buf = std.bytes.Bytes.new()
-    let page = read_stage_error("/home", "me", ["stderr", "--id", key.clone(), "failure"], mut buf)?
-    page.id == 7 && page.stage == chosen + 1 && !page.truncated &&
+    let (page, stopped) = read_stage_error("/home", "me", ["stderr", "--id", key.clone(), "failure"], mut buf)?
+    stopped is .None && page.id == 7 && page.stage == chosen + 1 && !page.truncated &&
         std.bytes.eq(buf.view_of(), "stage-$chosen\n")
 }
 
