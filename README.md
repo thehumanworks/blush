@@ -74,6 +74,16 @@ agent guides, `help mail` for replies or `b --help` for every CLI option. Keep t
 commands such as `b start -- printf 'ready\n'`. Bare `start` looks for
 an executable with that name.
 
+To leave the native prompt, type `exit` or press Ctrl-D on an empty line.
+The caller receives the last status, initially 0. Use `exit STATUS` to report
+your own result. For example, after `task site.1 wait` confirms a deliberate
+cancellation with 130, `exit 0` tells the caller your assignment succeeded.
+The saved task still reports 130. Detached tasks continue after you leave.
+
+The status must be decimal digits from 0 through 255. A typo like `exit 256`
+keeps the prompt open with status 1. Use `exit` on its own line at the
+prompt. Native scripts and `-c` return the status of their work.
+
 ### Move between Blush and Bash
 
 | Where you are | Start a check | Find the result |

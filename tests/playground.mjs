@@ -50,6 +50,7 @@ for (const line of [
   "", failed, "%1.err | @review", "echo 'hello 🌎' | cat", "task verify -- make test",
   "echo \"oops", "wait %", "echo $1", "cd ''", "echo a |", "echo x > ./out",
   "make check && printf ok || echo oops", "echo bad; exit", "b --json tasks",
+  "exit '0255'", "exit 256", "exit 0 && true",
   "search", "search \"failed\" %1.err", "output %1.err 24 96", "cell offer review build reviewed",
   "web --json read https://example.org", "web shot", "web --json search \"Blood Browser\"",
   "echo 3 & %test", "records match /key bad", "records at /~3", "x".repeat(4096),

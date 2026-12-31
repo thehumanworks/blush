@@ -240,6 +240,7 @@ priv struct Guidance { error: str, hint: str }
 
 priv fn guidance(error: str) -> str {
     match error {
+        "invalid_exit_status" => "Use exit to return the last status or exit STATUS with decimal digits from 0 to 255.",
         "invalid_shell" => "Set BLUSH_SHELL to native or bash. You can also choose explicitly with blush --native or blush bash.",
         "terminal_required" => "Use a controlling terminal with stdin, stdout and stderr in the foreground. On a tool PTY without job control, try bash and start the program there.",
         "terminal_options" => "Run a terminal app without --json, --id or --timeout-ms. In a prompt started with a deadline, exit and reopen Blush without it.",
@@ -526,6 +527,7 @@ priv fn cli(move args: Vec<str>) -> u8
         }
         let line = move parsed.line
         if line.stages.is_empty() { return 0 }
+        if prompt_exit(line) { fail Problem { error: "prompt_only" } }
         check_terminal_io(line, opts)?
         if cli_entry(line) {
             let session = Session { home: "", who: "", cwd: current_directory(), interactive: false, locals: empty_bindings() }
@@ -554,6 +556,7 @@ priv fn cli(move args: Vec<str>) -> u8
     if !interactive && job_declaration(args) {
         fail Problem { error: "job_name_scope" }
     }
+    if !interactive && args[0] == "exit" { fail Problem { error: "prompt_only" } }
     // A direct argv bypasses parser preflight. Reject an empty directory
     // before session setup can create a home or mask the argument error.
     if !interactive && args[0] == "cd" && args.len() == 2 { check_directory_arg(args[1])? }

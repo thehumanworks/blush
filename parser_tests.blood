@@ -22,6 +22,23 @@ test "the terminal boundary depends on command shape and the executable, never a
     }
 }
 
+test "prompt exit preserves every status byte and never wraps another value into success" {
+    for code in 0..256 {
+        let scope = arguments(["-c", "", "00$code"])
+        let parsed = inspect_bound("b exit $1", mut scope)
+        assert parsed.diagnostic is .None && prompt_exit(parsed.line)
+        assert parse_exit_code(parsed.line.stages[0][1])? == code.to_u8()
+    }
+    for bad in ["''", "-1", "+1", "256", "000256", "18446744073709551616", "%1", "１２", "'2 '"] {
+        expect_diagnostic("exit $bad", "invalid_exit_status", 5, 5 + bad.len(), false)
+    }
+    for syntax in ["exit 1 2", "exit 0 &", "exit 0 | cat", "exit 0 > file", "false || exit 1", "exit 0 && true"] {
+        assert inspect_line(syntax).diagnostic is .Some(_)
+    }
+    assert prompt_exit(parse_line("exit")?)
+    assert !prompt_exit(parse_line("'exit' 0")?)
+}
+
 test "the jobs source consumes no executable stage and accepts only literal records filters" {
     let full = "jobs${std.text.repeat(" | records", MAX_STAGES)}"
     let line = parse_line(full)?
@@ -206,7 +223,7 @@ test "standalone builtins use catalog arity and preserve missing argument slots"
     }
     for text in ["cd /", "home", "jobs", "inspect %1", "wait 1", "cancel 1", "output 1 err 0 10",
                  "output --wait 100 %1 err 0 10", "inbox", "read id", "ack id", "send lin id 1", "reply id id2 1", "help git",
-                 "describe jobs", "complete ''", "complete --local 'git '", "exit"] {
+                 "describe jobs", "complete ''", "complete --local 'git '", "exit 0"] {
         assert inspect_line(text).diagnostic is .None
         expect_diagnostic("$text x", "usage", text.len() + 1, text.len() + 2, false)
     }

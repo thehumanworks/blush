@@ -1935,16 +1935,24 @@
     "schema_version": 1,
     "name": "exit",
     "kind": "builtin",
-    "summary": "Leave the interactive prompt.",
+    "summary": "Leave the native prompt. Bare exit or Ctrl-D on an empty line returns the last status, initially 0. Set a decimal status from 0 to 255 to report your own result. Detached tasks continue.",
     "options": [],
-    "arguments": [],
+    "arguments": [
+      {
+        "name": "status",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
     "arguments_with_option": [],
     "input": "none",
     "output": "none",
     "effects": [
       "end session"
     ],
-    "example": "exit"
+    "example": "exit 0"
   },
   {
     "schema_version": 1,

@@ -219,8 +219,11 @@ priv fn repl(mut session: Session, opts: Options) -> u8
             session.locals.remaining = EXPANSION_LIMIT
             let parsed = parse_bound(line, mut session.locals)?
             if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
-            if !parsed.line.stages.is_empty() && parsed.line.stages[0][0] == "exit" &&
-                !parsed.line.words[0][0].quoted { return status }
+            if prompt_exit(parsed.line) {
+                let args = parsed.line.stages[0]
+                if args.len() == 1 { return status }
+                return parse_exit_code(args[1])?
+            }
             if !parsed.following.is_empty() { check_modes(parsed, opts, false)? }
             else { check_terminal_io(parsed.line, opts)? }
             if direct_terminal(parsed, session.terminal_apps) {

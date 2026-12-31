@@ -364,8 +364,9 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "complete", summary: "Suggest completions without executing the line.",
         options: ["--local"], arguments: [ArgumentSpec { name: "line" }], output: "completion candidates",
         effects: ["read local context with --local"], example: "complete 'git st'" },
-    CommandSpec { name: "exit", summary: "Leave the interactive prompt.",
-        output: "none", effects: ["end session"], example: "exit" },
+    CommandSpec { name: "exit", summary: "Leave the native prompt. Bare exit or Ctrl-D on an empty line returns the last status, initially 0. Set a decimal status from 0 to 255 to report your own result. Detached tasks continue.",
+        arguments: [ArgumentSpec { name: "status", required: false }],
+        output: "none", effects: ["end session"], example: "exit 0" },
 
     // A deliberately small set of suggestions. Execution still forwards arbitrary argv.
     CommandSpec { name: "git", kind: "external", summary: "Work with Git repositories. For changed files use git status --porcelain=v1 -z --untracked-files=all --renames | records git-status. See help records for selection and path encoding.",

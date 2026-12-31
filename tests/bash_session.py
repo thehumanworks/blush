@@ -1,6 +1,7 @@
 """Compare actual Bash workloads and use Blush from one resident interpreter."""
 from contextlib import contextmanager
 import errno
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -57,9 +58,17 @@ class Shell:
         self.until(b"\n")
         return self.until()
 
-    def finish(self, code, *, native=False):
+    def native(self, text):
+        # Mail and job notifications can redraw the previous prompt.
+        # Cross the editor's submit and re-enable sequences before returning.
+        os.write(self.fd, text.encode() + b"\r")
+        self.until(b"\x1b[?2004l")
+        output = self.until(b"\x1b[?2004h")
+        return output + self.until()
+
+    def finish(self, code, *, send=None):
         # Drain through shell shutdown. Darwin may wait on outstanding PTY output.
-        os.write(self.fd, b"exit\r" if native else f"exit {code}\r".encode())
+        os.write(self.fd, send or f"exit {code}\r".encode())
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             if select.select([self.fd], [], [], .03)[0]:
@@ -119,6 +128,10 @@ with tempfile.TemporaryDirectory(prefix="blush boundary ") as directory:
                        BLUSH_AS="ada", LC_ALL=os.environ.get("LANG") or "C")
     private = run(binary, "-c", "b --private run -- printf CANARY", env=dict(environment, BLUSH_HOME="relative"))
     assert private.returncode == 0 and private.stdout == b"CANARY" and not home.exists()
+    for argv in [("exit", "0"), ("-c", "b exit 0"), ("script", "-")]:
+        before = run(binary, *argv, data=b"touch wrong\nexit 0\n")
+        assert before.returncode == 1 and b"prompt_only" in before.stderr, before
+        assert not (root / "wrong").exists() and not home.exists()
     for name in ("task", "b", "blush", "peers", "await"):
         decoy = root / name
         decoy.write_text('#!/bin/sh\necho external > selected\n')
@@ -158,7 +171,7 @@ b task check wait || blush task check err
             assert b"first\r\n" in sh.command("b task check out")
             assert b"native" in sh.command("exit")
             assert b"broken\r\n" in sh.command("task check err")
-            sh.finish(0, native=True)
+            sh.finish(0, send=b"exit\r")
         assert not json.loads(run(binary, "peers").stdout)["peers"]
     # isatty alone cannot establish foreground ownership. No fallback
     # launch or receipt when the caller supplied a PTY without control.
@@ -166,7 +179,7 @@ b task check wait || blush task check err
         sh.until()
         error = sh.command("touch wrong CANARY")
         assert b"terminal_required" in error and b"bash" in error, error
-        sh.finish(1, native=True)
+        sh.finish(1, send=b"exit\r")
     assert not (root / "CANARY").exists()
     command = 'unset -f b; PATH=/missing; "$BLUSH" --json task check'
     again = run(binary, "join", "ada", "--", "bash", "-c", command)
@@ -185,7 +198,41 @@ b task check wait || blush task check err
         assert b"[1]" in sh.command("false | true && touch wrong") and not (root / "wrong").exists()
         assert b"task_usage" in sh.command("task")
         assert b"  @ada" in sh.command("b && peers")
-        sh.finish(0, native=True)
+        sh.finish(0, send=b"exit\r")
+
+    # A successful assignment can end with a deliberately cancelled server.
+    # Override the prompt status without reading the store or losing other work.
+    with session() as sh:
+        sh.until()
+        sh.native("task live -- sh -c 'echo awake; exec sleep 20'")
+        assert b"awake" in sh.native("search --wait 5000 awake task:live:out")
+        sh.native("task site -- sleep 20")
+        sh.native("task site cancel")
+        end = sh.native("task site wait")
+        assert b"cancelled" in end and b"[130]" in end, end
+        cancelled = run(binary, "--json", "task", "site", "wait")
+        assert cancelled.returncode == 130
+        with (home / ".mail-v1.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            sh.finish(0)
+    again = run(binary, "--json", "task", "site", "wait")
+    assert again.returncode == 130 and again.stdout == cancelled.stdout
+    with session() as sh:
+        sh.until()
+        live = sh.native("b --json task live")
+        assert b'"Running"' in live, live
+        sh.native("task live cancel")
+        end = sh.native("task live wait")
+        assert b"cancelled" in end and b"[130]" in end, end
+        sh.finish(130, send=b"exit\r")
+    with session() as sh:
+        sh.until()
+        assert b"invalid_exit_status" in sh.native("exit 256")
+        sh.finish(1, send=b"\x04")
+    with session() as sh:
+        sh.until()
+        sh.native("let result '008'")
+        sh.finish(8, send=b"b exit $result\r")
 
 
 with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
@@ -435,7 +482,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"team inbox" in intro and b"@builder cell/builder" in intro, intro
         assert b"@builder" in member.command("team peers")
         assert "builder" in json.loads(run(binary, "team", "peers").stdout)["peers"]
-        member.finish(0, native=True)
+        member.finish(0, send=b"exit\r")
     environment["BLUSH_SHELL"] = "bash"
     with session("cell", "enter", "builder") as left, session("cell", "enter", "checker") as right:
         assert b"@builder cell/builder" in left.until()

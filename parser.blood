@@ -240,6 +240,25 @@ priv fn bad_word(error: str, word: WordSpan) -> Option<ParseDiagnostic> {
     .Some(ParseDiagnostic { error: error.clone(), start: word.start, end: word.end, incomplete: false })
 }
 
+priv fn decimal_digits(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() { if !std.text.is_ascii_digit(value.byte(i)) { return false } }
+    true
+}
+
+// A caller may treat zero as permission to proceed. Never wrap an
+// out-of-range value to a successful return code.
+priv fn parse_exit_code(value: str) -> u8 fails { Problem } {
+    if !decimal_digits(value) { fail Problem { error: "invalid_exit_status" } }
+    let code = std.num.parse_u64(value) ?? 256
+    if code > 255 { fail Problem { error: "invalid_exit_status" } }
+    code.to_u8()
+}
+
+priv fn prompt_exit(line: CommandLine) -> bool {
+    !line.stages.is_empty() && !line.words[0][0].quoted && line.stages[0][0] == "exit"
+}
+
 // Joining an empty relative path would silently reuse the previous cwd.
 priv fn check_directory_arg(value: str) fails { Problem } {
     if value.is_empty() { fail Problem { error: "empty_directory" } }
@@ -250,6 +269,7 @@ priv fn check_directory_arg(value: str) fails { Problem } {
 priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
     match arg.name {
         "variable" => check_name(value)?,
+        "status" => { let _ = parse_exit_code(value)? }
         "directory" => check_directory_arg(value)?,
         "job" | "before" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,

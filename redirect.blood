@@ -7,12 +7,6 @@ priv struct Redirects { input: str = "", output: str = "", mode: str = "" }
 @derive(std.Json)
 priv struct FileTarget { stage: u64, operator: SyntaxSpan, word: WordSpan }
 
-priv fn descriptor_number(value: str) -> bool {
-    if value.is_empty() { return false }
-    for i in 0..value.len() { if !std.text.is_ascii_digit(value.byte(i)) { return false } }
-    true
-}
-
 // Only the first stage may take a file in place of stdin. Once stdout is
 // redirected there can be no further pipe. File operands are never argv.
 priv fn scan_redirect(text: str, mut scope: Bindings, mut at: u64, mut line: CommandLine,
@@ -20,7 +14,7 @@ priv fn scan_redirect(text: str, mut scope: Bindings, mut at: u64, mut line: Com
     -> Option<ParseDiagnostic> {
     if args.is_empty() { return .Some(bad_byte("missing_command", at)) }
     let last = words[words.len() - 1]
-    if !last.quoted && last.end == at && descriptor_number(args[args.len() - 1]) {
+    if !last.quoted && last.end == at && decimal_digits(args[args.len() - 1]) {
         return bad_word("unsupported_descriptor", last)
     }
     let head = words[0]
