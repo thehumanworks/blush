@@ -76,6 +76,7 @@ priv linear struct ChangeReader {
     streams: Vec<i32> = [],
     cursor: u64 = 0,
     retry: bool = false,
+    from_empty: bool = false,
 }
 
 priv fn watch_reader(mut reader: ChangeReader, path: str, job: str = "") -> i32 needs { Native } {

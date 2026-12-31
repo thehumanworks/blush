@@ -25,14 +25,29 @@ priv fn next_notices(mut feed: ChangeReader, session: Session) -> str
     needs { std.sys.Fs, Native } fails { std.sys.IoError, kv.Error } {
     if session.home.is_empty() { return "" }
     let path = std.path.join(session.home, "mail-v1")
+    // Before the first manifest there can be no committed changes. Remember
+    // this baseline even if another process wins the lock and writes first.
+    if feed.fd < 0 && !feed.retry { feed.from_empty = !std.sys.Fs.exists("$path/CURRENT")? }
     let .Some(guard) = std.sys.Fs.try_lock_path(path)? else {
         feed.retry = true
         return ""
     }
-    let store = locked_store(path, move guard)?
-    defer release_store(move store)
     let delayed = feed.retry
     feed.retry = false
+    if feed.fd < 0 && feed.from_empty {
+        errdefer std.sys.Fs.Lock.release(move guard)
+        // Watch the empty directory itself. The first KV open still syncs
+        // its parent before publishing CURRENT. Leave recovery to KV if
+        // any files are present.
+        if !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 0o700)? }
+        feed.fd = watch_reader(mut feed, path)
+        if feed.fd < 0 || std.sys.Fs.list(path)?.is_empty() {
+            std.sys.Fs.Lock.release(move guard)
+            return if feed.fd < 0 { "notifications unavailable · run home" } else { "" }
+        }
+    }
+    let store = locked_store(path, move guard)?
+    defer release_store(move store)
     if feed.fd < 0 {
         feed.cursor = change_cursor(mut store.db)?
         // The lock stays held until the watch and baseline are both ready.

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,40 @@ class Prompt:
         if self.child.poll() is None:
             self.child.kill()
             self.child.wait(timeout=5)
+
+
+# One prompt watches the empty directory. A second has observed the same
+# empty home but cannot arm until after the first writer has committed.
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="reader", NO_COLOR="1", TERM="xterm")
+    readers = [Prompt()]
+    try:
+        readers[0].prompt()
+        assert not (Path(home) / "mail-v1" / "CURRENT").exists()
+        with (Path(home) / ".mail-v1.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            late = Prompt()
+            readers.append(late)
+            late.prompt()
+            late.child.send_signal(signal.SIGSTOP)
+            assert os.WIFSTOPPED(os.waitpid(late.child.pid, os.WUNTRACED)[1])
+        request("sender", "send", "reader", "first-mail", "null")
+        late.child.send_signal(signal.SIGCONT)
+        for term in readers:
+            term.until(b"first-mail")
+            term.until(mark)
+        # A second commit checks that both readers follow subsequent WAL
+        # appends and acts as a barrier for duplicate first notifications.
+        request("sender", "send", "reader", "next-mail", "null")
+        for term in readers:
+            term.until(b"next-mail")
+            term.until(mark)
+            assert term.output.count(b"first-mail") == 1, term.output
+            assert b"missed" not in term.output and b"unavailable" not in term.output, term.output
+        assert request("reader", "home")["pending"] == ["first-mail", "next-mail"]
+    finally:
+        for term in readers:
+            term.close()
 
 
 with tempfile.TemporaryDirectory() as home:
