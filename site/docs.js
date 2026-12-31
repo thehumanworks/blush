@@ -22,12 +22,13 @@ const nav = $('nav');
 function toggleMenu(open) {
   nav.classList.toggle('open', open);
   menu.setAttribute('aria-expanded', String(open));
-  $('main').inert = open;
+  $('#overview').inert = open;
+  $('.guide').inert = open;
 }
 menu.hidden = false;
 menu.onclick = () => toggleMenu(!nav.classList.contains('open'));
 nav.onclick = event => { if (event.target.closest('a')) toggleMenu(false); };
-all('.brand, .version').forEach(link => link.onclick = () => toggleMenu(false));
+all('.skip, .brand, .version').forEach(link => link.onclick = () => toggleMenu(false));
 matchMedia('(max-width: 910px)').onchange = () => toggleMenu(false);
 document.body.classList.add('enhanced');
 
@@ -115,6 +116,7 @@ function highlight(code) {
 function snippet(pre) {
   const block = element('div', '', 'snippet');
   const bar = element('div', pre.dataset.label || 'Shell', 'code-bar');
+  bar.prepend(icon('terminal'));
   const code = pre.querySelector('code');
   pre.replaceWith(block);
   block.append(bar, pre);
@@ -157,7 +159,7 @@ const index = all('h1,h2,h3,h4').map(heading => {
   for (let node = heading.nextElementSibling; node && node.tagName !== 'H3'; node = node.nextElementSibling) {
     body += ' ' + node.textContent;
   }
-  return {id: heading.id || heading.parentElement.id, title, context, body};
+  return {id: heading.id || heading.parentElement.id || section.id, title, context, body};
 });
 
 function usage(entry) {

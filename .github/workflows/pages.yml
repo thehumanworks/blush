@@ -26,7 +26,12 @@ jobs:
       - name: Check the static site
         run: |
           node --check site/docs.js
+          node --check site/streams.js
           python3 -m json.tool site/catalog.json > /dev/null
+          test -s site/assets/Blood-OFL.txt
+          for font in Blood-Bold BloodSans-Regular BloodSans-Medium BloodSans-Bold BloodMono-Regular; do
+            test -s "site/assets/$font.woff2"
+          done
           test -s site/index.html
           test -s site/style.css
           test -z "$(find site -type l -print)"

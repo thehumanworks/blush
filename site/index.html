@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0e0c0f">
+  <meta name="theme-color" content="#0b090b">
   <title>Blush Docs · A shell for coding agents</title>
   <meta name="description" content="Install Blush, run detached jobs, read saved output and hand off failures between coding agents. Includes shell syntax, JSON examples and a searchable command reference.">
   <meta property="og:type" content="website">
@@ -17,14 +17,21 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="blush.svg" type="image/svg+xml">
   <link rel="alternate" href="catalog.json" type="application/json" title="Blush command catalog">
+  <link rel="preload" href="assets/Blood-Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/BloodSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script defer src="docs.js"></script>
+  <script defer src="streams.js"></script>
 </head>
 <body>
-<a class="skip" href="#overview">Skip to documentation</a>
+<a class="skip" href="#quickstart">Skip to documentation</a>
 
 <!-- The page uses local SVG symbols so the navigation works offline. -->
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m8 0h8"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5V19M16 5V19"/></symbol>
+  <symbol id="json" viewBox="0 0 24 24"><path d="M9 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h2M15 3h2q2 0 2 2v4q0 3 3 3-3 0-3 3v4q0 2-2 2h-2"/></symbol>
   <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
   <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
   <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
@@ -39,17 +46,41 @@
       <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
     </button>
     <a class="brand" href="#overview"><img src="blush.svg" width="29" height="33" alt="">Blush</a>
-    <span class="divider">/</span><span class="docs">Docs</span>
+    <a class="version" href="#releases" title="Source candidate and releases">0.1.0-rc.6</a>
+    <div class="links">
+      <a href="#quickstart">Guide</a>
+      <a href="#commands">Commands</a>
+      <a href="#agents">For agents</a>
+    </div>
     <button id="search" hidden aria-label="Search docs" aria-keyshortcuts="Control+k Meta+k /">
       <svg><use href="#search-icon"/></svg><span>Search docs</span><kbd>Ctrl K</kbd>
     </button>
-    <a class="version" href="#releases" title="Source candidate and releases">0.1.0-rc.6</a>
     <a class="github" href="https://github.com/thehumanworks/blush" aria-label="Blush on GitHub">
       <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 .5a11.8 11.8 0 0 0-3.7 23c.6.1.8-.2.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1a2.5 2.5 0 0 1 .7-1.6c-2.6-.3-5.4-1.3-5.4-5.9a4.6 4.6 0 0 1 1.2-3.2 4.2 4.2 0 0 1 .1-3.2s1-.4 3.3 1.2a11.2 11.2 0 0 1 6 0c2.3-1.6 3.3-1.2 3.3-1.2.4 1 .4 2.2.1 3.2a4.6 4.6 0 0 1 1.2 3.2c0 4.6-2.8 5.6-5.4 5.9.4.3.8 1.1.8 2.2v3.2c0 .4.2.7.8.6A11.8 11.8 0 0 0 12 .5Z"/></svg>
       <span>GitHub</span><svg><use href="#external"/></svg>
     </a>
   </div>
 </header>
+
+<main>
+<section id="overview">
+  <figure id="hero-art" aria-hidden="true">
+    <canvas></canvas>
+    <img src="assets/blush.webp" width="1254" height="1254" alt="" fetchpriority="high">
+  </figure>
+  <div class="intro">
+    <h1>Blush</h1>
+    <p class="tagline">A shell for coding agents.</p>
+    <p>Start a build, close the terminal, then inspect the result or hand it off to another agent. Written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+    <div class="actions">
+      <a href="#quickstart">Quickstart <svg><use href="#arrow"/></svg></a>
+      <a href="catalog.json" type="application/json"><svg><use href="#json"/></svg> JSON catalog</a>
+    </div>
+    <button id="motion" hidden aria-label="Pause animation" title="Pause animation">
+      <svg><use href="#pause"/></svg>
+    </button>
+  </div>
+</section>
 
 <div class="layout">
   <nav id="navigation" aria-label="Documentation">
@@ -98,23 +129,8 @@
     </a>
   </nav>
 
-  <main>
-    <section id="overview">
-      <figure id="hero-art" aria-hidden="true">
-        <img src="assets/blush.webp" width="1254" height="1254" alt="" fetchpriority="high">
-      </figure>
-      <div class="intro">
-        <h1>Blush</h1>
-        <p class="tagline">A shell for coding agents.</p>
-        <p>Start a build, close the terminal, then inspect the result or hand it off to another agent. Written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
-        <div class="actions">
-          <a href="#quickstart">Quickstart <svg><use href="#arrow"/></svg></a>
-          <a href="#commands">Command reference <svg><use href="#arrow"/></svg></a>
-        </div>
-      </div>
-    </section>
-
-    <section id="quickstart">
+  <div class="guide">
+    <section id="quickstart" tabindex="-1">
       <h2>Quickstart</h2>
       <p>Start in your usual shell. To try the <a href="#releases">reviewed rc.6 revision</a>, clone it into a new directory. If you already have a checkout, enter it and skip to the build for your platform.</p>
       <pre data-label="Reviewed source · both platforms"><code>git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc6 &amp;&amp;
@@ -515,8 +531,9 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
     </section>
 
     <footer><a href="#overview">Back to top ↑</a><a href="https://github.com/thehumanworks/blush/blob/main/site/index.html">Edit this page <svg><use href="#external"/></svg></a></footer>
-  </main>
+  </div>
 </div>
+</main>
 
 <dialog aria-label="Search documentation">
   <form method="dialog">
