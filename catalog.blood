@@ -46,6 +46,9 @@ priv const JOB_ARG: ArgumentSpec = ArgumentSpec { name: "job" }
 priv const STAGE_ARG: ArgumentSpec = ArgumentSpec { name: "stage", hints: ["failure"] }
 priv const OUTPUT_STREAM: ArgumentSpec = ArgumentSpec { name: "stream", required: false, choices: STREAMS }
 priv const OUTPUT_LIMIT: ArgumentSpec = ArgumentSpec { name: "limit", required: false }
+priv const SEARCH_ARGS: Vec<ArgumentSpec> = [
+    ArgumentSpec { name: "text" }, ArgumentSpec { name: "target", required: false },
+]
 priv const WAIT_OUTPUT_ARGS: Vec<ArgumentSpec> = [
     ArgumentSpec { name: "timeout_ms" }, JOB_ARG, OUTPUT_STREAM,
     ArgumentSpec { name: "offset", required: false }, OUTPUT_LIMIT,
@@ -250,17 +253,29 @@ priv const COMMANDS: Vec<CommandSpec> = [
         options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }, STAGE_ARG],
         arguments: [JOB_ARG, STAGE_ARG], output: "raw bytes or JSON with id, stage, offset, total, truncated and base64",
         effects: ["reconcile jobs", "read capture"], example: "stderr --id ci42.tests failure" },
+    CommandSpec { name: "search",
+        summary: "Find literal text in saved output, newest jobs first under BLUSH_AS. Select one stream by job number in this home or by your task key. No new job or index.",
+        forms: ["search [--cursor CURSOR | --] TEXT [TARGET]", "search --wait TIMEOUT_MS TEXT TARGET"],
+        options: ["--wait", "--cursor", "--"], arguments: SEARCH_ARGS,
+        arguments_with_option: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "text" }, ArgumentSpec { name: "target" }],
+        option_forms: [OptionForm { option: "--cursor", arguments: [ArgumentSpec { name: "search_cursor" }, ArgumentSpec { name: "text" }, ArgumentSpec { name: "target", required: false }] },
+                       OptionForm { option: "--", arguments: SEARCH_ARGS }],
+        input: "TEXT is case sensitive, 1 to 1024 bytes. Use -- for a literal option. TARGET is %41.out, %41.err, task:KEY:out or task:KEY:err.",
+        output: "Each page checks up to 16 jobs and reads up to 9 MiB. Up to 16 overlapping matches include ref, byte offset, exclusive end, phase, code, source and escaped preview. Check coverage and partial on every page. Resume with --cursor NEXT and the same text and target. Read from a match with output %41.err 256 80. With --wait, matched exits 0, timeout 124, absent 1 and inconclusive 125.",
+        effects: ["read saved jobs and captures", "reconcile jobs when waiting"], example: "search 'permission denied'" },
     CommandSpec { name: "output", result: WINDOW_RESULT, summary: "Read a byte window. Defaults are out, offset 0 and limit 4096. Use tail for the last bytes. With --wait TIMEOUT_MS before JOB, wait for bytes at a numeric offset or for the job to finish. Pipe complete streams with %41.out or %41.err.",
+        forms: ["output JOB [out|err [OFFSET|tail [LIMIT]]]", "output --wait TIMEOUT_MS JOB [out|err [OFFSET [LIMIT]]]",
+                "output %JOB.STREAM [OFFSET|tail [LIMIT]]", "output --wait TIMEOUT_MS %JOB.STREAM [OFFSET [LIMIT]]"],
         options: ["--wait"], arguments_with_option: WAIT_OUTPUT_ARGS,
         arguments: [JOB_ARG, OUTPUT_STREAM, ArgumentSpec { name: "offset", required: false, hints: ["tail"] }, OUTPUT_LIMIT],
-        output: "raw bytes or JSON window with base64 data. Resume at next. A timeout returns state timeout with next unchanged.", effects: ["reconcile jobs", "read capture"],
+        output: "Escaped text on a terminal, exact bytes in a pipe or redirect, or JSON with base64 data. Resume at next. A timeout returns state timeout with next unchanged.", effects: ["reconcile jobs", "read capture"],
         example: "output %41 err 0 4096" },
 
     CommandSpec { name: "inbox", summary: "List up to 16 pending messages, oldest first. The terminal names your inbox and previews short messages. In a cell, use team inbox for shared mail.",
         output: "Inbox index, or complete messages and the more flag with --json or a pipe", effects: ["read mail"], example: "inbox" },
     CommandSpec { name: "read", summary: "Read a message without acknowledging it. Use out or err for a copied stream and stderr for a single stage diagnostic, even after the original log expires. Terminals show escaped text.",
         arguments: [MESSAGE_ARG, ArgumentSpec { name: "attachment", choices: ["stderr", "out", "err"], required: false }],
-        output: "Message and pending state. With an attachment, exact bytes in a pipe or a stage or output record with --json.", effects: ["read mail"],
+        output: "Message and pending state. With a copied attachment, exact bytes in a pipe or a stage or output record with --json. A local %41.err | @peer sends a reference only. Read %41.err while its bytes are still available.", effects: ["read mail"],
         example: "read review" },
     CommandSpec { name: "send", summary: "Send up to 16 KiB of JSON to a peer such as lin or @lin, even before they join. IDs stay taken in this home after ack or reply. + or +topic makes a new delivery every time. For safe retries, choose a literal ID before sending and repeat the same sender, peer, ID and body.",
         arguments: [ArgumentSpec { name: "peer" }, NEW_ID_ARG, ArgumentSpec { name: "json" }],
@@ -434,7 +449,21 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("Keep each declaration on its own line. Selection succeeds for a failed job.\n")
         text.push("Read %first.err for evidence. Use wait to check the exit status.\n")
     }
+    if spec.name == "search" {
+        text.push("\nRun a service directly, then use a separate check before relying on it.\n")
+        text.push("  task site.1 -- python3 -u -m http.server 8123 --bind 127.0.0.1\n")
+        text.push("  search --wait 5000 'Serving HTTP' task:site.1:out\n")
+        text.push("  curl -fsSI --max-time 2 http://127.0.0.1:8123/\n  task site.1 cancel\n")
+        text.push("A match can outlive the service. Check phase and health. A timeout leaves the\n")
+        text.push("task running. Cancellation targets the job group. Detached daemons can survive.\n")
+    }
+    if spec.name == "output" || spec.name == "inspect" || spec.name == "refs" {
+        text.push("\nA home keeps up to 64 captures. Receipts and copied attachments survive\n")
+        text.push("capture expiry. Sending a reference alone does not preserve the bytes.\n")
+        text.push("Use send-stderr to copy one complete stage diagnostic. See help read.\n")
+    }
     if spec.name == "jobs" {
+        text.push("\nFind saved text by running search 'failed'. Narrow it with search 'failed' %41.err.\n")
         text.push("\n  jobs | records each | records where code 1 | records get id\n")
         text.push("This foreground job sees the 16 most recent jobs plus older active jobs\n")
         text.push("before its own submission. Only records filters may follow jobs.\n")

@@ -54,6 +54,7 @@ task tests.1 err | tail -n 20
 save arguments and output in plaintext. Look for the
 job number and exit code in the next prompt, for example `%41` and `[23]`.
 The prompt shortens on narrow screens. Use `jobs` to find older receipts.
+Remember an error but lost the job number? Try [`search 'failed'`](#find-a-diagnostic-by-text).
 Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
 Only run trusted programs and keep secrets out of saved commands and output.
 
@@ -1090,6 +1091,47 @@ cursor is ahead of this home. In either case, get a fresh cursor **before**
 reading `home` and `inbox`, then resume from that cursor. A home upgraded
 from an older build starts at zero with no events for earlier activity.
 
+## Find a diagnostic by text
+
+Open another terminal with the same home and agent name. Search the saved
+bytes, including stderr from an earlier failure after a later test passed.
+The search is local and creates no job. These examples use native Blush.
+
+```text
+search 'LedgerMismatch'
+search 'LedgerMismatch' task:tests.1:err
+b --json search 'LedgerMismatch' %41.err
+```
+
+A match gives a reference, byte range, job status and short preview.
+If a filter produced the match, `source` points to its input. Prefer the
+original failed job. For a match at `%41.err 2800020..2800034`, use the
+reference directly to read 80 bytes or share the location with a peer.
+
+```text
+output %41.err 2800020 80
+send review +trace '{"ref":"%41.err","offset":2800020,"code":23}'
+```
+
+References only work in the same home while the capture exists.
+Use [a copied stage diagnostic](#send-just-one-stages-stderr) if a complete
+copy is appropriate. Review sensitive output before sharing.
+
+Search matches case-sensitive UTF-8 text literally, including overlapping
+occurrences. Use `search -- '--help'` for option-like text. Each page
+examines up to 16 recent job records, reads up to 9 MiB and returns up to
+16 matches. By default only your own jobs are searched. Explicit numeric
+references can select another agent's job in this shared home.
+
+With `b --json search`, keep `matches[].ref`, `offset` and exclusive `end`.
+When `next` is non-null, continue with `search --cursor NEXT TEXT` and
+repeat the same optional target, even for an empty page. Inspect
+`coverage` on **every** page. A continuation can make `partial` true.
+A retained gap, expiry, unknown outcome or live stream also prevents
+claiming a complete negative result. A match never spans missing bytes.
+An active stream at its retention limit reports `capped`. Check again
+after it finishes to search any saved suffix.
+
 ## Find a job when you lost its ID
 
 If you still have its [request key](#recover-a-job-by-request-key),
@@ -1246,6 +1288,35 @@ shell source. Pass arbitrary data as arguments.
 
 ## Wait for a readiness signal
 
+Start the service directly and wait for a literal marker, even if the
+program writes it in pieces. Use a fresh key for a new service instance.
+
+```text
+task site.1 -- python3 -u -m http.server 8123 --bind 127.0.0.1
+b --json search --wait 5000 'Serving HTTP' task:site.1:out
+curl -fsSI --max-time 2 http://127.0.0.1:8123/
+task site.1 cancel
+```
+
+You can leave after the first line. Rejoin to run the second. A match
+only establishes that the bytes were observed. Check the job's `phase`
+and probe the service separately. The log still matches after cancellation.
+An expired deadline leaves the task running. A zero deadline checks the
+currently retained bytes once. A daemon that leaves the process group
+can outlive cancellation. See the [service playbook](playbooks/service.md).
+
+| Search state | Exit | What it means |
+| --- | ---: | --- |
+| `matched` | 0 | The exact byte range is present. |
+| `absent` | 1 | The complete, finished stream has no match. |
+| `timeout` | 124 | The wait budget elapsed without observing the literal. |
+| `inconclusive` | 125 | Coverage is incomplete. Inspect `coverage` and the job. |
+
+Read the JSON on stdout even for nonzero outcomes. Ordinary command
+errors such as `request_not_found` use stderr and have no search state.
+
+### Read at a known offset
+
 On `main`, `output --wait TIMEOUT_MS JOB [STREAM [OFFSET [LIMIT]]]` waits
 for one window at a numeric byte offset. It returns as soon as the selected
 bytes are available or the job reaches a final state. With `--json`, a quiet
@@ -1303,8 +1374,10 @@ The `tail` keyword is for completed output and cannot be used with `--wait`.
 - Foreground commands echo their output by default. With `--json` they
   return one outcome record instead. Background submission returns a receipt.
   Poll `inspect` for status or use `wait` to get the final record and exit code.
-- `output ID [out|err [OFFSET|tail [LIMIT]]]` reads raw bytes. Defaults are stdout,
-  byte zero and 4096 bytes. The maximum window is 65536 bytes. With `--json`,
+- `output ID [out|err [OFFSET|tail [LIMIT]]]` accepts a stream reference
+  directly, as in `output %15.err 128 80`. A terminal gets escaped text.
+  Pipes and redirects get exact bytes. Defaults are stdout, byte zero
+  and 4096 bytes. The maximum window is 65536 bytes. With `--json`,
   decode `base64` and resume at `next`. Each reader owns its offset.
 - A window reports `more`, `live` or `eof`. A retained prefix ends in `gap`
   if bytes were discarded. Other states include `expired`, `unavailable`

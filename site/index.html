@@ -301,6 +301,18 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>This gives all three jobs one two-second wait. If several results are ready, the first argument wins. Save the report on stdout even when the job failed. Remove its <code>id</code> from your list before waiting again. Other readers can still retrieve it.</p>
       <p>With empty stdout, check stderr. <code>wait_timeout</code> means no result was ready. <code>store_busy</code> means the lock was unavailable. Both exit 1 and leave the jobs alone. Use <code>0</code> for a single attempt.</p>
 
+      <h3 id="log-search">Find a failure by its text</h3>
+      <p>When the last test passes, the earlier failure can still matter. Search your saved output and pass a match’s reference and byte offset directly to another reader in this home.</p>
+      <pre data-label="Native Blush"><code>search 'LedgerMismatch'
+output %41.err 2800020 80
+send review +trace '{"ref":"%41.err","offset":2800020,"code":23}'</code></pre>
+      <p>Use the actual reference and offset from your match. <code>b --json search</code> returns up to 16 matches. Continue with <code>search --cursor NEXT TEXT</code> and the same optional target. Check every page’s <code>coverage</code>. A gap can hide evidence. A reference can expire. Searching creates no job.</p>
+      <h3 id="service">Wait for a service</h3>
+      <pre data-label="Native Blush"><code>task site.1 -- python3 -u -m http.server 8123 --bind 127.0.0.1
+search --wait 5000 'Serving HTTP' task:site.1:out
+curl -fsSI --max-time 2 http://127.0.0.1:8123/
+task site.1 cancel</code></pre>
+      <p>Rejoin another terminal under the same identity to wait or cancel. A marker tells you what appeared in the log. Check the phase and probe the live endpoint too. A timeout leaves the job running. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#wait-for-a-readiness-signal">Handle all four results</a>.</p>
       <h3 id="streams">Read saved streams</h3>
       <p>In joined Bash, give <code>b</code> the exact reference from a job receipt. Press Tab after <code>b %41.</code> to see retained streams. Use the actual job number in this home.</p>
       <pre data-label="Inside Blush · main"><code>b %41

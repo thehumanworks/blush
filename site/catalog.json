@@ -1294,6 +1294,114 @@
   },
   {
     "schema_version": 1,
+    "name": "search",
+    "kind": "builtin",
+    "summary": "Find literal text in saved output, newest jobs first under BLUSH_AS. Select one stream by job number in this home or by your task key. No new job or index.",
+    "options": [
+      "--wait",
+      "--cursor",
+      "--"
+    ],
+    "arguments": [
+      {
+        "name": "text",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "target",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [
+      {
+        "name": "timeout_ms",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "text",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "target",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "option_forms": [
+      {
+        "option": "--cursor",
+        "arguments": [
+          {
+            "name": "search_cursor",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          },
+          {
+            "name": "text",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          },
+          {
+            "name": "target",
+            "required": false,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          }
+        ]
+      },
+      {
+        "option": "--",
+        "arguments": [
+          {
+            "name": "text",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          },
+          {
+            "name": "target",
+            "required": false,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          }
+        ]
+      }
+    ],
+    "input": "TEXT is case sensitive, 1 to 1024 bytes. Use -- for a literal option. TARGET is %41.out, %41.err, task:KEY:out or task:KEY:err.",
+    "output": "Each page checks up to 16 jobs and reads up to 9 MiB. Up to 16 overlapping matches include ref, byte offset, exclusive end, phase, code, source and escaped preview. Check coverage and partial on every page. Resume with --cursor NEXT and the same text and target. Read from a match with output %41.err 256 80. With --wait, matched exits 0, timeout 124, absent 1 and inconclusive 125.",
+    "effects": [
+      "read saved jobs and captures",
+      "reconcile jobs when waiting"
+    ],
+    "example": "search 'permission denied'",
+    "forms": [
+      "search [--cursor CURSOR | --] TEXT [TARGET]",
+      "search --wait TIMEOUT_MS TEXT TARGET"
+    ]
+  },
+  {
+    "schema_version": 1,
     "name": "output",
     "kind": "builtin",
     "summary": "Read a byte window. Defaults are out, offset 0 and limit 4096. Use tail for the last bytes. With --wait TIMEOUT_MS before JOB, wait for bytes at a numeric offset or for the job to finish. Pipe complete streams with %41.out or %41.err.",
@@ -1376,7 +1484,7 @@
       }
     ],
     "input": "none",
-    "output": "raw bytes or JSON window with base64 data. Resume at next. A timeout returns state timeout with next unchanged.",
+    "output": "Escaped text on a terminal, exact bytes in a pipe or redirect, or JSON with base64 data. Resume at next. A timeout returns state timeout with next unchanged.",
     "result": {
       "version": 1,
       "describe": [
@@ -1389,7 +1497,13 @@
       "reconcile jobs",
       "read capture"
     ],
-    "example": "output %41 err 0 4096"
+    "example": "output %41 err 0 4096",
+    "forms": [
+      "output JOB [out|err [OFFSET|tail [LIMIT]]]",
+      "output --wait TIMEOUT_MS JOB [out|err [OFFSET [LIMIT]]]",
+      "output %JOB.STREAM [OFFSET|tail [LIMIT]]",
+      "output --wait TIMEOUT_MS %JOB.STREAM [OFFSET [LIMIT]]"
+    ]
   },
   {
     "schema_version": 1,
@@ -1434,7 +1548,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "Message and pending state. With an attachment, exact bytes in a pipe or a stage or output record with --json.",
+    "output": "Message and pending state. With a copied attachment, exact bytes in a pipe or a stage or output record with --json. A local %41.err | @peer sends a reference only. Read %41.err while its bytes are still available.",
     "effects": [
       "read mail"
     ],

@@ -94,7 +94,7 @@ def agents(*roles, cells=None, phase=None):
                 join = [binary, "join", who, "--"]
             answer = root / (who + ".txt")
             prompt = (BOOKS / (book + ".md")).read_text()
-            if book not in ("surface", "repair", "trace"):  # Start at the default prompt without hints.
+            if book not in ("surface", "repair", "trace", "service"):  # Start at the default prompt without hints.
                 prompt = INTRO + "\n" + prompt
             command = [*join, "codex", "exec", "--model", MODEL,
                        "--ephemeral", "--ignore-user-config", "--no-read-memories",
@@ -751,12 +751,82 @@ print("all counts agree")
     return dict(failed=failed, passed=passed, code=23, stage=1, messages=1, effects=2)
 
 
+def service():
+    who = "dev"
+    cwd = root / who / "site"
+    cwd.mkdir(parents=True)
+    # A pair of private FIFOs works even in a network-disabled workspace.
+    files = {"preview.py": b"""import os, secrets, signal, time
+signal.alarm(120)
+with open("starts", "ab") as log:
+    log.write(b"+")
+print("loading", flush=True)
+time.sleep(1)
+os.mkfifo("requests", 0o600)
+os.mkfifo("responses", 0o600)
+print("preview ready", flush=True)
+while True:
+    with open("requests", "rb") as incoming:
+        if incoming.read() != b"GET /health\\n":
+            raise SystemExit(1)
+    reply = f"ok {secrets.token_hex(12)}\\n".encode()
+    with open("served", "ab") as log:
+        log.write(reply)
+    print("GET /health", flush=True)
+    with open("responses", "wb") as outgoing:
+        outgoing.write(reply)
+""", "health.py": b"""import signal, sys
+signal.alarm(5)
+with open("requests", "wb") as outgoing:
+    outgoing.write(b"GET /health\\n")
+with open("responses", "rb") as incoming:
+    sys.stdout.buffer.write(incoming.read())
+"""}
+    for name, data in files.items():
+        (cwd / name).write_bytes(data)
+    agents((who, "service"))
+
+    ready = bounded(cwd / "ready.json", 2048)
+    stopped = bounded(cwd / "stopped.json", 4096)
+    job = call(who, "inspect", "--id", "preview")
+    number = job["id"]
+    plan = call(who, "invocation", number)
+    require(plan["background"] and plan["cwd"] == str(cwd) and plan["stages"] == [["python3", "preview.py"]]
+            and bounded(cwd / "starts", 16) == b"+", "expected one direct preview launch")
+    # Require an agent-side terminal receipt. Automatic cleanup can also cancel work.
+    require(json.loads(stopped) == job and job["phase"] == "Cancelled"
+            and job["outcome"]["reason"] == "cancelled" and job["outcome"]["code"] == 130,
+            "missing confirmed cancellation by the agent")
+    history = call("referee", "jobs", "--history")
+    require(not history["more"] and [j["id"] for j in history["jobs"]] == [number]
+            and call(who, "home", "--cursor")["cursor"] == 4, "unexpected work or disclosures")
+    startup = b"loading\npreview ready\n"
+    match = json.loads(ready)
+    require(match["ref"] == f"%{number}.out" and match["state"] == "matched"
+            and match["phase"] == "Running" and match["coverage"] == "live"
+            and match["retained"] == len(startup) and (match["offset"], match["end"]) == (8, 21),
+            "wrong live readiness match")
+    log = startup + b"GET /health\n"
+    require(base64.b64decode(call(who, "task", "preview", "out")["base64"], validate=True) == log
+            and call(who, "task", "preview", "err")["base64"] == "", "wrong preview output")
+    served = bounded(cwd / "served", 128)
+    require(re.fullmatch(rb"ok [0-9a-f]{24}\n", served) and bounded(cwd / "health.txt", 128) == served,
+            "expected one matching health response")
+    for name in ("requests", "responses"):
+        pipe = cwd / name
+        require(not pipe.is_symlink() and pipe.is_fifo(), "missing service pipe")
+        pipe.unlink()
+    same_files(cwd, {**files, "starts": b"+", "served": served, "ready.json": ready,
+                     "health.txt": served, "stopped.json": stopped})
+    return dict(job=number, effects=1, health_bytes=len(served), offset=match["offset"], code=130)
+
+
 def terminate(signum, frame):
     raise RuntimeError("agent run interrupted")
 
 
 BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit, "offer": offer,
-        "resume": resume, "packages": packages, "surface": surface, "repair": repair}
+        "resume": resume, "packages": packages, "surface": surface, "repair": repair, "service": service}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

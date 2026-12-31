@@ -557,6 +557,25 @@ process succeeded. Only the supervisor sees all stage outcomes. For
 effects, verify a completed selection first. Use a consumer that takes
 literal names and check its behavior on empty input.
 
+## Search and marker waits
+
+[Search](../search.blood) takes a bounded page of job metadata, drops
+the store lock and reads 64 KiB windows. One page can scan the first
+8 MiB, any retained suffix and the overlap needed for a 1024-byte match.
+Repeated reads count toward the 9 MiB limit. The cursor names the next
+untested start in producer byte coordinates. It carries no query or log
+text. Keep the same query, target and home. An intervening eviction can
+change coverage. The [Blood property](../search_tests.blood) compares
+paged matches with an exhaustive scan across generated binary data.
+
+The [waiting form](../search_wait.blood) arms watches before sampling.
+It retains at most one literal minus one byte across reads and discards
+that overlap at a gap. A wake is a hint to resample. A single deadline
+covers store contention, backlog and subsequent reads. Each reader has
+its own position. A successful match can be historical. The shell never
+infers liveness or restarts a task from the text. See [saved output](../tests/search.py)
+and [service lifecycle](../tests/search_wait.py).
+
 ## Job queries
 
 In `jobs | records each`, the dashboard supplies input and the first

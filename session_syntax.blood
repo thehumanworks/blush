@@ -92,6 +92,9 @@ priv fn check_session_args(args: Vec<str>, words: Vec<WordSpan>) fails { Problem
     let n = args.len()
     match args[0] {
         "task" | "tasks" => check_task_args(args)?,
+        "search" if args[1] == "--cursor" => {
+            check_search_scope(search_cursor(args[2])?, if n > 4 { args[4].clone() } else { "" })?
+        }
         "batch" => {
             if n > 2 && args[2].starts_with("--") && variable_word(words[2]) {
                 fail Problem { error: "dynamic_command" }

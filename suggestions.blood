@@ -88,7 +88,9 @@ priv fn suggest_keys(mut result: Suggestions, session: Session, prefix: str, tag
     let store = connect_store(session.home)?
     defer release_store(move store)
     task_keys(store.db, session.who, prefix[start..]) { key =>
-        if tagged { offer(mut result, "task:$key", "task", "request key") }
+        if result.expected == "target" {
+            for stream in STREAMS { offer(mut result, "task:$key:$stream", "stream", "task output") }
+        } else if tagged { offer(mut result, "task:$key", "task", "request key") }
         else { offer(mut result, key, "task", "request key") }
         !result.more
     }?
@@ -99,7 +101,8 @@ priv fn suggest_keys(mut result: Suggestions, session: Session, prefix: str, tag
 priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str, names_only: bool = false)
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if result.expected != "message" && (prefix.is_empty() || prefix == "%" || named_job(prefix)) {
-        if result.expected == "reference" && prefix.contains(".") {
+        let streams = result.expected == "reference" || result.expected == "target"
+        if streams && prefix.contains(".") {
             let end = variable_end(prefix, 1)
             if session.locals.jobs.get_view(prefix[1..end]) is .Some(.Some(id)) {
                 suggest_streams(mut result, prefix, id, session.home, prefix[..end])?
@@ -109,8 +112,8 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str, 
         for name in session.locals.jobs.keys_view() {
             if prefix.len() > 1 && !name.starts_with(prefix[1..]) { continue }
             let tag = "%$name"
-            offer(mut result, tag, "job", "session job")
-            if result.expected == "reference" {
+            if result.expected != "target" { offer(mut result, tag, "job", "session job") }
+            if streams {
                 if session.locals.jobs.get_view(name) is .Some(.Some(id)) {
                     suggest_streams(mut result, prefix, id, session.home, tag)?
                 }
@@ -134,7 +137,7 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str, 
     }
     // An exact reference may outlive the recent-jobs index. Probe just
     // that record, even if thousands of other jobs have since finished.
-    if result.expected == "reference" && prefix.contains(".") {
+    if (result.expected == "target" || result.expected == "reference") && prefix.contains(".") {
         let .Some((id, key)) = stream_prefix(prefix) else { return }
         if store.db.contains("job/$id")? { suggest_streams(mut result, key, id, session.home)? }
         return
@@ -150,7 +153,7 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str, 
                 offer(mut result, value, "job", action)
             }
         } else {
-            if tag.starts_with(prefix) { offer(mut result, tag, "job", "inspect") }
+            if result.expected != "target" && tag.starts_with(prefix) { offer(mut result, tag, "job", "inspect") }
             suggest_streams(mut result, prefix, id, session.home)?
         }
         if result.more { break }
@@ -453,12 +456,15 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         }
         let option = slot.argument > 1 && spec.options.contains(line.stages[slot.stage][1])
         let index = slot.argument - (if option { 2u64 } else { 1u64 })
+        if slot.argument > output_ref_arg(line.stages[slot.stage]) { index += 1 }
         let alternate = option && !spec.arguments_with_option.is_empty()
         let positional = option_arguments(spec, if option { line.stages[slot.stage][1] } else { "" })
         if slot.argument == 1 && !spec.arguments_with_option.is_empty() {
             for flag in spec.options {
                 if flag.starts_with(prefix) {
                     let action = match flag {
+                        "--cursor" => "resume a search page",
+                        "--" => "search for a literal option",
                         "--history" => "page through older jobs",
                         "--id" => if name == "let" { "name a job by request key without resubmitting" } else { "find my request without submitting it" },
                         "--any" => if name == "let" { "name the first ready job" } else { "wait for any selected job" },
@@ -529,7 +535,29 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                 return result
             }
         }
-        if arg.name == "name" {
+        if name == "output" && arg.name == "job" && prefix.starts_with("%") && prefix.contains(".") {
+            result.expected = "reference"
+            if local { suggest_records(mut result, session, prefix)? }
+            else if stream_prefix(prefix) is .Some(pair) {
+                let (id, key) = pair
+                suggest_streams(mut result, key, id, "")?
+            }
+        } else if arg.name == "target" && !quoted_operand {
+            if prefix.starts_with("task:") && prefix[5..].contains(":") {
+                let parts = std.text.split(prefix, ":")
+                if parts.len() == 3 && valid_label(parts[1]) {
+                    for stream in STREAMS {
+                        if stream.starts_with(parts[2]) { offer(mut result, "task:${parts[1]}:$stream", "stream", "task output") }
+                    }
+                }
+            } else if local {
+                if prefix.is_empty() || prefix.starts_with("%") { suggest_records(mut result, session, prefix)? }
+                suggest_keys(mut result, session, prefix, true)?
+            } else if prefix.starts_with("%") && stream_prefix(prefix) is .Some(pair) {
+                let (id, key) = pair
+                suggest_streams(mut result, key, id, "")?
+            }
+        } else if arg.name == "name" {
             if "result".starts_with(prefix) {
                 offer(mut result, "result", "schema", "learn the JSON shapes of job receipts, output and awaits")
             }

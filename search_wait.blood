@@ -1,0 +1,130 @@
+namespace blush
+
+// This reports an observation of bytes. Even a successful match may
+// belong to a job that has already exited or lost its supervisor.
+@derive(std.Json)
+priv struct SearchWait {
+    ref: str, phase: Phase, code: Option<u8>, reason: Option<str>,
+    source: Option<str>, state: str = "inconclusive", coverage: str,
+    retained: u64, total: Option<u64>, tail_offset: Option<u64>,
+    offset: Option<u64> = .None, end: Option<u64> = .None, preview: str = "",
+}
+
+priv struct SearchWaitCursor {
+    next: u64 = 0,
+    carry: std.bytes.Bytes,
+}
+
+// Read each appended byte once. Keep at most one partial literal between
+// pages and wakeups. Never carry it across an unobserved byte range.
+priv fn scan_wait(home: str, job: Job, stream: str, text: str, start: u64, timeout_ms: u64,
+                  mut cursor: SearchWaitCursor) -> SearchWait
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { std.sys.IoError, Problem } {
+    let capture = search_capture(home, job, stream)?
+    let status = summary(job)
+    let result = SearchWait {
+        ref: stream_ref(job.id, stream), phase: job.phase, code: status.code, reason: move status.reason,
+        source: input_ref(job.plan.source), coverage: capture.state.clone(),
+        retained: capture.retained, total: capture.total, tail_offset: capture.tail_offset,
+    }
+    if !searchable(capture) { return move result }
+    if capture.retained < cursor.next {
+        result.coverage = "unknown"
+        return move result
+    }
+
+    // Zero is one non-blocking snapshot. A positive budget includes lookup,
+    // reading the backlog and every wakeup, even under continuous output.
+    let end = capture.retained
+    let buf = std.bytes.Bytes.new()
+    loop {
+        if cursor.next == end {
+            if capture.tail_offset is .Some(tail) && tail > end {
+                cursor.carry.clear()
+                cursor.next = tail
+                end = capture.total ?? tail
+            } else { break }
+        }
+        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+        if timeout_ms > 0 && wait_remaining(start, timeout_ms) == 0 {
+            result.state = "timeout"
+            return move result
+        }
+        buf.clear()
+        let page = window(home, job, stream, cursor.next, std.num.min(end - cursor.next, 65_536), false, mut buf)?
+        if page.next == cursor.next || page.state == "unknown" {
+            result.coverage = if page.state == "expired" || page.state == "gap" { page.state.clone() } else { "unknown" }
+            return move result
+        }
+        let base = cursor.next - cursor.carry.len()
+        cursor.carry.push_bytes(buf.view_of())
+        if literal_offset(cursor.carry.view_of(), text) is .Some(pos) {
+            result.state = "matched"
+            result.offset = .Some(base + pos)
+            result.end = .Some(base + pos + text.len())
+            result.preview = search_preview(cursor.carry.view_of(), pos, text.len())
+            return move result
+        }
+        cursor.next = page.next
+        let count = std.num.min(text.len() - 1, cursor.carry.len())
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(cursor.carry.view_of()[cursor.carry.len() - count..])
+        cursor.carry = move rest
+    }
+    if result.coverage == "eof" { result.state = "absent" }
+    else if result.coverage == "live" { result.state = "timeout" }
+    move result
+}
+
+priv fn show_search_wait(id: u64, result: SearchWait, json: bool)
+    needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(result), json)? }
+    let status = job_status(id, result.phase, result.code, result.reason)
+    let source = if result.source is .Some(addr) { " from $addr" } else { "" }
+    let text = "  ${result.ref}$source  ${result.state}"
+    if result.offset is .Some(pos) && result.end is .Some(end) { text.push(" $pos..$end") }
+    text.push("  $status  ${result.coverage}")
+    if !result.preview.is_empty() { text.push("  ${result.preview}") }
+    std.sys.Stdio.write_out_no_sigpipe("$text\n")?
+}
+
+priv fn search_wait(session: Session, opts: Options, text: str, id: u64, stream: str, timeout_ms: u64, key: str) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    let start = std.sys.Clock.now()
+    let path = std.path.join(session.home, "mail-v1")
+    let reader = ChangeReader { streams: [stream_mask(stream)] }
+    defer release_reader(move reader)
+    let dir = ""
+    let cursor = SearchWaitCursor { carry: std.bytes.Bytes.new() }
+    loop {
+        let job = {
+            let store = wait_store(mut reader, path, dir, start, timeout_ms)?
+            defer release_store(move store)
+            let current = if key.is_empty() { reconcile(mut store.db, session.home, id)? }
+                else { target_job(mut store.db, session.home, request_path(session.who, key))? }
+            // Arm before sampling the capture. Store commits and live appends
+            // both wake the waiter without keeping the store locked during IO.
+            if !terminal(current.phase) && reader.fd < 0 && timeout_ms > 0 {
+                dir = "${job_dir(session.home, current.id)}\x00"
+                reader.fd = watch_reader(mut reader, path, dir)
+                if reader.fd < 0 { fail Problem { error: "watch_unavailable" } }
+            }
+            move current
+        }
+        let result = scan_wait(session.home, job, stream, text, start, timeout_ms, mut cursor)?
+        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+        let remaining = wait_remaining(start, timeout_ms)
+        if wait_decision(result.state != "timeout", true, remaining) is .Sleep { ms } {
+            wait_hint(reader.fd, ms)?
+            continue
+        }
+        if reader.fd >= 0 && watch_reader(mut reader, path, dir) < 0 {
+            fail Problem { error: "watch_unavailable" }
+        }
+        show_search_wait(job.id, result, opts.json)?
+        return match result.state {
+            "matched" => 0, "absent" => 1, "timeout" => 124, _ => 125,
+        }
+    }
+}

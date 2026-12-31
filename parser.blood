@@ -71,6 +71,17 @@ priv fn word_kind(word: str) -> WordKind {
     .Literal
 }
 
+// Receipt addresses carry their own stream. Share the one skipped
+// argument between preflight, completion and the direct argv interface.
+priv fn stream_address(word: str) -> bool {
+    word_kind(word) == .Saved || (named_job(word) && (word.ends_with(".out") || word.ends_with(".err")))
+}
+
+priv fn output_ref_arg(args: Vec<str>) -> u64 {
+    let job = if args.len() > 1 && args[1] == "--wait" { 3u64 } else { 1u64 }
+    if args.len() > job && args[0] == "output" && stream_address(args[job]) { job } else { std.u64.MAX }
+}
+
 priv fn gap(b: u8) -> bool { b == ' ' || b == '\t' }
 
 // A comment can begin only when the scanner expects a fresh word. Quoted,
@@ -242,6 +253,9 @@ priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
         "directory" => check_directory_arg(value)?,
         "job" | "before" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,
+        "text" => check_search_text(value)?,
+        "target" => { let _ = search_target(value)? }
+        "search_cursor" => { let _ = search_cursor(value)? }
         "stage" if !arg.hints.contains(value) => { let _ = stage_number(value)? }
         "skill" if !arg.choices.contains(value) => fail Problem { error: "unknown_skill" },
         "operation" if !arg.choices.contains(value) => fail Problem { error: "unknown_operation" },
@@ -286,11 +300,13 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             return .None
         }
         let many = !positional.is_empty() && positional[positional.len() - 1].variadic
-        if !many && count > positional.len() {
+        let compact = output_ref_arg(args)
+        let maximum = if compact == std.u64.MAX { positional.len() } else { positional.len() - 1 }
+        if !many && count > maximum {
             if positional.is_empty() && first == 1 && words[1].end == end && matching_prefix(spec.options, args[1]) {
                 return .Some(ParseDiagnostic { error: "usage", start: words[1].start, end, incomplete: true })
             }
-            return bad_word("usage", words[first + positional.len()])
+            return bad_word("usage", words[first + maximum])
         }
         if spec.name == "home" && count != 0 {
             let flag = args[1]
@@ -305,7 +321,8 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         let excluding = false
         let job_count = 0u64
         for i in 0..count {
-            let arg = positional[std.num.min(i, positional.len() - 1)]
+            let index = if first + i > compact { i + 1 } else { i }
+            let arg = positional[std.num.min(index, positional.len() - 1)]
             let value = args[first + i]
             let word = words[first + i]
             if arg.name == "%name" {
@@ -329,6 +346,25 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
                 if job_count > MAX_LIVE_JOBS { return bad_word("usage", word) }
             }
             if symbolic && variable_word(word) { continue }
+            if spec.name == "output" && arg.name == "job" && value.starts_with("%") && word.end == end {
+                let dot = variable_end(value, 1)
+                if dot > 1 && dot < value.len() && !stream_address(value) &&
+                    (".out".starts_with(value[dot..]) || ".err".starts_with(value[dot..])) {
+                    return .Some(ParseDiagnostic { error: "invalid_stream", start: word.start, end, incomplete: true })
+                }
+            }
+            if first + i == compact || (arg.name == "target" && stream_address(value)) {
+                let job = value[1..value.len() - 4]
+                if !word.quoted && named_job(value) {
+                    if !valid_job_name(job) { return bad_word("invalid_job_name", word) }
+                    refs.push(JobReference { argument: first + i, name: job.clone() })
+                    continue
+                }
+                if first + i == compact {
+                    let _ = number(job) catch { Problem { error } => return bad_word(error, word) }
+                    continue
+                }
+            }
             if (arg.name == "job" || arg.name == "before") && !word.quoted && named_job(value) {
                 if !valid_job_name(value[1..]) { return bad_word("invalid_job_name", word) }
                 refs.push(JobReference { argument: first + i, name: value[1..].clone() })
@@ -341,6 +377,7 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             check_argument(arg, value) catch {
                 Problem { error } => {
                     let partial = word.end == end && ((value == "%" && (arg.name == "job" || arg.name == "before")) ||
+                        (arg.name == "target" && (value.starts_with("%") || value.starts_with("task:") || "task:".starts_with(value))) ||
                         (first + i == 1 && matching_prefix(spec.options, value)) ||
                         matching_prefix(arg.choices, value) || matching_prefix(arg.hints, value))
                     return .Some(ParseDiagnostic { error, start: word.start, end: word.end, incomplete: partial })

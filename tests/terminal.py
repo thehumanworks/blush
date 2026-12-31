@@ -165,6 +165,9 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd
         task = br"task check -- printf 'done\n'"
         assert task in guide and b"printf" in tty.command(task)
         assert b"done" in tty.command(b"task check wait")
+        tty.command(b"let --id %demo check")
+        assert b"0..4" in tty.command(b"search done %demo.o\t")
+        assert b"done\r\n" in tty.command(b"output %demo.o\t0 4")
 
         mail = tty.command(b"help ma\t")
         assert b"read review" in mail and b"review" in tty.command(b"inbox")

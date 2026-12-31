@@ -1,0 +1,293 @@
+namespace blush
+
+// Keep byte matching independent of decoding. Only the small display
+// excerpt is converted to text and escaped for the terminal.
+priv fn literal_offset(bytes: [u8], text: str) -> Option<u64> {
+    let start = std.bytes.find(bytes, 0, bytes.len, text)
+    if start == bytes.len { .None } else { .Some(start) }
+}
+
+priv fn search_preview(bytes: [u8], start: u64, length: u64) -> str {
+    let from = if start > 48 { start - 48 } else { 0 }
+    let end = std.num.min(bytes.len, start + std.num.min(length, 96) + 32)
+    let preview = std.text.escape_term_hazards(std.text.from_utf8_lossy(bytes[from..end]))
+    if end < start + length { preview.push("…") }
+    move preview
+}
+
+priv struct SearchTarget { id: u64 = 0, key: str = "", stream: str = "" }
+
+priv fn search_target(word: str) -> SearchTarget fails { Problem } {
+    if word_kind(word) == .Saved {
+        let addr = saved_address(word)?
+        if addr.job > 0 { return SearchTarget { id: addr.job, stream: move addr.stream } }
+    } else if word.starts_with("task:") && word.len() <= 105 {
+        let parts = std.text.split(word, ":")
+        if parts.len() == 3 && valid_label(parts[1]) && STREAMS.contains(parts[2]) {
+            return SearchTarget { key: parts[1].clone(), stream: parts[2].clone() }
+        }
+    }
+    fail Problem { error: "search_usage" }
+}
+
+priv fn check_search_text(text: str) fails { Problem } {
+    if text.is_empty() || text.len() > 1024 { fail Problem { error: "invalid_search_text" } }
+}
+
+// A continuation denotes the next candidate start in the original stream.
+// It contains no command text or query. Scope prevents accidentally using
+// a single-stream continuation to resume across a whole history (or vice versa).
+priv struct SearchCursor { id: u64 = 0, stream: str = "", offset: u64 = 0, single: bool = false }
+
+priv fn search_cursor(token: str) -> SearchCursor fails { Problem } {
+    if token.len() > 50 { fail Problem { error: "invalid_cursor" } }
+    let parts = std.text.split(token, ":")
+    if parts.len() != 4 || (parts[0] != "one" && parts[0] != "all") || !STREAMS.contains(parts[2]) {
+        fail Problem { error: "invalid_cursor" }
+    }
+    let id = number(parts[1]) ?? 0
+    let offset = number(parts[3]) catch { _ => fail Problem { error: "invalid_cursor" } }
+    if id == 0 { fail Problem { error: "invalid_cursor" } }
+    SearchCursor { id, stream: parts[2].clone(), offset, single: parts[0] == "one" }
+}
+
+// Reject a cursor for the wrong target before any earlier script line runs.
+// A local name or task key defers only the numeric comparison until lookup.
+priv fn check_search_scope(cursor: SearchCursor, word: str) fails { Problem } {
+    if !cursor.single && word.is_empty() { return }
+    if !cursor.single || word.is_empty() { fail Problem { error: "invalid_cursor" } }
+    if named_job(word) && stream_address(word) {
+        if word.ends_with(".${cursor.stream}") { return }
+        fail Problem { error: "invalid_cursor" }
+    }
+    let target = search_target(word)?
+    if target.stream != cursor.stream || (target.id != 0 && target.id != cursor.id) {
+        fail Problem { error: "invalid_cursor" }
+    }
+}
+
+priv fn search_command(session: Session, opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    if opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+    if args.len() < 2 { fail Problem { error: "search_usage" } }
+    let waiting = args[1] == "--wait"
+    let paging = args[1] == "--cursor"
+    let index = if paging || waiting { 3u64 } else if args[1] == "--" { 2u64 } else { 1u64 }
+    if args.len() <= index || args.len() > index + 2 || (waiting && args.len() != index + 2) {
+        fail Problem { error: "search_usage" }
+    }
+    let text = args[index]
+    check_search_text(text)?
+    let word = if args.len() > index + 1 { args[index + 1].clone() } else { "" }
+    let target = if args.len() > index + 1 { search_target(word)? } else { SearchTarget {} }
+    let cursor = if paging { search_cursor(args[2])? } else { SearchCursor {} }
+    if paging { check_search_scope(cursor, word)? }
+    let timeout = if waiting { number(args[2])? } else { 0 }
+    if !has_index(session.home)? {
+        if !target.key.is_empty() { fail Problem { error: "request_not_found" } }
+        if target.id != 0 { fail Problem { error: "job_not_found" } }
+        if cursor.id != 0 { fail Problem { error: "invalid_cursor" } }
+        show_search_page(SearchPage {}, opts.json)?
+        return 0
+    }
+    if waiting {
+        return search_wait(session, opts, text, target.id, target.stream, timeout, target.key)?
+    }
+    let page = search_outputs(session, text, target, cursor)?
+    show_search_page(page, opts.json)?
+    0
+}
+
+// A page can cover one whole retained stream, including the suffix and
+// the repeated bytes needed for a 1024-byte match across 64 KiB reads.
+// A busy home and dense matches still have explicit continuation points.
+priv const SEARCH_BYTES: u64 = 9_437_184
+priv const SEARCH_MATCHES: u64 = 16
+
+@derive(std.Json)
+priv struct SearchHit {
+    ref: str, offset: u64, end: u64, preview: str, source: Option<str>,
+    id: u64, phase: Phase, code: Option<u8>, reason: Option<str>,
+}
+
+@derive(std.Json)
+priv struct SearchCoverage {
+    ref: str, state: str, offset: u64, next: u64,
+    retained: u64, total: Option<u64>, tail_offset: Option<u64>,
+}
+
+@derive(std.Json)
+priv struct SearchPage {
+    matches: Vec<SearchHit> = [], coverage: Vec<SearchCoverage> = [],
+    scanned: u64 = 0, partial: bool = false, next: Option<str> = .None,
+}
+
+priv fn continue_search(mut page: SearchPage, single: bool, id: u64, stream: str, offset: u64) {
+    let scope = if single { "one" } else { "all" }
+    page.next = .Some("$scope:$id:$stream:$offset")
+    page.partial = true
+}
+
+// Returning the next untested start handles both overlapping hits and
+// literals split at a read or page boundary. Re-reads cost budget too.
+priv fn search_starts(bytes: [u8], text: str, limit: u64) -> (Vec<u64>, u64) {
+    let hits: Vec<u64> = []
+    let start = 0u64
+    while start + text.len() <= bytes.len && hits.len() < limit {
+        let .Some(index) = literal_offset(bytes[start..], text) else {
+            start = bytes.len - text.len() + 1
+            break
+        }
+        start += index
+        hits.push(start)
+        start += 1
+    }
+    (move hits, start)
+}
+
+priv fn search_extent(home: str, job: Job, stream: str, text: str, start: u64, end: u64, info: Capture,
+                      single: bool, mut page: SearchPage)
+    needs { std.sys.Fs, Native } fails { std.sys.IoError, Problem } {
+    let offset = start
+    let buf = std.bytes.Bytes.new()
+    let state = info.state.clone()
+    while offset < end {
+        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+        let budget = SEARCH_BYTES - page.scanned
+        if budget < text.len() || page.matches.len() == SEARCH_MATCHES {
+            continue_search(mut page, single, job.id, stream, offset)
+            if offset == start { return }
+            state = "more"
+            break
+        }
+        let limit = std.num.min(65_536u64, std.num.min(budget, end - offset))
+        buf.clear()
+        let chunk = window(home, job, stream, offset, limit, false, mut buf)?
+        page.scanned += buf.len()
+        if chunk.state == "expired" || chunk.state == "unknown" { state = move chunk.state; break }
+        if buf.is_empty() || (buf.len() < text.len() && chunk.next < end) { state = "unknown"; break }
+        let (hits, advance) = search_starts(buf.view_of(), text, SEARCH_MATCHES - page.matches.len())
+        for pos in hits {
+            let status = summary(job)
+            page.matches.push(SearchHit {
+                ref: stream_ref(job.id, stream), source: input_ref(job.plan.source),
+                id: job.id, phase: job.phase, code: status.code, reason: move status.reason,
+                offset: offset + pos, end: offset + pos + text.len(), preview: search_preview(buf.view_of(), pos, text.len()),
+            })
+        }
+        if chunk.next == end && advance + text.len() > buf.len() { offset = end; break }
+        offset += advance
+    }
+    if state != "eof" { page.partial = true }
+    page.coverage.push(SearchCoverage {
+        ref: stream_ref(job.id, stream), state, offset: start, next: offset, retained: info.retained,
+        total: info.total, tail_offset: info.tail_offset,
+    })
+}
+
+priv fn search_capture(home: str, job: Job, stream: str) -> Capture
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let info = capture_info(stream_path(home, job.id, stream)?, job, stream)?
+    if stream == "out" && !job.plan.files.output.is_empty() {
+        info.state = "redirected"
+        info.retained = 0
+        info.tail_offset = .None
+    }
+    if info.retained > STREAM_LIMIT + TAIL_LIMIT { info.state = "unknown" }
+    if info.state == "live" && info.retained >= STREAM_LIMIT { info.state = "capped" }
+    move info
+}
+
+// A prefix longer than the producer total has unknown provenance. Keep
+// the observed size in coverage, but never match or preview those bytes.
+priv fn searchable(info: Capture) -> bool {
+    info.state == "eof" || info.state == "gap" || info.state == "live" || info.state == "capped"
+}
+
+priv fn search_stream(home: str, job: Job, stream: str, text: str, start: u64, single: bool, mut page: SearchPage)
+    needs { std.sys.Fs, Native } fails { std.sys.IoError, Problem } {
+    let info = search_capture(home, job, stream)?
+    if !searchable(info) {
+        return search_extent(home, job, stream, text, start, start, info, single, mut page)?
+    }
+    if start <= info.retained {
+        search_extent(home, job, stream, text, start, info.retained, info, single, mut page)?
+        if page.next is .Some(_) { return }
+    } else if !(info.tail_offset is .Some(base) && start >= base && start < (info.total ?? 0)) {
+        fail Problem { error: "invalid_cursor" }
+    }
+    if info.tail_offset is .Some(base) {
+        search_extent(home, job, stream, text, std.num.max(start, base), info.total ?? base, info, single, mut page)?
+    }
+}
+
+// Take a bounded metadata snapshot only. A plain query must not reconcile
+// abandoned jobs, repair captures or hold the store lock while scanning.
+priv fn search_jobs(session: Session, target: SearchTarget, cursor: SearchCursor) -> (Vec<Job>, Option<u64>)
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let single = !target.stream.is_empty()
+    let store = connect_store(session.home)?
+    defer release_store(move store)
+    if single {
+        let request = if target.key.is_empty() { "" } else { request_path(session.who, target.key) }
+        let id = target.id
+        if !request.is_empty() {
+            let .Some(found) = request_id(mut store.db, request)? else { fail Problem { error: "request_not_found" } }
+            id = found
+        }
+        if cursor.id != 0 && cursor.id != id { fail Problem { error: "invalid_cursor" } }
+        return ([stored_job(mut store.db, id, request)?], .None)
+    }
+    let before: Option<u64> = if cursor.id == 0 || cursor.id == std.u64.MAX { .None } else { .Some(cursor.id + 1) }
+    let ids = history_ids(store.db, before)?
+    let jobs: Vec<Job> = []
+    for i in 0..ids.len() {
+        if i == PAGE_SIZE { return (move jobs, .Some(ids[i])) }
+        let job = stored_job(mut store.db, ids[i])?
+        if job.owner == session.who { jobs.push(move job) }
+    }
+    (move jobs, .None)
+}
+
+priv fn search_outputs(session: Session, text: str, target: SearchTarget, cursor: SearchCursor)
+    -> SearchPage needs { std.sys.Fs, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let (jobs, older) = search_jobs(session, target, cursor)?
+    let page = SearchPage {}
+    let single = !target.stream.is_empty()
+    for job in jobs {
+        for stream in STREAMS {
+            if single && stream != target.stream { continue }
+            if job.id == cursor.id && cursor.stream == "err" && stream == "out" { continue }
+            let offset = if job.id == cursor.id && cursor.stream == stream { cursor.offset } else { 0 }
+            search_stream(session.home, job, stream, text, offset, single, mut page)?
+            if page.next is .Some(_) { break }
+        }
+        if page.next is .Some(_) { break }
+    }
+    if page.next is .None && older is .Some(id) { continue_search(mut page, false, id, "out", 0) }
+    move page
+}
+
+priv fn show_search_page(page: SearchPage, json: bool)
+    needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(page), json)? }
+    let output = ""
+    for hit in page.matches {
+        let source = if hit.source is .Some(addr) { " from $addr" } else { "" }
+        let status = job_status(hit.id, hit.phase, hit.code, hit.reason)
+        output.push("  ${hit.ref}  ${hit.offset}..${hit.end}  $status$source  ${hit.preview}\n")
+    }
+    if page.matches.is_empty() { output.push("  No matches on this page.\n") }
+    else {
+        let hit = page.matches[0]
+        output.push("  Read from match with output ${hit.ref} ${hit.offset} 256\n")
+    }
+    for item in page.coverage {
+        if item.state != "eof" && item.state != "more" {
+            output.push("  ${item.ref}  ${item.state}  ${item.offset}..${item.next}\n")
+        }
+    }
+    if page.next is .Some(token) { output.push("  Continue with search --cursor $token and the same text and target.\n") }
+    std.sys.Stdio.write_out_no_sigpipe(output)?
+}

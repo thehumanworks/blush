@@ -265,6 +265,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("complete", "output --wait 10 ")["expected"] == "job"
     assert values("output --wait 10 %1 ") == values("output %1 ")
     assert values("output %1 out ") == ["tail"] and not values("output --wait 10 %1 out ")
+    assert values("output %1.e") == ["%1.err"]
+    assert values("output %1.err ") == ["tail"]
+    assert call("complete", "output --wait 10 %1.err 99 ")["expected"] == "limit"
+    for line in ["output %1.err out", "output --wait 1 %1.err tail", "output %1.out 42 5 6"]:
+        assert call("parse", line, code=1)["diagnostic"]
     assert call("complete", "output --wait 0 1 out 0 ")["expected"] == "limit"
     assert call("complete", "output --wait 0 1 out 0 1 ")["expected"] == "end of command"
     assert call("parse", "output $1 1 %1", "--wait", code=1)["diagnostic"]["error"] == "dynamic_command"

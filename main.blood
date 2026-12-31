@@ -20,6 +20,7 @@ Blush  •  native prompt  ·  one command per line
   jobs                            find its number, for example %41
   wait %41                        wait for that job
   %41.out                         read saved output or use %41.err for errors
+  search 'failed'                 find earlier output and its byte offset
   task check -- printf 'done\\n'    start once by key
   task check wait                 wait by key, even after reconnecting
 
@@ -90,7 +91,10 @@ Blush  •  a shell for coding agents
   blush inspect --id KEY                    recover my job without submitting it
   blush invocation JOB | invocation --id KEY   reveal my saved arguments and directory
   blush jobs --history [BEFORE]             page back through saved job receipts
+  blush search TEXT [TARGET]                 find saved output in my jobs or %41.err
+  blush search --wait MS TEXT task:KEY:out   wait for a literal in a saved stream
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
+  blush output %41.err [OFFSET|tail [LIMIT]]
   blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
   blush stderr JOB STAGE                    stage number or failure, last 16 KiB
   blush stderr --id KEY STAGE               same read by request key
@@ -238,6 +242,9 @@ priv fn guidance(error: str) -> str {
         "guest_standalone" => "This command changes sessions without recording input. Put redirects and pipes inside a quoted bash -c program or use task KEY -- bash -c PROGRAM for a durable job.",
         "native_prefix" => "In native Blush, try task, peers or bash. The optional b and blush prefixes name Blush commands. To run a program from PATH, quote its name.",
         "native_option" => "Put Blush options after b or blush. Use b --private run -- PROGRAM for an unrecorded command or b --json tasks for structured results.",
+        "search_usage" => "Use search TEXT, search TEXT %41.err or search --wait MS TEXT task:KEY:out.",
+        "invalid_search_text" => "Search for a literal of 1 to 1024 bytes. Quote text containing spaces.",
+        "expired" => "Saved bytes are unavailable. A home keeps up to 64 captures. The job receipt and copied mail attachments survive. An ordinary reference does not preserve bytes.",
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
@@ -382,11 +389,11 @@ priv fn current_directory() -> Option<str> needs { std.sys.Fs } {
     .Some(move cwd)
 }
 
-priv fn open_session(opts: Options, interactive: bool) -> Session
+priv fn open_session(opts: Options, interactive: bool, create: bool = true) -> Session
     needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
     let home = if opts.ephemeral { "" } else { state_path()? }
-    if !opts.ephemeral { ensure_home(home)? }
+    if !opts.ephemeral && create { ensure_home(home)? }
     Session { home, who, interactive, locals: empty_bindings(), cwd: current_directory() }
 }
 
@@ -499,7 +506,8 @@ priv fn cli(move args: Vec<str>) -> u8
         if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
             return discover_cli(line_options(opts, line), line.stages[0])?
         } else {
-            let session = open_session(opts, false)?
+            let search = !line.words[0][0].quoted && line.stages[0][0] == "search"
+            let session = open_session(opts, false, !search)?
             return execute_line(mut session, opts, line)?
         }
     }
@@ -518,7 +526,7 @@ priv fn cli(move args: Vec<str>) -> u8
     // A direct argv bypasses parser preflight. Reject an empty directory
     // before session setup can create a home or mask the argument error.
     if !interactive && args[0] == "cd" && args.len() == 2 { check_directory_arg(args[1])? }
-    let session = open_session(opts, interactive)?
+    let session = open_session(opts, interactive, interactive || args[0] != "search")?
     if interactive { return repl(mut session, opts)? }
     match args[0] {
         "__worker" if args.len() == 2 && !opts.ephemeral => {

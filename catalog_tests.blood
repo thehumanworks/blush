@@ -63,7 +63,8 @@ test "each help example parses and agrees with its positional arguments" {
 test "help and structured discovery share choices and optional arguments" {
     let output = describe_command("output")?
     assert output.options == ["--wait"]
-    assert command_usage(output) == "output JOB [out|err [OFFSET|tail [LIMIT]]]\noutput --wait TIMEOUT_MS JOB [out|err [OFFSET [LIMIT]]]"
+    assert command_usage(output).starts_with("output JOB [out|err [OFFSET|tail [LIMIT]]]\noutput --wait TIMEOUT_MS JOB [out|err [OFFSET [LIMIT]]]\n")
+    assert command_usage(output).contains("output %JOB.STREAM [OFFSET|tail [LIMIT]]")
     assert command_usage(describe_command("run")?) == "run -- PROGRAM [ARG...]"
     assert command_usage(describe_command("complete")?) == "complete [--local] LINE"
     let git = describe_command("git")?

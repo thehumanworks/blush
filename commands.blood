@@ -127,17 +127,21 @@ priv fn dashboard(session: Session, include_mail: bool, json: bool)
     emit(std.json.encode(result), json)?
 }
 
-priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
+priv fn output_page(home: str, args: Vec<str>, json: bool)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let waiting = args.len() > 1 && args[1] == "--wait"
     let first = if waiting { 3u64 } else { 1u64 }
     if args.len() <= first || args.len() > first + 4 { fail Problem { error: "usage" } }
-    let id = job_number(args[first])?
-    let stream = if args.len() > first + 1 { args[first + 1].clone() } else { "out" }
-    let from_tail = !waiting && args.len() > first + 2 && args[first + 2] == "tail"
-    let offset = if args.len() > first + 2 && !from_tail { number(args[first + 2])? } else { 0 }
-    let limit = if args.len() > first + 3 { number(args[first + 3])? } else { 4096 }
+    let compact = output_ref_arg(args) == first
+    let at = if compact { first + 1 } else { first + 2 }
+    if args.len() > at + 2 { fail Problem { error: "usage" } }
+    let Saved { job: id, stream } = if compact { saved_address(args[first])? }
+        else { Saved { job: job_number(args[first])?,
+                       stream: if args.len() > first + 1 { args[first + 1].clone() } else { "out" } } }
+    let from_tail = !waiting && args.len() > at && args[at] == "tail"
+    let offset = if args.len() > at && !from_tail { number(args[at])? } else { 0 }
+    let limit = if args.len() > at + 1 { number(args[at + 1])? } else { 4096 }
     let buf = std.bytes.Bytes.new()
     let page = if waiting {
         await_output(home, id, stream, offset, limit, number(args[2])?, mut buf)?
@@ -149,10 +153,9 @@ priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
         page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
         emit(std.json.encode(page), true)?
     } else {
-        std.sys.Stdio.write_out_no_sigpipe(buf.view_of())?
-        if interactive && buf.len() > 0 && buf.view_of()[buf.len() - 1] != '\n' {
-            std.sys.Stdio.write_out_no_sigpipe("\n")?
-        }
+        if std.sys.Stdio.is_tty(1) {
+            std.sys.Stdio.write_out_no_sigpipe(diagnostic_text(buf.view_of()))?
+        } else { std.sys.Stdio.write_out_no_sigpipe(buf.view_of())? }
         if page.state == "gap" || page.state == "unknown" || page.state == "unavailable" || page.state == "expired" {
             fail Problem { error: page.state.clone() }
         }
@@ -332,8 +335,9 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             show_mail(session, opts.json, args)?
             return 0
         }
+        "search" => return search_command(session, opts, args)?,
         "output" => {
-            output_page(home, args, opts.json, session.interactive)?
+            output_page(home, args, opts.json)?
             return 0
         }
         _ => {

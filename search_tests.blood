@@ -1,0 +1,66 @@
+namespace blush
+
+// Compare every possible start against the paged matcher. Force tiny
+// windows and hit budgets, overlapping literals and invalid UTF-8.
+test "search pages agree with exhaustive byte matching at every offset" {
+    verify.property(seed: 118, trials: 384) { mut t =>
+        let text = ["aaa", "a", "aba", "雪", "b雪a", "ab", "bb", "雪雪"][t.pick(8)]
+        let data = std.bytes.Bytes.new()
+        for _ in 0..t.pick(80) {
+            match t.pick(8) {
+                0 => data.push_byte(t.pick(256).to_u8()),
+                1 => data.push_str("雪"),
+                2 => data.push_byte('b'),
+                3 => data.push_str(text),
+                _ => data.push_byte('a'),
+            }
+        }
+        let expected: Vec<u64> = []
+        let bytes = data.view_of()
+        for i in 0..bytes.len {
+            if i + text.len() > bytes.len { break }
+            let same = true
+            for j in 0..text.len() {
+                if bytes[i + j] != text.byte(j) { same = false; break }
+            }
+            if same { expected.push(i) }
+        }
+        let actual: Vec<u64> = []
+        let offset = 0u64
+        while offset + text.len() <= bytes.len {
+            let end = std.num.min(bytes.len, offset + text.len() + t.pick(17))
+            let (matches, advance) = search_starts(bytes[offset..end], text, 1 + t.pick(5))
+            if advance == 0 || advance > end - offset { return false }
+            for pos in matches { actual.push(offset + pos) }
+            offset += advance
+        }
+        actual == expected
+    }
+}
+
+test "search suggestions are literal targets for both snapshot and waiting forms" {
+    provide { std.sys.MemFs } {
+        for line in ["search msg %42.e", "search --wait 100 msg %42.e", "search --cursor one:42:err:9 msg %42.e"] {
+            let result = suggest(no_state(), line, line.len(), false)?
+            assert result.expected == "target"
+            assert result.items.len() == 1 && result.items[0].value == "%42.err"
+        }
+        let line = "search ready task:serve:o"
+        let result = suggest(no_state(), line, line.len(), false)?
+        assert result.items.len() == 1 && result.items[0].value == "task:serve:out"
+    }
+}
+
+test "search continuation metadata round trips without query or preview text" {
+    for id in [1u64, std.u64.MAX] {
+        for stream in STREAMS {
+            for single in [true, false] {
+                let page = SearchPage {}
+                continue_search(mut page, single, id, stream, std.u64.MAX)
+                let cursor = search_cursor(page.next ?? "")?
+                assert page.partial && cursor.single == single && cursor.id == id
+                assert cursor.offset == std.u64.MAX && cursor.stream == stream
+            }
+        }
+    }
+}
