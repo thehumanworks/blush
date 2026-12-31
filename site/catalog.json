@@ -3,7 +3,7 @@
     "schema_version": 1,
     "name": "cell",
     "kind": "cli",
-    "summary": "Start a separate checkout at committed HEAD. The source must be clean unless you choose --head. Rejoin by name. Host sessions share your machine and network. Optional Linux box and vm commands expose the checkout with a fresh process table. They allow networking by default and never fall back to host execution.",
+    "summary": "Start a separate checkout at committed HEAD. The source must be clean unless you choose --head. Rejoin by name. Host sessions share your machine and network. Optional box (Linux) and vm (Linux or Apple Silicon) commands run inside a separate process tree. The Apple VM requires a command. Networking is open by default. There is no host fallback.",
     "options": [],
     "arguments": [
       {

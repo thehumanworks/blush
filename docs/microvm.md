@@ -1,87 +1,122 @@
 # One Linux guest for a Blush cell
 
-Use this when a command needs its own Linux kernel, process tree and
-filesystem. Each invocation boots a fresh QEMU microVM with KVM. The
-cell's Git clone stays writable at `/work`, including `.git`. A new guest
-can pick up the same edits after exit.
+Keep the agent in Blush on the host and give a program a fresh Linux
+kernel, process tree, home and temporary directory. The cell's independent
+Git clone is writable at `/work`. Edits survive guest shutdown. A later
+command can pick up those files.
 
-## Start one
+These optional launchers are experimental. A missing backend or a boot
+failure stops the command. Blush never retries it on the host.
 
-Use an ordinary account on x86-64 Linux with read and write access to
-`/dev/kvm`. Build the optional package from the Blush checkout with Nix
-flakes enabled. Put the resulting launcher on the trusted host PATH.
+| Host | Guest | Transport | Network by default |
+| --- | --- | --- | --- |
+| x86-64 Linux with KVM | x86-64 Linux, 1 vCPU, 320 MiB | QEMU microVM and 9p | QEMU user networking |
+| Apple Silicon, macOS 15 or newer | ARM64 Linux, 1 vCPU, 512 MiB | Virtualization.framework and virtiofs | Apple NAT |
+
+## Install one launcher
+
+Use an ordinary account. Run the appropriate build from a trusted Blush
+checkout and put only the directory it produced on your trusted PATH.
+
+### x86-64 Linux
+
+You need Nix with flakes enabled and access to `/dev/kvm`.
 
 ```sh
 vm=$(nix build .#blush-vm --no-link --print-out-paths) &&
 export PATH="$vm/bin:$PATH"
 ```
 
-With an existing cell named `ada`, run these commands on the host.
+### Apple Silicon
+
+Use Xcode command line tools with Swift, Python 3 and Nix. Choose a new
+directory. The script assembles the pinned guest locally, compiles a small
+[Virtualization.framework](https://developer.apple.com/documentation/virtualization/running-linux-in-a-virtual-machine)
+helper and signs it ad hoc with the
+[virtualization entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.virtualization).
+This needs no developer certificate. The resulting directory includes
+the guest files and can be moved as a unit.
 
 ```sh
-blush cell vm ada -- git status --short
-blush cell vm ada --offline -- bash -ec 'make && ./test'
-blush cell vm ada
+./scripts/build-macos-vm "$HOME/blush-vm" &&
+export PATH="$HOME/blush-vm:$PATH"
 ```
 
-In a Blush prompt use `b cell vm ada`. With no command, the guest opens
-Blush in interactive Bash as `@local`. Tab completion, `b`, shell variables
-and foreground job control live in that terminal. Use `exit` to shut down.
-The guest has its own home. Host labels, mail and saved tasks stay on the
-host. Running `b task` **inside** this shell starts a guest task. Closing
-the VM also ends those tasks and discards their receipts. For work that
-must outlive the terminal, submit the VM command as a durable host job.
+For an offline Mac build, the optional second argument selects a trusted
+guest directory containing `Image`, `initrd` and `tools.squashfs`.
+Build that directory with `nix build .#blush-vm-arm64` from the same
+revision on Apple Silicon or x86-64 Linux. Keep the files together.
+The guest executes binaries from that image.
 
-The underlying launcher is also available as
-`blush-vm [--offline] /absolute/disposable-project [-- PROGRAM ARG...]`.
-Pass just one independent clone with no linked Git objects, origin,
-sensitive files or nested mounts. Command mode sends literal arguments,
-provides empty stdin, forwards stdout and stderr separately as bytes and
-returns the program's exit status. A signal yields 128 plus its number.
-Launcher failures use 125. Missing programs use 127. If KVM is unavailable
-the request fails without running the command on the host. This backend
-does not run on macOS.
+## Start a command
+
+With [a cell](cells.md) named `ada`, run these at the host Blush prompt.
+
+```bash
+b cell vm ada -- git status --short
+b cell vm ada --offline -- bash -ec 'make && ./test'
+```
+
+A durable host job can keep its result through a terminal disconnect.
+Reuse the name after reconnecting. Inspect an unknown or cancelled
+outcome before deciding on a fresh launch.
+
+```bash
+b task check.1 -- "$BLUSH" cell vm ada --offline -- make test
+b task check.1 wait
+b task check.1 err
+```
+
+A command receives literal arguments and empty stdin. Stdout and stderr
+travel separately as bytes. The launcher returns the program's status or
+128 plus its signal number. A missing program yields 127. Launcher failures
+use 125. The lower-level form is
+`blush-vm [--offline] /absolute/disposable-project -- PROGRAM [ARG...]`.
+
+On Linux with KVM, `b cell vm ada` without a command opens interactive
+Blush as `@local`. Use `exit` to shut down. A task started **inside** this
+terminal belongs to the guest and ends with it. Its receipts disappear.
+The Apple launcher requires an explicit program. Blush runs on the Mac.
 
 ## What crosses the boundary
 
-- The guest runs as an unprivileged user. The host provides a read-only
-  tool image and one writable 9p share. It does not mount the host Nix
-  store, home or Blush state, or forward environment variables, agent
-  sockets or configuration files. The guest has Bash, Blush, Git, curl,
-  Python, GCC, Make, ripgrep, patch and common Unix tools.
-- **Networking is open by default.** QEMU user networking supplies
-  outbound access without a privileged bridge or forwarded listening
-  ports. Guest code can contact local services on the host via
-  `10.0.2.2`, contact private networks and send project bytes elsewhere.
+- The guest command runs as an unprivileged user. It sees one writable
+  checkout including `.git` and a read-only tool image with Bash, Git,
+  curl, Python, GCC, Make, ripgrep, patch and common Unix tools. Host
+  environment variables, credentials, Blush state and agent sockets stay
+  on the host unless you explicitly put them in the checkout or arguments.
+- **Networking is open by default.** Guest programs can reach host services,
+  private networks and external addresses. They can send project data.
   `--offline` omits the network adapter and leaves guest loopback.
-- Anything in the clone can be read, changed or deleted, including Git
-  history, config and hooks. Review changes before using the checkout
-  from the host. Use one writer per clone. A preflight scan rejects
-  hard-linked files and special files. It cannot protect against
-  concurrent host changes. There is no rollback on failure or cancellation.
-- The VM has one vCPU and 320 MiB RAM. Guest home and temporary files
-  consume memory. Writes to the clone consume host disk space without a
-  separate quota. The tool image is fixed at build time. Use this for
-  small builds with known dependencies. QEMU, KVM, 9p and host network
-  services remain part of the trust boundary.
+- Use an independent disposable clone without sensitive files, remotes,
+  linked objects or nested mounts. Preflight rejects hard-linked files
+  and special files. It cannot protect against concurrent host changes.
+  The guest can read, alter and delete any checkout file including config
+  and hooks. Review edits before invoking host tools there.
+- The guest home and temporary files consume RAM. Checkout writes use
+  host disk space without a separate quota. There is no rollback on exit.
+  The hypervisor, sharing and network services are part of the trust
+  boundary. These are small development guests for known dependencies.
 
 ## Verify and measure
 
-Run the opt-in drill from the Blush checkout with Python 3 and Git.
+With the launcher on PATH, run the [hardware drill](../vm/check.py)
+from the Blush checkout. It needs Git and Python 3.
 
 ```sh
-python3 vm/check.py "$vm/bin/blush-vm"
-nix path-info -Sh "$vm"
+python3 vm/check.py "$(command -v blush-vm)"
+./scripts/bench-cells ./blush --sessions 6 --parallel 2 --backend vm
 ```
 
-It boots real guests one at a time. It checks a Git clone, a C build,
-process and file isolation, offline execution, fresh home state, literal
-argv, 4 MiB per stream, exit status, interactive Bash and an HTTP request
-to a local fixture. No public endpoint is needed for the test.
+The drill boots guests one at a time and checks file and process
+separation, literal argv, Git, a C build, offline execution, persistent
+edits, a fresh home, status and 4 MiB per output stream. It also makes an
+HTTP request to a local fixture through the default network. KVM adds a
+PTY and terminal restoration check. The Apple test kills the host
+launcher and checks that a silent guest's helper exits.
 
-On one Linux development machine, five sequential `blush-vm /path/to/clone
--- true` calls on a small Blush clone took 2.36–2.97 seconds each, including
-the file scan, boot and shutdown. GNU time reported a peak of 227 MiB RSS
-across those runs. The compressed tool image was 252 MiB, the kernel
-13.3 MiB and the initial RAM filesystem 2.3 MiB. The host Nix closure
-including QEMU and Python was 1.7 GiB, shared across launches.
+On a Mac Studio running Darwin 27.4 the ARM image occupied about 316 MiB,
+including a 247 MiB tool disk. On one x86-64 Linux development machine
+the corresponding compressed disk occupied 252 MiB, the kernel 13.3 MiB
+and the initial RAM filesystem 2.3 MiB. See [cell measurements](benchmarks.md#project-cells)
+for startup and memory observations.

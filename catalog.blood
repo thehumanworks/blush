@@ -100,7 +100,7 @@ priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
 // a redraw needs neither allocation nor a probe of the filesystem or PATH.
 priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "cell", kind: "cli",
-        summary: "Start a separate checkout at committed HEAD. The source must be clean unless you choose --head. Rejoin by name. Host sessions share your machine and network. Optional Linux box and vm commands expose the checkout with a fresh process table. They allow networking by default and never fall back to host execution.",
+        summary: "Start a separate checkout at committed HEAD. The source must be clean unless you choose --head. Rejoin by name. Host sessions share your machine and network. Optional box (Linux) and vm (Linux or Apple Silicon) commands run inside a separate process tree. The Apple VM requires a command. Networking is open by default. There is no host fallback.",
         arguments: [ArgumentSpec { name: "action", choices: ["new", "list", "show", "diff", "enter", "box", "vm"] }, EXTRA_ARGS],
         forms: ["cell new NAME [--head]", "cell list", "cell show NAME", "cell diff NAME",
                 "cell enter NAME [-- PROGRAM ARG...]", "cell box NAME [--offline] -- PROGRAM ARG...",

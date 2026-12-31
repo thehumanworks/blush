@@ -14,7 +14,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Interactive Bash and attached agents | [session](../session.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
 | Checkouts and independent homes | [cells](../cells.blood), [commands](../cell_commands.blood), [Git](../cell_git.blood), [team](../team.blood) | [parallel edits and receipt provenance](../tests/cells.py), [live playbook](../playbooks/cells.md) |
-| Guest execution | [common preflight](../isolation/checkout.py), [namespaces](../box/launch.py), [microVM](../vm/launch.py) | [real namespace drill](../box/check.py), [KVM drill](../vm/check.py) |
+| Guest execution | [common preflight](../isolation/checkout.py), [namespaces](../box/launch.py), [VM transport](../vm/launch.py), [Apple boot](../vm/Boot.swift) | [real namespace drill](../box/check.py), [KVM and Apple VM drill](../vm/check.py) |
 | Peer presence and wakeups | [peers](../peers.blood), [await](../await.blood), [wait set](../job_wait.blood) | [selection property](../job_wait_tests.blood), [process tests](../tests/wait_any.py), [concurrent readers](../scripts/bench-peers) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |

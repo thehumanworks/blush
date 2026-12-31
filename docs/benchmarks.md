@@ -56,6 +56,12 @@ Use the raw per-session samples when comparing revisions. This measures
 terminal editing and prompt overhead. The [launch tests](#separating-storage-waits-from-launch-time)
 cover the cost of saving durable work.
 
+On a Mac Studio with Darwin 27.4 and Apple Bash 3.2.57, ten pairs
+showed a 5.09 ms median first prompt for plain Bash and 15.64 ms for
+Blush. Median builtin round trips were 75 and 94 µs. Median RSS was
+2,784 and 2,848 KiB respectively. These figures include the named
+session's home creation and presence registration at startup.
+
 ## Concurrent mail readers
 
 ```sh
@@ -86,6 +92,42 @@ with 64.9 MiB combined PSS. All 256 deliveries went to the expected label.
 Unrelated writes still generate kernel events. Mail-only readers now
 check an empty file before competing for the store lock. The job and
 mixed-source wait paths still need a locked check on every store wake.
+
+## Project cells
+
+Start in a trusted project. The [cell benchmark](../scripts/bench-cells)
+uses its committed HEAD and a fresh private home. It creates a first
+cell, makes the remaining cells at the same base, then runs a literal
+file write in each. Each entry measurement includes starting Blush,
+the chosen launcher, the command and shutdown. The benchmark checks
+that every marker reached only its intended checkout. Install the
+[namespace](namespaces.md) or [VM](microvm.md) launcher for those rows.
+
+```sh
+./scripts/bench-cells ./blush --sessions 10 --parallel 2
+./scripts/bench-cells ./blush --sessions 10 --parallel 2 --backend box
+./scripts/bench-cells ./blush --sessions 6 --parallel 2 --backend vm
+```
+
+During rc.7 development, using the Blush tree at `5100c63` as input,
+these runs used two workers. The first creation includes preparing
+a shared bare base. Later creations still write private working trees.
+
+| Host and backend | Cells | First creation | Later creation p50 | Command p50 | All commands wall time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| x86-64 Linux, host | 10 | 296 ms | 132 ms | 12.8 ms | 69 ms |
+| x86-64 Linux, namespaces | 10 | 275 ms | 118 ms | 79.0 ms | 405 ms |
+| x86-64 Linux, KVM | 2 | 269 ms | 118 ms | 1.95 s | 1.96 s |
+| Mac Studio, host | 10 | 265 ms | 176 ms | 12.6 ms | 70 ms |
+| Mac Studio, Virtualization.framework | 6 | 267 ms | 182 ms | 1.20 s | 3.91 s |
+
+Median allocated space per cell was 3.37 MiB on Linux and 3.29 MiB
+on the Mac. The KVM run's largest child RSS was 232,032 KiB. The Mac
+launcher's child RSS excludes the separate virtualization service.
+Each Apple guest was configured with 512 MiB. Avoid treating process
+RSS as the cost of a VM or dividing total RAM by these short samples
+to predict safe concurrency. The two KVM observations are a functional
+check of simultaneous boots. Run more trials for capacity planning.
 
 ## Reading source in the terminal
 

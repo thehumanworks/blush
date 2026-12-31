@@ -16,7 +16,7 @@ Blush  •  a shell for coding agents
   blush team peers|inbox|await|read|send|reply|ack   coordinate across cells
   blush team send-output PEER ID task:KEY out|err   copy one complete stream up to 12000 bytes
   blush team send-stderr PEER ID task:KEY STAGE     copy one stage diagnostic
-  blush cell box|vm NAME [--offline] -- PROGRAM ARG...   run with optional Linux isolation
+  blush cell box|vm NAME [--offline] -- PROGRAM ARG...   run inside namespaces or a Linux guest
   blush peers                               show active labels in this home
   blush await MS [mail|mail:ID|task:KEY|job:ID]...   wait for the first ready source
   blush bash [ARG...]                       pass a script or -c program to Bash

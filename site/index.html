@@ -469,10 +469,10 @@ b team ack price.1</code></pre>
       <pre data-label="From your usual shell"><code>./blush cell enter build -- codex</code></pre>
       <p>The client inherits <code>BLUSH</code>, <code>BLUSH_AS</code>, the cell home and the team home. It can call <code>"$BLUSH" --json team inbox</code> from any directory. Use <code>b cell show build</code> and <code>b cell diff build</code> to review changes. Stage new files first. Exported patches are checked against the base. Your source stays untouched.</p>
       <h3 id="cell-boundaries">Choose the execution boundary</h3>
-      <p>Ordinary cells run with the same host access as your user. For commands that need separate process and filesystem views, x86-64 Linux has two optional launchers. Both have <strong>open networking by default</strong>. Add <code>--offline</code> after the cell name to disconnect the guest from the host network.</p>
+      <p>Ordinary cells run with the same host access as your user. The optional launchers give a command a separate process tree and filesystem. Both have <strong>open networking by default</strong>. Add <code>--offline</code> after the cell name to disconnect the guest from the host network.</p>
       <dl>
         <dt>cell box</dt><dd><a href="https://github.com/thehumanworks/blush/blob/main/docs/namespaces.md">Linux namespaces</a> share the host kernel and start a fresh process tree per command.</dd>
-        <dt>cell vm</dt><dd>A <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">KVM microVM</a> boots its own Linux kernel. Run a tool or open an interactive Blush session inside.</dd>
+        <dt>cell vm</dt><dd>A <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">Linux guest</a> boots its own kernel. Run a command on Apple Silicon or x86-64 Linux. KVM also supports an interactive Blush session inside the guest.</dd>
       </dl>
       <p>Read the <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md">workflow and trust boundaries</a> before running a guest. To exercise two agents on a disposable release manifest, use the <a href="https://github.com/thehumanworks/blush/tree/main/playbooks">live Codex playbooks</a>.</p>
     </section>

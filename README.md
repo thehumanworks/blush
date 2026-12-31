@@ -124,10 +124,11 @@ Use `b cell show build` and `b cell diff build`
 to review changes against the saved base. The [two-terminal walkthrough](docs/cells.md)
 covers re-entry, checked patches and explicit handoff.
 
-Ordinary cells run on the host with your user access. On x86-64 Linux
-the optional [namespace launcher](docs/namespaces.md) and [KVM microVM](docs/microvm.md)
-give a command a separate process tree and writable checkout. Networking
-is open by default. `--offline` opts out. Both require a separate installation.
+Ordinary cells run on the host with your user access. For a separate
+Linux kernel, run `b cell vm build -- make test` on x86-64 Linux or
+Apple Silicon with the optional [VM launcher](docs/microvm.md). Linux
+also has a lighter [namespace launcher](docs/namespaces.md). Networking
+is open by default. Use `--offline` after the cell name to opt out.
 
 ## Start a task and return by name
 

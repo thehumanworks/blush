@@ -108,7 +108,15 @@
         inherit blush portable;
         blush-box = import ./box { inherit pkgs blush; };
         blush-vm = import ./vm { inherit pkgs blush; };
+        blush-vm-arm64 = import ./vm {
+          inherit pkgs;
+          guest = nixpkgs.legacyPackages.aarch64-linux;
+        };
         default = blush;
+      };
+      packages.aarch64-darwin.blush-vm-arm64 = import ./vm {
+        pkgs = nixpkgs.legacyPackages.aarch64-darwin;
+        guest = nixpkgs.legacyPackages.aarch64-linux;
       };
       devShells.${system}.default = pkgs.mkShellNoCC {
         inherit BLOOD_LIBLLVM;

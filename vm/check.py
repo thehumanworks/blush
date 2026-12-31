@@ -1,18 +1,23 @@
-"""Opt-in Linux drill. Run one real KVM guest at a time."""
+"""Opt-in VM drill. Boot one real KVM or Apple Virtualization guest at a time."""
 
 import fcntl
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
+import ipaddress
 import os
 from pathlib import Path
 import pty
 import select
+import signal
 import subprocess
 import sys
 import tempfile
 import termios
 import threading
 import time
+
+
+APPLE = sys.platform == "darwin"
 
 
 def command(*args, offline=True, code=0):
@@ -83,6 +88,12 @@ with tempfile.TemporaryDirectory(prefix="blush VM, ") as directory:
     git("clone", "-q", "--no-local", "--depth=1", source, work)
     git("-C", work, "remote", "remove", "origin")
 
+    alias = work.with_name("WORK")
+    if alias.exists() and work.samefile(alias):
+        refused = subprocess.run([launcher, "--offline", alias, "--", "true"], env=dict(env, HOME=str(work)),
+                                 input=b"", capture_output=True, timeout=10)
+        assert refused.returncode == 125 and b"disposable project" in refused.stderr, refused
+
     # Both absolute and relative symlinks resolve in the guest filesystem.
     (work / "outside").symlink_to(source / "main.c")
     (work / "sibling").symlink_to("../source/main.c")
@@ -90,7 +101,9 @@ with tempfile.TemporaryDirectory(prefix="blush VM, ") as directory:
     assert b"hard link" in command("true", code=125).stderr
     (work / "alias").unlink()
     start = time.monotonic()
-    result = command("blush", "bash", "-ec", r"""
+    shell = ["bash"] if APPLE else ["blush", "bash"]
+    boot_id = "macos" if APPLE else Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    result = command(*shell, "-ec", r"""
         [[ $PWD == /work && $HOME == /home/cell && $EUID != 0 ]]
         [[ -z ${HOST_ONLY+x}${BLUSH_AS+x}${BLUSH_HOME+x} ]]
         [[ ! -e $1 && ! -e outside && ! -e sibling ]]
@@ -104,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="blush VM, ") as directory:
         touch "$HOME/temporary"
         printf '%s\0' "${@:3}"
     """, "check", launcher,
-        Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        boot_id,
         "", " a\nb ", "$(exit 1)", b"\xff")
     assert result.stdout == b"\0 a\nb \0$(exit 1)\0\xff\0" and not result.stderr, result
     assert (work / "demo").is_file() and not (source / "demo").exists()
@@ -130,17 +143,65 @@ sys.exit(37)
     public = root / "fixture"
     public.mkdir()
     (public / "hello").write_bytes(b"hello from the host")
-    with HTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=public)) as server:
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
+    # The Mac's private NAT interface exists only while the guest runs.
+    # Bind only that address (or QEMU's loopback), never the LAN.
+    probe = """
+        ip route | awk '$1 == "default" && $2 == "via" {print $3; exit}' > gateway.tmp
+        mv gateway.tmp gateway
+        until [ -s url ]; do sleep 0.05; done
+        exec curl --max-time 5 -fsS "$(cat url)"
+    """
+    with subprocess.Popen([launcher, work, "--", "sh", "-ec", probe],
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
         try:
-            url = f"http://10.0.2.2:{server.server_port}/hello"
-            result = command("curl", "--max-time", "5", "-fsS", url, offline=False)
-            assert result.stdout == b"hello from the host" and not result.stderr
+            until = time.monotonic() + 30
+            while not (work / "gateway").is_file():
+                assert guest.poll() is None and time.monotonic() < until, "gateway unavailable"
+                time.sleep(0.05)
+            gateway = ipaddress.IPv4Address((work / "gateway").read_text().strip())
+            assert gateway.is_private and not gateway.is_unspecified, gateway
+            address = str(gateway) if APPLE else "127.0.0.1"
+            with HTTPServer((address, 0), partial(SimpleHTTPRequestHandler, directory=public)) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    (work / "url.tmp").write_text(f"http://{gateway}:{server.server_port}/hello")
+                    (work / "url.tmp").rename(work / "url")
+                    out, err = guest.communicate(timeout=15)
+                    assert guest.returncode == 0 and out == b"hello from the host" and not err, (out, err)
+                finally:
+                    server.shutdown()
+                    thread.join()
         finally:
-            server.shutdown()
-            thread.join()
-    print("Default outbound HTTP to a loopback fixture passed")
-    interactive()
-    interactive(interrupt=True)
-    print("Managed Bash, Tab, exit, interruption and terminal restoration passed")
+            if guest.poll() is None:
+                guest.terminate()
+    print("Default outbound HTTP to a local fixture passed")
+    if APPLE:
+        # A SIGKILL cannot run a Python finally block. The VZ helper
+        # must release the quiet guest itself on loss of its parent.
+        assert b"requires -- PROGRAM" in subprocess.run(
+            [launcher, work], input=b"", env=env, capture_output=True, timeout=5).stderr
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with subprocess.Popen([launcher, "--offline", work, "--", "sh", "-c",
+                                   "echo ready; exec sleep 60"], stdout=subprocess.PIPE, env=env) as parent:
+                try:
+                    assert select.select([parent.stdout], [], [], 20)[0] and parent.stdout.readline() == b"ready\n"
+                    helper = int(subprocess.check_output(["pgrep", "-P", str(parent.pid)]))
+                    parent.send_signal(sig)
+                    assert parent.wait(timeout=8) == (143 if sig == signal.SIGTERM else -signal.SIGKILL)
+                    until = time.monotonic() + 8
+                    while True:
+                        try:
+                            os.kill(helper, 0)
+                        except ProcessLookupError:
+                            break
+                        assert time.monotonic() < until, "orphaned VM helper"
+                        time.sleep(.05)
+                finally:
+                    if parent.poll() is None:
+                        parent.terminate()
+        print("Unsupported PTY rejection, guest interruption and parent loss passed")
+    else:
+        interactive()
+        interactive(interrupt=True)
+        print("Managed Bash, Tab, exit, interruption and terminal restoration passed")

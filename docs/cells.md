@@ -133,15 +133,16 @@ their receipts and applies the two patches in a disposable third checkout.
 | --- | --- | --- | --- |
 | `b cell enter NAME` | Independent checkout, ordinary host access | Trusted host session with existing tools and credentials | Host |
 | `b cell box NAME -- PROGRAM` | Checkout and temporary guest files | Linux namespaces, shared kernel, selected tools | Shared with host by default |
-| `b cell vm NAME -- PROGRAM` | Checkout and temporary guest files | KVM microVM, separate Linux kernel, selected tools | Outbound QEMU user networking by default |
+| `b cell vm NAME -- PROGRAM` | Checkout and temporary guest files | Separate Linux kernel on x86-64 KVM or Apple Silicon | QEMU user networking or Apple NAT by default |
 
 Normal cells separate accidental edits and local job numbers. They run
 as your user. Other trusted processes with the same access can inspect
 the files, join any label or read the parent home. Labels are routing
 information. They grant no security rights.
 
-The two optional Linux launchers require a trusted host PATH. Follow the
-[namespace](namespaces.md) or [microVM](microvm.md) build instructions.
+The optional launchers require a trusted host PATH. Follow the
+[Linux namespace](namespaces.md) or [Linux and Mac VM](microvm.md)
+build instructions. The Mac VM needs a command after `--`.
 Use `--offline` after the name to isolate a guest from the host network.
 Open networking can reach host services and transmit anything in the
 checkout. Neither backend sets an overall disk quota. A missing or

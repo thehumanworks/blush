@@ -5,6 +5,7 @@ from pathlib import Path
 import pwd
 import re
 import stat
+import sys
 
 
 def validate(project):
@@ -12,9 +13,12 @@ def validate(project):
         raise ValueError("expected an absolute directory, not a symlink")
     root = project.resolve(strict=True)
     uid = os.getuid()
-    homes = [Path.home(), Path(pwd.getpwuid(uid).pw_dir)]
+    homes = {Path.home().resolve(), Path(pwd.getpwuid(uid).pw_dir).resolve()}
+    # On a case-folding volume resolve() can preserve a different spelling.
+    # Compare actual directories as well, including ancestors of a new HOME.
     if not uid or root.stat().st_uid != uid or any(
-        home.resolve().is_relative_to(root) for home in homes
+        path.exists() and root.samefile(path)
+        for home in homes for path in (home, *home.parents)
     ):
         raise ValueError("choose a disposable project owned by an ordinary user")
     git = root / ".git"
@@ -22,16 +26,20 @@ def validate(project):
             or os.path.lexists(git / "objects/info/alternates")):
         raise ValueError("expected an independent Git clone")
 
-    # Bubblewrap binds recursively. Check mount points, including same-device binds.
-    for line in Path("/proc/self/mountinfo").read_bytes().splitlines():
-        mount = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), line.split(b" ", 5)[4])
-        if mount.startswith(os.fsencode(root) + b"/"):
-            raise ValueError(f"nested mount {os.fsdecode(mount)!r}")
+    if sys.platform == "linux":
+        # Bubblewrap binds recursively. Include same-device bind mounts.
+        for line in Path("/proc/self/mountinfo").read_bytes().splitlines():
+            mount = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), line.split(b" ", 5)[4])
+            if mount.startswith(os.fsencode(root) + b"/"):
+                raise ValueError(f"nested mount {os.fsdecode(mount)!r}")
 
     def fail(error):
         raise error
 
+    device = root.stat().st_dev
     for directory, _, files, fd in os.fwalk(root, onerror=fail):
+        if os.fstat(fd).st_dev != device:
+            raise ValueError(f"nested volume {directory!r}")
         for name in files:
             entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if not stat.S_ISLNK(entry.st_mode) and (
