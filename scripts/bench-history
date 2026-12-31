@@ -7,6 +7,7 @@ from pathlib import Path
 import resource
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -52,5 +53,6 @@ for executable in args.binaries:
                 if json.loads(data)["outcome"]["code"] != 0:
                     raise RuntimeError("project check failed")
                 result["blood_check_ms"] = ms
-            result["peak_child_kib_so_far"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            result["peak_child_kib_so_far"] = peak // 1024 if sys.platform == "darwin" else peak
             print(json.dumps(result), flush=True)

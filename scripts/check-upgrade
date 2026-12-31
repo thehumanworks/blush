@@ -27,6 +27,7 @@ if [ "${1-}" = --portable ]; then
     (cd "$dir/archive" && sha256sum --check ./*.sha256)
     tar -xzf "$dir/archive/"*.tar.gz --strip-components=1 -C "$portable"
     ./scripts/check-portable "$portable"
+    ./scripts/bench-candidate "$portable/blush"
 fi
 build_script="$PWD/scripts/build.blush"
 export BLOOD_OFFLINE=1 BLOOD_PKG_CACHE="$dir/pkgs"

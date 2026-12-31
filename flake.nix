@@ -74,6 +74,8 @@
         installPhase = ''
           runHook preInstall
           install -Dm755 blush "$out/bin/blush"
+          install -Dm644 ${blood}/libexec/blood/LICENSE "$out/share/doc/blush/BLOOD-LICENSE.txt"
+          install -Dm644 ${blood}/libexec/blood/UNICODE-LICENSE.txt "$out/share/doc/blush/UNICODE-LICENSE.txt"
           runHook postInstall
         '';
         doInstallCheck = true;
@@ -88,23 +90,18 @@
       };
       bundle = "blush-${blush.version}-linux-x86_64";
       portable = pkgs.runCommand bundle {
-        nativeBuildInputs = [ pkgs.patchelf pkgs.gnutar pkgs.gzip ];
+        nativeBuildInputs = [ pkgs.patchelf pkgs.python3 ];
         allowedReferences = [];
       } ''
-        set -o pipefail
-        mkdir -p "$out" ${bundle}
-        install -m755 ${blush}/bin/blush ${bundle}/blush
-        install -m755 ${./scripts/install} ${bundle}/install
-        install -m644 ${./docs/portable.md} ${bundle}/README.md
+        mkdir -p "$out"
+        install -m755 ${blush}/bin/blush ./blush
         # Clear the bytes of the old path before removing its ELF entry.
-        patchelf --set-rpath "" ${bundle}/blush
-        patchelf --remove-rpath --set-interpreter /lib64/ld-linux-x86-64.so.2 ${bundle}/blush
-        test "$(patchelf --print-needed ${bundle}/blush)" = libc.so.6
-        if grep -aFq /nix/store/ ${bundle}/blush; then exit 1; fi
-        tar --sort=name --mtime=@1 --owner=0 --group=0 --numeric-owner --mode=go-w \
-            -cf - ${bundle} | gzip -n > "$out/${bundle}.tar.gz"
-        cd "$out"
-        sha256sum ${bundle}.tar.gz > ${bundle}.tar.gz.sha256
+        patchelf --set-rpath "" ./blush
+        patchelf --remove-rpath --set-interpreter /lib64/ld-linux-x86-64.so.2 ./blush
+        test "$(patchelf --print-needed ./blush)" = libc.so.6
+        if grep -aFq /nix/store/ ./blush; then exit 1; fi
+        python3 ${./scripts/archive.py} ${bundle} ./blush ${./scripts/install} \
+            ${./docs/portable.md} ${blood}/libexec/blood "$out"
       '';
     in {
       packages.${system} = {

@@ -1,28 +1,34 @@
-# Blush for x86-64 Linux
+# Blush for agents
 
-This archive targets x86-64 Linux systems with glibc 2.39 or newer, the
-standard `/lib64/ld-linux-x86-64.so.2` loader and a mounted `/proc`. It
-requires support for `GLIBC_ABI_DT_RELR`. Use the Nix package on NixOS.
-This archive does not support musl or ARM. It includes
-the shell, its two built-in agent skills and an optional installer.
-You can use the extracted executable directly. Nix, Blood and a compiler
-are unnecessary on the target system.
+Each archive contains a standalone shell with two built-in skills, an
+optional installer and the notices for Blood and Unicode. Check your
+archive's platform suffix before running it.
+
+- `macos-arm64` requires Apple Silicon and macOS 15 or newer. This build
+  has no Developer ID signature or notarization. If macOS blocks a
+  downloaded binary, build from the trusted source revision instead.
+- `linux-x86_64` requires glibc 2.39 or newer, `GLIBC_ABI_DT_RELR`,
+  `/lib64/ld-linux-x86-64.so.2` and a mounted `/proc`. Use the Nix
+  package on NixOS. Linux ARM and musl are outside this build.
+
+The extracted executable runs without Blood, Nix or a compiler.
 
 From the extracted directory, try an offline read and a private command.
 
 ```sh
 ./blush --version
-./blush skills
+./blush --json skills
 ./blush --private -c 'printf hello'
 ```
 
-For a user install, run `./install` in this directory with GNU coreutils
-and `/bin/sh` available. It installs to `$HOME/.local/bin/blush` and
+For a user install, run `./install ./blush` in this directory with
+`/bin/sh` and the usual system tools (GNU coreutils on Linux). It
+installs to `$HOME/.local/bin/blush` and
 records the executable checksum. It leaves your login shell and startup
 files alone. Use `./install --replace` from another extracted version to
 upgrade or roll back. Use `./install --remove` to remove the managed
 executable and its checksum. Pass `--prefix /absolute/path` on each
-operation to use another prefix.
+operation to use another prefix. Run one installer at a time.
 
 By default Blush keeps arguments and output in plaintext. Use a private
 absolute directory for `BLUSH_HOME` when testing. Removing the executable

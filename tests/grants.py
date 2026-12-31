@@ -63,7 +63,10 @@ with tempfile.TemporaryDirectory() as directory:
         dict(offset=a, next=b, base64=base64.b64encode(data[6+a:6+b]).decode())
         for a, b in [(0, 5), (1, 3)]
     ]
-    with open("/dev/full", "wb") as full:
+    # Darwin has no /dev/full. A read-only descriptor also rejects the
+    # mandatory audit write before any granted bytes are sent.
+    failed_audit = (os.devnull, "rb") if sys.platform == "darwin" else ("/dev/full", "wb")
+    with open(*failed_audit) as full:
         denied = subprocess.run([binary, *grant, "5000"], input=request, env=env, cwd=root,
                                 stdout=subprocess.PIPE, stderr=full, timeout=5)
         assert denied.returncode == 1 and not denied.stdout

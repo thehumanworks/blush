@@ -7,6 +7,7 @@ import os
 import platform
 import pty
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -70,6 +71,7 @@ def redraw(env):
         read_to("❯ ".encode() + b"\x1b[0m")
         measure("key to redraw", key)
         os.write(master, b"\x15\x04")
+        read_to(b"\x1b[?2004l\r\n")
         if proc.wait(timeout=3):
             raise RuntimeError("terminal process failed")
     finally:
@@ -127,10 +129,13 @@ with tempfile.TemporaryDirectory() as root:
         measure("capture 1 MiB", record(["run", "--", "head", "-c", "1048576", "/dev/zero"],
                                         lambda r: r["outcome"]["stdout_bytes"] == 1048576))
     redraw(env)
+    filesystem = None
+    if sys.platform == "linux":
+        filesystem = subprocess.check_output(["stat", "-f", "-c", "%T", root], text=True).strip()
     meta = {
         "platform": platform.platform(), "machine": platform.machine(), "build": args.mode,
-        "filesystem": subprocess.check_output(["stat", "-f", "-c", "%T", root], text=True).strip(),
-        "toolchain": subprocess.check_output(["blood", "--version"], text=True).strip(),
+        "filesystem": filesystem,
+        "toolchain": subprocess.check_output(["blood", "--version"], text=True).strip() if shutil.which("blood") else None,
         "samples": args.samples, "warmup": args.warmup, "unit": "ns",
     }
     print(json.dumps({"meta": meta, "results": results}))

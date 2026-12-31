@@ -61,7 +61,9 @@ before compilation. A second reader resumes by cursor. The compiler fails
 between a noisy producer and a successful consumer. An agent receives the
 stored reference, isolates the stage 2 diagnostic, reproduces the failure and retries a
 lost receipt. A launch marker counts actual effects. The developer inspects
-the reply, restores the tracked source and acknowledges the message. The
+the reply and receives the complete compiler diagnostic once even if the
+agent retries after losing the delivery receipt. The developer restores
+the tracked source and acknowledges both messages. The
 agent rebuilds, links and runs the program. The original diagnostic must
 remain readable. Run the fixture on a local candidate with this command.
 
@@ -71,7 +73,8 @@ nix develop -c python3 tests/release.py ./blush
 
 ## Release gates
 
-Candidate 0.1.0-rc.1 targets trusted local participants on x86-64 Linux.
+Current builds target trusted local participants on x86-64 Linux and
+Apple Silicon macOS 15 or newer. The published 0.1.0-rc.1 was Linux only.
 The following checks define what must work before a stable everyday release.
 A passing test covers its stated boundary. Incomplete capabilities stay visible.
 
@@ -84,6 +87,24 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py`, `tests/stage_handoff.py`, `tests/records.py`, `tests/record_pipelines.py`, `tests/nested_records.py`, `grant_tests.blood`, `tests/grants.py` | Repeat the [Bubblewrap exercise](grants.md#check-the-recipient-boundary) where user namespaces are available |
 | Query recent and older work | `tests/job_queries.py`, `tests/history_queries.py`, `tests/query_races.py`, `rows_tests.blood`, `tests/rows.py`, `tests/upgrade.py` | Check each supported upgrade pair for request conflicts with a plain filter pipeline and run `scripts/bench-rows` |
 | Keep work responsive | [Local measurements](benchmarks.md), `scripts/bench` | Repeat the [history probe](benchmarks.md) on release hardware |
+
+## Native archive rehearsal
+
+Use the same clean revision for both native jobs. Linux builds
+`.#portable` during the upgrade drill below. On Apple Silicon use
+`./scripts/build-macos --check`, or `--package NEW_DIR` to keep the
+tested archive and checksum locally. Both paths use the same file list
+and normalize ownership, modes and timestamps. The archive contains the
+executable, installer, guide and upstream Blood and Unicode notices.
+Record each digest from the trusted job. A digest alone cannot identify
+the publisher. These checks do not publish any files.
+
+On macOS, compare the extracted bytes with the tested build, measure the
+extracted shell, remove the temporary Blood toolchain, then verify the
+architecture, system libraries, installer, skills, row queries, stage
+delivery, prompt and real compiler handoff again. The Mac installer test
+uses a wrapper to exercise replacement. Distinct-version rollback awaits
+the first published Mac build.
 
 ## Upgrade rehearsal
 
@@ -120,6 +141,7 @@ dir=$(mktemp -d) || exit 1
 tar -xzf .blood/portable/*.tar.gz -C "$dir" --strip-components=1
 nix develop -c python3 tests/portable.py "$dir/blush"
 rm "$dir/blush" "$dir/install" "$dir/README.md"
+rm "$dir/BLOOD-LICENSE.txt" "$dir/UNICODE-LICENSE.txt"
 rmdir "$dir"
 ```
 

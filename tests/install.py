@@ -31,6 +31,9 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     run(installer)
     version = run(root / ".local/bin/blush", "--version")
     assert version.startswith(b"blush ") and not (root / "state").exists()
+    skills = json.loads(run(root / ".local/bin/blush", "--json", "skills"))["skills"]
+    assert {"blush-triage", "blush-follow"} <= {skill["name"] for skill in skills}
+    assert not (root / "state").exists()
     run(installer, "--remove")
     assert not (root / ".local/bin/blush").exists()
 
@@ -59,6 +62,8 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     run(*install, "--replace", binary)
     assert target.read_bytes() == binary.read_bytes()
     check_state("blush")
+    result = json.loads(run("blush", "--json", "--rows", "-c", "jobs | records each | records get id"))
+    assert result["out"]["rows"] == [job]
     run(*install, "--remove")
     assert not list(target.parent.iterdir())
     check_state(binary)

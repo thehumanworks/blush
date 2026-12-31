@@ -30,6 +30,26 @@ revision and run `./scripts/install --replace`. To remove the executable
 and its checksum receipt, run `./scripts/install --remove`. Saved jobs and
 mail stay in the home you used.
 
+## Move a tested Mac build to another machine
+
+On a trusted Apple Silicon checkout with Python 3.11 or newer, run
+`./scripts/build-macos --package "$PWD/blush-dist"`. Use a new output
+directory. This runs the native checks and creates a `macos-arm64`
+archive and SHA-256 file. Copy both to an empty directory on another
+Apple Silicon Mac. Compare the digest with the one from the trusted
+build, then run these commands there.
+
+```sh
+shasum -a 256 -c ./*.tar.gz.sha256 &&
+tar -xzf ./*.tar.gz &&
+cd blush-*-macos-arm64 &&
+./blush --json skills
+```
+
+This process includes no Developer ID signing or notarization. If macOS
+blocks a downloaded binary, use the source build above. Keep the
+included notices when moving the archive.
+
 ## Run on a machine without Nix
 
 The development branch can build a portable archive on an x86-64 Linux
@@ -51,10 +71,10 @@ against the one from the trusted build. A checksum delivered with an
 archive alone cannot establish who built it. From that directory run
 
 ```sh
-sha256sum --check ./*.tar.gz.sha256
-tar -xzf ./*.tar.gz
-cd blush-*-linux-x86_64
-./blush skills
+sha256sum --check ./*.tar.gz.sha256 &&
+tar -xzf ./*.tar.gz &&
+cd blush-*-linux-x86_64 &&
+./blush --json skills &&
 ./blush --private -c 'printf hello'
 ```
 
@@ -63,6 +83,27 @@ The installer needs GNU coreutils and `/bin/sh`. Keep a copy of the
 previous archive for rollback. The same installer supports `--replace`
 and `--remove`. See the [included guide](portable.md) for details.
 The existing 0.1.0-rc.1 tag predates this packaging option.
+
+## Probe a build from an agent
+
+Run these from either extracted directory. They work without an
+interactive terminal and leave the default workspace alone.
+
+```sh
+./blush --json --version
+./blush --json describe
+./blush --json skills
+./blush --json describe send-stderr
+```
+
+Check the exit status before using a result. A failed lookup means the
+agent cannot rely on that feature. To install from another directory,
+supply the executable explicitly with
+`"$dir/install" --prefix "$HOME/tools" "$dir/blush"`, where `dir` is the
+absolute path to the extracted directory. Verify the full installed
+path, `"$HOME/tools/bin/blush" --json skills`, before changing PATH.
+Run one installer per prefix at a time. Removing the shell leaves its
+workspace in place.
 
 ## Install from GitHub
 

@@ -1,16 +1,27 @@
 #!/bin/sh
-# Run the extracted distribution on a host with a standard Linux loader.
+# Run the extracted distribution on a native host.
 set -eu
 cd "$(dirname "$0")/.."
-dir=$(realpath "${1:?Pass the extracted directory}")
+dir=$(cd "${1:?Pass the extracted directory}" && pwd -P)
 binary="$dir/blush"
 test -x "$dir/install"
 test -s "$dir/README.md"
-test "$(patchelf --print-interpreter "$binary")" = /lib64/ld-linux-x86-64.so.2
-test "$(patchelf --print-needed "$binary")" = libc.so.6
-test -z "$(patchelf --print-rpath "$binary")"
+test -s "$dir/BLOOD-LICENSE.txt"
+test -s "$dir/UNICODE-LICENSE.txt"
+cmp scripts/install "$dir/install"
+cmp docs/portable.md "$dir/README.md"
+if [ "$(uname -s)" = Darwin ]; then
+    test "$(lipo -archs "$binary")" = arm64
+    libraries=$(otool -L "$binary")
+    printf '%s\n' "$libraries"
+    printf '%s\n' "$libraries" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { exit 1 }'
+else
+    test "$(patchelf --print-interpreter "$binary")" = /lib64/ld-linux-x86-64.so.2
+    test "$(patchelf --print-needed "$binary")" = libc.so.6
+    test -z "$(patchelf --print-rpath "$binary")"
+    env -i /lib64/ld-linux-x86-64.so.2 --version | head -1
+fi
 if grep -aFq '/nix/store/' "$binary"; then exit 1; fi
-env -i /lib64/ld-linux-x86-64.so.2 --version | head -1
 env -i "$binary" --version
 env -i "$binary" skills blush-triage >/dev/null
 python3 tests/install.py "$binary" "$dir/install"

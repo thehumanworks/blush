@@ -143,12 +143,18 @@ print('#include "main.c"')
     assert again["outcome"] == failed and launches.read_text() == "xx"
     evidence = dict(job=again["id"], stage=2)
     agent("reply", request, "reproduced", json.dumps(evidence))
+    delivery = ("send-stderr", "dev", "diagnostic", again["id"], 2)
+    agent(*delivery, discard=True)
+    assert agent(*delivery) == dict(id="diagnostic", duplicate=True)
     with terminal() as dev:
-        reply, = json.loads(dev("inbox"))["messages"]
+        reply, diagnostic = json.loads(dev("inbox"))["messages"]
         assert reply["reply_to"] == request and reply["body"] == evidence
+        assert diagnostic["id"] == "diagnostic" and diagnostic["stage_stderr"] == evidence
+        assert diagnostic["body"] == dict(page, id=again["id"])
         assert b"MISSING" in dev(f"stderr %{again['id']} 2")
         dev("git restore -- main.c")
         assert json.loads(dev("ack reproduced"))["id"] == "reproduced"
+        assert json.loads(dev("ack diagnostic"))["id"] == "diagnostic"
     fixed = agent("-c", build)
     assert [s["value"] for s in fixed["outcome"]["stages"]] == [0, 0, 0]
     assert launches.read_text() == "xxx"

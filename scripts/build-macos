@@ -1,11 +1,17 @@
 #!/bin/sh
 # Build from a checkout on Apple Silicon without changing the user's PATH.
 set -eu
-cd "$(dirname "$0")/.."
+destination=
 case "$#:${1-}" in
     0:|1:--check) ;;
-    *) echo "Usage: scripts/build-macos [--check]" >&2; exit 1 ;;
+    2:--package)
+        case "$2" in
+            /*) destination=$2 ;;
+            *) destination=$PWD/$2 ;;
+        esac ;;
+    *) echo "Usage: scripts/build-macos [--check | --package NEW_DIR]" >&2; exit 1 ;;
 esac
+cd "$(dirname "$0")/.."
 if [ "$(uname -sm)" != "Darwin arm64" ]; then
     echo "This build requires Apple Silicon and macOS 15 or newer." >&2
     exit 1
@@ -16,15 +22,18 @@ trap 'rm -r "$build_dir"' EXIT
 build_dir=$(cd "$build_dir" && pwd -P)
 export TMPDIR="$build_dir"
 export MACOSX_DEPLOYMENT_TARGET=15.0
+toolchain="$build_dir/blood"
+mkdir "$toolchain"
 (
-    cd "$build_dir"
+    cd "$toolchain"
     curl -fLsS --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz
     echo '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  blood.tar.gz' | shasum -a 256 -c -
     tar -xzf blood.tar.gz
 )
-export PATH="$build_dir:$PATH"
+original_path=$PATH
+export PATH="$toolchain:$PATH"
 binary="$build_dir/blush"
-if [ "${1-}" != --check ]; then
+if [ "$#" -eq 0 ]; then
     ./scripts/with-source blood --frozen build -o "$PWD/blush"
     ./blush --version
     exit 0
@@ -42,11 +51,31 @@ clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCE
 # Collect every independent failure from the same native build.
 status=0
 python3 tests/pipe_race.py || status=1
-for suite in install skills native_process terminal interact handoff inputs records nested_records \
+for suite in install skills native_process terminal interact handoff inputs records nested_records tails grants \
     record_pipelines changes change_wait output_wait stage_output stage_handoff job_reports job_history \
     job_queries history_queries rows query_races discovery bindings redirection conditionals \
     script_errors notices release shell; do
     echo "Checking $suite"
     python3 "tests/$suite.py" "$binary" || status=1
 done
-exit "$status"
+[ "$status" -eq 0 ] || exit "$status"
+
+version=$(sed -n 's/^priv const VERSION: str = "\(.*\)"$/\1/p' main.blood)
+test "$("$binary" --version)" = "blush $version"
+bundle="blush-$version-macos-arm64"
+archive="$build_dir/archive"
+mkdir "$archive"
+python3 scripts/archive.py "$bundle" "$binary" scripts/install docs/portable.md "$toolchain" "$archive"
+(cd "$archive" && shasum -a 256 -c "$bundle.tar.gz.sha256")
+tar -xzf "$archive/$bundle.tar.gz" -C "$build_dir"
+cmp "$binary" "$build_dir/$bundle/blush"
+./scripts/bench-candidate "$build_dir/$bundle/blush"
+
+# Exercise the installed distribution after removing the build toolchain.
+export PATH="$original_path"
+rm -r "$toolchain"
+./scripts/check-portable "$build_dir/$bundle"
+if [ -n "$destination" ]; then
+    mkdir "$destination"
+    cp "$archive/"* "$destination/"
+fi

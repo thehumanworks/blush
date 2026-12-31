@@ -20,6 +20,15 @@ the timed interval. A failed command or unexpected payload aborts the run.
 Use `--samples 100 --warmup 10` for longer runs. Pass `--mode dev` to label
 a development build. Build mode is supplied by the caller.
 
+The native archive checks run `./scripts/bench-candidate /path/to/blush`
+on both platforms. This repeats the process measurements, a 500-edit
+redraw run, a three-page query scan and the 1,000-job history probe.
+Run from a checkout with the pinned compiler available. Measurements
+appear in the job logs. Incorrect results fail the job. No elapsed-time
+threshold is used to compare different hosts. The standalone `bench`
+script reports a null toolchain when Blood is absent and a null filesystem
+on macOS. History memory measurements use KiB on both platforms.
+
 ## Generic x86-64 Linux packages
 
 For 0.1.0-rc.2-dev, a local comparison alternated 100 short-lived
