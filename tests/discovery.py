@@ -36,6 +36,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert "plaintext" in intro["storage"] and "--private" in intro["options"]
     assert "inspect --id KEY" in intro["identity"]
     catalog = call("describe")
+    assert intro == call("describe", "commands") == call("help", "commands")
+    assert intro == call("--private", "-c", "describe commands")
+    assert values("help comm") == values("describe comm") == ["commands"]
+    assert "commands" not in intro["commands"] and not values("comm")
+    guide = call("help", "commands", plain=True).decode()
+    assert guide == call("--private", "-c", "help commands", plain=True).decode()
+    assert "skills blush-triage" in guide and "help result" in guide and "b --json inspect" in guide
+    for entry in catalog:
+        spelling = ("b " if entry["kind"] == "cli" else "") + entry["name"]
+        assert f"  {spelling}  " in guide.split("home --resume")[0].replace("\n", "  "), spelling
     mail = call("describe", "mail")
     assert mail == call("--private", "-c", "help mail") == call("help", "mail")
     assert mail["kind"] == "topic" and "mail" not in intro["commands"]
@@ -157,6 +167,21 @@ with tempfile.TemporaryDirectory() as directory:
         assert values(prefix + "task test ") == call("describe", "task")["arguments"][1]["choices"]
         assert not values(prefix + "task ", local=True)
     assert values("b --json --rows task test ") == values("b --json --rows task test w") == ["wait"]
+    assert "--help" in values("b --json ") and "--help" not in values("b --json --rows ")
+    for prefix in ("b --h", "blush --json --he", "true && b --json --hel"):
+        edit = call("complete", prefix)
+        assert [item["value"] for item in edit["items"]] == ["--help"]
+        assert call("parse", prefix[:edit["start"]] + "--help")["diagnostic"] is None
+    # An empty stage and a partially typed stage must agree about the source.
+    for source in ("describe", "b --json describe", "true || help mail", "blush --json jobs",
+                   "inspect 1", "jobs | records where", "b --help"):
+        for suffix in ("|", " | ", " | rec"):
+            assert call("complete", source + suffix, code=1)["error"] == "no_completion"
+    for source in ("jobs", "b jobs --history", "task check out", "%1.err", "%build.out",
+                   "'describe'", "true && 'jobs'", "printf x | records count"):
+        assert "records" in values(source + " | ")
+        assert values(source + " | rec") == ["records"]
+    assert "git" in values("'jobs' | ") and values("jobs | ") == ["records"]
     assert set(values("b --json cell ")) == {"new", "fit", "check", "offer", "list", "show"}
     assert values("cell check candidate tests ") == ["--"]
     assert call("complete", "cell offer candidate tests ")["expected"] == "branch"

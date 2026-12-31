@@ -342,8 +342,22 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     let parsed = inspect_template(text[..cursor])
     let branch = parsed.following.len()
     let missing_key = parsed.diagnostic is .Some(d) && d.error == "missing_request_key"
+    // A trailing pipe stops parsing before pipeline validation. Every
+    // supported source accepts records, so check that continuation first.
+    if parsed.diagnostic is .Some(d) && d.error == "trailing_pipe" &&
+       inspect_template("${text[..cursor]}records").diagnostic is .Some(_) {
+        fail Problem { error: "no_completion" }
+    }
+    let completion = parsed.completion
+    // CLI preflight rejects an unfinished option. Restore only a literal
+    // help prefix, once it can no longer mean --rows or another option.
+    if parsed.diagnostic is .Some(d) && d.error == "native_prefix" && d.end == cursor &&
+       text[d.start..cursor].starts_with("--h") && "--help".starts_with(text[d.start..cursor]) &&
+       pipeline_at(parsed, branch).bridge is .Some(flags) && !flags.rows {
+        completion = .Some(Completion { stage: 0, argument: 0, start: d.start })
+    }
+    let .Some(slot) = completion else { fail Problem { error: "no_completion" } }
     let line = pipeline_at(parsed, branch)
-    let .Some(slot) = parsed.completion else { fail Problem { error: "no_completion" } }
     let result = Suggestions { start: slot.start, end: cursor, stage: slot.stage, argument: slot.argument,
                                expected: if slot.argument == 0 { "command" } else { "argument" } }
     // This slot belongs to the shell after & %name. Never consult the
@@ -430,6 +444,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         } else if prefix.contains("/") && local {
             suggest_files(mut result, session.cwd, prefix, false)?
         } else {
+            if slot.stage == 0 && line.bridge is .Some(flags) && !flags.rows && "--help".starts_with(prefix) {
+                offer(mut result, "--help", "option", if flags.json { "compact command overview" } else { "all options" })
+            }
             for spec in COMMANDS {
                 if slot.stage == 0 && line.bridge is .Some(flags) {
                     if spec.kind == "external" { continue }
@@ -573,6 +590,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                 suggest_streams(mut result, key, id, "")?
             }
         } else if arg.name == "name" {
+            if (name == "help" || name == "describe") && "commands".starts_with(prefix) {
+                offer(mut result, "commands", "topic", "find native command names and guides")
+            }
             if "result".starts_with(prefix) {
                 offer(mut result, "result", "schema", "learn the JSON shapes of job receipts, output and awaits")
             }
@@ -644,6 +664,9 @@ priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
             return 0
         }
         fail Problem { error: "unknown_operation" }
+    } else if args.len() == 2 && args[1] == "commands" {
+        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(render(command_index(), true, false))? }
+        else { emit(std.json.encode(overview()), opts.json)? }
     } else if args.len() == 2 && args[1] == "result" {
         if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(RESULT_HELP)? }
         else { emit(result_schema()?, opts.json)? }

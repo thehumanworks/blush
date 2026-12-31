@@ -1830,7 +1830,7 @@
     "schema_version": 1,
     "name": "help",
     "kind": "builtin",
-    "summary": "Show command help. Use help mail for messages, help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
+    "summary": "Use help commands for a short list. Try help mail for messages, help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
     "options": [],
     "arguments": [
       {
@@ -1867,7 +1867,7 @@
     "schema_version": 1,
     "name": "describe",
     "kind": "builtin",
-    "summary": "Describe one command or list the catalog. Use describe result for JSON Schema. Only records accepts an operation.",
+    "summary": "Use describe commands for a short list, describe NAME for one command or describe for the full catalog. Use describe result for JSON Schema. Only records accepts an operation.",
     "options": [],
     "arguments": [
       {

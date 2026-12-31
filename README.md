@@ -69,8 +69,8 @@ An agent can leave without losing a detached task. Rejoin the same home and
 identity and run [`home --resume`](#come-back-to-a-workspace) to find it again. A job number is scoped to the home. The prompt can
 notify you about new mail and completed background work while you type.
 
-Type `help` for a short guide with runnable commands, `help mail` for
-replies and `b --help` for every CLI option. Keep the prefix on CLI
+Type `help` for runnable examples, `help commands` for native spellings and
+agent guides, `help mail` for replies or `b --help` for every CLI option. Keep the prefix on CLI
 commands such as `b start -- printf 'ready\n'`. Bare `start` looks for
 an executable with that name.
 
@@ -430,6 +430,12 @@ get its deterministic receipt.
 
 ## Discover a command
 
+Start with `help commands` in native Blush (`b help commands` in managed
+Bash). It lists the installed verbs, shows where the `b` prefix is required,
+and points to guides for failed pipelines, live output and separate checkouts.
+For a compact JSON list, use `describe commands`. Ask for `describe NAME`
+when you need one command’s arguments and effects.
+
 At the native prompt, press Tab after `jo`, `git st`, `output %1 ` or `cd `. A single
 match edits the word under the cursor. Multiple matches show choices without
 changing the draft. Use `help output` to see its arguments, effects and example.
@@ -446,9 +452,16 @@ never run the command under inspection.
 ./blush --json complete --local 'inspect %'
 ```
 
-On `main`, `--json` by itself or with `--help` returns a short overview.
-`describe` without a name returns the versioned catalog. `help refs`
-explains the syntax behind a job report's `out` and `err` fields.
+Direct `./blush --json`, `./blush --json --help` and `./blush describe commands`
+return the same overview. At the native prompt, `b --json` alone reads your
+home. `b --json inspect %41` requests a job receipt. Use `help refs` for the
+syntax behind the receipt’s `out` and `err` fields.
+
+`describe` without a name returns the full versioned catalog. In managed
+Bash you can project the names with
+`b describe | b records each | b records get name`. Native `describe` runs
+on its own. For job data, native `jobs | records each` creates a saved
+query job. Page through `jobs --history` directly to avoid creating one.
 
 ### Learn the result before launching work
 

@@ -26,7 +26,9 @@ def check(text, *args, code=0, line=None, branch=None, stage=None, error="script
     if code:
         job = rows[-1]["id"] if error == "script_failed" and not private else None
         expected = dict(error=error, line=line, branch=branch, code=code, job=job, stage=stage, hint=None)
-        hints = {"undefined_variable": ("let", "bash -c"), "terminal_options": ("--json", "--timeout-ms")}
+        hints = {"undefined_variable": ("let", "bash -c"), "terminal_options": ("--json", "--timeout-ms"),
+                 "native_prefix": ("help commands", "jobs | records each"),
+                 "standalone_builtin": ("describe NAME", "b describe | b records each")}
         if error in hints:
             hint = json.loads(p.stderr)["hint"]
             assert all(token in hint for token in hints[error])
@@ -52,6 +54,9 @@ with tempfile.TemporaryDirectory() as directory:
     for bad, error in [
         ("true &&", "trailing_condition"), ("let bad-name $1", "invalid_variable"),
         ("true || printf $missing", "undefined_variable"), ("true || interact vi", "terminal_options"),
+        ("true || describe | records get secret", "standalone_builtin"),
+        ("true || b --json describe | records get secret", "native_prefix"),
+        ("true || b --json jobs | records each", "native_prefix"),
         ("true || wait --any 1 2 3 $value", "invalid_number"),
         ("true || wait --any 0 " + "1 " * 21, "usage"),
     ]:

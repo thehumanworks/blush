@@ -83,7 +83,7 @@ priv struct Overview {
     options: Vec<str> = ["--json", "--rows", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox and request keys. Use inspect --id KEY to find a job without submitting it.",
-    discovery: str = "Use help mail to answer messages, skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
+    discovery: str = "Use help commands for native spellings, help mail to answer messages, skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output and complete LINE for suggestions. Check syntax with blush parse LINE from another shell or b parse LINE at the default native prompt.",
     commands: Vec<str> = [],
 }
 
@@ -94,6 +94,48 @@ priv fn overview() -> Overview {
     }
     result
 }
+
+// List the installed verbs directly from their dispatch kind. Prefixing
+// each CLI entry avoids treating a bare executable on PATH as a builtin.
+priv fn command_group(kind: str, title: str) -> str {
+    let text = "  $title"
+    let width = text.len()
+    for spec in COMMANDS {
+        if spec.kind != kind { continue }
+        let word = if kind == "cli" { "b ${spec.name}" } else { spec.name.clone() }
+        if width + 2 + word.len() > 76 {
+            text.push("\n                ")
+            width = 16
+        }
+        text.push("  $word")
+        width += 2 + word.len()
+    }
+    text.push("\n")
+    text
+}
+
+priv fn command_index() -> str {
+    let text = "Blush  •  names at the default native prompt\n\n"
+    text.push(command_group("builtin", "Shell         "))
+    text.push(command_group("filter", "Pipeline      "))
+    text.push(command_group("cli", "Use b         "))
+    text.push(command_group("external", "External      "))
+    text.push("""
+
+  home --resume           return to your work and pending mail
+  b parse 'LINE'          check native syntax without running it
+  b --json inspect %41    put --json before the command to get JSON
+
+  help send-stderr        share one failed stage      skills $TRIAGE
+  help await              follow output or mail       skills $FOLLOW
+  help cell               work in separate checkouts  skills $CELLS
+  help refs     help mail     help result     help --id
+
+Use help NAME for syntax or describe NAME for JSON. In Bash use b help NAME.\n
+""")
+    text
+}
+
 priv const MESSAGE_ARG: ArgumentSpec = ArgumentSpec { name: "message" }
 priv const NEW_ID_ARG: ArgumentSpec = ArgumentSpec { name: "new_id", hints: ["+", "+topic"] }
 priv const MAIL_OUTPUT: str = "Saved message ID and destination. With --json or a pipe, id and duplicate. Both peers can read the ID. Only the recipient can ack it."
@@ -309,9 +351,9 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "skills", summary: "List built-in agent workflows or read one as SKILL.md. Reading instructions does not execute them.",
         arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW, CELLS] }],
         output: "names and descriptions, or a portable skill document. With --json the document is in markdown.", example: "skills blush-triage" },
-    CommandSpec { name: "help", summary: "Show command help. Use help mail for messages, help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
+    CommandSpec { name: "help", summary: "Use help commands for a short list. Try help mail for messages, help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
         arguments: [NAME_ARG, OPERATION_ARG], output: "help text or JSON descriptions", example: "help records where" },
-    CommandSpec { name: "describe", summary: "Describe one command or list the catalog. Use describe result for JSON Schema. Only records accepts an operation.",
+    CommandSpec { name: "describe", summary: "Use describe commands for a short list, describe NAME for one command or describe for the full catalog. Use describe result for JSON Schema. Only records accepts an operation.",
         arguments: [NAME_ARG, OPERATION_ARG], output: "versioned command and operation descriptions", example: "describe records paths0" },
     CommandSpec { name: "complete", summary: "Suggest completions without executing the line.",
         options: ["--local"], arguments: [ArgumentSpec { name: "line" }], output: "completion candidates",

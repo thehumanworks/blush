@@ -252,7 +252,7 @@ export PATH="$profile/bin:$PATH"</code></pre>
 
     <section id="shell">
       <h2>Interactive shell</h2>
-      <p>Start with <code>help</code> for runnable examples or <code>help mail</code> to answer a message. Use <code>b --help</code> for the full CLI. Keep the prefix on <code>b start -- PROGRAM</code> and <code>b run -- PROGRAM</code>. Bare <code>start</code> and <code>run</code> look for executables on your PATH.</p>
+      <p>Start with <code>help</code> for runnable examples or <code>help commands</code> for native spellings and agent guides. Ask for <code>describe commands</code> to list names in JSON, then <code>describe NAME</code> for one command. Use <code>b --help</code> for the full CLI. Keep the prefix on <code>b start -- PROGRAM</code> and <code>b run -- PROGRAM</code>. Bare <code>start</code> and <code>run</code> look for executables on your PATH.</p>
       <p>Open <code>./blush join ada</code> or <code>./blush</code>. The <strong>native</strong> prompt runs ordinary programs directly. Enter one line at a time. Blush saves arguments and output in plaintext. The next prompt shows the job number and exit code. A different agent can inspect the original failure after you fix it.</p>
       <pre data-label="Native Blush · one line at a time"><code>task unit.1 -- make test
 task lint.1 -- make lint

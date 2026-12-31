@@ -31,7 +31,7 @@ Keep b or blush before CLI commands, as in b start -- printf 'ready\\n'
 or b run -- printf 'hello\\n'. Bare start and run search PATH.
 Jobs save arguments and output in plaintext. Use bash for unrecorded Bash
 commands, b inbox inside Bash and exit to return.
-Try help NAME, describe NAME for JSON, skills or b --help for all options.\n
+Try help commands for names, describe NAME for JSON or b --help for options.\n
 """
 }
 
@@ -43,6 +43,7 @@ Blush  •  a shell for coding agents
   Direct argv      use the absolute value of BLUSH as the executable, followed by tasks
 
   blush                                     native prompt with live jobs and mail
+  blush help commands                       short list of native spellings and guides
   codex, vim, less at the native prompt      direct terminal, no job. See help interact
   blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
   blush cell new NAME [--head]              start an independent checkout from HEAD
@@ -246,7 +247,8 @@ priv fn guidance(error: str) -> str {
         "undefined_variable" => "Native variables come from let. For Bash variables or environment expansion enter bash or use bash -c 'COMMAND'.",
         "dynamic_command" => "Use literal command and program names. Pass variables as data after the name.",
         "guest_standalone" => "This command changes sessions without recording input. Put redirects and pipes inside a quoted bash -c program or use task KEY -- bash -c PROGRAM for a durable job.",
-        "native_prefix" => "In native Blush, try task, peers or bash. The optional b and blush prefixes name Blush commands. To run a program from PATH, quote its name.",
+        "native_prefix" => "Use b for Blush commands. Try help commands or describe NAME. For job rows use jobs | records each without b --json. Quote a name to run it from PATH.",
+        "standalone_builtin" => "Run this builtin alone. Try help commands or describe NAME. Filter the catalog in Bash with b describe | b records each | b records get name.",
         "native_option" => "Put Blush options after b or blush. Use b --private run -- PROGRAM for an unrecorded command or b --json tasks for structured results.",
         "search_usage" => "Use search TEXT, search TEXT %41.err or search --wait MS TEXT task:KEY:out.",
         "invalid_search_text" => "Search for a literal of 1 to 1024 bytes. Quote text containing spaces.",
@@ -323,7 +325,7 @@ priv fn guidance(error: str) -> str {
         code if code.starts_with("web_") => web_guidance(code),
         "binary_terminal" => "records paths0 writes binary data. Pipe it to a NUL-aware reader or redirect stdout to a file.",
         "unknown_operation" => "Run help records for the operation list, or help records where for one example.",
-        "unknown_command" => "List commands with describe or b describe in Bash. For a filter use help records OPERATION.",
+        "unknown_command" => "Run help commands (b help commands in Bash) for the list. Use describe NAME for JSON or help records OPERATION for a filter.",
         "expected_json_filter" => "jobs produces JSON. Use records each, or records at /jobs then records each for history.",
         "no_failure_stage" => "This job has no attributed failure. Check phase, outcome.reason and failure_stage with inspect JOB or inspect --id KEY.",
         "stage_not_started" => "This stage never started. For a launch error, inspect the job and read err.ref for the shell diagnostic. This combined log may include other programs' stderr.",
