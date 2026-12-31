@@ -523,6 +523,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             if REQUEST_ID.name.starts_with(prefix) {
                 offer(mut result, REQUEST_ID.name, REQUEST_ID.kind, "retry or recover a request")
             }
+            if (name == "help" || name == "describe") && MAIL_TOPIC.name.starts_with(prefix) {
+                offer(mut result, MAIL_TOPIC.name, MAIL_TOPIC.kind, MAIL_TOPIC.summary)
+            }
             if REFERENCES.name.starts_with(prefix) {
                 offer(mut result, REFERENCES.name, REFERENCES.kind, REFERENCES.summary)
             }
@@ -574,8 +577,9 @@ priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
         let line = args[args.len() - 1]
         emit(std.json.encode(suggest(session, line, line.len(), local)?), opts.json)?
     } else if args.len() == 1 {
-        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(render(HELP, true, false))? }
-        else { emit(std.json.encode(COMMANDS), opts.json)? }
+        if args[0] == "help" && !opts.json {
+            std.sys.Stdio.write_out(render(if session.interactive { native_help(opts) } else { HELP }, true, false))?
+        } else { emit(std.json.encode(COMMANDS), opts.json)? }
     } else if args.len() == 3 && args[1] == "records" {
         for op in RECORD_OPERATIONS {
             if op.operation != args[2] { continue }

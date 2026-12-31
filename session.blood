@@ -218,7 +218,7 @@ priv fn session_command(opts: Options, move args: Vec<str>, tty: bool) -> u8
 }
 
 priv fn session_commands(topics: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let result = if topics { "--id\nrefs\nresult\n" } else { "" }
+    let result = if topics { "--id\nmail\nrefs\nresult\n" } else { "" }
     for spec in COMMANDS {
         if topics { result.push("${spec.name}\n") }
         else if spec.kind == "cli" || spec.kind == "builtin" || spec.kind == "filter" {

@@ -66,6 +66,11 @@ An agent can leave without losing a detached task. Rejoin the same home and
 identity to use its key. A job number is scoped to the home. The prompt can
 notify you about new mail and completed background work while you type.
 
+Type `help` for a short guide with runnable commands, `help mail` for
+replies and `b --help` for every CLI option. Keep the prefix on CLI
+commands such as `b start -- printf 'ready\n'`. Bare `start` looks for
+an executable with that name.
+
 ### Move between Blush and Bash
 
 | Where you are | Start a check | Find the result |

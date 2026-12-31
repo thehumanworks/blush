@@ -23,12 +23,12 @@ mark = "❯ ".encode()
 
 
 class Terminal:
-    def __init__(self, env):
+    def __init__(self, env, *options, cwd=None):
         self.pending = b""
         self.pid, self.fd = pty.fork()
         if not self.pid:
-            os.chdir(env["BLUSH_HOME"])
-            os.execve(binary, [binary, "--native"], env)
+            os.chdir(cwd or env["BLUSH_HOME"])
+            os.execve(binary, [binary, *options, "--native"], env)
         self.prompt()
 
     def until(self, needle):
@@ -128,6 +128,60 @@ def interrupt_reservation(tty, home, env):
     assert not (home / "unexpected").exists()
     events = changes("--since", str(cursor))["events"]
     assert [e["kind"] for e in events] == ["queued", "cancelled"], events
+
+
+# Follow the native help on first use, with a real request in the inbox.
+with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm", NO_COLOR="1")
+    sender = dict(env, BLUSH_AS="lin")
+    subprocess.check_output([binary, "send", "ted", "review", '{"job":41}'], env=sender, timeout=5)
+    hello = br"printf 'hello\n'"
+    ready = br"printf 'ready\n'"
+    for options in [("--private",), ("--timeout-ms", "10000")]:
+        tty = Terminal(env, *options, cwd=cwd)
+        try:
+            guide = tty.command(b"help")
+            assert options[0].encode() in guide and b"b --help" not in guide
+            assert hello in guide and b"hello\r\n" in tty.command(hello)
+        finally:
+            tty.close(clean=True)
+
+    tty = Terminal(env, cwd=cwd)
+    try:
+        guide = tty.command(b"help")
+        assert len(guide.splitlines()) <= 20 and b"help mail" in guide and b"b --help" in guide
+        assert b"Options before the command" in tty.command(b"b --help")
+        for verb in (b"start", b"run"):
+            assert b"b " + verb + b" --" in tty.command(b"help " + verb)
+        for cmd in (hello, b"b run -- " + hello):
+            assert cmd in guide and b"hello\r\n" in tty.command(cmd)
+        for cmd in (ready + b" &", b"b start -- " + ready):
+            assert cmd in guide and b"%41.out" in guide and b"%41.err" in guide
+            job = re.search(rb"%[0-9]+", tty.command(cmd))[0]
+            assert job in tty.command(b"jobs")
+            assert b"printf" in tty.command(b"wait " + job)
+            assert b"ready\r\n" in tty.command(job + b".out")
+            assert b"is empty" in tty.command(job + b".err")
+        task = br"task check -- printf 'done\n'"
+        assert task in guide and b"printf" in tty.command(task)
+        assert b"done" in tty.command(b"task check wait")
+
+        mail = tty.command(b"help ma\t")
+        assert b"read review" in mail and b"review" in tty.command(b"inbox")
+        assert json.loads(tty.command(b"read review"))["pending"]
+        reply = b"""reply review + '{"ok":true}'"""
+        assert reply in mail and b"team " + reply in mail
+        assert b"Saved" in tty.command(reply)
+        assert b"Already saved" in tty.command(reply)
+        assert b"inbox empty" in tty.command(b"inbox")
+        answer, = json.loads(subprocess.check_output([binary, "inbox"], env=sender, timeout=5))["messages"]
+        assert answer["reply_to"] == "review" and answer["body"] == {"ok": True}
+        for token, retry in ((b"+review", b"Saved"), (b"build-41", b"Already saved")):
+            send = b"send lin " + token + b""" '{"job":41}'"""
+            assert send in mail and b"Saved" in tty.command(send)
+            assert retry in tty.command(send)
+    finally:
+        tty.close(clean=True)
 
 
 with tempfile.TemporaryDirectory() as home:

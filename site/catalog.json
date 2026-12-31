@@ -238,7 +238,7 @@
     "schema_version": 1,
     "name": "--native",
     "kind": "cli",
-    "summary": "Use the Blush editor with live notifications, Tab completion, local %names and saved pipes. Use exit to leave.",
+    "summary": "Open the Blush editor with live notifications, Tab completion, local %names and saved pipes. At the native prompt, b --native opens another prompt. Use exit to leave.",
     "options": [],
     "arguments": [],
     "arguments_with_option": [],
@@ -254,7 +254,7 @@
     "schema_version": 1,
     "name": "run",
     "kind": "cli",
-    "summary": "Run a program with literal arguments.",
+    "summary": "Run a program with literal arguments. At the native prompt use b run -- printf hello or type printf hello directly. Bare run searches PATH.",
     "options": [],
     "arguments": [
       {
@@ -303,7 +303,7 @@
     "schema_version": 1,
     "name": "start",
     "kind": "cli",
-    "summary": "Start a detached job with closed input.",
+    "summary": "Start a detached job with closed input. At the native prompt use b start -- make test or make test &. Bare start searches PATH.",
     "options": [],
     "arguments": [
       {
@@ -484,7 +484,7 @@
     "schema_version": 1,
     "name": "-c",
     "kind": "cli",
-    "summary": "Run a native Blush line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
+    "summary": "Run a native Blush line. At the native prompt use b -c or type the line directly. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
     "options": [],
     "arguments": [
       {
@@ -514,7 +514,7 @@
     "schema_version": 1,
     "name": "script",
     "kind": "cli",
-    "summary": "Preflight a file or use script - for stdin. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $1.tests or read just the failed stage with stderr --id $1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    "summary": "Preflight a file or use blush script - for stdin. At the native prompt use b script FILE. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $1.tests or read just the failed stage with stderr --id $1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
     "options": [],
     "arguments": [
       {
@@ -547,7 +547,7 @@
     "schema_version": 1,
     "name": "parse",
     "kind": "cli",
-    "summary": "Inspect syntax without executing the line.",
+    "summary": "Inspect syntax without executing the line. At the native prompt use b parse LINE.",
     "options": [],
     "arguments": [
       {
@@ -575,7 +575,7 @@
     "schema_version": 1,
     "name": "grant",
     "kind": "cli",
-    "summary": "Serve a read-only snapshot of one saved byte range until expiry.",
+    "summary": "Serve a read-only snapshot of one saved byte range until expiry. At the native prompt use b grant.",
     "options": [],
     "arguments": [
       {
@@ -1618,7 +1618,7 @@
     "schema_version": 1,
     "name": "help",
     "kind": "builtin",
-    "summary": "Show command help. Use help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
+    "summary": "Show command help. Use help mail for messages, help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
     "options": [],
     "arguments": [
       {

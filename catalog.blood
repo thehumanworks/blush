@@ -60,6 +60,16 @@ priv const REFERENCES: CommandSpec = CommandSpec {
     example: "%41.err | @lin 'Check this failure'",
 }
 
+priv const MAIL_TOPIC: CommandSpec = CommandSpec {
+    name: "mail", kind: "topic",
+    summary: "Read and answer mail. Replace review with an ID from inbox.",
+    forms: ["inbox", "read ID", "reply ID NEW_ID JSON", "ack ID", "send PEER NEW_ID JSON",
+            "team inbox", "team read ID", "team reply ID NEW_ID JSON"],
+    input: "Use + or +topic for a fresh send each time. Choose a literal ID for retries.",
+    output: "An exact reply retry recovers its receipt, even with + or +topic.",
+    example: r#"reply review + '{"ok":true}'"#,
+}
+
 // Keep first contact small. The full catalog is available via describe without a name.
 // The command list is derived from the parser catalog.
 @derive(std.Json)
@@ -70,7 +80,7 @@ priv struct Overview {
     options: Vec<str> = ["--json", "--rows", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox and request keys. Use inspect --id KEY to find a job without submitting it.",
-    discovery: str = "Use skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
+    discovery: str = "Use help mail to answer messages, skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
     commands: Vec<str> = [],
 }
 
@@ -147,14 +157,14 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "Bash stdout, stderr and status. In a joined session use b for durable commands. Standalone scripts can invoke the absolute BLUSH executable.",
         effects: ["execute Bash input without a Blush job"], example: "bash -c 'printf hello'" },
     CommandSpec { name: "--native", kind: "cli",
-        summary: "Use the Blush editor with live notifications, Tab completion, local %names and saved pipes. Use exit to leave.",
+        summary: "Open the Blush editor with live notifications, Tab completion, local %names and saved pipes. At the native prompt, b --native opens another prompt. Use exit to leave.",
         input: "Terminal. This editor shares the Blush script grammar and -c syntax.",
         output: "Interactive job output, receipts and notices.", effects: ["execute input", "save jobs unless private"],
         example: "blush --native" },
-    CommandSpec { name: "run", kind: "cli", result: RUN_RESULT, summary: "Run a program with literal arguments.",
+    CommandSpec { name: "run", kind: "cli", result: RUN_RESULT, summary: "Run a program with literal arguments. At the native prompt use b run -- printf hello or type printf hello directly. Bare run searches PATH.",
         arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON job report with out.ref and err.ref. Private runs return only the outcome. $ROW_OUTPUT",
         effects: ["execute program", "save job unless private"], example: "blush run -- printf hello" },
-    CommandSpec { name: "start", result: JOB_RESULT, kind: "cli", summary: "Start a detached job with closed input.",
+    CommandSpec { name: "start", result: JOB_RESULT, kind: "cli", summary: "Start a detached job with closed input. At the native prompt use b start -- make test or make test &. Bare start searches PATH.",
         arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
     CommandSpec { name: "batch", result: BATCH_RESULT,
@@ -178,17 +188,17 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [ArgumentSpec { name: "after", required: false }],
         output: "tasks with key and job summary, next key or null, and more flag",
         effects: ["reconcile jobs", "reveal my request keys"], example: "tasks" },
-    CommandSpec { name: "-c", kind: "cli", summary: "Run a native Blush line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
+    CommandSpec { name: "-c", kind: "cli", summary: "Run a native Blush line. At the native prompt use b -c or type the line directly. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
-    CommandSpec { name: "script", kind: "cli", summary: "Preflight a file or use script - for stdin. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $$1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $$1.tests or read just the failed stage with stderr --id $$1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    CommandSpec { name: "script", kind: "cli", summary: "Preflight a file or use blush script - for stdin. At the native prompt use b script FILE. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $$1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $$1.tests or read just the failed stage with stderr --id $$1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
         arguments: [ArgumentSpec { name: "file", hints: ["-"] }, EXTRA_ARGS], input: "UTF-8, up to 1 MiB. With - close stdin to start execution. Children receive EOF unless redirected or piped. The terminal commands interact and fg require a file script. Use ./- for a file named -. Bind the first argument with let src $$1 and use $$src on a later line.", output: "command results, JSON Lines with --json",
         effects: ["read file or stdin", "execute lines"], example: "blush script checks.blush" },
-    CommandSpec { name: "parse", kind: "cli", summary: "Inspect syntax without executing the line.",
+    CommandSpec { name: "parse", kind: "cli", summary: "Inspect syntax without executing the line. At the native prompt use b parse LINE.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], output: "syntax, diagnostics and cursor position",
         example: "blush parse 'echo hi | wc'" },
 
-    CommandSpec { name: "grant", kind: "cli", summary: "Serve a read-only snapshot of one saved byte range until expiry.",
+    CommandSpec { name: "grant", kind: "cli", summary: "Serve a read-only snapshot of one saved byte range until expiry. At the native prompt use b grant.",
         arguments: [JOB_ARG, ArgumentSpec { name: "stream", choices: STREAMS },
                     ArgumentSpec { name: "offset" }, ArgumentSpec { name: "length" }, ArgumentSpec { name: "ttl_ms" }],
         input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
@@ -267,7 +277,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "skills", summary: "List built-in agent workflows or read one as SKILL.md. Reading instructions does not execute them.",
         arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW, CELLS] }],
         output: "names and descriptions, or a portable skill document. With --json the document is in markdown.", example: "skills blush-triage" },
-    CommandSpec { name: "help", summary: "Show command help. Use help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
+    CommandSpec { name: "help", summary: "Show command help. Use help mail for messages, help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
         arguments: [NAME_ARG, OPERATION_ARG], output: "help text or JSON descriptions", example: "help records where" },
     CommandSpec { name: "describe", summary: "Describe one command or list the catalog. Use describe result for JSON Schema. Only records accepts an operation.",
         arguments: [NAME_ARG, OPERATION_ARG], output: "versioned command and operation descriptions", example: "describe records paths0" },
@@ -295,6 +305,7 @@ priv fn is_builtin(name: str) -> bool {
 
 priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
     if name == "--id" { return REQUEST_ID }
+    if name == MAIL_TOPIC.name { return MAIL_TOPIC }
     if name == "refs" || word_kind(name) != .Literal || named_job(name) { return REFERENCES }
     for spec in COMMANDS {
         if spec.name == name { return spec.clone() }
@@ -346,6 +357,25 @@ priv fn command_usage(spec: CommandSpec) -> str {
 }
 
 priv fn command_help(spec: CommandSpec) -> str {
+    if spec.name == MAIL_TOPIC.name {
+        return """
+${spec.summary}
+  inbox
+  read review                      leave the request pending
+  ${spec.example}      reply and acknowledge together
+  ack review                       instead of replying, close the request
+${spec.output}
+
+${spec.input}
+  send lin +review '{"job":41}'    new each time
+  send lin build-41 '{"job":41}'   retry with the same sender, peer, ID and JSON
+IDs stay taken after ack.
+
+For shared mail across cells use team inbox, team read review and
+  team ${spec.example}
+In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
+"""
+    }
     let prefix = if spec.kind == "cli" { "blush " } else { "" }
     let effects = if spec.effects.is_empty() { "none" } else { std.text.join(spec.effects, ", ") }
     let usage = if prefix.is_empty() { command_usage(spec) } else { command_usage(spec).replace("\n", "\n$prefix") }

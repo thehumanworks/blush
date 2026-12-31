@@ -5,6 +5,35 @@ priv const VERSION: str = "0.1.0-rc.7-dev"
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
 
+priv fn native_help(opts: Options) -> str {
+    if opts.ephemeral {
+        return "Blush  •  private prompt  ·  foreground only\nTry printf 'hello\\n' or help NAME. For saved jobs, mail or CLI commands,\nexit and reopen Blush without --private.\n"
+    }
+    if opts.timeout > 0 {
+        return "Blush  •  native prompt  ·  ${opts.timeout} ms per job\nTry printf 'hello\\n' or printf 'ready\\n' &. Use jobs and wait %41 with\nyour job number. For CLI commands, exit and reopen without --timeout-ms.\n"
+    }
+    """
+Blush  •  native prompt  ·  one command per line
+
+  printf 'hello\\n'                 run a program directly
+  printf 'ready\\n' &               start a background job
+  jobs                            find its number, for example %41
+  wait %41                        wait for that job
+  %41.out                         read saved output or use %41.err for errors
+  task check -- printf 'done\\n'    start once by key
+  task check wait                 wait by key, even after reconnecting
+
+  inbox                           find pending mail
+  help mail                       read, reply and send mail
+
+Keep b or blush before CLI commands, as in b start -- printf 'ready\\n'
+or b run -- printf 'hello\\n'. Bare start and run search PATH.
+Jobs save arguments and output in plaintext. Use bash for unrecorded Bash
+commands, b inbox inside Bash and exit to return.
+Try help NAME, describe NAME for JSON, skills or b --help for all options.\n
+"""
+}
+
 priv const HELP: str = """
 Blush  •  a shell for coding agents
 
@@ -44,6 +73,7 @@ Blush  •  a shell for coding agents
   blush help [NAME] | describe [NAME]       discover arguments, examples and effects
   blush help records OPERATION              see filter inputs, errors and quoting
   blush skills [NAME]                       list agent workflows or read a SKILL.md
+  blush help mail                           read, reply and retry safely
   blush help refs                           read, filter and share saved streams
   blush complete [--local] LINE             ask for native editor Tab suggestions
   blush parse LINE [ARG...]                 inspect syntax without execution
@@ -80,6 +110,7 @@ Options before the command
   --timeout-ms N    stop the pipeline after N milliseconds
   --private         foreground only, keep no record
 
+At the native prompt keep the blush prefix for CLI commands like start and run.
 Native Blush runs programs directly, one line per prompt. Jobs save arguments
 and output in plaintext. The prompt shows %job and [exit code]. In pipelines
 the rightmost failure wins, except upstream SIGPIPE. For Bash syntax enter bash.

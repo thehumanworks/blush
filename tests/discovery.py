@@ -36,6 +36,15 @@ with tempfile.TemporaryDirectory() as directory:
     assert "plaintext" in intro["storage"] and "--private" in intro["options"]
     assert "inspect --id KEY" in intro["identity"]
     catalog = call("describe")
+    mail = call("describe", "mail")
+    assert mail == call("--private", "-c", "help mail") == call("help", "mail")
+    assert mail["kind"] == "topic" and "mail" not in intro["commands"]
+    assert values("help ma") == values("describe ma") == ["mail"]
+    assert not values("ma") and not values("b ma")
+    for entry in catalog:
+        if entry["kind"] == "cli":
+            assert entry["example"].startswith("blush " + entry["name"])
+            assert "b " + entry["name"] in entry["summary"] and "native prompt" in entry["summary"]
     # Discover before opening a home or choosing an executable to run.
     link = call("describe", "inspect")["result"]
     schema = call(*link["describe"])
@@ -385,5 +394,11 @@ with tempfile.TemporaryDirectory() as directory:
     env["BLUSH_AS"] = "reader0"
     assert not values("task ", local=True)
     assert not values("team send-stderr @lin report task:ci.", local=True)
+
+    # These names still run executables on PATH when typed without a prefix.
+    (root / "check.py").write_text("print(42)")
+    for name in ("start", "run", "mail"):
+        (root / name).symlink_to(sys.executable)
+        assert call("-c", f"{name} -- check.py", plain=True) == b"42\n"
 
 print("Safe command discovery, local completion and whole-script preflight passed.")

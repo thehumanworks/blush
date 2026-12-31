@@ -289,6 +289,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert (ref + ".err is empty (sh)").encode() in sh.command(f"b {ref}.e\t")
         assert b'"stream":"err"' in sh.command(f"b --json {ref}.e\t")
         assert b"Read a job receipt" in sh.command("b help res\t")
+        assert b"b team inbox" in sh.command("b help mai\t")
         assert b'"failure_stage":1' in sh.command(f"b --json {ref}")
         assert b'"rows_state":"failed"' in sh.command("b --json --rows %\t")
         sh.command("set +u")
