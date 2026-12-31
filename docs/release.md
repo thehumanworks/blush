@@ -20,7 +20,10 @@ quiet timeout from a child exiting 124.
 
 Scripts and prompts can now [name a launch](../README.md#name-a-job-in-a-script-or-prompt)
 and [keep a selected result](../README.md#keep-the-first-result-in-a-script).
-Both names are local. Numeric receipts and request keys still work
+Both names are local. An [optional request key per launch](../README.md#retry-a-script-launch)
+recovers the original job when a caller retries a partially submitted
+pair. The extracted builds exercise concurrent retries after a disconnect.
+Numeric receipts and request keys still work
 across shells. An older shell can read the resulting job records.
 
 ## Candidate record for 0.1.0-rc.4

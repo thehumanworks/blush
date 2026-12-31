@@ -34,7 +34,7 @@ priv const WAIT_OUTPUT_ARGS: Vec<ArgumentSpec> = [
 ]
 priv const REFERENCES: CommandSpec = CommandSpec {
     name: "refs", kind: "syntax",
-    summary: "Inspect %41 or read its stdout with %41.out and stderr with %41.err. Pipe a complete stream to a command or directly to @peer with an optional quoted note. In a script or prompt, make test & %tests names the job. Later use wait %tests or %tests.err. Names are local and cannot be reassigned. Share the numeric receipt across shells.",
+    summary: "Inspect %41 or read its stdout with %41.out and stderr with %41.err. Pipe a complete stream to a command or directly to @peer with an optional quoted note. In a script or prompt, make test & %tests names the job. Later use wait %tests or %tests.err. Names are local and cannot be reassigned. Append --id KEY after %tests to recover that launch with inspect --id KEY.",
     input: "a saved reference in the prompt or a -c line",
     output: "A bare stream reads bytes or a JSON window. A filter creates a new job. Share its out.ref in a second command. A direct send returns a message receipt.",
     effects: ["read capture", "execute filter or send reference when piped"],
@@ -64,6 +64,14 @@ priv fn overview() -> Overview {
 priv const MESSAGE_ARG: ArgumentSpec = ArgumentSpec { name: "message" }
 priv const NAME_ARG: ArgumentSpec = ArgumentSpec { name: "name", required: false }
 priv const EXTRA_ARGS: ArgumentSpec = ArgumentSpec { name: "arg", required: false, variadic: true }
+priv const REQUEST_ID: CommandSpec = CommandSpec {
+    name: "--id", kind: "option", arguments: [ArgumentSpec { name: "key" }],
+    summary: "Identify one request. Use before run, start or -c. In a script or prompt use COMMAND & %name --id KEY. Unkeyed effects can repeat. Recover a job with inspect --id KEY in the same BLUSH_HOME and BLUSH_AS.",
+    input: "1 to 96 ASCII letters, digits, dots, underscores or hyphens. Keys are stored in plaintext.",
+    output: "A matching resubmission returns the original job ID and duplicate=true. Inspection reports duplicate=false. Keep arguments, directory, input, redirection, timeout and launch mode unchanged. A different plan gives request_conflict. A direct peer handoff uses a message ID instead.",
+    effects: ["reuse an accepted job or submit once", "a missing key on inspect only reports request_not_found"],
+    example: "blush --json --id ci42.tests start -- make test",
+}
 priv const ROW_OUTPUT: str = "With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref."
 priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
     ArgumentSpec { name: "separator", choices: ["--"] }, ArgumentSpec { name: "program" }, EXTRA_ARGS,
@@ -81,7 +89,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "-c", kind: "cli", summary: "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
-    CommandSpec { name: "script", kind: "cli", summary: "Preflight an entire file or use script - for stdin. Stop on failure. Start a named job with make test & %tests and use wait %tests on a later line. See help refs. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    CommandSpec { name: "script", kind: "cli", summary: "Preflight a file or use script - for stdin. Stop on failure. Start a job with make test & %tests and use wait %tests later. For a retryable launch use make test & %tests --id $$1.tests with a unique first argument. The key covers only this launch. Other effects can repeat. See help refs. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
         arguments: [ArgumentSpec { name: "file", hints: ["-"] }, EXTRA_ARGS], input: "UTF-8, up to 1 MiB. With - close stdin to start execution. Children receive EOF unless redirected or piped. The terminal commands interact and fg require a file script. Use ./- for a file named -. Bind the first argument with let src $$1 and use $$src on a later line.", output: "command results, JSON Lines with --json",
         effects: ["read file or stdin", "execute lines"], example: "blush script checks.blush" },
     CommandSpec { name: "parse", kind: "cli", summary: "Inspect syntax without executing the line.",
@@ -184,6 +192,7 @@ priv fn is_builtin(name: str) -> bool {
 }
 
 priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
+    if name == "--id" { return REQUEST_ID }
     if name == "refs" || word_kind(name) != .Literal || named_job(name) { return REFERENCES }
     for spec in COMMANDS {
         if spec.name == name { return spec.clone() }
@@ -233,8 +242,11 @@ priv fn command_help(spec: CommandSpec) -> str {
     if spec.name == "refs" || spec.name == "script" {
         text.push("\n  make test & %tests\n  make lint & %lint\n  let --any %first 30000 %tests %lint\n  wait %first\n")
         text.push("Selection can bind a failed job. Use wait to propagate its exit code. See help let.\n")
-        text.push("Keep the numeric id from each receipt for later sessions. A name lives\n")
-        text.push("only in this script or prompt. It cannot prevent a second launch on rerun.\n")
+        text.push("Keep the numeric id for later sessions. A name lives only in this script or prompt.\n")
+        text.push("\nFor safe retries, give each launch its own key. Pass a unique run ID as $$1.\n")
+        text.push("  make test & %tests --id $$1.tests\n  make lint & %lint --id $$1.lint\n")
+        text.push("Recover with inspect --id KEY. Retry unchanged in the original directory and\n")
+        text.push("identity. A matching key binds the original job. Unkeyed effects can repeat.\n")
     }
     if spec.name == "let" || spec.name == "wait" {
         text.push("\nIn a script or prompt, keep the exact result even if another job finishes.\n")

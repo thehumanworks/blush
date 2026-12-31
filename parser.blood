@@ -30,6 +30,7 @@ priv struct CommandLine {
     stages: Vec<Vec<str>>,
     background: bool,
     job_binding: Option<JobBinding> = .None,
+    request: Option<LaunchRequest> = .None,
     job_refs: Vec<JobReference> = [],
     words: Vec<Vec<WordSpan>> = [],
     operators: Vec<SyntaxSpan> = [],
@@ -425,7 +426,7 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
                 completion = .None
                 if at < text.len() {
                     if text.byte(at) != '%' { break .Some(bad_byte("misplaced_background", marker)) }
-                    break scan_job_binding(text, mut at, mut line)
+                    break scan_job_binding(text, mut scope, mut at, mut line, args.len(), mut completion)
                 }
                 break .None
             }
@@ -441,9 +442,13 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
         line.stages.push(move args)
         line.words.push(move words)
     }
-    if diagnostic is .None {
+    // An unfinished --id still has a complete pipeline to its left.
+    // Check that pipeline before offering a launch option in the editor.
+    if diagnostic is .None || (line.background && line.job_binding is .Some(_) &&
+                              diagnostic is .Some(d) && d.incomplete) {
         let refs: Vec<JobReference> = []
-        diagnostic = check_line(line, at, scope.symbolic, mut refs)
+        let issue = check_line(line, at, scope.symbolic, mut refs)
+        if issue is .Some(_) { diagnostic = move issue }
         for ref in refs {
             if ref.argument > 0 { line.words[0][ref.argument].kind = .Job }
         }

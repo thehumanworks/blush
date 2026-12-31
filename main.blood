@@ -22,6 +22,7 @@ Blush  •  a shell for coding agents
   blush parse LINE [ARG...]                 inspect syntax without execution
   blush script FILE [ARG...]                preflight a file or use - for stdin
     make test & %tests                      name a job in a script or prompt
+    make test & %tests --id ci42.tests      retry one launch by key
     wait %tests                             use %tests.err to read its stderr
     let --any %first 2000 %tests %lint      name the first ready job
   blush jobs | inspect ID | wait ID | cancel ID
@@ -148,6 +149,10 @@ priv fn guidance(error: str) -> str {
         "invalid_exclusion" => "Each excluded job must belong to the candidate list.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
+        "missing_request_key" => "Use make test & %tests --id ci42.tests with a distinct key for each intended launch.",
+        "script_request_id" => "A script can have several effects. Put --id on each retryable launch inside it, as in make test & %tests --id $$1.tests. See help --id.",
+        "keyed_file_input" => "A file can change across retries. Pipe a saved stream into the keyed command instead.",
+        "request_conflict" => "This key already identifies different work. Check inspect --id KEY before submitting anything else.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
         "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect or wait on a durable job.",

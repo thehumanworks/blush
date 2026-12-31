@@ -1,0 +1,61 @@
+namespace blush
+
+// One externally supplied key, two independent names. Changing either
+// spelling must leave both the argv and the admission key unchanged.
+priv fn check_launch_key(mut t: std.Tape) -> bool fails { Problem } {
+    let prefix = "build-${t.pick(std.u64.MAX)}"
+    let data = ["--id", "x & %job --id k", "%job.err", "'", "| cat", "雪", ""][t.pick(7)]
+    let opts = Options { json: true, timeout: t.pick(9999) }
+    let scope = arguments(["script", "-", prefix.clone(), data.clone()])
+    let one = parse_bound("printf %s $$2 & %job --id $$1.test", mut scope)?.line
+    let two = parse_bound("printf %s $$2 & %other --id '$prefix.test'", mut scope)?.line
+    let plain = parse_bound("printf %s $$2 & %job", mut scope)?.line
+    let a = launch_options(opts, one)
+    let b = launch_options(opts, two)
+    a.key == "$prefix.test" && b.key == a.key && a.timeout == opts.timeout && b.json &&
+        launch_options(opts, plain).key.is_empty() && opts.key.is_empty() &&
+        one.stages == [["printf", "%s", data.clone()]] && two.stages == one.stages && plain.stages == one.stages
+}
+
+test "request IDs survive renaming and never enter argv or the next launch" {
+    verify.property(seed: 70, trials: 256) { mut t => check_launch_key(mut t) ?? false }
+}
+
+// Drop the original dispatch guard on either side of the launch boundary.
+// An independently parsed retry must get the same job and no new guard.
+test "a named retry binds cancelled or uncertain work without another launch" {
+    for reserved in [false, true] {
+        provide { std.sys.Host } {
+            provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+                let home = "/test"
+                std.sys.Fs.make_dir_all(home)?
+                let store = connect_store(home)?
+                defer release_store(move store)
+                let plan = Invocation { stages: [["never"]], cwd: "/", source: .None, timeout_ms: 0, background: true }
+                let (job, guard, _) = submit_locked(mut store, home, "reader", "trial.tests", plan)?
+                {
+                    let .Some(dispatch) = move guard else { fail kv.Error.Corrupt }
+                    defer std.sys.Fs.Lock.release(move dispatch)
+                    if reserved { assert commit_phase(mut store.db, mut job, .Reserve)? }
+                }
+                let session = no_state()
+                session.home = home.clone()
+                let args = arguments(["script", "-", "trial"])
+                let line = parse_bound("never & %again --id $$1.tests", mut args)?.line
+                let opts = launch_options(Options { json: true }, line)
+                let retry = plan.clone()
+                retry.stages = line.stages.clone()
+                let (prior, next, _) = submit_locked(mut store, home, session.who, opts.key, retry)?
+                if move next is .Some(lock) {
+                    std.sys.Fs.Lock.release(move lock)
+                    fail kv.Error.Corrupt
+                }
+                assert prior.id == job.id && prior.phase == (if reserved { .Unknown } else { .Cancelled })
+                assert acknowledge_background(mut session, opts, prior, line.job_binding, true)? == 0
+                let wait = parse_bound("wait %again", mut session.locals)?
+                assert resolve_jobs(session.locals, wait.line)? == ["wait", "%${job.id}"]
+                assert exit_status(prior) == (if reserved { 125u8 } else { 130u8 })
+            }
+        }
+    }
+}

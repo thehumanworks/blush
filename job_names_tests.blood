@@ -1,7 +1,8 @@
 namespace blush
 
 test "job-name diagnostics and color runs end at scalar boundaries" {
-    for text in ["true & %check 雪", "true & %check 🪻 bad", "true & %π", "wait %task.猫"] {
+    for text in ["true & %check 雪", "true & %check 🪻 bad", "true & %π", "wait %task.猫",
+                 "true & %check --id 雪", "true & %check --id ok 🪻", "true & %check --id '🪻"] {
         let assert .Some(issue) = inspect_line(text).diagnostic
         assert text.get_view(issue.start, issue.end) is .Some(_)
         let ink = input_colors(text)

@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -72,6 +73,13 @@ print("built")
         report.write_text("prior\n")
         request = pipeline("release-test", ">>")
 
+    def rejoin():
+        # Recreate the old CLI plan from a new script. The local name is
+        # deliberately absent from the original submission.
+        line = f"{shlex.quote(sys.executable)} -c $1 release-test &" if legacy else request[3]
+        source = f"{line} %build --id release-test\n".encode()
+        return call("script", "-", worker if legacy else report, source=source)
+
     def verify(job, request, outcome, *binaries):
         assert outcome["stages"] == [dict(kind="exit", value=v) for v in ([17] if legacy else [17, 0])]
         assert outcome["stdout_bytes"] == 0 and outcome["stderr_bytes"] == sum(map(len, errors))
@@ -124,6 +132,7 @@ print("built")
         assert history["jobs"][0]["id"] == job and history["next"] is None
         receipt = call(*request)
         assert receipt["duplicate"] and receipt["id"] == job
+        assert rejoin() == receipt
         before = call("read", "before", who="reader")
         assert before["pending"] and before["message"]["body"] == body
         if not legacy:
@@ -135,6 +144,7 @@ print("built")
     finally:
         (root / "finish").touch()
     result = call("wait", job, code=17)
+    assert rejoin() == dict(result, duplicate=True)
     assert call("wait", "--any", 0, job, code=17) == result
     assert call("inspect", "--id", "release-test") == result
     assert result["failure_stage"] == 1
@@ -170,7 +180,7 @@ print("built")
         conflicts(target, "release-test", ">>", ">")
         assert report.read_text() == "prior\nbuilt\n"
         request = pipeline("next", ">")
-        next_job = call(*request)["id"]
+        next_job = call("script", "-", report, source=f"{request[3]} %next --id next\n".encode())["id"]
         next_result = call("wait", next_job, code=17, binary=old)
         assert report.read_text() == "built\n"
         # A second truncation could otherwise leave identical bytes.

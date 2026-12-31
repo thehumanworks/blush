@@ -189,6 +189,23 @@ The mapping survives capture eviction. A miss represents one observation
 and cannot rule out a concurrent submission. Identity scopes lookups
 within a trusted home. It does not authenticate the caller.
 
+On a named launch, the parser reads a literal `--id` after `& %name`.
+It expands one data word under the ordinary script budget and validates
+the label before execution. The parsed request and its byte spans are
+separate from argv. The shell copies the key into the launch options
+for just that pipeline. The usual invocation comparison includes resolved
+numeric input references. It excludes local names and script position.
+An existing key with a different plan is a runtime conflict. A script
+does not reserve a set of keys during preflight.
+
+Both fresh dispatch and a matching duplicate [bind the receipt](../commands.blood).
+A duplicate has no dispatch guard and cannot start a worker. The
+[Blood checks](../keyed_launches_tests.blood) drop the dispatch lock
+before and after reservation and require the retry to bind the original
+cancelled or uncertain job. The [process test](../tests/keyed_launches.py)
+kills a script between launches, races two retries and counts each
+external write. Unkeyed lines keep their ordinary effects.
+
 ### Foreground admission
 
 For a new foreground job, [admission](../commands.blood) keeps the

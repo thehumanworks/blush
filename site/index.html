@@ -284,6 +284,21 @@ END</code></pre>
       <p>Names belong to one script or prompt. Declare each once before use. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores. Save the numeric <code>id</code> to resume in a new shell. Use <a href="#request-key">request keys</a> when retrying a launch. Rerunning a script can repeat its effects.</p>
       <p>Check support with <code>./blush --json parse 'true &amp; %probe'</code>. Look for <code>line.job_binding.name</code>. The parser checks syntax without starting the job.</p>
 
+      <h3 id="retry-launch">Retry a script launch</h3>
+      <p>Choose a unique run ID and save it before sending the script. Pass it as <code>$1</code>. Here <code>review42</code> identifies one review in a Git checkout. Use a new ID to check a new revision.</p>
+      <pre><code>./blush --json --script-errors script - review42 &lt;&lt;'END'
+git rev-parse HEAD &amp; %commit --id $1.commit
+git diff --check &amp; %patch --id $1.patch
+wait %commit
+wait %patch
+%commit.out
+END</code></pre>
+      <p>Lost the response? From any directory, use the same home and identity to recover each job. Inspection never submits work.</p>
+      <pre><code>./blush --json inspect --id review42.commit
+./blush --json inspect --id review42.patch</code></pre>
+      <p>Repeat this example unchanged from the original directory. Each accepted launch returns the same job with <code>duplicate: true</code>. A missing launch can still start. Each key covers one pipeline, so unkeyed effects can repeat. A changed <a href="#retry">request</a> returns <code>request_conflict</code>. Inspect an unknown outcome before starting new work.</p>
+      <p>Use 1–96 ASCII letters, digits, dots, hyphens or underscores per expanded key. Keys are stored in plaintext. Check <code>./blush --json parse 'true &amp; %probe --id check'</code> for <code>line.request.key</code>. On earlier builds, submit each job separately with <code>./blush --json --id KEY start -- PROGRAM ARG...</code>.</p>
+
       <h3 id="select-result">Keep the first result</h3>
       <p>Use <code>let --any</code> to name whichever job is ready. Its ID stays fixed even if another job finishes on the next line. Use <code>--except</code> to skip that ID when selecting again.</p>
       <pre><code>./blush --json --script-errors script - &lt;&lt;'END'

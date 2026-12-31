@@ -143,10 +143,10 @@ priv fn suggest_streams(mut result: Suggestions, prefix: str, id: u64, home: str
 }
 
 priv fn suggest_variable(mut result: Suggestions, session: Session, text: str, word: WordSpan, local: bool) {
-    result.expected = "variable"
     let cursor = result.end
     for span in word.parts {
         if span.kind != .Variable || span.end != cursor { continue }
+        result.expected = "variable"
         result.start = span.start
         result.end = variable_end(text, span.start + 1)
         if local {
@@ -222,10 +222,31 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     if cursor > text.len() || !text.is_char_boundary(cursor) { fail Problem { error: "invalid_cursor" } }
     let parsed = inspect_template(text[..cursor])
     let branch = parsed.following.len()
+    let missing_key = parsed.diagnostic is .Some(d) && d.error == "missing_request_key"
     let line = pipeline_at(parsed, branch)
     let .Some(slot) = parsed.completion else { fail Problem { error: "no_completion" } }
     let result = Suggestions { start: slot.start, end: cursor, stage: slot.stage, argument: slot.argument,
                                expected: if slot.argument == 0 { "command" } else { "argument" } }
+    // This slot belongs to the shell after & %name. Never consult the
+    // program's completion rules or enumerate stored request keys.
+    if line.background {
+        if branch != 0 { fail Problem { error: "no_completion" } }
+        if line.request is .Some(request) {
+            result.expected = "key"
+            if variable_word(request.word) { suggest_variable(mut result, session, text, request.word, local) }
+        } else if missing_key && slot.start == cursor {
+            result.expected = "key"
+        } else if !line.files.input.is_empty() {
+            result.expected = "end of command"
+        } else {
+            result.expected = "option"
+            while result.end < text.len() && !gap(text.byte(result.end)) { result.end += 1 }
+            if "--id".starts_with(text[slot.start..result.end]) {
+                offer(mut result, "--id", "option", "retry this launch by key")
+            }
+        }
+        return result
+    }
     if slot.file {
         suggest_target(mut result, session, text, line, local, branch)?
         return move result
@@ -355,6 +376,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             }
         }
         if arg.name == "name" {
+            if REQUEST_ID.name.starts_with(prefix) {
+                offer(mut result, REQUEST_ID.name, REQUEST_ID.kind, "retry or recover a request")
+            }
             if REFERENCES.name.starts_with(prefix) {
                 offer(mut result, REFERENCES.name, REFERENCES.kind, REFERENCES.summary)
             }

@@ -48,6 +48,29 @@ with tempfile.TemporaryDirectory() as directory:
     job = call("parse", line)["line"]
     assert job["job_binding"] == dict(name="tests", start=len(line.encode()) - 6, end=len(line.encode()))
     assert job["background"] and job["stages"] == [["printf", "雪"]]
+    keyed = line + ' --id "$1.tests"'
+    parsed = call("parse", keyed, "run34")["line"]
+    request = parsed["request"]
+    assert parsed["stages"] == job["stages"] and parsed["job_binding"] == job["job_binding"]
+    assert job["request"] is None and request["key"] == "run34.tests"
+    assert request["start"] == keyed.encode().index(b"--id")
+    start, end = (request["word"][field] for field in ("start", "end"))
+    assert keyed.encode()[start:end] == b'"$1.tests"'
+    assert "make test & %tests --id $1.tests" in call("describe", "script")["summary"]
+    assert values("help --i") == ["--id"]
+    assert call("help", "--id") == call("describe", "--id")
+    assert "& %name --id KEY" in call("help", "--id")["summary"]
+    assert "Inspection reports duplicate=false" in call("describe", "--id")["output"]
+    assert values(line + " ") == values(line + " --i") == ["--id"]
+    assert not values("cat < input & %copy ")
+    assert call("complete", line + " --id ")["expected"] == "key"
+    for key in ["$run.tests", '"$run.tests"']:
+        assert call("complete", line + " --id " + key)["expected"] == "key"
+    for invalid in ["jobs", "true && false", "%2.err | @x"]:
+        assert call("complete", invalid + " & %test --i", code=1)["error"] == "no_completion"
+    assert not values(line + " --id ", local=True)
+    for suffix in [" $1 key", " '--id' key", " --id bad/key", " --id ok --id again", " --id key | cat"]:
+        assert call("parse", line + suffix, "--id", code=1)["diagnostic"]
     uses = call("parse", "wait --any 100 %tests %lint")["line"]
     assert uses["job_refs"] == [dict(argument=3, name="tests"), dict(argument=4, name="lint")]
     assert uses["words"][0][3]["kind"] == "Job"

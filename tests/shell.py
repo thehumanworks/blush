@@ -1,8 +1,10 @@
 """Black-box tests. Every request opens a new shell. No fixture needs a network."""
 import base64
+import fcntl
 import json
 import os
 import random
+import shlex
 import signal
 import subprocess
 import sys
@@ -239,11 +241,15 @@ sys.exit(17)
     assert run("output", job, "out", 0, 65537, code=1)["error"] == "invalid_limit"
 
 
-def supervision():
+def queue_capacity(gate):
+    # Keep all four slots occupied through cancellation and replay,
+    # independent of how quickly the host can create 16 workers.
+    fcntl.flock(gate, fcntl.LOCK_EX)
+    block = 'import fcntl, sys; gate = open(sys.argv[1]); fcntl.flock(gate, fcntl.LOCK_SH)'
     jobs = []
     try:
         for _ in range(4):
-            jobs.append(run("start", "--", "sleep", "8")["id"])
+            jobs.append(run("start", "--", sys.executable, "-c", block, gate.name)["id"])
         wait_for(lambda: all(run("inspect", job)["phase"] == "Running" for job in jobs))
         assert run("inspect", jobs[0])["out"]["state"] == "live"
         # No launch reservation has been granted. Losing the submitter is
@@ -260,7 +266,7 @@ def supervision():
             pending.wait()
         assert run("wait", orphan, code=130)["phase"] == "Cancelled"
         marker = root / "cancelled"
-        queued = run("start", "--", "touch", marker)["id"]
+        queued = run("--id", "cancelled", "start", "--", "touch", marker)["id"]
         assert run("inspect", queued)["phase"] == "Queued"
         assert run("cancel", queued)["phase"] == "Cancelled"
         assert run("wait", queued, code=130)["outcome"] is None
@@ -272,12 +278,21 @@ def supervision():
             jobs.append(run("start", "--", "touch", marker)["id"])
         assert set(jobs) <= {item["id"] for item in run("jobs")}
         assert run("start", "--", "true", code=1)["error"] == "queue_full"
+        # The key resolves even at capacity. A new launch has no free slot.
+        replay = run("--json", "script", "-", marker, raw=True, code=130,
+                     input=b"touch $1 & %saved --id cancelled\nwait %saved\n")
+        duplicate, stopped = map(json.loads, replay.stdout.splitlines())
+        assert stopped["id"] == queued and stopped["phase"] == "Cancelled"
+        assert duplicate == dict(stopped, duplicate=True)
     finally:
         for job in reversed(jobs):
             run("cancel", job)
         for job in jobs:
             assert run("wait", job, code=130)["phase"] == "Cancelled"
     assert not marker.exists()
+
+
+def supervision():
     # Kill only the dedicated supervisor whose PID our fixture reported.
     pidfile = root / "supervisor"
     args = ("--id", "uncertain", "start", "--", sys.executable, "-c",
@@ -321,6 +336,9 @@ def supervision():
     assert page(job)[0]["state"] == "unknown"
     again = run(*args)
     assert again["duplicate"] and again["id"] == job and again["phase"] == "Unknown"
+    source = f"{shlex.quote(sys.executable)} -c $1 $2 & %saved --id uncertain\nwait %saved\n"
+    replay = run("--json", "script", "-", *args[6:], input=source.encode(), raw=True, code=125)
+    assert list(map(json.loads, replay.stdout.splitlines())) == [again, lost]
     assert pidfile.read_text().splitlines() == [str(pid)]
 
 
@@ -361,6 +379,8 @@ with tempfile.TemporaryDirectory() as directory:
     pipeline()
     saved_errors()
     acceptance()
+    with (root / "gate").open("wb") as gate:
+        queue_capacity(gate)
     supervision()
     home = root / "retention"
     retention()

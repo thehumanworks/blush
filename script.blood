@@ -32,7 +32,8 @@ priv struct ScriptFailure {
 priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut position: u64) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
-    if args.len() < 2 || !opts.key.is_empty() { fail Problem { error: "usage" } }
+    if args.len() < 2 { fail Problem { error: "usage" } }
+    if !opts.key.is_empty() { fail Problem { error: "script_request_id" } }
     let from_stdin = args[1] == "-"
     let script = if from_stdin { read_script_input(SCRIPT_LIMIT)? }
                  else { std.sys.Fs.read_regular_bounded(args[1], SCRIPT_LIMIT)? }

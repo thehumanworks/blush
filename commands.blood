@@ -31,6 +31,18 @@ priv fn admit_job(mut session: Session, opts: Options, plan: Invocation) -> (Job
     (move job, .Some(Dispatch { guard: move lock, snapshot: move snapshot, ready: move ready }))
 }
 
+// Both a new worker acknowledgement and a matching retry identify the
+// submitted job. Bind that ID even when the original job already failed.
+priv fn acknowledge_background(mut session: Session, opts: Options, job: Job, binding: Option<JobBinding>,
+                               duplicate: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Problem } {
+    if binding is .Some(target) { bind_job(mut session.locals, target.name, .Some(job.id))? }
+    if (!duplicate || binding is .Some(_)) && !opts.json && std.sys.Stdio.is_tty(1) {
+        std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color(), duplicate))?
+    } else { emit_report(session.home, job, duplicate, opts)? }
+    0
+}
+
 priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>,
                    files: Redirects, background: bool, jobs_snapshot: bool = false,
                    history: Option<HistoryRequest> = .None, local_filters: Vec<u64> = [],
@@ -55,9 +67,10 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
     }
     let (job, dispatch) = admit_job(mut session, opts, plan)?
     let .Some(pending) = move dispatch else {
-        if !background && !terminal(job.phase) { job = await_jobs(session.home, [job.id])? }
+        if background { return acknowledge_background(mut session, opts, job, binding, true)? }
+        if !terminal(job.phase) { job = await_jobs(session.home, [job.id])? }
         emit_report(session.home, job, true, opts)?
-        return if background { 0 } else { exit_status(job) }
+        return exit_status(job)
     }
     let Dispatch { guard, snapshot, ready } = move pending
     defer std.sys.Fs.Lock.release(move guard)
@@ -73,11 +86,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
                 fail err
             }
         }
-        if binding is .Some(target) { bind_job(mut session.locals, target.name, .Some(job.id))? }
-        if !opts.json && std.sys.Stdio.is_tty(1) {
-            std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
-        } else { emit_report(session.home, job, false, opts)? }
-        return 0
+        return acknowledge_background(mut session, opts, job, binding, false)?
     } else if job.phase == .Queued {
         job = supervise(session.home, job.id, !opts.json, false, snapshot)?
     }

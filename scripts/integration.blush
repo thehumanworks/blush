@@ -15,6 +15,7 @@ python3 tests/change_wait.py $shell
 python3 tests/output_wait.py $shell
 python3 tests/wait_any.py $shell
 python3 tests/named_jobs.py $shell
+python3 tests/keyed_launches.py $shell
 python3 tests/select_jobs.py $shell
 python3 tests/tails.py $shell
 python3 tests/interact.py $shell

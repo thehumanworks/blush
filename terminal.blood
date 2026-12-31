@@ -47,7 +47,7 @@ priv fn render(output: str, help: bool, plain: bool) -> str needs { std.sys.Stdi
 
 // Keep the working set legible in a narrow terminal. Command arguments and
 // message bodies are only shown through an explicit request for their data.
-priv fn job_row(job: JobSummary, color: bool) -> str {
+priv fn job_row(job: JobSummary, color: bool, duplicate: bool = false) -> str {
     let state = match job.phase {
         .Queued => "queued",
         .Running => "running",
@@ -62,7 +62,8 @@ priv fn job_row(job: JobSummary, color: bool) -> str {
     let mark = if color { "$RED%${job.id}$RESET" } else { "%${job.id}" }
     let owner = if color { "$KEY@${job.owner}$RESET" } else { "@${job.owner}" }
     let program = std.text.escape_term_hazards(job.program)
-    "  $mark  $state  $owner  $program\n"
+    let reused = if duplicate { "  duplicate" } else { "" }
+    "  $mark$reused  $state  $owner  $program\n"
 }
 
 priv fn print_jobs(jobs: Vec<JobSummary>, page: Option<Home>)

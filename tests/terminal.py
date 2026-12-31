@@ -111,6 +111,13 @@ with tempfile.TemporaryDirectory() as home:
         assert not (Path(home) / "repeated").exists()
         assert b"remembered\r\n" in tty.command(b"%check.o\t")
         assert b"remembered\r\n" in tty.command(b"%check.out | cat")
+        tty.command(b"let attempt trial")
+        tty.command(b"printf once >> effects & %one --i\t$atte\t.tests")
+        assert b"printf" in tty.command(b"wait %one")
+        assert b"request_conflict" in tty.command(b"printf wrong >> effects & %again --id trial.tests")
+        assert b"duplicate" in tty.command(b"printf once >> effects & %again --id trial.tests")
+        assert b"printf" in tty.command(b"wait %again")
+        assert (Path(home) / "effects").read_bytes() == b"once"
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
         # Tab and Enter may arrive in one OS read. Completion must use the

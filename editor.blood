@@ -172,6 +172,13 @@ priv fn color_pipeline(mut ink: Vec<Ink>, line: CommandLine) {
     if line.job_binding is .Some(binding) {
         for j in binding.start..binding.end { ink[j] = .Literal }
     }
+    if line.request is .Some(request) {
+        for j in request.start..request.start + 4 { ink[j] = .Accent }
+        for j in request.word.start..request.word.end { ink[j] = .Literal }
+        for span in request.word.parts {
+            if span.kind == .Variable { for j in span.start..span.end { ink[j] = .Accent } }
+        }
+    }
     for target in line.targets {
         for i in target.operator.start..target.operator.end { ink[i] = .Accent }
         for i in target.word.start..target.word.end { ink[i] = .Literal }

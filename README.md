@@ -313,9 +313,10 @@ For a sequence of short checks, `./blush --json script checks.blush`
 shares one shell startup and gives each external pipeline its own job
 report. This can save time on both [measured platforms](docs/benchmarks.md#starting-a-short-command).
 Use `--private` only when you can discard all results after the session.
-When an operation must survive a lost receipt, submit it separately
-with `--id`. A script has no single retry key. Running the whole file
-again can repeat earlier effects.
+When an operation must survive a lost receipt, give each [named launch](#retry-a-script-launch)
+its own `--id` or submit it separately with `blush --id KEY start -- …`.
+A script has no single retry key. Running the whole file again can
+repeat earlier effects.
 
 ## Send a script from an agent
 
@@ -790,6 +791,50 @@ gets a numeric reference. A script stops on an unhandled failure.
 - For separate `-c` calls, record the numeric ID or use a request key.
   Replaying the script can launch the programs again. Naming a job
   does not extend output retention or make a script safe to retry.
+
+## Retry a script launch
+
+Save a unique run ID before submitting the script. In a Git checkout,
+pass it as the first argument. Here `review42` identifies one review.
+
+```sh
+./blush --json --script-errors script - review42 <<'END'
+git rev-parse HEAD & %commit --id $1.commit
+git diff --check & %patch --id $1.patch
+wait %commit
+wait %patch
+%commit.out
+END
+```
+
+If the response disappears, inspect each request from another terminal
+using the same `BLUSH_HOME` and `BLUSH_AS`. Inspection never launches work.
+
+```sh
+./blush --json inspect --id review42.commit
+./blush --json inspect --id review42.patch
+```
+
+You can repeat **this example** unchanged from the original directory.
+Each admitted request returns its original ID with `duplicate: true`,
+and the local name binds to that ID. If only the first job reached
+Blush, the second can still start. The two launches commit independently.
+Use a fresh prefix to check a new revision. An identical command after
+a file change still identifies the old job.
+
+- Use `& %name --id KEY` on a standalone background pipeline in a script
+  or prompt. Each expanded key accepts 1 to 96 ASCII letters, digits,
+  dots, underscores or hyphens. Keys are stored in plaintext.
+- Keep the [request](#reliability-and-trust) unchanged. A different plan
+  under the same key returns `request_conflict`. File input with `<`
+  cannot be keyed. A saved stream such as `%commit.out | cat` can.
+- A matching launch acknowledges the job even after failure, cancellation
+  or an uncertain outcome. Inspect its phase and use `wait` to propagate
+  status. Investigate `Unknown` before trying new work.
+- A key covers only that launch. Unkeyed commands can run again.
+  Before using this syntax on older builds, check for `line.request.key`
+  in `./blush --json parse 'true & %probe --id check'`. If unavailable,
+  submit each job with a separate `./blush --json --id KEY start -- PROGRAM ARG...`.
 
 ## Keep the first result in a script
 

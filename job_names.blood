@@ -6,6 +6,11 @@ namespace blush
 @derive(std.Json)
 priv struct JobBinding { name: str, start: u64, end: u64 }
 
+// The key identifies one admission. It never enters the program's argv,
+// and neither the spelling of the local name nor the source span is stored.
+@derive(std.Json)
+priv struct LaunchRequest { start: u64, key: str, word: WordSpan }
+
 @derive(std.Json)
 priv struct JobReference { argument: u64, name: str }
 
@@ -19,7 +24,8 @@ priv fn valid_job_name(name: str) -> bool {
     true
 }
 
-priv fn scan_job_binding(text: str, mut at: u64, mut line: CommandLine) -> Option<ParseDiagnostic> {
+priv fn scan_job_binding(text: str, mut scope: Bindings, mut at: u64, mut line: CommandLine,
+                         argument: u64, mut completion: Option<Completion>) -> Option<ParseDiagnostic> {
     let start = at
     while at < text.len() && !gap(text.byte(at)) { at += 1 }
     let end = at
@@ -27,13 +33,42 @@ priv fn scan_job_binding(text: str, mut at: u64, mut line: CommandLine) -> Optio
     if !valid_job_name(name) {
         return .Some(ParseDiagnostic { error: "invalid_job_name", start, end, incomplete: name.is_empty() && end == text.len() })
     }
+    line.job_binding = .Some(JobBinding { name: move name, start, end })
+    if at == text.len() { return .None }
     while at < text.len() && gap(text.byte(at)) { at += 1 }
-    // The unexpected suffix may start with a multibyte scalar. The editor
-    // uses both ends of a diagnostic as UTF-8 slice boundaries.
+    let flag = at
+    completion = .Some(Completion { stage: line.stages.len(), argument, start: flag })
+    if at == text.len() { return .None }
+    // Read the flag literally. A variable may supply the key, never the
+    // flag itself. Diagnostic spans also end on UTF-8 boundaries.
+    while at < text.len() && !gap(text.byte(at)) { at += 1 }
+    if text[flag..at] != "--id" {
+        let partial = at == text.len() && "--id".starts_with(text[flag..at])
+        return .Some(ParseDiagnostic { error: "misplaced_background", start: flag, end: at, incomplete: partial })
+    }
+    if !line.files.input.is_empty() {
+        return .Some(ParseDiagnostic { error: "keyed_file_input", start: flag, end: at, incomplete: false })
+    }
+    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    if at > flag + 4 { completion = .Some(Completion { stage: line.stages.len(), argument, start: at }) }
+    let values: Vec<str> = []
+    let spans: Vec<WordSpan> = []
+    let issue = scan_word(text, mut scope, mut at, mut values, mut spans, true)
+    if spans.is_empty() {
+        if issue is .Some(_) { return move issue }
+        return .Some(ParseDiagnostic { error: "missing_request_key", start: at, end: at, incomplete: at == text.len() })
+    }
+    let word = spans[0]
+    line.request = .Some(LaunchRequest { start: flag, key: values[0].clone(), word: word.clone() })
+    if issue is .Some(_) { return move issue }
+    if !(scope.symbolic && variable_word(word)) && !valid_label(values[0]) {
+        return bad_word("invalid_label", word)
+    }
+    if at < text.len() { completion = .None }
+    while at < text.len() && gap(text.byte(at)) { at += 1 }
     if at < text.len() {
         return .Some(ParseDiagnostic { error: "misplaced_background", start: at, end: text.len(), incomplete: false })
     }
-    line.job_binding = .Some(JobBinding { name: move name, start, end })
     .None
 }
 
