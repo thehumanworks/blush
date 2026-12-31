@@ -5,7 +5,17 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
+## Development after rc.5
+
+The development branch adds [recovery by key inside a script](../README.md#resume-a-script-from-request-keys).
+The same [fixture](../tests/recover_names.py) runs on native builds and
+extracted packages. It holds two checks open, loses both replies, recovers
+their IDs and verifies a single handoff across retries.
+
 ## Source candidate for 0.1.0-rc.5
+
+The [pinned revision](https://github.com/thehumanworks/blush/commit/454e284f2b87a20b5f14d2808a7a71e32a958b70)
+passed [both native checks](https://github.com/thehumanworks/blush/actions/runs/52925547243).
 
 Build this revision for x86-64 Linux or Apple Silicon on macOS 15 or
 newer. Check [the candidate record](https://github.com/thehumanworks/blush/issues/51)

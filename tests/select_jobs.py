@@ -31,6 +31,20 @@ with tempfile.TemporaryDirectory() as directory:
     # An invalid declaration cannot hide behind a skipped branch, bind
     # twice or silently change which jobs the parser will consider.
     for line, error in [
+        ("let --id", "usage"),
+        ("let --id %chosen", "usage"),
+        ("let --id %chosen key extra", "usage"),
+        ("let --id %chosen bad/key", "invalid_label"),
+        ("let --id %chosen " + "k" * 97, "invalid_label"),
+        ("let --id %chosen $2", "invalid_label"),
+        ("let --id %chosen $3", "missing_argument"),
+        ("let --id $2 key", "dynamic_command"),
+        ("let --id '%chosen' key", "invalid_job_name"),
+        ("let --id %2 key", "invalid_job_name"),
+        ("let --id %job key", "duplicate_job_name"),
+        ("true || let --id %choice key", "standalone_builtin"),
+        ("let --id %chosen key && true", "standalone_builtin"),
+        ("let --id %chosen key &", "standalone_builtin"),
         ("let --any %chosen 0", "usage"),
         ("let --any %chosen 0 2 --except", "usage"),
         ("let --any %chosen 0 --except 3", "usage"),
@@ -65,6 +79,9 @@ with tempfile.TemporaryDirectory() as directory:
     p = run("--script-errors", "script", "-", code=1, data=bad)
     assert json.loads(p.stderr)["error"] == "empty_job_set" and not list(root.iterdir())
     for args, data, error in [
+        (("--private", "script", "-"), b"touch ran\nlet --id %pick x\n", "private_job_only"),
+        (("-c", "let --id %pick x"), b"", "job_name_scope"),
+        (("let", "--id", "%pick", "x"), b"", "job_name_scope"),
         (("--private", "script", "-"), b"touch ran\nlet --any %pick 0 1\n", "private_job_only"),
         (("-c", "let --any %pick 0 1"), b"", "job_name_scope"),
         (("let", "--any", "%pick", "0", "1"), b"", "job_name_scope"),

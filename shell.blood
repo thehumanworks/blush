@@ -79,7 +79,9 @@ priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine,
     fails { kv.Error, std.sys.IoError, Problem } {
     if !line.background && line.job_binding is .Some(binding) {
         if opts.ephemeral { fail Problem { error: "private_job_only" } }
-        let job = select_job(session.home, first)?
+        let job = if first[1] == "--id" {
+            inspect_request(session.home, session.who, label(first[3])?)?
+        } else { select_job(session.home, first)? }
         bind_job(mut session.locals, binding.name, .Some(job.id))?
         emit_report(session.home, job, false, opts)?
         // let reports the binding. An ordinary wait propagates the job status.

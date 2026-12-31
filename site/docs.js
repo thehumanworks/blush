@@ -181,8 +181,12 @@ function usage(entry) {
   const name = entry.kind === 'cli' ? 'blush ' + entry.name : entry.name;
   const base = (name + ' ' + signature(entry.arguments)).trim();
   if (entry.arguments_with_option.length) {
-    const suffix = entry.name === 'let' ? ' [--except JOB...]' : '';
-    return base + '\n' + name + ' ' + entry.options.join('|') + ' ' + signature(entry.arguments_with_option) + suffix;
+    const forms = entry.options.map(flag => {
+      const form = entry.option_forms?.find(item => item.option === flag);
+      const suffix = name === 'let' && flag === '--any' ? ' [--except JOB...]' : '';
+      return name + ' ' + flag + ' ' + signature(form?.arguments || entry.arguments_with_option) + suffix;
+    });
+    return [base, ...forms].join('\n');
   }
   if (entry.options.length) return name + ' [' + entry.options.join('|') + '] ' + signature(entry.arguments);
   return base;

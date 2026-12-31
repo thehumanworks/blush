@@ -76,7 +76,7 @@ priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
     if words[0].quoted { return false }
     match args[0] {
         "records" | "home" => args.len() == 1,
-        "let" => args.len() == 1 || (args.len() == 2 && args[1] == "--any"),
+        "let" => args.len() == 1 || (args.len() == 2 && job_declaration(args)),
         "interact" => args.len() == 1 || (args.len() == 2 && args[1] == "--"),
         _ => false,
     }

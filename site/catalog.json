@@ -113,7 +113,7 @@
     "schema_version": 1,
     "name": "script",
     "kind": "cli",
-    "summary": "Preflight a file or use script - for stdin. Stop on failure. Start a job with make test & %tests and use wait %tests later. For a retryable launch use make test & %tests --id $1.tests with a unique first argument. The key covers only this launch. Other effects can repeat. See help refs. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    "summary": "Preflight a file or use script - for stdin. Stop on failure. Start a job with make test & %tests and use wait %tests later. For a retryable launch use make test & %tests --id $1.tests with a unique first argument. The key covers only this launch. Other effects can repeat. Reconnect with let --id %tests $1.tests. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
     "options": [],
     "arguments": [
       {
@@ -514,9 +514,10 @@
     "schema_version": 1,
     "name": "let",
     "kind": "builtin",
-    "summary": "Bind one literal value. With --any, name the first ready job in argument order. Append --except JOB... to skip previously selected IDs. Use 1 to 20 IDs per list. Only in this script or prompt.",
+    "summary": "Bind a literal value. Use --id to name a job by request key without submitting work. With --any, name the first ready job in argument order. Append --except JOB... to skip previously selected IDs. Use 1 to 20 IDs per list. Only in this script or prompt.",
     "options": [
-      "--any"
+      "--any",
+      "--id"
     ],
     "arguments": [
       {
@@ -557,11 +558,32 @@
         "variadic": true
       }
     ],
+    "option_forms": [
+      {
+        "option": "--id",
+        "arguments": [
+          {
+            "name": "%name",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          },
+          {
+            "name": "key",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          }
+        ]
+      }
+    ],
     "input": "none",
-    "output": "Plain let is silent. With --any a receipt means selection succeeded, even for a failed job. Use wait %first to return its status. A timeout exits 1 with wait_timeout and binds nothing.",
+    "output": "Plain let is silent. --id returns the inspect --id receipt for this home and identity, including running jobs. --any returns a ready receipt. A failed job can be bound. Use wait %first for its status. A miss or timeout binds nothing.",
     "effects": [
       "set local variable or job name",
-      "reconcile selected jobs with --any"
+      "reconcile jobs on lookup or selection"
     ],
     "example": "let mode debug"
   },
@@ -660,7 +682,7 @@
     "schema_version": 1,
     "name": "inspect",
     "kind": "builtin",
-    "summary": "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. A miss returns request_not_found. Pass the one-based failure_stage to stderr ID STAGE when present. For launch_error read err.ref.",
+    "summary": "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Pass the one-based failure_stage to stderr ID STAGE when present. For launch_error read err.ref.",
     "options": [
       "--id"
     ],

@@ -45,7 +45,9 @@ Inside one script or prompt, start checks with `make test & %tests` and `make li
 
 Keep each declaration on its own line. A timeout or failed selection binds nothing. These names stay in that session and cannot be reassigned. Retain numeric IDs to resume later. Rerunning a script can repeat effects.
 
-For a retryable pair, save a unique run ID before launch. Pass it as the first script argument. Use `make test & %tests --id $$1.tests` and `make lint & %lint --id $$1.lint`. Recover each key with `inspect --id KEY`. A matching retry in the original directory binds the same job, including a failed job. A missing launch can still start. Stop on request_conflict. Only the keyed launches are protected. Use a fresh run ID for a new revision.
+For a retryable pair, save a unique run ID before launch. Pass it as the first script argument. Use `make test & %tests --id $$1.tests` and `make lint & %lint --id $$1.lint`. To reconnect with only that run ID, pass it to a new script in the same home and identity. Use `let --id %tests $$1.tests` and `let --id %lint $$1.lint` on separate lines before the selections above. Each lookup emits a receipt and starts nothing. A missing key stops the script.
+
+Only retry a launch when starting missing work is intended. A matching retry in the original directory binds the same job, including a failed job. Stop on request_conflict. Use a fresh run ID for a new revision.
 
 Take the exact id from each start receipt. Run `blush --json wait --any 2000 JOB JOB` with 1 to 20 IDs. Read stdout even on a nonzero exit. Save the report before removing its id from your set. The first ready argument wins each time. A report with phase Unknown means an effect may already have happened.
 

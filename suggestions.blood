@@ -20,6 +20,15 @@ priv fn offer(mut result: Suggestions, value: str, kind: str, summary: str) {
     result.items.push(Suggestion { value: value.clone(), kind: kind.clone(), summary: summary.clone() })
 }
 
+priv fn suggest_choices(mut result: Suggestions, arg: ArgumentSpec, prefix: str) {
+    for choice in arg.choices {
+        if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
+    }
+    for hint in arg.hints {
+        if hint.starts_with(prefix) { offer(mut result, hint, "hint", arg.name) }
+    }
+}
+
 priv fn literal_path(path: str) -> str {
     for i in 0..path.len() {
         let b = path.byte(i)
@@ -348,13 +357,13 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         let option = slot.argument > 1 && spec.options.contains(line.stages[slot.stage][1])
         let index = slot.argument - (if option { 2u64 } else { 1u64 })
         let alternate = option && !spec.arguments_with_option.is_empty()
-        let positional = if alternate { spec.arguments_with_option } else { spec.arguments }
+        let positional = option_arguments(spec, if option { line.stages[slot.stage][1] } else { "" })
         if slot.argument == 1 && !spec.arguments_with_option.is_empty() {
             for flag in spec.options {
                 if flag.starts_with(prefix) {
                     let action = match flag {
                         "--history" => "page through older jobs",
-                        "--id" => "find my request without submitting it",
+                        "--id" => if name == "let" { "name a job by request key without resubmitting" } else { "find my request without submitting it" },
                         "--any" => if name == "let" { "name the first ready job" } else { "wait for any selected job" },
                         _ => "wait for output",
                     }
@@ -427,12 +436,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                 if op.operation.starts_with(prefix) { offer(mut result, op.operation, "choice", op.summary) }
             }
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
-            for choice in arg.choices {
-                if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
-            }
-            for hint in arg.hints {
-                if hint.starts_with(prefix) { offer(mut result, hint, "hint", arg.name) }
-            }
+            suggest_choices(mut result, arg, prefix)
         } else if local {
             if arg.name == "job" || arg.name == "before" || arg.name == "message" { suggest_records(mut result, session, prefix)? }
             else if arg.name == "directory" || arg.name == "arg" { suggest_files(mut result, session.cwd, prefix, arg.name == "directory")? }

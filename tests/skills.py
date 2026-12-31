@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as directory:
         raw = run("skills", name)
         assert b"inspect --id KEY" in raw
         if name == "blush-follow":
-            assert b"%tests --id $1.tests" in raw
+            assert b"%tests --id $1.tests" in raw and b"let --id %tests $1.tests" in raw
         assert raw == doc["markdown"].encode() == run("--private", "-c", "skills $1", name)
         assert raw.endswith(b"\n") and b"\x1b" not in raw and b"Project content" not in raw
         # The portable file uses YAML plain names and JSON-quoted descriptions.

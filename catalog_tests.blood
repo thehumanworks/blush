@@ -9,7 +9,13 @@ test "the catalog is unambiguous and builtin recognition allocates nothing" {
         assert seen.insert(spec.name.clone())
         assert quick_lookup(spec.name) == (spec.kind == "builtin")
         assert spec.schema_version == 1
-        if !spec.arguments_with_option.is_empty() { assert spec.options.len() == 1 }
+        if !spec.arguments_with_option.is_empty() {
+            assert spec.options.len() == 1 + spec.option_forms.len()
+            for i in 0..spec.option_forms.len() {
+                let form = spec.option_forms[i]
+                assert form.option == spec.options[i + 1] && !form.arguments.is_empty()
+            }
+        }
         assert !spec.input.is_empty() && !spec.output.is_empty()
         assert std.json.encode(describe_command(spec.name)?) == std.json.encode(spec)
     }

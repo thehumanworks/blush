@@ -1,6 +1,6 @@
 namespace blush
 
-priv const VERSION: str = "0.1.0-rc.5"
+priv const VERSION: str = "0.1.0-rc.6-dev"
 
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
@@ -26,6 +26,7 @@ Blush  •  a shell for coding agents
   blush script FILE [ARG...]                preflight a file or use - for stdin
     make test & %tests                      name a job in a script or prompt
     make test & %tests --id ci42.tests      retry one launch by key
+    let --id %tests ci42.tests              recover it in a new script or prompt
     wait %tests                             use %tests.err to read its stderr
     let --any %first 2000 %tests %lint      name the first ready job
   blush jobs | inspect ID | wait ID | cancel ID
@@ -304,7 +305,7 @@ priv fn cli(move args: Vec<str>) -> u8
     }
     if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
     if !interactive && args[0] == "script" { return run_script(opts, args)? }
-    if !interactive && args.len() > 1 && args[0] == "let" && args[1] == "--any" {
+    if !interactive && job_declaration(args) {
         fail Problem { error: "job_name_scope" }
     }
     let session = open_session(opts, interactive)?

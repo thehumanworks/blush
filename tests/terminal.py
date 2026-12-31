@@ -157,6 +157,11 @@ with tempfile.TemporaryDirectory() as home:
         assert b"request_conflict" in tty.command(b"printf wrong >> effects & %again --id trial.tests")
         assert b"duplicate" in tty.command(b"printf once >> effects & %again --id trial.tests")
         assert b"printf" in tty.command(b"wait %again")
+        assert b"request_not_found" in tty.command(b"let --id %saved no.such.key")
+        assert b"unknown_job_name" in tty.command(b"inspect %saved")
+        assert b"printf" in tty.command(b"let --i\t%saved $attempt.tests")
+        assert b"duplicate_job_name" in tty.command(b"let --id %saved missing")
+        assert b"printf" in tty.command(b"wait %saved")
         assert (Path(home) / "effects").read_bytes() == b"once"
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())

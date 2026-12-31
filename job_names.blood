@@ -1,6 +1,10 @@
 namespace blush
 
-// Names exist only in the script or prompt which submitted the job. The
+priv fn job_declaration(args: Vec<str>) -> bool {
+    args.len() > 1 && args[0] == "let" && (args[1] == "--any" || args[1] == "--id")
+}
+
+// Names exist only in the script or prompt that bound the receipt. The
 // parser records only job operands in the first stage. Other argv, paths
 // and variable values are never searched for references at execution.
 @derive(std.Json)

@@ -86,6 +86,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert not home.exists()
     assert call("describe", "refs") == call("help", "%41.err") == call("help", "@lin")
     assert call("describe", "refs") == call("help", "%tests.err")
+    assert "duplicate=true" in call("describe", "refs")["output"]
+    assert b"--id ci42.note -c" in call("help", "--id", plain=True)
     assert "& %tests" in call("describe", "script")["summary"]
     line = "printf 雪 & %tests"
     job = call("parse", line)["line"]
@@ -119,7 +121,22 @@ with tempfile.TemporaryDirectory() as directory:
     assert uses["words"][0][3]["kind"] == "Job"
     assert call("parse", "%tests.err | cat")["line"]["words"][0][0]["kind"] == "Saved"
     assert call("parse", "'%tests.err'")["line"]["words"][0][0]["kind"] == "Literal"
-    assert values("let --a") == call("describe", "let")["options"] == ["--any"]
+    let = call("describe", "let")
+    assert values("let --") == let["options"] == ["--any", "--id"]
+    assert values("let --a") == ["--any"] and values("let --i") == ["--id"]
+    assert [arg["name"] for arg in let["arguments_with_option"]] == ["%name", "timeout_ms", "job"]
+    lookup, = let["option_forms"]
+    assert lookup["option"] == "--id" and [arg["name"] for arg in lookup["arguments"]] == ["%name", "key"]
+    assert b"let --id %NAME KEY" in call("help", "let", plain=True)
+    for command in ["script", "inspect", "--id"]:
+        assert "let --id" in call("describe", command)["summary"]
+    assert call("complete", "let --id ")["expected"] == "%name"
+    assert call("complete", "let --id %test ")["expected"] == "key"
+    assert call("complete", "let --id %test ci42.tests ")["expected"] == "end of command"
+    lookup = call("parse", "let --id %test $1.tests", "ci42")["line"]
+    assert lookup["job_binding"] == dict(name="test", start=9, end=14)
+    assert lookup["stages"][0][-1] == "ci42.tests" and lookup["request"] is None
+    assert not lookup["background"] and not lookup["job_refs"]
     assert call("complete", "let --any ")["expected"] == "%name"
     assert call("complete", "let --any %pick ")["expected"] == "timeout_ms"
     assert call("complete", "let --any %pick 10 ")["expected"] == "job"
@@ -230,6 +247,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert values("inspect ", local=True) == values("inspect --i") == inspect["options"] == ["--id"]
     assert inspect["arguments_with_option"][0]["name"] == call("complete", "inspect --id ")["expected"] == "key"
     assert not values("inspect --id ", local=True) and not home.exists()
+    assert not values("let --id %pick ", local=True) and not home.exists()
     assert call("parse", "inspect --id $1", "--id")["diagnostic"] is None
     assert call("parse", "inspect $1 3", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert call("parse", "inspect --id $1", "a/b", code=1)["diagnostic"]["error"] == "invalid_label"

@@ -212,7 +212,7 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         if spec.name != args[0] || spec.kind != "builtin" { continue }
         let first = if args.len() > 1 && spec.options.contains(args[1]) { 2u64 } else { 1u64 }
         if first == 2 && variable_word(words[1]) { return bad_word("dynamic_command", words[1]) }
-        let positional = if first == 2 && !spec.arguments_with_option.is_empty() { spec.arguments_with_option } else { spec.arguments }
+        let positional = option_arguments(spec, if first == 2 { args[1] } else { "" })
         let count = args.len() - first
         if (spec.name == "help" || spec.name == "describe") && count > 1 && args[1] != "records" &&
            !(symbolic && variable_word(words[1])) { return bad_word("usage", words[2]) }
@@ -243,7 +243,7 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             }
             if args.len() > expected { return bad_word("usage", words[expected]) }
         }
-        let selection = spec.name == "let" && first == 2
+        let selection = spec.name == "let" && first == 2 && args[1] == "--any"
         let excluding = false
         let job_count = 0u64
         for i in 0..count {
@@ -458,7 +458,7 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
         }
         line.job_refs = move refs
         if diagnostic is .None && !line.stages.is_empty() && !line.words[0][0].quoted &&
-            line.stages[0][0] == "let" && line.stages[0][1] == "--any" {
+            job_declaration(line.stages[0]) {
             let word = line.words[0][2]
             line.job_binding = .Some(JobBinding { name: line.stages[0][2][1..].clone(), start: word.start, end: word.end })
         }

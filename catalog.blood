@@ -10,6 +10,9 @@ priv struct ArgumentSpec {
 }
 
 @derive(std.Json)
+priv struct OptionForm { option: str, arguments: Vec<ArgumentSpec> }
+
+@derive(std.Json)
 priv struct CommandSpec {
     schema_version: u64 = 1,
     name: str,
@@ -17,8 +20,9 @@ priv struct CommandSpec {
     summary: str,
     options: Vec<str> = [],
     arguments: Vec<ArgumentSpec> = [],
-    // A nonempty list replaces the positional grammar after the leading option.
+    // A named form overrides the default option grammar for that flag.
     arguments_with_option: Vec<ArgumentSpec> = [],
+    @std.Json(omit_empty) option_forms: Vec<OptionForm> = [],
     input: str = "none",
     output: str,
     effects: Vec<str> = [],
@@ -26,6 +30,16 @@ priv struct CommandSpec {
     @std.Json(omit_empty) operations: Vec<RecordSpec> = [],
 }
 
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn option_arguments(spec: CommandSpec, flag: str) -> view Vec<ArgumentSpec> from {spec} {
+    if flag.is_empty() || spec.arguments_with_option.is_empty() { return spec.arguments }
+    for form in spec.option_forms {
+        if flag == form.option { return form.arguments }
+    }
+    spec.arguments_with_option
+}
+
+priv const BIND_NAME: ArgumentSpec = ArgumentSpec { name: "%name" }
 priv const JOB_ARG: ArgumentSpec = ArgumentSpec { name: "job" }
 priv const OUTPUT_STREAM: ArgumentSpec = ArgumentSpec { name: "stream", required: false, choices: STREAMS }
 priv const OUTPUT_LIMIT: ArgumentSpec = ArgumentSpec { name: "limit", required: false }
@@ -37,7 +51,7 @@ priv const REFERENCES: CommandSpec = CommandSpec {
     name: "refs", kind: "syntax",
     summary: "Inspect %41 or read its stdout with %41.out and stderr with %41.err. Pipe a complete stream to a command or directly to @peer with an optional quoted note. In a script or prompt, make test & %tests names the job. Later use wait %tests or %tests.err. Names are local and cannot be reassigned. Append --id KEY after %tests to recover that launch with inspect --id KEY.",
     input: "a saved reference in the prompt or a -c line",
-    output: "A bare stream reads bytes or a JSON window. A filter creates a new job. Share its out.ref in a second command. A direct send returns a message receipt.",
+    output: "A bare stream reads bytes or a JSON window. A filter creates a new job. Share its out.ref in a second command. With automatic IDs, repeating a handoff with the same sender, peer, job ID, stream and note returns the same message ID and duplicate=true. If you used an explicit --id before -c, reuse that ID too.",
     effects: ["read capture", "execute filter or send reference when piped"],
     example: "%41.err | @lin 'Check this failure'",
 }
@@ -68,7 +82,7 @@ priv const OPERATION_ARG: ArgumentSpec = ArgumentSpec { name: "operation", requi
 priv const EXTRA_ARGS: ArgumentSpec = ArgumentSpec { name: "arg", required: false, variadic: true }
 priv const REQUEST_ID: CommandSpec = CommandSpec {
     name: "--id", kind: "option", arguments: [ArgumentSpec { name: "key" }],
-    summary: "Identify one request. Use before run, start or -c. In a script or prompt use COMMAND & %name --id KEY. Unkeyed effects can repeat. Recover a job with inspect --id KEY in the same BLUSH_HOME and BLUSH_AS.",
+    summary: "Identify one request. Use before run, start or -c. In a script or prompt use COMMAND & %name --id KEY. Unkeyed effects can repeat. Use inspect --id KEY or let --id %name KEY in the same BLUSH_HOME and BLUSH_AS to recover it.",
     input: "1 to 96 ASCII letters, digits, dots, underscores or hyphens. Keys are stored in plaintext.",
     output: "A matching resubmission returns the original job ID and duplicate=true. Inspection reports duplicate=false. Keep arguments, directory, input, redirection, timeout and launch mode unchanged. A different plan gives request_conflict. A direct peer handoff uses a message ID instead.",
     effects: ["reuse an accepted job or submit once", "a missing key on inspect only reports request_not_found"],
@@ -91,7 +105,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "-c", kind: "cli", summary: "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
-    CommandSpec { name: "script", kind: "cli", summary: "Preflight a file or use script - for stdin. Stop on failure. Start a job with make test & %tests and use wait %tests later. For a retryable launch use make test & %tests --id $$1.tests with a unique first argument. The key covers only this launch. Other effects can repeat. See help refs. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    CommandSpec { name: "script", kind: "cli", summary: "Preflight a file or use script - for stdin. Stop on failure. Start a job with make test & %tests and use wait %tests later. For a retryable launch use make test & %tests --id $$1.tests with a unique first argument. The key covers only this launch. Other effects can repeat. Reconnect with let --id %tests $$1.tests. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
         arguments: [ArgumentSpec { name: "file", hints: ["-"] }, EXTRA_ARGS], input: "UTF-8, up to 1 MiB. With - close stdin to start execution. Children receive EOF unless redirected or piped. The terminal commands interact and fg require a file script. Use ./- for a file named -. Bind the first argument with let src $$1 and use $$src on a later line.", output: "command results, JSON Lines with --json",
         effects: ["read file or stdin", "execute lines"], example: "blush script checks.blush" },
     CommandSpec { name: "parse", kind: "cli", summary: "Inspect syntax without executing the line.",
@@ -114,11 +128,12 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "terminal", effects: ["execute program", "transfer terminal control"], example: "interact vi README.md" },
     CommandSpec { name: "fg", summary: "Resume the program stopped in this prompt.",
         input: "terminal", output: "terminal", effects: ["resume program"], example: "fg" },
-    CommandSpec { name: "let", summary: "Bind one literal value. With --any, name the first ready job in argument order. Append --except JOB... to skip previously selected IDs. Use 1 to 20 IDs per list. Only in this script or prompt.",
-        options: ["--any"], arguments_with_option: [ArgumentSpec { name: "%name" }, ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "job", variadic: true }],
+    CommandSpec { name: "let", summary: "Bind a literal value. Use --id to name a job by request key without submitting work. With --any, name the first ready job in argument order. Append --except JOB... to skip previously selected IDs. Use 1 to 20 IDs per list. Only in this script or prompt.",
+        options: ["--any", "--id"], arguments_with_option: [BIND_NAME, ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "job", variadic: true }],
+        option_forms: [OptionForm { option: "--id", arguments: [BIND_NAME, ArgumentSpec { name: "key" }] }],
         arguments: [ArgumentSpec { name: "variable" }, ArgumentSpec { name: "value" }],
-        output: "Plain let is silent. With --any a receipt means selection succeeded, even for a failed job. Use wait %first to return its status. A timeout exits 1 with wait_timeout and binds nothing.",
-        effects: ["set local variable or job name", "reconcile selected jobs with --any"], example: "let mode debug" },
+        output: "Plain let is silent. --id returns the inspect --id receipt for this home and identity, including running jobs. --any returns a ready receipt. A failed job can be bound. Use wait %first for its status. A miss or timeout binds nothing.",
+        effects: ["set local variable or job name", "reconcile jobs on lookup or selection"], example: "let mode debug" },
     CommandSpec { name: "cd", summary: "Change the session directory.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
@@ -130,7 +145,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
         output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. $ROW_OUTPUT",
         effects: ["reconcile jobs", "submit a foreground job when piped"], example: "jobs" },
-    CommandSpec { name: "inspect", summary: "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. A miss returns request_not_found. Pass the one-based failure_stage to stderr ID STAGE when present. For launch_error read err.ref.",
+    CommandSpec { name: "inspect", summary: "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Pass the one-based failure_stage to stderr ID STAGE when present. For launch_error read err.ref.",
         options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }],
         arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. $ROW_OUTPUT",
         effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
@@ -235,8 +250,11 @@ priv fn command_usage(spec: CommandSpec) -> str {
     if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"
-        let suffix = if spec.name == "let" { " [--except JOB...]" } else { "" }
-        return "$plain\n${spec.name} ${spec.options[0]}${argument_usage(spec.arguments_with_option)}$suffix"
+        for flag in spec.options {
+            plain.push("\n${spec.name} $flag${argument_usage(option_arguments(spec, flag))}")
+            if spec.name == "let" && flag == "--any" { plain.push(" [--except JOB...]") }
+        }
+        return move plain
     }
     let text = spec.name.clone()
     for flag in spec.options { text.push(" [$flag]") }
@@ -250,6 +268,12 @@ priv fn command_help(spec: CommandSpec) -> str {
     let text = "$prefix${command_usage(spec)}\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
+    if spec.name == "refs" || spec.name == "--id" {
+        text.push("\n  %tests.err | @lin 'Check this failure'\n")
+        text.push("In a script or prompt, repeat the same handoff to retry delivery.\n")
+        text.push("The message ID is automatic. For an explicit ID, put --id before -c.\n")
+        text.push("  blush --json --id ci42.note -c '%41.err | @lin'\n")
+    }
     if spec.name == "refs" || spec.name == "script" {
         text.push("\n  make test & %tests\n  make lint & %lint\n  let --any %first 30000 %tests %lint\n  wait %first\n")
         text.push("Selection can bind a failed job. Use wait to propagate its exit code. See help let.\n")
@@ -258,6 +282,11 @@ priv fn command_help(spec: CommandSpec) -> str {
         text.push("  make test & %tests --id $$1.tests\n  make lint & %lint --id $$1.lint\n")
         text.push("Recover with inspect --id KEY. Retry unchanged in the original directory and\n")
         text.push("identity. A matching key binds the original job. Unkeyed effects can repeat.\n")
+    }
+    if spec.name == "let" || spec.name == "inspect" || spec.name == "script" || spec.name == "--id" || spec.name == "refs" {
+        text.push("\nRecover by key in a new script or prompt, in the same home and identity.\n")
+        text.push("  let --id %tests ci42.tests\n  let --id %lint ci42.lint\n")
+        text.push("A lookup never launches work. A miss returns request_not_found.\n")
     }
     if spec.name == "let" || spec.name == "wait" {
         text.push("\nIn a script or prompt, keep the exact result even if another job finishes.\n")

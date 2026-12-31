@@ -21,6 +21,33 @@ test "request IDs survive renaming and never enter argv or the next launch" {
     verify.property(seed: 70, trials: 256) { mut t => check_launch_key(mut t) ?? false }
 }
 
+// Use a fresh script after losing a launch response. A key is data,
+// even if it looks like an option or a numeric job. Only the receipt
+// returned by lookup can supply the ID that later references resolve.
+priv fn recovery_trial(mut t: std.Tape) -> bool fails { Problem } {
+    let key = ["--any", "--id", "--except", "0", "${t.pick(std.u64.MAX)}", "ci-${t.pick(1000)}.check"][t.pick(6)]
+    let id = if t.pick(2) == 0 { std.u64.MAX } else { 1 + t.pick(std.u64.MAX) }
+    let name = "recovered${t.pick(1000)}"
+    let scope = arguments(["script", "-", key.clone()])
+    let position = 0u64
+    let source = "let --id %$name $$1\nwait %$name\n%$name.err | cat\ntrue"
+    let lines = script_lines(source, move scope, mut position)?
+    if lines.len() != 4 { return false }
+    let lookup = lines[0].parsed.line
+    let .Some(binding) = lookup.job_binding else { return false }
+    if lookup.background || lookup.request is .Some(_) || !lookup.job_refs.is_empty() { return false }
+    let local = empty_bindings()
+    bind_job(mut local, binding.name, .Some(id))?
+    binding.name == name && lookup.stages == [["let", "--id", "%$name", key.clone()]] &&
+        resolve_jobs(local, lines[1].parsed.line)? == ["wait", "%$id"] &&
+        resolve_jobs(local, lines[2].parsed.line)? == ["%$id.err"] &&
+        launch_options(Options {}, lines[3].parsed.line).key.is_empty()
+}
+
+test "recovery never treats the request key as a job number, flag or new submission" {
+    verify.property(seed: 76, trials: 256) { mut t => recovery_trial(mut t) ?? false }
+}
+
 // Drop the original dispatch guard on either side of the launch boundary.
 // An independently parsed retry must get the same job and no new guard.
 test "a named retry binds cancelled or uncertain work without another launch" {

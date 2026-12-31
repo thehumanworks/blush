@@ -148,7 +148,7 @@ Slot counts apply to supervised jobs. Orphaned children are outside that guarant
 zero-based argument indexes in the first stage. Static inspection can
 describe a single line without knowing the surrounding session.
 [Name checking](../job_names.blood) visits every branch before execution.
-Only standalone background launches and `let --any` can declare names.
+Standalone background launches, `let --id` and `let --any` can declare names.
 A direct handoff creates mail and cannot declare one.
 
 The script compiler uses declarations without IDs. A separate runtime
@@ -163,6 +163,20 @@ For a handoff, preflight allows space for the largest numeric ID.
 receipts to the same parsed script and check the resulting arguments.
 [Process tests](../tests/named_jobs.py) use two identities and the same
 name, inspect saved bytes, send stage diagnostics and cancel a job.
+
+### Recovering an existing job
+
+`let --id %name KEY` uses the same indexed read and reconciliation as
+`inspect --id KEY`. The key is a literal operand. The parser emits a
+`job_binding` and leaves `request` empty, so the line cannot admit a job.
+A lookup binds only the returned ID. A missing key leaves no entry. Two
+names may resolve to one receipt, so selection and exclusion compare
+resolved IDs. Failed jobs remain observable without interrupting recovery.
+
+[Generated cases](../keyed_launches_tests.blood) include numeric keys and
+keys that resemble flags. The [process test](../tests/recover_names.py)
+discards both launch replies, changes the checkout and checks local names,
+independent identities, cancellation, delivery retries and capture eviction.
 
 ### Keeping one selected result
 
@@ -582,9 +596,11 @@ reads neither payload.
 
 `catalog.blood` supplies static versioned descriptions, builtin recognition,
 help and positional hints. The parser checks builtin arity from this table.
-A descriptor with nonempty `arguments_with_option` uses that list in
-place of `arguments` after its single leading option. This is how
-`output --wait` describes the timeout and excludes a moving tail offset.
+After a leading option, use the matching `option_forms` entry's
+`arguments` if present. Otherwise use the nonempty `arguments_with_option`
+list or fall back to `arguments`. For example, `let --any` keeps its
+existing grammar and `let --id` takes a name and a key. The parser,
+completions and usage text share an allocation-free lookup.
 `suggestions.blood` returns a shared replacement range and at most 24 items.
 The prompt applies a unique candidate to the draft and leaves submission to
 the user. Local queries read a directory or bounded indexes only when needed.

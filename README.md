@@ -15,9 +15,10 @@ Blush combines **Bl**ood and **sh**ell.
 ```
 
 [**0.1.0-rc.1**](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-is the public prerelease for x86-64 Linux. This guide follows the
-[0.1.0-rc.5 source candidate](docs/release.md) for Apple Silicon and
-x86-64 Linux, built in [Blood](https://github.com/anomalyco/blood).
+is the public prerelease for x86-64 Linux. This guide follows `main`
+(`0.1.0-rc.6-dev`), built in [Blood](https://github.com/anomalyco/blood).
+The [0.1.0-rc.5 source candidate](docs/release.md#source-candidate-for-010-rc5)
+targets Apple Silicon and x86-64 Linux.
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
@@ -885,7 +886,7 @@ gets a numeric reference. A script stops on an unhandled failure.
 
 - Use a literal name of 1 to 96 ASCII letters, digits or underscores.
   Start with a letter or underscore. Names are case-sensitive. Declare
-  each once before use, on a standalone background or `let --any` line.
+  each once before use, on a standalone background, `let --any` or `let --id` line.
 - Blush recognizes bare names in job arguments and at the beginning
   of a pipeline. The format in `printf %s hello` stays literal. Quote
   a program name like `'%build'` to invoke an executable with that name.
@@ -942,6 +943,36 @@ a file change still identifies the old job.
   Before using this syntax on older builds, check for `line.request.key`
   in `./blush --json parse 'true & %probe --id check'`. If unavailable,
   submit each job with a separate `./blush --json --id KEY start -- PROGRAM ARG...`.
+
+## Resume a script from request keys
+
+On `main`, give a new script just the run ID from the [previous example](#retry-a-script-launch).
+Keep the original `BLUSH_HOME` and `BLUSH_AS`. You can change directories
+and the checkout can change. Neither Git command will run again.
+
+```sh
+./blush --json --script-errors script - review42 <<'END'
+let --id %commit $1.commit
+let --id %patch $1.patch
+let --any %first 5000 %commit %patch
+%first.out
+let --any %second 5000 %commit %patch --except %first
+%second.out
+END
+```
+
+Each `let --id %name KEY` emits the same receipt as `inspect --id KEY`.
+It binds the numeric ID immediately, including for a running, failed or
+cancelled job. Each selection then emits a ready receipt followed here
+by its stdout window. Check both outcomes. Use `wait %patch` at the end
+if the script should return that job's status.
+
+Use a fresh name per declaration. A missing key gives `request_not_found`
+and leaves the name free. An in-flight submission might still appear.
+A receipt can outlive its output, and binding it never extends retention.
+Only scripts and prompts can keep names. For separate calls or older
+readers use [inspection by key](#recover-a-job-by-request-key). Probe for
+`--id` in the `options` array of `./blush --json describe let` before use.
 
 ## Keep the first result in a script
 
