@@ -6,6 +6,29 @@ ordinary tools, leave, resume and verify exactly what happened. Neither
 has to adopt the other's software. The shell owns execution and evidence.
 Agents own their reasoning.
 
+## Candidate record for 0.1.0-rc.1
+
+The [public candidate](https://github.com/thehumanworks/blush/commit/7303035f4373c14bb447f52940dde741d1c9f53a)
+passed [hosted Linux checks](https://github.com/thehumanworks/blush/actions/runs/52868589494)
+and a local clean checkout with 56 native tests and 18 integration suites.
+To try the tested revision without installing it, run
+
+```sh
+nix run 'github:thehumanworks/blush/7303035f4373c14bb447f52940dde741d1c9f53a#blush'
+```
+
+A separate temporary Nix profile upgraded from public revision `a43498d`
+to the candidate, rolled back, upgraded again and removed the executable.
+Both generations could read earlier and later captures. Pending mail and
+job results survived removal. The [isolated grant check](grants.md#check-the-recipient-boundary)
+also passed locally. Independent review caught a stage number in the
+quickstart. Stage numbers start at 1. See the [package measurements](benchmarks.md#010-rc1).
+
+This is a Linux release candidate. These checks cover a development-to-candidate
+upgrade. They do not establish compatibility between two stable releases.
+A Blush home is shared by trusted local processes. The two-pipe grant test
+depends on isolation supplied by the owner.
+
 ## The test drive
 
 Give two participants fresh terminals in a real repository. One uses the

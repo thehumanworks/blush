@@ -51,7 +51,7 @@ BLUSH_AS=dev ./blush --id review -c '%1.err | @lin "Find the failure"'
 
 BLUSH_AS=lin ./blush inbox
 BLUSH_AS=lin ./blush -c '%1.err | head'
-BLUSH_AS=lin ./blush reply review evidence '{"job":1,"stage":0,"exit":17}'
+BLUSH_AS=lin ./blush reply review evidence '{"job":1,"stage":1,"exit":17}'
 BLUSH_AS=dev ./blush read evidence
 ```
 
