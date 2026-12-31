@@ -1,4 +1,5 @@
 """Synchronize black-box readers on kernel watch registration."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -30,16 +31,23 @@ def armed(pid, home, watches=1, readers=1):
             if fd.read_bytes().count(b"inotify wd:") >= watches:
                 readers -= 1
                 if readers == 0:
+                    # As on Darwin, the kernel descriptors can be visible
+                    # before registration has finished under the lock.
+                    with (Path(home) / ".mail-v1.lock").open("rb") as lock:
+                        try:
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            return False
                     return True
         except FileNotFoundError:
             pass
     return False
 
 
-def registered(child, home, watches=1):
+def registered(child, home, watches=1, readers=1):
     deadline = time.monotonic() + 3
     while child.poll() is None and time.monotonic() < deadline:
-        if armed(child.pid, home, watches) and child.poll() is None:
+        if armed(child.pid, home, watches, readers) and child.poll() is None:
             return child
         time.sleep(.002)
     if child.poll() is None:

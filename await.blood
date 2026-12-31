@@ -1,11 +1,11 @@
 namespace blush
 
-// One observation covers mail, keyed tasks and numbered jobs. Tags keep
-// jobs and request keys distinct even when both are spelled with digits.
+// Mail alone can address the parent home. Job numbers and request keys
+// always address the current home, even when both are spelled with digits.
 priv enum Target {
     Job { id: u64, request: str },
     Task { request: str },
-    Mail { who: str, id: str },
+    Mail { who: str, id: str, team: bool },
     Stream { id: u64, request: str, stream: str, offset: u64 },
 }
 
@@ -31,6 +31,20 @@ priv fn target_job(mut db: kv.KvDb, home: str, request: str) -> Job
     move job
 }
 
+priv fn observe_mail(mut db: kv.KvDb, who: str, id: str) -> Option<Arrival>
+    needs { std.sys.Fs } fails { kv.Error } {
+    if id.is_empty() {
+        let page = home_page(db, who)?
+        if page.pending.is_empty() { return .None }
+        return .Some(.Letter { message: page.pending[0].clone(), pending: true })
+    }
+    // A specific ID is a durable delivery. A recipient that lost
+    // its acknowledgement can still learn that the mail arrived.
+    let .Some(record) = lookup(mut db, id)? else { return .None }
+    if record.message.to != who { return .None }
+    .Some(.Letter { message: id.clone(), pending: db.contains(pending(record))? })
+}
+
 priv fn observe_target(mut db: kv.KvDb, home: str, target: Target, index: u64, mut reads: Vec<PendingRead>)
     -> Option<Arrival>
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
@@ -43,24 +57,17 @@ priv fn observe_target(mut db: kv.KvDb, home: str, target: Target, index: u64, m
             reads.push(PendingRead { index, job, stream: stream.clone(), offset })
             .None
         }
-        .Mail { who, id } => {
-            if id.is_empty() {
-                let page = home_page(db, who)?
-                if page.pending.is_empty() { return .None }
-                return .Some(.Letter { message: page.pending[0].clone(), pending: true })
-            }
-            // A specific ID is a durable delivery. A recipient that lost
-            // its acknowledgement can still learn that the mail arrived.
-            let .Some(record) = lookup(mut db, id)? else { return .None }
-            if record.message.to != who { return .None }
-            .Some(.Letter { message: id.clone(), pending: db.contains(pending(record))? })
-        }
+        .Mail { who, id, .. } => observe_mail(mut db, who, id)?,
     }
 }
 
 priv fn target_of(who: str, word: str) -> Target fails { Problem } {
-    if word == "mail" { return .Mail { who: who.clone(), id: "" } }
-    if word.starts_with("mail:") { return .Mail { who: who.clone(), id: label(word[5..].clone())? } }
+    if word == "mail" || word == "team" {
+        return .Mail { who: who.clone(), id: "", team: word == "team" }
+    }
+    if word.starts_with("mail:") || word.starts_with("team:") {
+        return .Mail { who: who.clone(), id: label(word[5..].clone())?, team: word.starts_with("team:") }
+    }
     let parts = std.text.split(word, ":")
     if parts.len() == 2 {
         if parts[0] == "task" { return .Task { request: request_path(who, label(parts[1].clone())?) } }
@@ -110,9 +117,13 @@ priv fn await_command(opts: Options, args: Vec<str>, team: str = "") -> u8
     let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
     let targets: Vec<Target> = []
     let sources: Vec<str> = []
+    let local = false
+    let shared = false
     for i in 2..args.len() {
         let target = target_of(who, args[i])?
-        if !team.is_empty() && !(target is .Mail { .. }) { fail Problem { error: "team_usage" } }
+        if !team.is_empty() && !(target is .Mail { team: false, .. }) { fail Problem { error: "team_usage" } }
+        if target is .Mail { team: true, .. } { shared = true }
+        else { local = true }
         targets.push(move target)
         sources.push(args[i].clone())
     }
@@ -122,7 +133,13 @@ priv fn await_command(opts: Options, args: Vec<str>, team: str = "") -> u8
     }
     let home = if team.is_empty() { state_path()? } else { team.clone() }
     ensure_home(home)?
-    let selected = wait_targets(home, targets, .Some(timeout)) catch {
+    let parent = if shared { active_team(std.sys.Fs.resolve(home)?) } else { "" }
+    if !parent.is_empty() { ensure_home(parent)? }
+    // Root shells have just one mailbox. A team-only wait in a cell also
+    // needs one store, even when its own store is busy or uninitialized.
+    let primary = if !local && !parent.is_empty() { parent.clone() } else { home.clone() }
+    let other = if local { parent.clone() } else { "" }
+    let selected = wait_targets(primary, targets, .Some(timeout), other) catch {
         Problem { error: "wait_timeout" } => {
             emit(std.json.encode(Wake { next: sources.clone() }), opts.json)?
             return 124

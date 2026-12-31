@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Discover joined processes, then deliver one distinct wake to each."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import math
 import os
 from pathlib import Path
 import platform
+import resource
 import signal
 import statistics
 import subprocess
@@ -23,9 +25,35 @@ def terminate(number, frame):
     raise SystemExit(128 + number)
 
 
-def run(*args):
+def run(*args, cwd=None):
     command = [binary, "--json", *args]
-    return json.loads(subprocess.check_output(command, env=env, timeout=15))
+    return json.loads(subprocess.check_output(command, env=env, cwd=cwd, timeout=15))
+
+
+def prepare_cells(labels):
+    source = Path(home) / "project"
+    source.mkdir()
+    for args in (["init", "-q"], ["-c", "user.name=bench", "-c", "user.email=bench@example.invalid",
+                                  "commit", "-qm", "empty project", "--allow-empty"]):
+        subprocess.run(["git", *args], cwd=source, env=env, timeout=15, check=True)
+    homes = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for name, cell in zip(labels, pool.map(lambda name: run("cell", "new", name, cwd=source), labels)):
+            if name != cell["name"]:
+                raise RuntimeError("wrong cell")
+            homes[name] = Path(cell["work"]).parent / "state"
+    return homes
+
+
+def launch(label, ms):
+    prefix = ["cell", "enter", label] if opts.cells else ["join", label]
+    sources = [f"team:{label}", f"mail:{label}"] if opts.cells else [f"mail:{label}"]
+    return [binary, *prefix, "--", binary, "--json", "await", str(ms), *sources]
+
+
+def child_cpu():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
 
 
 def close(p):
@@ -53,6 +81,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
 parser.add_argument("--sessions", type=int, default=100)
 parser.add_argument("--samples", type=int, default=30)
+parser.add_argument("--cells", action="store_true", help="enter one checkout per reader and wait on both inboxes")
 opts = parser.parse_args()
 if min(opts.sessions, opts.samples) < 1:
     parser.error("positive session and sample counts required")
@@ -66,12 +95,21 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as children:
         subprocess.run(["clang", tests / "macos_process.c", "-o", probe], check=True)
         os.environ["BLUSH_TEST_PROCESS"] = str(probe)
     labels = [f"reader.{i:06}" for i in range(opts.sessions)]
-    result = dict(version=run("--version")["version"], platform=platform.platform(), sessions=len(labels))
+    result = dict(version=run("--version")["version"], platform=platform.platform(),
+                  sessions=len(labels), cells=opts.cells)
+    if opts.cells:
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        member_homes = prepare_cells(labels)
+    before = child_cpu()
+    quiet = subprocess.run(launch(labels[0], 1000), env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, timeout=10)
+    result["quiet_cpu_ms"] = round((child_cpu() - before) * 1000, 3)
+    if quiet.returncode != 124 or json.loads(quiet.stdout)["state"] != "timeout":
+        raise RuntimeError("wrong quiet wait")
     started = time.perf_counter_ns()
     readers = {}
     for label in labels:
-        reader = subprocess.Popen([binary, "join", label, "--", binary, "--json", "await",
-                                   "120000", f"mail:{label}"], env=env,
+        reader = subprocess.Popen(launch(label, 120000), env=env,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
         children.callback(close, reader)
         readers[label] = reader
@@ -80,8 +118,8 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as children:
             raise RuntimeError("incomplete presence")
         time.sleep(.01)
     result["launch_to_discovery_ns"] = time.perf_counter_ns() - started
-    for p in readers.values():
-        registered(p, Path(home))
+    for name, p in readers.items():
+        registered(p, member_homes[name] if opts.cells else Path(home), readers=2 if opts.cells else 1)
     result["launch_to_armed_ns"] = time.perf_counter_ns() - started
     discovery = []
     for _ in range(opts.samples):
@@ -100,8 +138,11 @@ with tempfile.TemporaryDirectory() as home, ExitStack() as children:
         text, _ = p.communicate(timeout=15)
         deliveries.append(time.perf_counter_ns() - begin)
         wake = json.loads(text)
-        if p.returncode or wake["message"] != label or wake["source"] != f"mail:{label}" or not wake["pending"]:
+        source = f"team:{label}" if opts.cells else f"mail:{label}"
+        if p.returncode or wake["message"] != label or wake["source"] != source or not wake["pending"]:
             raise RuntimeError(f"wrong wake for {label}")
+        if opts.cells and wake["next"] != [f"mail:{label}"]:
+            raise RuntimeError(f"lost local source for {label}")
     result["send_to_exit"] = samples(deliveries)
     if run("peers")["peers"]:
         raise RuntimeError("expired peers still visible")

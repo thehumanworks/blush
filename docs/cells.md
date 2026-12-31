@@ -61,6 +61,38 @@ a duplicate receipt. Another cell using the same message ID conflicts,
 even if it ran an identical job with the same local number. The starting
 commit identifies the base. It does not describe later working-tree edits.
 
+## Wait for a teammate or local output
+
+Suppose a review is due while a test runs in your cell. Wait for team
+message `reviewed.1`, the first diagnostic or completion. Whichever is
+ready first can unblock the next decision.
+
+```bash
+b task test.1 -- make test
+b --json await 30000 team:reviewed.1 task:test.1:err:0 task:test.1
+```
+
+If the team message wins, `source` is `team:reviewed.1`. Use
+`b team read reviewed.1`. The returned `next` array still includes
+`task:test.1:err:0` and `task:test.1`. To rejoin after a disconnect, enter
+the same cell as the same label and pass the [remaining arguments](../README.md#live-inside-blush)
+after the next timeout. A lost reader can repeat the previous observation
+without submitting the test again. Only `ack` and `reply` handle a message.
+
+- `team` selects the oldest pending team delivery. `mail` selects the
+  local inbox. Outside a cell they both address the current home.
+  The same ID can refer to unrelated messages in two homes. Use the
+  returned source to choose between `b team read` and `b read`.
+- `team:ID` and `mail:ID` match a specific delivery even after it has
+  been handled. Inspect `pending` before deciding to reply.
+- Tasks and job numbers always resolve locally. A team-only wait never
+  needs the local store. A mixed wait observes the two stores separately,
+  with one deadline. If a store is still locked at expiry, keep your
+  previous arguments and account for `store_busy` in your retry budget.
+
+The [resume playbook](../playbooks/resume.md) exercises a release decision
+with a saved byte offset and conflicting budgets in the two inboxes.
+
 ## Share a result with another cell
 
 A native reference such as `%1.out | @review` sends a pointer inside

@@ -35,21 +35,30 @@ priv const MAIL_GRACE_MS: u64 = 1000
 
 priv fn mail_pause(remaining: u64, grace: u64) -> u64 { std.num.min(remaining, grace) }
 
-priv fn sleep_targets(fd: i32, ms: u64, path: str, hint: Option<std.sys.Stat>)
+priv struct MailWatch { fd: i32 = -1, path: str = "", hint: Option<std.sys.Stat> = .None }
+
+priv fn unchanged(watch: MailWatch) -> bool needs { std.sys.Fs } {
+    let .Some(armed) = watch.hint else { return false }
+    let actual = std.sys.Fs.stat(watch.path) catch { std.sys.IoError { .. } => return false }
+    actual == armed
+}
+
+// A changed delivery hint on either side or any local job signal is
+// enough to resample both stores. Unrelated writes share one grace window.
+priv fn sleep_targets(local: MailWatch, team: MailWatch, ms: u64)
     needs { std.sys.Fs, std.sys.Clock, Native } fails { Problem } {
     let start = std.sys.Clock.now()
-    wait_hint(fd, ms)?
-    let .Some(armed) = hint else { return }
+    let event = wait_signal(local.fd, team.fd, ms)?
     let first = std.sys.Clock.now()
     // A common WAL write can wake hundreds of readers. Spread fallback
     // checks across the second half of the grace window using the low
     // bits of each reader's independent registration time in nanoseconds.
     let grace = MAIL_GRACE_MS - (start % (MAIL_GRACE_MS / 2))
-    while Native.interrupted() == 0 {
-        let actual = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return }
-        if actual != armed { return }
+    while event != 0 && Native.interrupted() == 0 {
+        if (event == 1 || event == 3) && !unchanged(local) { return }
+        if (event == 2 || event == 3) && !unchanged(team) { return }
         let pause = mail_pause(wait_remaining(start, ms), wait_remaining(first, grace))
         if pause == 0 { return }
-        wait_hint(fd, pause)?
+        event = wait_signal(local.fd, team.fd, pause)?
     }
 }

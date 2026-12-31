@@ -29,10 +29,37 @@ priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None, reques
     move job
 }
 
-// Resolve all job and mailbox identities under the same lock. A producer
-// writes outside it. Arm live capture watches before sampling any bytes,
-// then release the store lock before reading from those captures.
-priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Selection
+// Arm the parent mailbox under its own lock. No local lock is held here.
+// Only mail can cross this boundary, even if a local job has the same ID.
+priv fn observe_team(mut reader: ChangeReader, team: str, path: str, start: u64, ms: u64,
+                     targets: Vec<Target>, mut ready: Option<Selection>) -> MailWatch
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = wait_store(mut reader, path, "", start, ms)?
+    defer release_store(move store)
+    let slot = ""
+    for i in 0..targets.len() {
+        if targets[i] is .Mail { who, id, team: true } {
+            if slot.is_empty() { slot = mail_hint_path(team, who) }
+            consider(mut ready, i, observe_mail(mut store.db, who, id)?)
+        }
+    }
+    if ready is .Some(_) || ms == 0 { return MailWatch {} }
+    if reader.fd < 0 { reader.fd = watch_job(mut reader, path) }
+    // A terminal local result may still answer without sleeping.
+    if reader.fd < 0 { return MailWatch {} }
+    MailWatch { fd: reader.fd, path: slot.clone(), hint: arm_mail(slot) ?? .None }
+}
+
+// A shared deadline can pass while the second store is busy. Observe both
+// once more without waiting before declaring a timeout on stale evidence.
+priv fn final_observation(started_in_budget: bool, remaining: u64, ready: bool) -> bool {
+    started_in_budget && remaining == 0 && !ready
+}
+
+// The parent mailbox and its watch are observed first. A subsequent
+// publication remains queued while we check the local store. A preceding
+// local commit is visible to the second check. There is no shared snapshot.
+priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>, team: str = "") -> Selection
     needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let timeout_ms = budget ?? std.u64.MAX
     let jobs = false
@@ -40,18 +67,26 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
     let slot = if !jobs && targets[0] is .Mail { who, .. } { mail_hint_path(home, who) } else { "" }
     let start = std.sys.Clock.now()
     let path = std.path.join(home, "mail-v1")
+    let other = if team.is_empty() { "" } else { std.path.join(team, "mail-v1") }
     let reader = ChangeReader {}
+    let parent = ChangeReader {}
     let polling = false
     let watched = ""
     defer release_reader(move reader)
+    defer release_reader(move parent)
     loop {
         let ready: Option<Selection> = .None
         let hint: Option<std.sys.Stat> = .None
         let reads: Vec<PendingRead> = []
+        let in_budget = !other.is_empty() && wait_remaining(start, timeout_ms) > 0
+        let peer = if other.is_empty() { MailWatch {} } else {
+            observe_team(mut parent, team, other, start, timeout_ms, targets, mut ready)?
+        }
         {
             let store = wait_store(mut reader, path, watched, start, timeout_ms)?
             defer release_store(move store)
             for i in 0..targets.len() {
+                if !other.is_empty() && targets[i] is .Mail { team: true, .. } { continue }
                 let candidate = observe_target(mut store.db, home, targets[i], i, mut reads)?
                 consider(mut ready, i, move candidate)
             }
@@ -70,12 +105,20 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
         }
         if !reads.is_empty() { select_window(home, move reads, mut ready)? }
         if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
-        match wait_decision(ready is .Some(_), jobs, wait_remaining(start, timeout_ms)) {
+        let remaining = wait_remaining(start, timeout_ms)
+        if final_observation(in_budget, remaining, ready is .Some(_)) { continue }
+        if remaining == 0 || ready is .Some(_) {
+            if (!watched.is_empty() || !other.is_empty()) && reader.fd >= 0 &&
+                watch_reader(mut reader, path, watched) < 0 {
+                fail Problem { error: "watch_unavailable" }
+            }
+            if parent.fd >= 0 && watch_reader(mut parent, other) < 0 {
+                fail Problem { error: "watch_unavailable" }
+            }
+        }
+        match wait_decision(ready is .Some(_), jobs, remaining) {
             .Deliver => {
                 let .Some(selected) = move ready else { fail kv.Error.Corrupt }
-                if !watched.is_empty() && reader.fd >= 0 && watch_reader(mut reader, path, watched) < 0 {
-                    fail Problem { error: "watch_unavailable" }
-                }
                 return move selected
             }
             .Timeout => fail Problem { error: "wait_timeout" },
@@ -86,7 +129,8 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
                 if polling {
                     std.sys.Clock.sleep(std.time.millis(30))
                 } else {
-                    sleep_targets(reader.fd, ms, slot, hint)?
+                    if !other.is_empty() && parent.fd < 0 { fail Problem { error: "watch_unavailable" } }
+                    sleep_targets(MailWatch { fd: reader.fd, path: slot.clone(), hint }, peer, ms)?
                 }
             }
         }

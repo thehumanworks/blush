@@ -5,7 +5,7 @@ namespace blush
 // stream, model registration before checking since writers need no lock.
 // The mutation splits the reader's initial check from watch registration.
 @derive(Copy, Eq, Hash, Show)
-priv enum ReaderPhase { Arming, Checking, Gap, Parked, Grace, Delivered, TimedOut }
+priv enum ReaderPhase { Arming, Checking, LocalStore, Gap, Parked, Grace, Delivered, TimedOut }
 
 @derive(Copy, Eq, Hash, Show)
 priv struct ReaderState {
@@ -16,11 +16,11 @@ priv struct ReaderState {
 }
 
 @derive(Copy, Eq, Show)
-priv enum ReaderAction { Check, Arm, Publish, Hidden, Wake, Quiet, GraceEnd, Expire }
+priv enum ReaderAction { Check, CheckLocal, Arm, Publish, Hidden, Wake, Quiet, GraceEnd, Expire }
 
 @derive(Copy)
 priv struct ReaderModel { split: bool = false, output: bool = false, filtered: bool = false,
-                          skip_forever: bool = false }
+                          skip_forever: bool = false, mixed: bool = false, skip_final: bool = false }
 
 impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
     fn init(m: Self, mut out: Vec<ReaderState>) {
@@ -30,6 +30,7 @@ impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
     fn actions(m: Self, s: ReaderState, mut out: Vec<ReaderAction>) {
         match s.phase {
             .Checking => out.push(.Check),
+            .LocalStore => out.push(.CheckLocal),
             .Arming | .Gap => out.push(.Arm),
             .Parked | .Grace => {
                 if s.notified || s.elapsed { out.push(.Wake) }
@@ -66,13 +67,24 @@ impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
                 next.phase = match decision {
                     .Deliver => .Delivered,
                     .Timeout => .TimedOut,
-                    .Sleep { .. } => if m.split { .Gap } else { .Parked },
+                    .Sleep { .. } => if m.split { .Gap } else if m.mixed { .LocalStore } else { .Parked },
+                }
+            }
+            .CheckLocal => {
+                // A quiet second store can hold its lock indefinitely.
+                // The first observation was made before the deadline.
+                let remaining: u64 = if s.elapsed { 0 } else { 1 }
+                if !m.skip_final && final_observation(true, remaining, false) {
+                    next.notified = false
+                    next.phase = .Checking
+                } else {
+                    next.phase = if s.elapsed { .TimedOut } else { .Parked }
                 }
             }
             .Arm => next.phase = if s.phase == .Arming { .Checking } else { .Parked },
             .Publish => {
                 next.visible = true
-                if s.phase is .Parked | .Grace { next.notified = true }
+                if s.phase is .LocalStore | .Parked | .Grace { next.notified = true }
             }
             .Hidden => next.notified = true,
             .Expire => next.elapsed = true,
@@ -130,6 +142,26 @@ test "atomic check and registration never sleep through a visible workspace chan
 
 test "arming before a byte read never sleeps through a concurrent append" {
     verify_reader(true)
+}
+
+test "a deadline crossed in the local store cannot hide a team publication" {
+    let spec = verify.spec<ReaderModel, ReaderState, ReaderAction>(ReaderModel { mixed: true, filtered: true })
+    let result = spec.try_explore(.{ name: "mixed" })
+    let assert .Proved { stats: .Graph { states, .. } } = result.verdict
+    let reach = verify.ReachTracker.new()
+    reach.expect(.Sometimes, "team write and deadline between stores")
+    for i in 0..states {
+        let assert .Some(s) = result.space.get_cloned(i)
+        let _ = reach.sometimes("team write and deadline between stores", s.phase == .LocalStore && s.visible && s.elapsed)
+    }
+    reach.assert_all()
+    // The corrective pass cannot grant more time or request another pass.
+    assert !final_observation(false, 0, false)
+    let stale = verify.spec<ReaderModel, ReaderState, ReaderAction>(
+        ReaderModel { mixed: true, skip_final: true }).try_explore(.{ name: "mixed" }).verdict
+    verify.breaks("stale deadline", stale, op: .Some("reader"), kind: .Some(.Custom("wrong_result"))).assert_caught()
+    let assert .Violated { witness: .Trace { steps, .. }, .. } = stale
+    assert steps == [.Check, .Publish, .Expire, .CheckLocal]
 }
 
 test "a visible message without a changed hint always retains a bounded recheck" {

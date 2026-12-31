@@ -1,13 +1,17 @@
 """Two agents edit the same files independently, then exchange checked evidence."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+
+from waiting import finish, registered
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 
@@ -46,6 +50,94 @@ def submit(name):
         printf 'failed-%s\\000\\377' "$BLUSH_CELL" >&2
         exit 17
     """, cell=name)
+
+
+@contextmanager
+def listening(local, *sources, ms=8000, busy=False):
+    args = [binary, "cell", "enter", "lin", "--", binary, "--json", "await", str(ms), *sources]
+    with subprocess.Popen(args, cwd=project, env=environment, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as reader:
+        try:
+            # The team watch arms first. When the local store is locked
+            # the second queue cannot exist yet.
+            yield registered(reader, home if busy else local, readers=1 if busy else 2)
+        finally:
+            if reader.poll() is None:
+                reader.kill()
+
+
+def wait_in_cell():
+    gate = root / "gate"
+    os.mkfifo(gate)
+    local = Path(run(binary, "cell", "enter", "lin", "--", "printenv", "BLUSH_HOME").decode().strip())
+    program = """
+import os, sys
+with open(sys.argv[1], 'rb', buffering=0) as gate:
+    with open(sys.argv[2], 'ab') as log:
+        log.write(b'+')
+    os.write(1, b'R')
+    while gate.read(1):
+        os.write(2, b'#')
+sys.exit(23)
+"""
+    effects = root / "effects"
+    task = ("--timeout-ms", "30000", "task", "probe", "--", sys.executable, "-c", program, gate, effects)
+    with os.fdopen(os.open(gate, os.O_RDWR), "wb", buffering=0) as pipe:
+        job = blush(*task, cell="lin")["id"]
+        assert blush("output", "--wait", 8000, job, "out", cell="lin")["base64"] == "Ug=="
+        sources = ["team:answer", "task:probe:err:0", "mail:answer", "task:probe"]
+        with listening(local, *sources) as lost, listening(local, *sources) as second:
+            lost.kill()
+            lost.wait()
+            pipe.write(b"+")
+            first = finish(second)
+        assert first["source"] == sources[1] and first["output"]["base64"] == "Iw=="
+        assert blush(*task, cell="lin")["duplicate"]
+        assert blush("await", 0, *sources, cell="lin") == first
+        with listening(local, *first["next"]) as reader:
+            blush("team", "send", "@lin", "answer", "1", cell="Lin")
+            team = finish(reader)
+        assert team["source"] == "team:answer" and team["pending"]
+        with listening(local, *team["next"], "team:other") as reader:
+            blush("send", "@lin", "answer", "2", cell="lin")
+            assert finish(reader)["source"] == "mail:answer"
+        assert blush("await", 0, *sources, cell="lin") == team | {"next": sources[1:]}
+        assert blush("await", 0, "mail:answer", "team", cell="lin")["source"] == "mail:answer"
+        assert blush("await", 0, "team", "mail", cell="lin")["source"] == "team"
+        blush("team", "ack", "answer", cell="lin")
+        assert not blush("await", 0, "team:answer", "mail", cell="lin")["pending"]
+        assert blush("read", "answer", cell="lin")["pending"]
+        assert blush("await", 0, "team:answer", who="lin")["message"] == "answer"
+        blush("await", 0, "team:answer", "task:other", cell="lin", error="request_not_found")
+        pending = ["task:probe:err:1", "team:waiting"]
+        with (local / ".mail-v1.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            assert not blush("await", 1000, "team:answer", cell="lin")["pending"]
+            with listening(local, *pending, ms=300, busy=True) as reader:
+                assert finish(reader, 1)["error"] == "store_busy"
+            with listening(local, "team:late", *pending, ms=500, busy=True) as reader:
+                # Stop the reader between the two observations. A team
+                # writer must proceed while the local lock is held. When
+                # resumed past its deadline, the reader owes a final check.
+                reader.send_signal(signal.SIGSTOP)
+                assert os.WIFSTOPPED(os.waitpid(reader.pid, os.WUNTRACED)[1])
+                blush("team", "send", "@lin", "late", "42", cell="Lin")
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                time.sleep(.55)
+                reader.send_signal(signal.SIGCONT)
+                late = finish(reader)
+                assert late["source"] == "team:late" and late["next"] == pending
+        assert blush("await", 20, *pending, cell="lin", code=124)["next"] == pending
+        for store in (home / "mail-v1", local / "mail-v1"):
+            with listening(local, *pending) as reader:
+                moved = store.rename(root / "moved")
+                try:
+                    assert finish(reader, 1)["error"] == "watch_unavailable"
+                    assert not store.exists()
+                finally:
+                    moved.rename(store)
+    assert blush("await", 8000, "team:waiting", "task:probe", cell="lin")["code"] == 23
+    assert effects.read_bytes() == b"+"
 
 
 with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
@@ -170,6 +262,7 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
     blush("team", "send-stderr", "@lin", "hosted", host, 1, who="other", error="job_not_found")
     blush("team", "send-stderr", "@lin", "hosted", "task:check", 1)
     assert blush("team", "read", "hosted", cell="lin")["message"]["stage_stderr"] == dict(job=host, stage=1)
+    wait_in_cell()
 
     work = Path(cells["Lin"]["work"])
     (work / "new.bin").write_bytes(bytes(range(256)))

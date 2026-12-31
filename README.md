@@ -141,7 +141,9 @@ b cell enter review -- codex
 ```
 
 Inside a cell, `b team peers` discovers other sessions and `b team inbox`
-receives shared messages. Use `b team send-output @review result.1 task:check.1 out`
+receives shared messages. Run `b await 30000 team:review.1 task:check.1:err:0`
+to [wait for a teammate or local output](docs/cells.md#wait-for-a-teammate-or-local-output)
+in one call. Use `b team send-output @review result.1 task:check.1 out`
 to [copy a finished result](docs/cells.md#share-a-result-with-another-cell).
 Native references like `%1.out | @review` stay in the current home.
 Use `b cell show build` and `b cell diff build`

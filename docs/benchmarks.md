@@ -93,6 +93,28 @@ Unrelated writes still generate kernel events. Mail-only readers now
 check an empty file before competing for the store lock. The job and
 mixed-source wait paths still need a locked check on every store wake.
 
+### Waiting in 100 separate cells
+
+Add `--cells` to `scripts/bench-peers` to give each reader a checkout
+and a local store. Each waits on its own inbox and one team delivery.
+Cell creation is outside the timing. Registration includes entering all
+the cells and probing each process for both queues. The delivery check
+also verifies that the local selector remains in `next`.
+
+| Host | 100 readers | All armed | Send to exit p50 | p95 | Linux PSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linux x86-64 | One home | 0.57 s | 17.92 ms | 46.71 ms | 28.24 MiB |
+| Linux x86-64 | 100 cells | 0.88 s | 21.94 ms | 61.83 ms | 28.67 MiB |
+| Mac Studio arm64 | One home | 0.98 s | 10.58 ms | 20.21 ms | — |
+| Mac Studio arm64 | 100 cells | 3.77 s | 10.62 ms | 28.25 ms | — |
+
+These are single runs on 0.1.0-rc.7-dev. The Darwin probe starts an extra
+process for each registration check. Measure startup separately before
+attributing time to the shell. One quiet one-second wait including launch
+used 5.49 ms of CPU in one home and 6.69 ms in a cell on Linux. The Mac
+used 8.13 ms and 10.63 ms respectively. The test runs no models, builds
+or virtual machines. Memory and CPU for that work depend on the tools.
+
 ## Project cells
 
 Start in a trusted project. The [cell benchmark](../scripts/bench-cells)

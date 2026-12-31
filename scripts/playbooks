@@ -391,11 +391,76 @@ sys.exit(0 if demand <= limit else 42)
     return dict(inputs=2, solo=[0, 0], combined=42, effects=1, tree=trial["fit"]["tree"])
 
 
+def resume():
+    who = "bench"
+    source = root / "latency"
+    source.mkdir()
+    git(source, "init", "-q", "--template=")
+    program = b"""from pathlib import Path
+import secrets, sys
+with Path("attempts").open("ab") as f:
+    f.write(b"+")
+sys.stderr.buffer.write(secrets.token_bytes(9235))
+"""
+    (source / "sample.py").write_bytes(program)
+    git(source, "add", "sample.py")
+    git(source, "commit", "-qm", "latency sampler")
+    member = call("referee", "cell", "new", who, cwd=source)
+    work = Path(member["work"])
+    call(who, "task", "sample", "--", "python3", "-B", "sample.py", cell=who)
+    job = call(who, "task", "sample", "wait", cell=who)
+    require(job["id"] == 1 and job["outcome"]["reason"] == "finished", "sampler did not finish")
+
+    # The first reader exits. Check its bookmark and the next reader's
+    # observations against independent, numbered output reads.
+    task, team = "task:sample", "team:budget"
+    offsets = (0, 4096, 8192)
+    start, middle, tail = [f"{task}:err:{offset}" for offset in offsets]
+    first = call(who, "await", 0, start, cell=who)
+    bookmark = json.dumps(first).encode()
+    (work / "bookmark.json").write_bytes(bookmark)
+    pages = [call(who, "output", 1, "err", offset, cell=who) for offset in offsets]
+    data = b"".join(base64.b64decode(p["base64"], validate=True) for p in pages)
+    done = dict(state="ready", source=task, job=1, phase="Done", code=0,
+                message=None, pending=None, next=[tail])
+    stream = dict(done, stdout_redirected=False)
+    require(len(data) == 9235 and first == dict(stream, source=start, output=pages[0], next=[middle]),
+            "wrong first reader bookmark")
+
+    # Only one of the two budgets permits shipping, including at equality.
+    slow = sum(ms > 200 for ms in data)
+    ship = secrets.choice([True, False])
+    call("release", "send", who, "budget", json.dumps({"max_slow": slow if ship else slow - 1}))
+    call(who, "send", who, "budget", json.dumps({"max_slow": slow - 1 if ship else slow}), cell=who)
+    agents((who, "resume"), cells={who: member})
+
+    wakes = bounded(work / "wakes.jsonl", 16384)
+    expected = [dict(stream, source=middle, output=pages[1], next=[team, task, tail]),
+                dict(state="ready", source=team, job=None, phase=None, code=None,
+                     message="budget", pending=True, next=[task, tail]),
+                done, dict(stream, source=tail, output=pages[2], next=[])]
+    require([json.loads(line) for line in wakes.splitlines()] == expected,
+            "wrong resumed bytes, source order or continuation")
+    reply = call("release", "read", "verdict")
+    letter = reply["message"]
+    require(reply["pending"] and letter["sender"] == who and letter["to"] == "release"
+            and letter["reply_to"] == "budget" and letter["body"] == dict(slow=slow, ship=ship)
+            and letter["body"]["ship"] is ship and type(letter["body"]["slow"]) is int,
+            "incorrect team budget verdict")
+    require(not call(who, "read", "budget")["pending"] and call(who, "read", "budget", cell=who)["pending"]
+            and call(who, "home", "--cursor", cell=who)["cursor"] == 4
+            and call("referee", "home", "--cursor")["cursor"] == 2, "unexpected work or mail effects")
+    same_files(work, {"sample.py": program, "attempts": b"+", "bookmark.json": bookmark,
+                      "wakes.jsonl": wakes}, git=True)
+    same_files(source, {"sample.py": program}, git=True)
+    return dict(bytes=len(data), wakes=len(expected), effects=1, slow=slow, ship=ship)
+
+
 def terminate(signum, frame):
     raise RuntimeError("agent run interrupted")
 
 
-BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit}
+BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit, "resume": resume}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

@@ -19,7 +19,7 @@ Blush  •  a shell for coding agents
   blush team send-stderr PEER ID task:KEY STAGE     copy one stage diagnostic
   blush cell box|vm NAME [--offline] -- PROGRAM ARG...   run inside namespaces or a Linux guest
   blush peers                               show active labels in this home
-  blush await MS [mail|mail:ID|task:KEY|job:ID]...   wait for the first ready source
+  blush await MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...   wait for the first ready source
   blush await MS task:KEY:err:OFFSET job:ID:out:OFFSET mail   read a window and resume with next
   blush bash [ARG...]                       pass a script or -c program to Bash
   blush --native                            native editor, %names and live notices
@@ -174,7 +174,7 @@ priv fn guidance(error: str) -> str {
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
         "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
-        "await_usage" => "Use await TIMEOUT_MS with up to 20 sources. Try await 30000 mail task:build:err:0 job:7 or see help await.",
+        "await_usage" => "Use await TIMEOUT_MS with up to 20 sources. Try await 30000 team:review task:build:err:0 job:7 or see help await.",
         "no_attachment" => "No matching attachment. Read the message first. Use out or err for a stream, stderr for a stage.",
         "cell_usage" => "Try cell new NAME [--head], fit NEW A B, list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
         "cell_fit_usage" => "Use cell fit NEW A B [C...] with 2 to 128 distinct cells from one project and base.",

@@ -342,22 +342,28 @@ int32_t blush_input_queued(void) {
 // Wait for a committed-work hint, never terminal input. Block SIGINT
 // across the flag check and let ppoll unmask it atomically for a prompt
 // builtin. Blood owns the absolute budget and rechecks state after a wake.
-int32_t blush_change_wait(int32_t fd, uint64_t ms) {
-    struct pollfd watch = {fd, POLLIN, 0};
+int32_t blush_change_wait(int32_t fd, int32_t other, uint64_t ms) {
+    struct pollfd watches[] = {{fd, POLLIN, 0}, {other, POLLIN, 0}};
+    size_t count = other >= 0 ? 2 : 1;
     if (ms > INT32_MAX) ms = INT32_MAX;
     struct timespec delay = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000};
     sigset_t block, prior;
     sigemptyset(&block);
     sigaddset(&block, SIGINT);
     if (sigprocmask(SIG_BLOCK, &block, &prior)) return -1;
-    int n = waiting_interrupt ? 0 : wait_readable(&watch, 1, &delay, &prior);
+    int n = waiting_interrupt ? 0 : wait_readable(watches, count, &delay, &prior);
     if (n < 0 && errno == EINTR) n = 0;
     if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
     if (n <= 0) return n;
-    if (watch.revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
-    int event = watch_events(fd);
-    if (event & WATCH_LOST) return -1;
-    return event ? 1 : 2; // 2 means only the unrequested stream changed.
+    int changed = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (watches[i].revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
+        if (!(watches[i].revents & POLLIN)) continue;
+        int event = watch_events(watches[i].fd);
+        if (event & WATCH_LOST) return -1;
+        if (event) changed |= 1 << i;
+    }
+    return changed ? changed : 4; // Only unrequested streams changed.
 }
 
 // Block SIGWINCH between testing the flag and sleeping. A pending resize

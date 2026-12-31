@@ -24,17 +24,24 @@ priv fn change_decision(page: ChangePage, live: bool, remaining: u64) -> ChangeD
     wait_decision(page.state != "ok" || !page.events.is_empty(), live, remaining)
 }
 
-priv fn wait_hint(fd: i32, ms: u64) needs { Native, std.sys.Clock } fails { Problem } {
+// The result selects the first store (1), the second (2), both (3),
+// or a deadline/interrupt (0). Only unrelated capture writes are ignored.
+priv fn wait_signal(fd: i32, other: i32, ms: u64) -> i32 needs { Native, std.sys.Clock } fails { Problem } {
     if fd < 0 { fail Problem { error: "watch_unavailable" } }
     let start = std.sys.Clock.now()
     let left = ms
     while left > 0 {
-        let event = Native.change_wait(fd, left)
+        let event = Native.change_wait(fd, other, left)
         if event < 0 { fail Problem { error: "watch_unavailable" } }
-        if event != 2 { return }
+        if event != 4 { return event }
         // Only the other stream changed. Preserve the original lease check.
         left = wait_remaining(start, ms)
     }
+    0
+}
+
+priv fn wait_hint(fd: i32, ms: u64) needs { Native, std.sys.Clock } fails { Problem } {
+    let _ = wait_signal(fd, -1, ms)?
 }
 
 // Check a pinned watch before opening the store. An invalidated reader
@@ -58,7 +65,7 @@ priv fn wait_store(mut reader: ChangeReader, path: str, watched: str, start: u64
         let .Some(guard) = std.sys.Fs.try_lock_path(path)? else {
             let remaining = wait_remaining(start, timeout_ms)
             if remaining == 0 { fail Problem { error: "store_busy" } }
-            if Native.change_wait(-1, std.num.min(remaining, retry)) < 0 {
+            if Native.change_wait(-1, -1, std.num.min(remaining, retry)) < 0 {
                 fail Problem { error: "watch_unavailable" }
             }
             retry = std.num.min(20u64, retry * 2)

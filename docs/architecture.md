@@ -82,6 +82,22 @@ busy streams. A terminal window can be empty. An unknown outcome stays
 unknown across every page of its readable prefix. Gaps end that selection
 so readers cannot silently join noncontiguous evidence.
 
+For a [mixed cell wait](cells.md#wait-for-a-teammate-or-local-output),
+observe the team inbox first. Register its watch under the parent lock,
+drop the lock, then observe and arm the local home. The first queue can
+receive a publication throughout the second step. Wait on both queues in
+one system call. Caller order still selects among observed candidates,
+even when the first observation was for a later argument. These two
+reads have no common transaction. A team-only request uses one queue.
+
+If the second observation crosses the deadline without a result, take
+one last pass with the same expired budget. This prevents a stale timeout
+when a teammate published while the local store was busy. The [reader
+model](../change_wait_tests.blood) rejects skipping this pass. A [real
+cell test](../tests/cells.py) suspends the reader between locks, delivers
+mail and resumes after the deadline. A store still locked when needed
+gives `store_busy`. A failed watch leaves the caller's continuation intact.
+
 For an all-mail wait, [mail hints](../mail_wait.blood) keep a burst of
 unrelated messages from sending every agent through the same store lock.
 The first subscriber leaves one empty `.wake-HEX` file in the home. Under

@@ -102,7 +102,7 @@
     "schema_version": 1,
     "name": "await",
     "kind": "cli",
-    "summary": "Wait for output, mail or completion of an existing task or job. mail selects the oldest pending message. mail:ID also matches acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
+    "summary": "Wait for output, mail or completion of an existing task or job. mail selects the oldest pending message. Use team for the parent inbox from inside a cell. mail:ID and team:ID also match acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
     "options": [],
     "arguments": [
       {
@@ -128,9 +128,9 @@
       "read capture",
       "reconcile jobs"
     ],
-    "example": "blush await 30000 mail task:build:err:0 job:7",
+    "example": "blush await 30000 team:review task:build:err:0 job:7",
     "forms": [
-      "await TIMEOUT_MS [mail|mail:ID|task:KEY|job:ID]...",
+      "await TIMEOUT_MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...",
       "await TIMEOUT_MS task:KEY:out:OFFSET job:ID:err:OFFSET [SOURCE...]"
     ]
   },

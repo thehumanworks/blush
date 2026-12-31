@@ -16,6 +16,7 @@ the tasks uses no model.
 ./scripts/playbooks handoff --binary ./blush --feedback
 ./scripts/playbooks cells --binary ./blush --feedback
 ./scripts/playbooks fit --binary ./blush --feedback
+./scripts/playbooks resume --binary ./blush --feedback
 ./scripts/playbooks all --binary ./blush --timeout 240
 ```
 
@@ -33,6 +34,7 @@ untrusted text. It has no vote in the verdict.
 | `handoff` | A [builder](diagnose.md) and a [reviewer](review.md) use separate interactive shells and one mailbox store. | One execution of the named test, exit 17, exact stderr from stage 1, a reply with the generated case number, both messages handled, no extra deliveries or project edits. |
 | `cells` | [Two agents](cells.md) fix different records in one manifest from independent Git cells. Both name their local task `verify`. | Same job number, different origins, two verified checksums, exact cross-delivery of fresh receipts, pending wake records, unchanged source and two patches that work together in a separate checkout. |
 | `fit` | [An integrator](fit.md) checks two agents' changes after the source has moved on. Both passed on their own. | The original base, ordered inputs, matching candidate bytes and index, one failing combined task and a pending team message with that task's exact stdout. |
+| `resume` | [A release reviewer](resume.md) re-enters a cell after a reader disconnected. Team and local budgets share an ID and imply opposite decisions. | One sampler run, exact mixed wait results and continuations after the saved window, the correct team reply over all 9,235 samples and untouched local mail. |
 
 ## Boundaries
 
@@ -46,10 +48,16 @@ workspace sandbox limits writes and can read other accessible files.
 
 The handoff, cells and fit prompts request a persistent interactive terminal.
 The verdict checks their effects. [Separate PTY tests](../tests/bash_session.py)
-drive the editor, completion and team exchange directly. The cell playbook
-uses two trusted host sessions and requires Git. The roles named `linux`
+drive the editor, completion and team exchange directly. The cells, fit and
+resume playbooks require Git. The cells playbook uses two trusted host
+sessions. The roles named `linux`
 and `macos` work on artifacts in one local fixture. Both clients see the
 team directory as writable. The runner checks the results after they exit.
+
+In resume, the sampler has already exited when the first reader saves a
+bookmark. The new reader sees the remaining bytes, team delivery and task
+completion ready at once. The runner checks the saved JSON Lines against
+numbered output reads and the expected order of selectors.
 
 Some command tools reap detached descendants at the end of a call.
 Use a persistent PTY for the interactive playbooks. A cancelled receipt

@@ -8,7 +8,7 @@
     int rc_; do { rc_ = (call); } while (rc_ == -1 && errno == EINTR); rc_; \
 })
 
-// Only used for terminal input and a kqueue. Keep the signal-mask swap
+// Used for terminal input and up to two kqueues. Keep the signal-mask swap
 // atomic with the wait, including a pure timeout when both fds are absent.
 static int wait_readable(struct pollfd *fds, size_t count,
                          const struct timespec *timeout, const sigset_t *mask) {
