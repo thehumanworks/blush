@@ -3,7 +3,7 @@
 Install only from a repository or revision you trust. Run Blush alongside
 your usual shell. The installer leaves your login shell and startup files
 alone. The published 0.1.0-rc.1 prerelease is Linux-only. The following
-macOS and portable Linux instructions use the 0.1.0-rc.4 source on
+macOS and portable Linux instructions use the development branch
 `main`. The [release record](release.md) distinguishes tested builds
 from published downloads.
 
@@ -129,11 +129,12 @@ Keep using the full path or run `export PATH="$profile/bin:$PATH"` in the
 shell where you want to use `blush`. In a new terminal set `profile` again.
 These commands leave your login shell and startup files alone.
 
-To try the candidate, set `rev` to the full 0.1.0-rc.4 commit from the
+To try the candidate, pin the 0.1.0-rc.4 commit from the
 [candidate record](https://github.com/thehumanworks/blush/issues/51).
 Use a separate profile. The following probe leaves the job store alone.
 
 ```sh
+rev=0ea875e735e7c1a6b28f5e1b4939bb914fd12930
 candidate="$HOME/.local/state/nix/profiles/blush-rc4"
 mkdir -p "$(dirname "$candidate")" &&
 nix profile add --profile "$candidate" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&

@@ -14,9 +14,10 @@ Blush combines **Bl**ood and **sh**ell.
 ```
 
 [**0.1.0-rc.1**](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-is the public prerelease for x86-64 Linux. This guide follows the
-[0.1.0-rc.4 source candidate](docs/release.md) on `main`, built in
-[Blood](https://github.com/anomalyco/blood) for Apple Silicon and x86-64 Linux.
+is the public prerelease for x86-64 Linux. This guide follows `main`
+(`0.1.0-rc.5-dev`), built in [Blood](https://github.com/anomalyco/blood)
+for Apple Silicon and x86-64 Linux. See the [release record](docs/release.md)
+for the tested two-platform source candidate.
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
@@ -46,6 +47,7 @@ disposable home, run this in a terminal or script.
 The second `start` returns the original job with `"duplicate":true`.
 No second process runs the command. The sample leaves its temporary home
 in place. For inspection across terminals, keep the same `BLUSH_HOME`.
+If you only have the request key, [recover the job without resubmitting](#recover-a-job-by-request-key).
 
 On Apple Silicon with macOS 15 or newer and Xcode Command Line Tools,
 build from a checkout with `./scripts/build-macos`. The
@@ -552,6 +554,9 @@ from an older build starts at zero with no events for earlier activity.
 
 ## Find a job when you lost its ID
 
+If you still have its [request key](#recover-a-job-by-request-key),
+`./blush --json inspect --id KEY` can skip the history search.
+
 `jobs` is a short working list. On `main`, `jobs --history` walks all
 saved receipts, including jobs whose captured bytes have expired. Start
 without a boundary. For another page, use the returned `next` value.
@@ -743,6 +748,31 @@ The `tail` keyword is for completed output and cannot be used with `--wait`.
   Writers continue draining past that limit.
   New submissions evict the oldest eligible capture, skipping active jobs
   and their inputs. Job metadata and mailbox records remain indefinitely.
+
+## Recover a job by request key
+
+When a process loses its receipt, it may still know the key it chose.
+On `main`, use `inspect --id KEY` in the same home and identity, even
+from a different directory. This example deliberately discards the launch
+receipt. Only the first command can start the program.
+
+```sh
+BLUSH_AS=builder ./blush --json --id check-27 start -- printf 'ready\n' >/dev/null
+BLUSH_AS=builder ./blush --json inspect --id check-27
+```
+
+The result matches `inspect JOB`. Read `id` for later calls to `wait`,
+`output` or `stderr`. Inspection can return a live job. It does not wait
+for completion. A successful lookup can report a failed, cancelled or
+`Unknown` job. Check `phase` and `outcome`. Add `--rows` before `inspect`
+for [small JSON results](#read-a-small-result-with-its-receipt).
+
+The command returns `request_not_found` if no binding is visible. Check
+`BLUSH_HOME` and `BLUSH_AS` and account for concurrent submissions. A
+miss cannot prove that a command never ran. A numeric key is still a
+key. `inspect --id 41` can return a different job from `inspect 41`.
+Message IDs use `read`. Older builds lack this option. Check for `--id`
+in the `options` array from `./blush --json describe inspect`.
 
 ## Reliability and trust
 

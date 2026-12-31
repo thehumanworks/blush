@@ -14,7 +14,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
-| Receipt history | [history](../history.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py) |
+| Receipt recovery | [history](../history.blood), [requests](../jobs.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py), [key lookup](../tests/request_lookup.py) |
 | Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
@@ -130,6 +130,22 @@ A worker may disappear just before or just after an external effect. These
 histories look identical to a recovering shell. Replaying the request could
 repeat a file write or a deployment. A new launch needs a new intent.
 Slot counts apply to supervised jobs. Orphaned children are outside that guarantee.
+
+### Recovering a keyed request
+
+Admission writes the owner-scoped request key and job together in the
+same stable batch. Both retry and `inspect --id` read that index under
+the store lock. A hit must resolve to a nonzero ID and a job with the
+same ID, owner and key before capture repair or lease reconciliation.
+A mismatched or dangling entry is a store error. Only a missing entry
+permits admission, and only on the submission path.
+
+The lookup never acquires a launch reservation. Like numeric inspection
+it can reconcile an abandoned job. It releases the store before building
+the report and emits no key, command arguments or working directory.
+The mapping survives capture eviction. A miss represents one observation
+and cannot rule out a concurrent submission. Identity scopes lookups
+within a trusted home. It does not authenticate the caller.
 
 ### Foreground admission
 

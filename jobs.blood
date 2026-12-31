@@ -66,10 +66,17 @@ priv fn summary(job: Job) -> JobSummary {
 
 priv fn job_dir(home: str, id: u64) -> str { "$home/run-$id" }
 
-priv fn load_job(mut db: kv.KvDb, home: str, id: u64) -> Job
+priv fn request_path(owner: str, key: str) -> str { "request/$owner/$key" }
+
+priv fn load_job(mut db: kv.KvDb, home: str, id: u64, request: str = "") -> Job
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
-    let .Some(bytes) = db.get("job/$id")? else { fail Problem { error: "job_not_found" } }
+    let .Some(bytes) = db.get("job/$id")? else {
+        if !request.is_empty() { fail kv.Error.Corrupt }
+        fail Problem { error: "job_not_found" }
+    }
     let job = std.json.decode_bytes<Job>(bytes) catch { _ => fail kv.Error.Corrupt }
+    // A dangling or crossed index is not a miss. Validate before any repair.
+    if !request.is_empty() && request_path(job.owner, job.key) != request { fail kv.Error.Corrupt }
     if job.id != id || job.plan.stages.is_empty() || job.plan.stages.len() > MAX_STAGES { fail kv.Error.Corrupt }
     for stage in job.plan.stages {
         if stage.is_empty() || stage[0].is_empty() { fail kv.Error.Corrupt }
@@ -119,9 +126,9 @@ priv fn commit_phase(mut db: kv.KvDb, mut job: Job, event: Event) -> bool
     true
 }
 
-priv fn reconcile(mut db: kv.KvDb, home: str, id: u64) -> Job
+priv fn reconcile(mut db: kv.KvDb, home: str, id: u64, request: str = "") -> Job
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
-    let job = load_job(mut db, home, id)?
+    let job = load_job(mut db, home, id, request)?
     if job.phase == .Queued {
         // The submitter holds dispatch before publication. The worker takes
         // lease before acknowledging dispatch. Probe in that order to avoid
@@ -150,6 +157,26 @@ priv fn find_job(home: str, id: u64) -> Job
     reconcile(mut store.db, home, id)?
 }
 
+// Inspection and retry observe the same stable binding. Only submit_locked
+// can continue from a miss to admission, while still holding the store.
+priv fn indexed_request(mut db: kv.KvDb, home: str, request: str) -> Option<Job>
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let .Some(raw) = db.get(request)? else { return .None }
+    let id = std.json.decode_bytes<u64>(raw) catch { _ => fail kv.Error.Corrupt }
+    if id == 0 { fail kv.Error.Corrupt }
+    .Some(reconcile(mut db, home, id, request)?)
+}
+
+priv fn inspect_request(home: str, owner: str, key: str) -> Job
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let .Some(job) = indexed_request(mut store.db, home, request_path(owner, key))? else {
+        fail Problem { error: "request_not_found" }
+    }
+    move job
+}
+
 priv fn indexed_ids(db: kv.KvDb, prefix: str, limit: u64) -> Vec<u64> needs { std.sys.Fs } fails { kv.Error } {
     let ids: Vec<u64> = []
     let _ = db.scan_prefix_each_while(prefix) { _, value =>
@@ -173,11 +200,9 @@ priv fn recent(mut db: kv.KvDb, home: str) -> Vec<JobSummary> needs { std.sys.Fs
 priv fn submit_locked(mut store: Store, home: str, owner: str, key: str, plan: Invocation)
     -> (Job, Option<std.sys.Fs.Lock>, str)
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
-    let request_key = "request/$owner/$key"
+    let request_key = request_path(owner, key)
     if !key.is_empty() {
-        if store.db.get(request_key)? is .Some(raw) {
-            let prior = std.json.decode_bytes<u64>(raw) catch { _ => fail kv.Error.Corrupt }
-            let existing = reconcile(mut store.db, home, prior)?
+        if indexed_request(mut store.db, home, request_key)? is .Some(existing) {
             if submission(true, existing.plan == plan) is .Conflict {
                 fail Problem { error: "request_conflict" }
             }

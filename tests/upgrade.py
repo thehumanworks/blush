@@ -116,6 +116,8 @@ print("built")
         assert version != old_version
         active = call("inspect", job)
         assert active["phase"] == "Running" and active["failure_stage"] is None
+        assert call("inspect", "--id", "release-test") == active
+        assert call("inspect", "--id", "release-test", who="reader", code=1)["error"] == "request_not_found"
         history = call("jobs", "--history")
         assert history["jobs"] == call("jobs", binary=old)
         assert history["jobs"][0]["id"] == job and history["next"] is None
@@ -132,6 +134,7 @@ print("built")
     finally:
         (root / "finish").touch()
     result = call("wait", job, code=17)
+    assert call("inspect", "--id", "release-test") == result
     assert result["failure_stage"] == 1
     assert result["err"] == {"ref": f"%{job}.err", "state": "eof"}
     assert [s["stage"] for s in result["pipeline"]] == list(range(1, len(errors) + 1))
@@ -267,6 +270,7 @@ print("built")
     assert base64.b64decode(page["base64"]) == b"after upgrade\n"
     install("--replace", new)
     assert call("--version")["version"] == version
+    assert call("inspect", "--id", "release-test") == result
     assert call(*forward) == dict(id="diagnostic", duplicate=True)
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]

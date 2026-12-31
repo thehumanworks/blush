@@ -442,8 +442,10 @@
     "schema_version": 1,
     "name": "inspect",
     "kind": "builtin",
-    "summary": "failure_stage is the one-based stage responsible for the status or null. Pass it to stderr ID STAGE. For launch_error use err.ref. Pair pipeline programs with outcome.stages in order. Follow source for saved input. jobs_snapshot identifies a jobs query.",
-    "options": [],
+    "summary": "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. A miss returns request_not_found. Pass the one-based failure_stage to stderr ID STAGE when present. For launch_error read err.ref.",
+    "options": [
+      "--id"
+    ],
     "arguments": [
       {
         "name": "job",
@@ -453,9 +455,17 @@
         "variadic": false
       }
     ],
-    "arguments_with_option": [],
+    "arguments_with_option": [
+      {
+        "name": "key",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
     "input": "none",
-    "output": "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Use --json --rows for complete JSON Lines up to 16 KiB in out.rows, otherwise null with out.rows_state.",
+    "output": "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. Use --json --rows for complete JSON Lines up to 16 KiB in out.rows, otherwise null with out.rows_state.",
     "effects": [
       "reconcile jobs",
       "check captures"

@@ -187,7 +187,7 @@ priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
         "cursor" | "timeout_ms" => { let _ = number(value)? }
         "offset" if !arg.hints.contains(value) => { let _ = number(value)? }
         "limit" => { check_limit(number(value)?)? }
-        "peer" | "message" | "new_id" => { let _ = label(value)? }
+        "peer" | "message" | "new_id" | "key" => { let _ = label(value)? }
         "json" => { let _ = payload(value)? }
         _ => (),
     }

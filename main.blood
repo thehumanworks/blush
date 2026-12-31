@@ -1,6 +1,6 @@
 namespace blush
 
-priv const VERSION: str = "0.1.0-rc.4"
+priv const VERSION: str = "0.1.0-rc.5-dev"
 
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
@@ -22,6 +22,7 @@ Blush  •  a shell for coding agents
   blush parse LINE [ARG...]                 inspect syntax without execution
   blush script FILE [ARG...]                preflight a file or use - for stdin
   blush jobs | inspect ID | wait ID | cancel ID
+  blush inspect --id KEY                    recover my job without submitting it
   blush jobs --history [BEFORE]             page back through saved job receipts
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
   blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
@@ -136,6 +137,7 @@ priv fn guidance(error: str) -> str {
     match error {
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
+        "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
         "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect or wait on a durable job.",

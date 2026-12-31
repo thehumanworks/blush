@@ -248,7 +248,11 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         if slot.argument == 1 && !spec.arguments_with_option.is_empty() {
             for flag in spec.options {
                 if flag.starts_with(prefix) {
-                    let action = if flag == "--history" { "page through older jobs" } else { "wait for output" }
+                    let action = match flag {
+                        "--history" => "page through older jobs",
+                        "--id" => "find my request without submitting it",
+                        _ => "wait for output",
+                    }
                     offer(mut result, flag, "option", action)
                 }
             }

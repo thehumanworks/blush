@@ -339,6 +339,7 @@ def retention():
     assert run("-c", f"%{second}.out | @bob new", code=1)["error"] == "expired"
     run("run", "--", "true")
     assert page(first)[0]["state"] == "expired"
+    assert run("inspect", "--id", "first") == run("inspect", first)
     assert run("inspect", first)["out"] == {"ref": f"%{first}.out", "state": "expired"}
     assert not run("complete", "--local", f"%{first}.")["items"]
     assert run("output", "--wait", 3000, first)["state"] == "expired"

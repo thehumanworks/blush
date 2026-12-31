@@ -8,6 +8,7 @@ python3 tests/wrapping.py $shell
 python3 tests/discovery.py $shell
 python3 tests/skills.py $shell
 python3 tests/inputs.py $shell
+python3 tests/request_lookup.py $shell
 python3 tests/install.py $shell
 python3 tests/changes.py $shell
 python3 tests/change_wait.py $shell

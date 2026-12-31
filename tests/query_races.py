@@ -56,6 +56,7 @@ with tempfile.TemporaryDirectory() as directory:
         first = call(*request, code=130)
         assert first["id"] == 1 and first["phase"] == "Cancelled" and first["outcome"] is None
         assert not first["duplicate"]
+    assert call("--json", "inspect", "--id", "held") == first
     assert call(*request, code=130) == dict(first, duplicate=True)
     assert not (Path(directory) / "unexpected").exists()
     events = call("--json", "home", "--since", "0")["events"]
@@ -99,7 +100,10 @@ while os.getppid() == parent and time.monotonic() < end:
             if supervisor.poll() is None:
                 supervisor.kill()
     assert supervisor.returncode == -signal.SIGKILL
+    lost = call("--json", "inspect", "--id", "foreground")
+    assert lost["phase"] == "Unknown" and lost["outcome"] is None and not lost["duplicate"]
     retry = call(*request, code=125)
+    assert retry == dict(lost, duplicate=True)
     assert retry["phase"] == "Unknown" and retry["duplicate"] and retry["id"] == 1
     events = call("--json", "home", "--since", "0")["events"]
     assert [e["kind"] for e in events] == ["queued", "running", "unknown"]
@@ -128,6 +132,8 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
             readers = [start(f"{kind}-{i}") for i in range(3) for kind in ("reader", "history")]
         before = queued(1 + len(readers))
         assert before[-2] == oldest
+        pending = call("--json", "inspect", "--id", "interrupted")
+        assert pending["id"] == oldest["id"] and pending["phase"] == "Queued" and pending["jobs_snapshot"]
         assert [j["id"] for j in before] == sorted((j["id"] for j in before), reverse=True)
 
         # Change a previously visible phase before any reader can execute.

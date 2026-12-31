@@ -83,6 +83,47 @@ test "admission loss never gives a keyed retry a new dispatch guard" {
     }
 }
 
+test "request lookup cannot admit work or reconcile a job under the wrong key" {
+    provide { std.sys.MemFs } {
+        let home = "/test"
+        std.sys.Fs.make_dir_all(home)?
+        let store = connect_store(home)?
+        defer release_store(move store)
+        let plan = Invocation { stages: [["never"]], cwd: "/", source: .None,
+                                timeout_ms: 0, background: true }
+        let before = store.db.stats().next_seq
+        let address = request_path("dev", "build")
+        assert indexed_request(mut store.db, home, address)? is .None
+        assert store.db.stats().next_seq == before
+        let (job, guard, _) = submit_locked(mut store, home, "dev", "build", plan)?
+        let .Some(dispatch) = move guard else { fail kv.Error.Corrupt }
+        std.sys.Fs.Lock.release(move dispatch)
+
+        // Orphan the queued job. A wrong binding must fail before the
+        // lease probe can cancel this unrelated request.
+        let batch = kv.WriteBatch.new()
+        batch.put(request_path("peer", "build"), std.json.encode(job.id))
+        batch.put(request_path("dev", "other"), std.json.encode(job.id))
+        batch.put(request_path("dev", "absent"), "99")
+        batch.put(request_path("dev", "zero"), "0")
+        batch.put(request_path("dev", "invalid"), "bad")
+        store.db.write_batch_with(batch, .Stable)?
+        for wrong in ["request/peer/build", "request/dev/other", "request/dev/absent",
+                      "request/dev/zero", "request/dev/invalid"] {
+            let rejected = try {
+                let _ = indexed_request(mut store.db, home, wrong)?
+                false
+            } catch { kv.Error.Corrupt => true, _ => ?, }
+            assert rejected && change_cursor(mut store.db)? == 1
+        }
+        for _ in 0..2u64 {
+            let .Some(found) = indexed_request(mut store.db, home, address)? else { fail kv.Error.Corrupt }
+            assert found.id == job.id && found.phase == .Cancelled
+            assert change_cursor(mut store.db)? == 2
+        }
+    }
+}
+
 test "cancellation wins between admission and a delayed slot reservation" {
     provide { std.sys.MemFs } {
         let home = "/test"

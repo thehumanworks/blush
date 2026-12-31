@@ -5,7 +5,18 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
+## Development after rc.4
+
+The development branch adds [inspection by request key](../README.md#recover-a-job-by-request-key).
+The previous builds can create keyed jobs. Recovery by key alone
+requires a newer reader. The [upgrade exercise](#upgrade-rehearsal)
+looks up an old running job before completion and again after rollback
+and reinstallation.
+
 ## Candidate record for 0.1.0-rc.4
+
+The [candidate commit](https://github.com/thehumanworks/blush/commit/0ea875e735e7c1a6b28f5e1b4939bb914fd12930)
+passed [both native checks](https://github.com/thehumanworks/blush/actions/runs/52901750675).
 
 This source candidate targets Apple Silicon on macOS 15 or newer and
 x86-64 Linux. It includes two offline agent skills, stage-specific

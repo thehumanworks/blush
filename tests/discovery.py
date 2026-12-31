@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory() as directory:
     intro = call()
     assert intro == call("--help") and intro["version"] == call("--version")["version"]
     assert "plaintext" in intro["storage"] and "--private" in intro["options"]
+    assert "inspect --id KEY" in intro["identity"]
     catalog = call("describe")
     assert intro["commands"] == [s["name"] for s in catalog if s["kind"] != "external"]
     published = Path(__file__).resolve().parents[1] / "site" / "catalog.json"
@@ -103,7 +104,14 @@ with tempfile.TemporaryDirectory() as directory:
     replacement, = values("cat a", local=True)
     assert call("parse", "cat " + replacement)["line"]["stages"] == [["cat", path]]
     assert values("git add one two a", local=True) == [replacement]
-    assert not values("inspect ", local=True) and not home.exists()
+    inspect = call("describe", "inspect")
+    assert values("inspect ", local=True) == values("inspect --i") == inspect["options"] == ["--id"]
+    assert inspect["arguments_with_option"][0]["name"] == call("complete", "inspect --id ")["expected"] == "key"
+    assert not values("inspect --id ", local=True) and not home.exists()
+    assert call("parse", "inspect --id $1", "--id")["diagnostic"] is None
+    assert call("parse", "inspect $1 3", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
+    assert call("parse", "inspect --id $1", "a/b", code=1)["diagnostic"]["error"] == "invalid_label"
+    assert call("--private", "inspect", "--id", "build", code=1)["error"] == "private_job_only"
     home.mkdir(mode=0o700)
     (home / "mail-v1").mkdir()
     assert not values("%", local=True) and not list((home / "mail-v1").iterdir())
@@ -113,6 +121,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert page["more"] and len(page["items"]) == 24
     for invalid in ["%1.err | @lin " + "x" * 16400, "%1.err | @lin '" + '"' * 8400 + "'",
                     "jobs --history -1", "jobs --history 18446744073709551616", "jobs --history 1 2",
+                    "inspect --id", "inspect --id a b", "true || inspect --id bad/key",
                     "echo hi | @lin", "%1.err | @lin one two", "exit", "send @lin id 1",
                     "send lin id nope", "output 1 invalid", "output 1 out 0 0", "wait 1 2"]:
         script = root / "broken.blush"
