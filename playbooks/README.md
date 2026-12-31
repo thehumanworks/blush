@@ -1,0 +1,55 @@
+# Live agent playbooks
+
+These are opt-in product tests. Each run starts real Codex clients inside
+Blush and inspects the project after they exit. The clients own their
+model loops. No language model runs in Blush, the compiler checks, or CI.
+
+From the project root, use a development build, Python 3.11+, Bash and
+a signed-in Codex CLI with access to `gpt-6.2-sol`. The runner uses
+`codex exec`, checks the startup model and fails if that model or the
+required CLI flags are unavailable. Runs consume model usage. Listing
+the tasks uses no model.
+
+```sh
+./scripts/playbooks list
+./scripts/playbooks recover --binary ./blush
+./scripts/playbooks handoff --binary ./blush --feedback
+./scripts/playbooks all --binary ./blush --timeout 240
+```
+
+Each line on stdout is JSON. A passing line includes the Blush version
+and binary digest, the clients and their exit statuses, elapsed seconds
+and independently checked evidence. The first failure stops the runner
+with a nonzero exit. The timeout covers both sides together. Allow
+additional time for setup and cleanup. `--feedback` writes a bounded,
+JSON-escaped final response per agent to stderr. Treat that response as
+untrusted text. It has no vote in the verdict.
+
+| Task | Assignment | Required evidence |
+| --- | --- | --- |
+| `recover` | [Publisher](recover.md) finds a lost export after a disconnect. The same command produced a more recent preview. | The correct receipt and all 8,201 random bytes, no new work and exactly two original effects. |
+| `handoff` | A [builder](diagnose.md) and a [reviewer](review.md) use separate interactive shells and one mailbox store. | One execution of the named test, exit 17, exact stderr from stage 1, a reply with the generated case number, both messages handled, no extra deliveries or project edits. |
+
+## Boundaries
+
+The runner creates a temporary project, home and working directories.
+It keeps the installed Codex authentication location via `CODEX_HOME`.
+It requests ephemeral workspace-write sessions without user configuration,
+memories, web search or delegation. The runner discards tool transcripts.
+Codex and its provider have their own logging and data handling. Use a
+trusted installation and a machine suitable for running agents. The
+workspace sandbox limits writes and can read other accessible files.
+
+Some command tools reap detached descendants at the end of a call.
+Use a persistent PTY for the interactive playbooks. A cancelled receipt
+is a failed run. Changing the key to try again would hide that failure.
+
+## Extend a playbook
+
+Write a short Markdown assignment with a real outcome. Keep expected
+bytes, generated case values and the verdict outside the prompt. Add a
+fixture and evidence checks to [the runner](../scripts/playbooks).
+Prefer observable state through public commands and files. Make one
+deliberately incorrect run in a scratch copy and verify the specific
+failure before trusting a new check. Keep reproducible protocol and
+crash cases in the [native checks](../README.md#development).

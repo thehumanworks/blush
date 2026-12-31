@@ -1442,4 +1442,17 @@ The second builds the Nix package and replaces each older executable
 through `787c3c0`. See [architecture and verification](docs/architecture.md)
 for the invariants, proof boundaries and targeted checks.
 
+### Run live Codex playbooks
+
+Use a current build and a signed-in Codex CLI. The [playbook runner](playbooks/)
+launches real `gpt-6.2-sol` sessions in disposable workspaces. It checks
+the resulting files, job history and deliveries independently. Only
+these opt-in runs consume model usage. `--feedback` prints the agents'
+comments on stderr. Stdout contains one JSON verdict per playbook.
+
+```sh
+./scripts/playbooks list
+./scripts/playbooks all --binary ./blush --feedback
+```
+
 See the [performance baseline](docs/benchmarks.md) for a repeatable local benchmark.
