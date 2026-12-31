@@ -1,9 +1,9 @@
-// Linux boundary for Blood's runner. The shell owns parsing, jobs, retention
+// Unix boundary for Blood's runner. The shell owns parsing, jobs, retention
 // policy and outcomes. This file owns only descriptors, process groups and wait.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/magic.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -11,15 +11,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include "macos.h"
+#else
+#include <linux/magic.h>
+#include <sys/inotify.h>
+#include <sys/statfs.h>
+#define DIRECTORY_ACCESS O_PATH
+#define wait_readable ppoll
+#define spawn_command posix_spawnp
+#endif
 
 enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED, INPUT_ERROR, OUTPUT_ERROR };
 enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, FOREGROUND = 4, INLINE_INPUT = 8, MAX_STAGES = 32 };
@@ -61,16 +69,27 @@ int32_t blush_keyed_stdin_ok(void) {
                (!stat("/dev/null", &null) && st.st_rdev == null.st_rdev);
     }
     if (S_ISREG(st.st_mode)) {
+#ifdef __APPLE__
+        return lseek(STDIN_FILENO, 0, SEEK_CUR) >= st.st_size;
+#else
         // Generated procfs files can contain bytes despite reporting size 0.
         struct statfs fs;
         return !fstatfs(STDIN_FILENO, &fs) && fs.f_type != PROC_SUPER_MAGIC &&
                lseek(STDIN_FILENO, 0, SEEK_CUR) >= st.st_size;
+#endif
     }
     if (!S_ISFIFO(st.st_mode)) return 0;
     // Allow a caller closing an empty pipe just after exec a bounded grace
     // period. POLLIN (even with POLLHUP) means there are still queued bytes.
     struct pollfd input = {STDIN_FILENO, POLLIN, 0};
-    return poll(&input, 1, 50) == 1 && input.revents == POLLHUP;
+    if (poll(&input, 1, 50) != 1 || !(input.revents & POLLHUP)) return 0;
+#ifdef __APPLE__
+    // Darwin can return POLLIN and POLLHUP on an empty, closed pipe.
+    int remaining;
+    return !ioctl(STDIN_FILENO, FIONREAD, &remaining) && !remaining;
+#else
+    return input.revents == POLLHUP;
+#endif
 }
 
 static uint64_t now_ms(void) {
@@ -144,6 +163,11 @@ static void drop(int *fd) {
     *fd = -1;
 }
 
+enum { INPUT_READY = 1, STORE_CHANGED = 2, RESIZED = 4, WATCH_LOST = 8 };
+
+#ifdef __APPLE__
+#include "macos_watch.h"
+#else
 // Watch the directory across WAL rotations. Even readers open the WAL for
 // writing, so IN_CLOSE_WRITE would make each refresh trigger another one.
 static int watch_dir(int fd, const uint8_t *bytes, size_t len) {
@@ -174,15 +198,6 @@ int32_t blush_watch(const uint8_t *store, size_t len, int32_t existing,
 
 void blush_unwatch(int32_t fd) { drop(&fd); }
 
-// A single paste can span multiple tty reads. A queued return is still
-// part of the burst, even if it follows the end marker in a later read.
-int32_t blush_input_queued(void) {
-    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
-    return TEMP_FAILURE_RETRY(poll(&input, 1, 0)) != 0;
-}
-
-enum { INPUT_READY = 1, STORE_CHANGED = 2, RESIZED = 4, WATCH_LOST = 8 };
-
 // A single read coalesces bursts without starving input under continuous
 // writes. An overflow may hide a move or a lost watch. In that case
 // the descriptor can no longer be trusted to follow the store path.
@@ -204,6 +219,14 @@ static int watch_events(int fd, int stream) {
     }
     return result;
 }
+#endif
+
+// A single paste can span multiple tty reads. A queued return is still
+// part of the burst, even if it follows the end marker in a later read.
+int32_t blush_input_queued(void) {
+    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+    return TEMP_FAILURE_RETRY(poll(&input, 1, 0)) != 0;
+}
 
 // Wait for a committed-work hint, never terminal input. Block SIGINT
 // across the flag check and let ppoll unmask it atomically for a prompt
@@ -216,7 +239,7 @@ int32_t blush_change_wait(int32_t fd, uint64_t ms, int32_t stream) {
     sigemptyset(&block);
     sigaddset(&block, SIGINT);
     if (sigprocmask(SIG_BLOCK, &block, &prior)) return -1;
-    int n = waiting_interrupt ? 0 : ppoll(&watch, 1, &delay, &prior);
+    int n = waiting_interrupt ? 0 : wait_readable(&watch, 1, &delay, &prior);
     if (n < 0 && errno == EINTR) n = 0;
     if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
     if (n <= 0) return n;
@@ -239,7 +262,7 @@ int32_t blush_prompt_wait(int32_t fd, int32_t retry) {
     sigdelset(&waiting, SIGWINCH);
     int result = 0;
     while (!result) {
-        int n = ppoll(fds, 2, resized ? &zero : retry ? &delay : NULL, resized ? NULL : &waiting);
+        int n = wait_readable(fds, 2, resized ? &zero : retry ? &delay : NULL, resized ? NULL : &waiting);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) { result = -1; break; }
         if (fds[0].revents & (POLLIN | POLLHUP)) result |= INPUT_READY;
@@ -255,8 +278,10 @@ int32_t blush_prompt_wait(int32_t fd, int32_t retry) {
 
 // Keep one pending chunk per stream. A slow reader only applies backpressure
 // to its own stream, and the supervisor still polls for cancellation.
+enum echo_kind { ECHO_FD, ECHO_SOCKET, ECHO_PIPE, ECHO_DIRECT };
 struct stream {
-    int echo, socket;
+    int echo;
+    enum echo_kind kind;
     size_t offset, pending;
     char data[32768];
     char *tail;
@@ -268,9 +293,8 @@ static int create_capture(int root, const char *name) {
     return openat(root, name, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY | O_CLOEXEC, 0600);
 }
 
-// Never open an existing FIFO or device, even briefly. O_NONBLOCK alone
-// could wake a waiting peer. Pin the inode first so a rename cannot change
-// the object between checking its type and opening it for actual I/O.
+// Reject non-regular files before opening. Linux pins the inode through
+// the open. Darwin checks for a replacement before using the descriptor.
 static int open_regular(int base, const char *path, int flags, struct stat *st) {
     if (flags & O_CREAT) {
         int fd = openat(base, path, flags | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -280,6 +304,15 @@ static int open_regular(int base, const char *path, int flags, struct stat *st) 
         }
         if (errno != EEXIST) return -1;
     }
+#ifdef __APPLE__
+    // Darwin has no O_PATH. Check both sides of the open and never
+    // truncate, read or write until the identities and types agree.
+    struct stat prior;
+    if (fstatat(base, path, &prior, AT_SYMLINK_NOFOLLOW) || !S_ISREG(prior.st_mode)) return -1;
+    int fd = openat(base, path, (flags & ~O_CREAT) | O_NONBLOCK | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC);
+    if (fd >= 0 && (fstat(fd, st) || !S_ISREG(st->st_mode) ||
+                    prior.st_dev != st->st_dev || prior.st_ino != st->st_ino)) drop(&fd);
+#else
     int pin = openat(base, path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
     if (pin < 0) return -1;
     int fd = -1;
@@ -289,6 +322,7 @@ static int open_regular(int base, const char *path, int flags, struct stat *st) 
         fd = open(name, (flags & ~O_CREAT) | O_CLOEXEC);
     }
     drop(&pin);
+#endif
     return fd;
 }
 
@@ -348,22 +382,45 @@ static int save_tails(int root, const char *name, char *const *tails,
     return 0;
 }
 
-static int echo_fd(int fd, int *socket) {
+static int echo_fd(int fd, enum echo_kind *kind) {
     struct stat st;
     if (fstat(fd, &st)) return -1;
-    *socket = S_ISSOCK(st.st_mode);
+    *kind = S_ISSOCK(st.st_mode) ? ECHO_SOCKET : ECHO_FD;
     // A dup shares O_NONBLOCK with the caller. Reopen pipes and terminals
     // independently. Keep the original offset for redirected regular files.
+#ifdef __APPLE__
+    if (isatty(fd)) {
+        char path[PATH_MAX];
+        if (ttyname_r(fd, path, sizeof(path))) return -1;
+        return open(path, O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    }
+    if (S_ISFIFO(st.st_mode)) *kind = ECHO_PIPE;
+    struct stat null;
+    if (S_ISREG(st.st_mode) || (S_ISCHR(st.st_mode) && !stat("/dev/null", &null) &&
+                              st.st_rdev == null.st_rdev)) *kind = ECHO_DIRECT;
+#else
     if (S_ISFIFO(st.st_mode) || isatty(fd))
         return open(fd == 1 ? "/proc/self/fd/1" : "/proc/self/fd/2",
                     O_WRONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+#endif
     return fcntl(fd, F_DUPFD_CLOEXEC, 3);
 }
 
 static int flush_echo(struct stream *s) {
     const char *p = s->data + s->offset;
-    ssize_t n = s->socket ? send(s->echo, p, s->pending, MSG_DONTWAIT)
-                          : write(s->echo, p, s->pending);
+    // On Darwin a pipe cannot be reopened independently. Limit writes
+    // after POLLOUT to an atomic chunk without changing shared flags.
+    size_t chunk = s->pending;
+    if (s->kind == ECHO_PIPE) {
+        // stdout and stderr may share the same pipe. The other stream
+        // might already have consumed the capacity observed by poll.
+        struct pollfd writable = {s->echo, POLLOUT, 0};
+        int ready = poll(&writable, 1, 0);
+        if (!ready || (ready < 0 && errno == EINTR)) return 0;
+        if (ready < 0 || !(writable.revents & POLLOUT)) return -1;
+        if (chunk > PIPE_BUF) chunk = PIPE_BUF;
+    }
+    ssize_t n = s->kind == ECHO_SOCKET ? send(s->echo, p, chunk, MSG_DONTWAIT) : write(s->echo, p, chunk);
     if (n < 0 && (errno == EINTR || errno == EAGAIN)) return 0;
     if (n <= 0) return -1;
     s->offset += n;
@@ -403,8 +460,12 @@ static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
     if (rc) return rc;
     rc = posix_spawnattr_init(&attr);
     if (rc) { posix_spawn_file_actions_destroy(&actions); return rc; }
-    if (!rc) rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
-                                           POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+#ifdef __APPLE__
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+    if (terminal) flags |= POSIX_SPAWN_START_SUSPENDED;
+#endif
+    if (!rc) rc = posix_spawnattr_setflags(&attr, flags);
     if (!rc) rc = posix_spawnattr_setpgroup(&attr, group);
     if (!rc) rc = posix_spawnattr_setsigdefault(&attr, &defaults);
     if (!rc) rc = posix_spawnattr_setsigmask(&attr, &mask);
@@ -413,9 +474,11 @@ static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, output, 1);
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, error, 2);
     // Give the program the foreground before its first terminal read.
+#ifndef __APPLE__
     if (!rc && terminal) rc = posix_spawn_file_actions_addtcsetpgrp_np(&actions, 0);
     if (!rc) rc = posix_spawn_file_actions_addclosefrom_np(&actions, 3);
-    if (!rc) rc = posix_spawnp(pid, argv[0], &actions, &attr, argv, env);
+#endif
+    if (!rc) rc = spawn_command(pid, argv[0], &actions, &attr, argv, env);
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
     return rc;
@@ -461,6 +524,13 @@ static int32_t foreground(const char *cwd, char **argv, char **env) {
         int rc = launch(&pid, 0, argv, cwd, 0, 1, 2, env, 1);
         // exec can fail after the spawn action has transferred the terminal.
         if (rc) { result = -rc; goto restore_terminal; }
+#ifdef __APPLE__
+        if (TEMP_FAILURE_RETRY(tcsetpgrp(0, pid)) || kill(pid, SIGCONT)) {
+            kill(pid, SIGKILL);
+            TEMP_FAILURE_RETRY(waitpid(pid, NULL, 0));
+            goto restore_terminal;
+        }
+#endif
     } else {
         if (TEMP_FAILURE_RETRY(tcsetpgrp(0, pid)) ||
             restore_terminal_state(&suspended_modes) ||
@@ -588,7 +658,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     }
     if (flags & ECHO_OUTPUT) {
         for (int i = *out ? 1 : 0; i < 2; ++i) {
-            streams[i].echo = echo_fd(i + 1, &streams[i].socket);
+            streams[i].echo = echo_fd(i + 1, &streams[i].kind);
             if (streams[i].echo < 0) goto cleanup;
         }
     }
@@ -601,7 +671,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         }
     }
     if (*in || *out) {
-        base = open(cwd, O_PATH | O_DIRECTORY | O_CLOEXEC);
+        base = open(cwd, DIRECTORY_ACCESS | O_DIRECTORY | O_CLOEXEC);
         if (base < 0) { reason = *in ? INPUT_ERROR : OUTPUT_ERROR; goto cleanup; }
     }
     struct stat file;
@@ -614,8 +684,13 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     } else if (flags & INLINE_INPUT) {
         // A pipe could block before the first filter exists. Keep the
         // snapshot out of argv, the environment and the workspace.
+#ifdef __APPLE__
+        input = snapshot_input(source);
+        if (input < 0) {
+#else
         input = memfd_create("blush-input", MFD_CLOEXEC);
         if (input < 0 || write_all(input, source, strlen(source)) || lseek(input, 0, SEEK_SET) < 0) {
+#endif
             reason = interrupted ? INTERRUPTED : INPUT_ERROR;
             goto cleanup;
         }
@@ -736,6 +811,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
             if (s->echo >= 0) {
                 s->offset = 0;
                 s->pending = n;
+                if (s->kind == ECHO_DIRECT && flush_echo(s)) goto cleanup;
                 if (src) { next_error = src % count; break; }
             }
         }

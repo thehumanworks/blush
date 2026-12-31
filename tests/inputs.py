@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as directory:
     for data in (b"first", b"changed", binary_input, bytes((8 << 20) + 1)):
         reject(*command, input=data)
     reject("--id", "pipeline", "-c", "touch effects | cat", input=b"data")
-    for path in ("/dev/zero", "/proc/version"):
+    for path in (["/dev/zero", "/proc/version"] if sys.platform == "linux" else ["/dev/zero"]):
         with open(path, "rb") as stream:
             reject(*command, stdin=stream)
 

@@ -25,6 +25,30 @@ lets a second shell inspect, read or send a result without launching it again.
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
 | Stage delivery | [stderr](../stage_output.blood), [mailbox](../mailbox.blood) | [delivery and retention](../tests/stage_handoff.py), [retry properties](../stage_output_tests.blood) |
 
+## Platform boundary
+
+Blood owns the shared plan, job lifecycle, capture limits and mailbox
+protocol. The [Unix adapter](../native/pipeline.c) launches literal
+argument vectors. On Linux a built-in filter uses `/proc/self/exe`.
+On macOS the plan records the indices of built-in filters. Resolve the
+executable path at launch, so moving the installation between retries
+leaves the same request identity. A quoted external command retains its
+own argv.
+
+The [Darwin adapter](../native/macos.h) starts attached programs suspended,
+transfers the terminal and resumes the child. It supplies a jobs snapshot
+over a bounded socket pair before spawning any filter. A short write
+fails admission to the pipeline. Existing redirections on Darwin check
+the regular file type and inode before and after opening with no final
+symlink traversal. Linux pins the inode through the open with `O_PATH`.
+Use trusted directories. A concurrent path replacement on Darwin can
+reach the nonblocking open before the identity check rejects it.
+
+[Darwin notifications](../native/macos_watch.h) watch the directory
+vnodes and current journal and capture files. Re-arm after a directory
+change before reading again. In both backends the durable cursor and
+byte counts decide what is visible. No wakeup alone authorizes delivery.
+
 ## Notifications
 
 A prompt starts its own change cursor under the home lock and watches the

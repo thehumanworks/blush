@@ -178,12 +178,20 @@ with tempfile.TemporaryDirectory() as directory:
         pid = os.tcgetpgrp(term.fd)
         term.send(b"\x1a")
         assert b"suspended" in term.prompt()
-        exited = os.pidfd_open(pid)
-        try:
-            os.kill(pid, signal.SIGKILL)
-            assert select.select([exited], [], [], 5)[0]
-        finally:
-            os.close(exited)
+        if sys.platform == "darwin":
+            with select.kqueue() as queue:
+                event = select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                                      flags=select.KQ_EV_ADD, fflags=select.KQ_NOTE_EXIT)
+                queue.control([event], 0)
+                os.kill(pid, signal.SIGKILL)
+                assert queue.control(None, 1, 5)[0].fflags & select.KQ_NOTE_EXIT
+        else:
+            exited = os.pidfd_open(pid)
+            try:
+                os.kill(pid, signal.SIGKILL)
+                assert select.select([exited], [], [], 5)[0]
+            finally:
+                os.close(exited)
         term.command(b"fg")
         assert b"no_stopped_job" in term.prompt()
 

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -33,10 +34,13 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     run(installer, "--remove")
     assert not (root / ".local/bin/blush").exists()
 
-    # An ELF trailer makes the old copy distinct, so an upgrade must also
-    # refresh its checksum before the new copy can be uninstalled.
-    with (root / "blush").open("ab") as old:
-        old.write(b"previous build")
+    # Use a distinct previous checksum without modifying signed Mach-O
+    # bytes. An upgrade must refresh the receipt for removal to succeed.
+    if sys.platform == "darwin":
+        (root / "blush").write_text('#!/bin/sh\nexec ' + shlex.quote(str(binary)) + ' "$@"\n')
+    else:
+        with (root / "blush").open("ab") as old:
+            old.write(b"previous build")
     install = [installer, "--prefix", prefix]
     run(*install)
     assert run("blush", "--version") == version

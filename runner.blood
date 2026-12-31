@@ -32,6 +32,9 @@ priv struct Saved { job: u64, stream: str }
 @derive(std.Json, Eq)
 priv struct Invocation {
     stages: Vec<Vec<str>>,
+    // On hosts without /proc/self/exe resolve marked stage heads at
+    // execution. The location of the installed shell is not request identity.
+    local_filters: Vec<u64> = [],
     cwd: str,
     source: Option<Saved>,
     jobs_snapshot: bool = false,
@@ -101,7 +104,16 @@ priv fn failure_stage(outcome: Outcome) -> Option<u64> {
     interrupted
 }
 
-priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit: bool) -> Outcome needs { Native } {
+priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit: bool) -> Outcome
+    needs { Native, std.sys.Process } {
+    let executable = if plan.local_filters.is_empty() { "" } else {
+        std.sys.Process.self_path() catch {
+            std.sys.IoError { .. } => return Outcome {
+                reason: "io_error", code: 125, stdout_bytes: 0, stderr_bytes: 0,
+                stages: Vec.filled<Stage>(plan.stages.len(), stage_result(-4096)),
+            },
+        }
+    }
     let data = std.bytes.Bytes.new()
     for field in [plan.cwd.clone(), source.clone(), dir.clone(), plan.files.input.clone(),
                   plan.files.output.clone(), plan.files.mode.clone()] {
@@ -110,9 +122,11 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
     }
     let sizes: Vec<u64> = []
     for stage in plan.stages {
+        let local = plan.local_filters.contains(sizes.len())
         sizes.push(stage.len())
-        for arg in stage {
-            data.push_str(arg)
+        for i in 0..stage.len() {
+            if local && i == 0 { data.push_str(executable) }
+            else { data.push_str(stage[i]) }
             data.push_byte(0)
         }
     }

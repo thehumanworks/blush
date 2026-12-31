@@ -32,8 +32,13 @@ case "$prefix" in /*) ;; *) fail "use an absolute prefix" ;; esac
 bin=$prefix/bin
 target=$bin/blush
 receipt=$bin/.blush.sha256
+system=$(uname -s)
 digest() {
-    sum=$(sha256sum < "$1")
+    if [ "$system" = Darwin ]; then
+        sum=$(shasum -a 256 < "$1")
+    else
+        sum=$(sha256sum < "$1")
+    fi
     echo "${sum%% *}"
 }
 
@@ -60,13 +65,23 @@ source=${1-./blush}
 [ -f "$source" ] && [ -x "$source" ] || fail "expected an executable at $source"
 mkdir -p "$bin"
 stage=$(mktemp -d "$bin/.blush-install.XXXXXXXX")
-trap 'rm -rf "$stage"' EXIT
-install -m 755 -- "$source" "$stage/blush"
+trap 'rm -r "$stage"' EXIT
+case "$source" in -*) source=./$source ;; esac
+install -m 755 "$source" "$stage/blush"
 version=$("$stage/blush" --version) || fail "cannot run $source --version"
 case "$version" in "blush "*) ;; *) fail "unexpected version: $version" ;; esac
 digest "$stage/blush" > "$stage/receipt"
 
-if [ "$action" = replace ]; then
+if [ "$system" = Darwin ]; then
+    # BSD tools use -h to avoid following a destination symlink.
+    if [ "$action" = replace ]; then
+        mv -fh "$stage/blush" "$target"
+        mv -fh "$stage/receipt" "$receipt"
+    else
+        ln -h "$stage/blush" "$target"
+        ln -h "$stage/receipt" "$receipt"
+    fi
+elif [ "$action" = replace ]; then
     mv -Tf "$stage/blush" "$target"
     mv -Tf "$stage/receipt" "$receipt"
 else

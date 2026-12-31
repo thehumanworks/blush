@@ -1,7 +1,11 @@
 Package {
     name: "blush"
     entry: "blush.main"
-    ffi: Ffi { symbols: ["blush_*"], linux: Link { c_sources: ["native/pipeline.c"] } }
+    ffi: Ffi {
+        symbols: ["blush_*"]
+        linux: Link { c_sources: ["native/pipeline.c"] }
+        macos: Link { c_sources: ["native/pipeline.c"] }
+    }
     toolchain: "0.0.28"
     deps: [Dep { name: "kv", source: .Blood, caps: [.Fs] }]
     test_deps: [Dep { name: "verify", source: .Blood }]

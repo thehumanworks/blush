@@ -11,7 +11,7 @@ test "the dashboard input is part of retry identity and defaults off for older j
 }
 
 test "an invalid snapshot cannot fall back to stdin or launch a program" {
-    provide { Native } {
+    provide { std.sys.Host, Native } {
         let plan = Invocation { stages: [["true"]], cwd: "/", source: .None,
                                 jobs_snapshot: true, timeout_ms: 0, background: false }
         for invalid in ["", std.text.repeat("a", 65_537)] {
@@ -24,7 +24,7 @@ test "an invalid snapshot cannot fall back to stdin or launch a program" {
 }
 
 test "direct pipeline preserves stage status and closes unused pipe ends" {
-    provide { Native } {
+    provide { std.sys.Host, Native } {
         let plan = Invocation {
             stages: [["yes"], ["head", "-c", "1"]],
             cwd: "/",

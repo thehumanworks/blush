@@ -2,6 +2,7 @@
 let shell $1
 python3 tests/handoff.py $shell
 python3 tests/shell.py $shell
+python3 tests/native_process.py $shell
 python3 tests/terminal.py $shell
 python3 tests/wrapping.py $shell
 python3 tests/discovery.py $shell

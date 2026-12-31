@@ -3,14 +3,19 @@
 # Blood rejects unrelated symlinks such as Nix's default ./result.
 set -eu
 cd "$(dirname "$0")/.."
-dir=$(realpath "$(mktemp -d)")
-trap 'rm -rf "$dir"' EXIT
+dir=$(mktemp -d)
+dir=$(cd "$dir" && pwd -P)
+trap 'rm -r "$dir"' EXIT
 export TMPDIR="$dir"
 mkdir "$dir/source"
 # Mirror flake.nix's source set. Never follow symlinks into another tree.
 cp -RP package.lock native "$dir/source/"
-find . \( -path ./.git -o -path ./.blood -o -path ./native -o -samefile "$dir" \) -prune -o \
-    ! -type d -name '*.blood' -exec cp --parents -RP -t "$dir/source/" -- {} +
+# Both BSD and GNU tar support NUL-delimited input. Enumerate before
+# copying so a scratch directory inside the checkout cannot recurse.
+find . \( -path ./.git -o -path ./.blood -o -path ./native \) -prune -o \
+    ! -type d -name '*.blood' -print0 > "$dir/files"
+tar -cf "$dir/sources.tar" --null -T "$dir/files"
+tar -xf "$dir/sources.tar" -C "$dir/source"
 cd "$dir/source"
 # A scratch directory may itself sit inside a checkout. Keep the package
 # cache outside the source boundary even in that case.

@@ -71,6 +71,7 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
         return builtin(mut session, opts, first)?
     }
     let stages: Vec<Vec<str>> = []
+    let local_filters: Vec<u64> = []
     let source: Option<Saved> = .None
     for i in 0..line.words.len() {
         if snapshot && i == 0 { continue }
@@ -106,6 +107,10 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
                 // source, only the validated literal operation and its args.
                 if !line.words[i][0].quoted && stage[0] == "records" {
                     let command: Vec<str> = ["/proc/self/exe"]
+                    if std.os.target() is .MacOs {
+                        local_filters.push(stages.len())
+                        command[0] = "records"
+                    }
                     // The filter receiving the snapshot never needs a home.
                     // Its argv must also differ from a plain records pipeline
                     // on older builds that ignore the new plan field.
@@ -120,7 +125,7 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
             _ => fail Problem { error: "invalid_reference" },
         }
     }
-    launch_job(mut session, opts, stages, source, line.files, line.background, snapshot, history)?
+    launch_job(mut session, opts, stages, source, line.files, line.background, snapshot, history, local_filters)?
 }
 
 priv fn repl(mut session: Session, opts: Options) -> u8

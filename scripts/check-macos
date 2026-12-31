@@ -1,0 +1,29 @@
+#!/bin/sh
+# Run in a checkout on Apple Silicon with the pinned Blood toolchain.
+set -eu
+cd "$(dirname "$0")/.."
+test "$(uname -sm)" = "Darwin arm64"
+build_dir=$(mktemp -d)
+trap 'rm -r "$build_dir"' EXIT
+build_dir=$(cd "$build_dir" && pwd -P)
+export TMPDIR="$build_dir"
+binary="$build_dir/blush"
+export MACOSX_DEPLOYMENT_TARGET=15.0
+clang -std=c11 -Wall -Wextra -Werror -fsyntax-only native/pipeline.c
+./scripts/with-source sh -eux -c '
+    blood --frozen check
+    blood --frozen lint
+    blood --frozen build -o "$1"
+    blood --frozen test --engine native
+' check "$binary"
+
+# Collect every independent failure from the same native build.
+status=0
+for suite in install skills native_process terminal interact handoff inputs records nested_records \
+    record_pipelines changes stage_output stage_handoff job_reports job_history \
+    history_queries rows query_races discovery bindings redirection conditionals \
+    script_errors notices release; do
+    echo "Checking $suite"
+    python3 "tests/$suite.py" "$binary" || status=1
+done
+exit "$status"

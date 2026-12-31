@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,12 @@ with tempfile.TemporaryDirectory() as directory:
     ids = check(*query, rows=[job])
     assert ids["jobs_snapshot"] and ids["history"] == dict(before=None, next=None, more=False)
     assert record(*query) == dict(ids, duplicate=True, out=dict(ref=f"%{ids['id']}.out", state="eof"))
+    # An agent can reconnect from a different installation of Blush.
+    other = root / "other shell"
+    shutil.copy(binary, other)
+    retried = subprocess.check_output([other, "--json", "--rows", *query], env=env, cwd=root,
+                                      stdin=subprocess.DEVNULL, timeout=10)
+    assert json.loads(retried) == dict(ids, duplicate=True)
     check("-c", f"%{ids['id']}.out | records count", rows=[1])
     check("-c", "true", rows=[])
 

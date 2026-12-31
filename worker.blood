@@ -24,7 +24,7 @@ priv fn finish(home: str, id: u64, move result: Outcome) -> Job needs { std.sys.
 }
 
 priv fn supervise(home: str, id: u64, echo: bool, background: bool, snapshot: str = "") -> Job
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let dir = job_dir(home, id)
     let .Some(lease) = std.sys.Fs.try_lock_path("$dir/lease")? else { return find_job(home, id)? }
     defer std.sys.Fs.Lock.release(move lease)
