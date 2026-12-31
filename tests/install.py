@@ -2,14 +2,18 @@
 import json
 import os
 from pathlib import Path
+import select
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 installer = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).resolve().parents[1] / "scripts/install"
 binary = Path(sys.argv[1]).resolve()
+if not __debug__:
+    raise RuntimeError("The installer test requires Python assertions")
 
 with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     root = Path(tmp)
@@ -21,7 +25,8 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
                PATH=f"{target.parent}:{os.environ['PATH']}")
 
     def run(*args, ok=True):
-        result = subprocess.run(args, env=env, cwd=root, capture_output=True, timeout=10)
+        result = subprocess.run(args, env=env, cwd=root, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=10)
         if (result.returncode == 0) != ok or result.returncode < 0:
             raise AssertionError((args, result.returncode, result.stdout, result.stderr))
         return result.stdout
@@ -64,6 +69,94 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     check_state("blush")
     result = json.loads(run("blush", "--json", "--rows", "-c", "jobs | records each | records get id"))
     assert result["out"]["rows"] == [job]
+
+    receipt = target.parent / ".blush.sha256"
+    lock = target.parent / ".blush-install.lock"
+    good = receipt.read_bytes()
+    for bad in (b"changed", good + b"\x00", good + b"\n", good[:-1]):
+        receipt.write_bytes(bad)
+        for action in ("--replace", "--remove"):
+            run(*install, action, ok=False)
+            assert receipt.read_bytes() == bad
+    receipt.unlink()
+    (root / "copy").write_bytes(good)
+    receipt.symlink_to(root / "copy")
+    for action in ("--replace", "--remove"):
+        run(*install, action, ok=False)
+    assert receipt.is_symlink()
+    receipt.unlink()
+    receipt.write_bytes(good)
+
+    # Keep a real worker alive while the installed binary changes twice.
+    worker = """
+from pathlib import Path
+import time
+with open("effects", "a") as effects:
+    effects.write("x")
+end = time.monotonic() + 30
+while not Path("finish").exists():
+    assert time.monotonic() < end
+    time.sleep(.02)
+print("survived")
+"""
+    start = ["blush", "--json", "--id", "once", "start", "--", sys.executable, "-c", worker]
+    active = json.loads(run(*start))["id"]
+    try:
+        deadline = time.monotonic() + 5
+        while not (root / "effects").exists():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        # Pause each real rename at its entry. Crash between the two.
+        shim = root / "mv"
+        shim.write_text('#!/bin/sh\necho move\nread -r go || exit 1\nexec ' +
+                        shlex.quote(shutil.which("mv")) + ' "$@"\n')
+        shim.chmod(0o700)
+        gate = dict(env, PATH=f"{root}:{env['PATH']}")
+        with subprocess.Popen([*install, "--replace", root / "blush"], cwd=root, env=gate,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True) as proc:
+            try:
+                for step in (1, 2):
+                    assert select.select([proc.stdout], [], [], 5)[0] and proc.stdout.readline() == b"move\n"
+                    for action in ([], ["--replace"], ["--remove"]):
+                        run(*install, *action, ok=False)
+                    assert lock.is_dir() and receipt.read_bytes() == good
+                    if step == 1:
+                        assert target.read_bytes() == binary.read_bytes()
+                        proc.stdin.write(b"go\n")
+                        proc.stdin.flush()
+                # Terminate only the installer. Its rename child can still
+                # be alive even if the shell has already exited.
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass  # Some shells wait for the child before exiting.
+                assert lock.is_dir()
+                run(*install, "--replace", binary, ok=False)
+            finally:
+                proc.stdin.close()  # Tell any surviving child to abort.
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=5)
+                assert select.select([proc.stdout], [], [], 5)[0] and proc.stdout.read(1) == b""
+        assert proc.returncode != 0 and lock.is_dir()
+        run(*install, "--remove", ok=False)
+        # Recovery is explicit. Compare with a trusted build before moving
+        # the interrupted files aside. No installer may still be active.
+        assert target.read_bytes() == (root / "blush").read_bytes()
+        saved = root / "quarantine"
+        saved.mkdir()
+        for path in (target, receipt, lock):
+            path.rename(saved / path.name)
+        run(*install, binary)
+        check_state("blush")
+        retry = json.loads(run(*start))
+        assert retry["duplicate"] and retry["id"] == active
+    finally:
+        (root / "finish").touch()
+    run("blush", "wait", str(active))
+    assert run("blush", "output", str(active)) == b"survived\n"
+    assert (root / "effects").read_bytes() == b"x"
     run(*install, "--remove")
     assert not list(target.parent.iterdir())
     check_state(binary)

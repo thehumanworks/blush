@@ -79,7 +79,7 @@ cd blush-*-linux-x86_64 &&
 ```
 
 Use the executable in place or run `./install --prefix "$HOME/tools"`.
-The installer needs GNU coreutils and `/bin/sh`. Keep a copy of the
+The installer needs GNU coreutils, `cmp` and `/bin/sh`. Keep a copy of the
 previous archive for rollback. The same installer supports `--replace`
 and `--remove`. See the [included guide](portable.md) for details.
 The existing 0.1.0-rc.1 tag predates this packaging option.
@@ -189,7 +189,7 @@ alone leaves its absolute `/nix/store` dependencies open to garbage collection.
 ## Development prefix installer
 
 For a local development copy outside a Nix profile, use the installer from
-the checkout. It requires `/bin/sh` and GNU coreutils. Keep the build profile
+the checkout. It requires `/bin/sh`, `cmp` and GNU coreutils. Keep the build profile
 below so the loader and libraries used by the copied binary stay available.
 
 ```sh
@@ -209,3 +209,39 @@ To upgrade, update the checkout, repeat the build command and run
 This removes only `bin/blush` and its checksum receipt, `bin/.blush.sha256`,
 under the prefix. Both operations refuse symlinks, missing receipts and
 changed binaries. If the name belongs to another program, choose another prefix.
+
+### Recover an interrupted prefix update
+
+Current installers create a private `bin/.blush-install.lock` directory
+before inspecting the receipt. Concurrent operations on the same prefix
+fail immediately. Retry after the first installer exits. Use one installer
+version throughout an update. Older installers do not honor this lock.
+
+The executable changes with a single rename during replacement. The
+receipt is a separate file. A crash can leave the lock, a partial install
+or a mismatched receipt. Blush never takes over an existing lock.
+
+1. Stop all installers for this prefix and confirm none of their children
+   remain. Leave the files alone if you cannot establish that.
+2. In a trusted prefix, check that the executable and receipt are regular
+   files and the lock is a directory. Reject symlinks. Compare the
+   executable byte for byte with a known build from before or after the
+   interruption, for example `cmp "$prefix/bin/blush" "$dir/blush"`.
+   The receipt may belong to the previous build. Set `known` to its trusted
+   executable and compare all bytes, including the final newline.
+
+   ```sh
+   # On macOS use shasum -a 256 in place of sha256sum.
+   sum=$(sha256sum < "$known") &&
+   printf '%s\n' "${sum%% *}" | cmp - "$prefix/bin/.blush.sha256"
+   ```
+
+   If you cannot account for the files, install to a different prefix.
+3. Preserve the interrupted files in a new private directory outside
+   `bin`. Move only the verified `blush`, `.blush.sha256` and
+   `.blush-install.lock` entries that exist, moving the lock last.
+   Leave unrelated files and `BLUSH_HOME` untouched.
+4. Run `"$dir/install" --prefix "$prefix" "$dir/blush"` from a trusted
+   extraction. Check `"$prefix/bin/blush" --json --version` and inspect
+   prior jobs in the same home. Retry a keyed operation with its original
+   key and arguments.

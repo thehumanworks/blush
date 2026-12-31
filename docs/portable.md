@@ -22,13 +22,21 @@ From the extracted directory, try an offline read and a private command.
 ```
 
 For a user install, run `./install ./blush` in this directory with
-`/bin/sh` and the usual system tools (GNU coreutils on Linux). It
+`/bin/sh`, `cmp` and the usual system tools (GNU coreutils on Linux). It
 installs to `$HOME/.local/bin/blush` and
 records the executable checksum. It leaves your login shell and startup
 files alone. Use `./install --replace` from another extracted version to
 upgrade or roll back. Use `./install --remove` to remove the managed
 executable and its checksum. Pass `--prefix /absolute/path` on each
 operation to use another prefix. Run one installer at a time.
+
+If an installer fails to lock the prefix, wait for the active installer.
+After an interruption, confirm that no installer or child remains.
+Compare the executable and receipt with trusted builds before moving any
+interrupted files aside. Keep `bin/blush`, `bin/.blush.sha256` and
+`bin/.blush-install.lock` together in a private backup outside `bin`.
+Move the lock last, then install again. If files are unexpected or symlinked, leave them
+alone and use a different prefix.
 
 By default Blush keeps arguments and output in plaintext. Use a private
 absolute directory for `BLUSH_HOME` when testing. Removing the executable

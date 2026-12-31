@@ -6,7 +6,9 @@ usage() {
     echo "       scripts/install [--prefix DIR] --remove"
 }
 
+locked=no
 fail() {
+    if [ "$locked" = yes ]; then cleanup; fi
     echo "blush install: $*" >&2
     exit 1
 }
@@ -35,11 +37,33 @@ receipt=$bin/.blush.sha256
 system=$(uname -s)
 digest() {
     if [ "$system" = Darwin ]; then
-        sum=$(shasum -a 256 < "$1")
+        sum=$(shasum -a 256 < "$1") || return 1
     else
-        sum=$(sha256sum < "$1")
+        sum=$(sha256sum < "$1") || return 1
     fi
-    echo "${sum%% *}"
+    hash=${sum%% *}
+    [ "${#hash}" -eq 64 ] || return 1
+    echo "$hash"
+}
+
+if [ "$action" = install ]; then
+    mkdir -p "$bin"
+else
+    [ -d "$bin" ] || fail "missing $bin"
+fi
+# Keep the receipt check and both changes in one critical section. Never
+# reclaim a lock by age or PID. An interrupted install requires inspection.
+stage=$bin/.blush-install.lock
+mkdir -m 700 "$stage" 2>/dev/null || fail "cannot lock $stage (busy, interrupted or unwritable)"
+locked=yes
+# A signal can kill just the shell while its child still owns a pending
+# rename or removal. Release only after success or a pre-commit rejection.
+# An EXIT trap could expose a subsequent installation to the old child.
+cleanup() {
+    for path in "$stage/blush" "$stage/receipt"; do
+        if [ -f "$path" ]; then rm "$path"; fi
+    done
+    rmdir "$stage"
 }
 
 if [ "$action" = install ]; then
@@ -52,10 +76,12 @@ else
     for path in "$target" "$receipt"; do
         [ -f "$path" ] && [ ! -L "$path" ] || fail "unmanaged or missing $path"
     done
-    [ "$(cat "$receipt")" = "$(digest "$target")" ] || fail "$target has changed"
+    actual=$(digest "$target") || fail "cannot verify $target"
+    printf '%s\n' "$actual" | cmp -s - "$receipt" || fail "$target or its receipt has changed"
     if [ "$action" = remove ]; then
         [ "$#" -eq 0 ] || fail "--remove takes no binary"
         rm "$target" "$receipt"
+        cleanup
         echo "Removed $target"
         exit 0
     fi
@@ -63,14 +89,11 @@ fi
 
 source=${1-./blush}
 [ -f "$source" ] && [ -x "$source" ] || fail "expected an executable at $source"
-mkdir -p "$bin"
-stage=$(mktemp -d "$bin/.blush-install.XXXXXXXX")
-trap 'rm -r "$stage"' EXIT
 case "$source" in -*) source=./$source ;; esac
-install -m 755 "$source" "$stage/blush"
+install -m 755 "$source" "$stage/blush" || fail "cannot stage $source"
 version=$("$stage/blush" --version) || fail "cannot run $source --version"
 case "$version" in "blush "*) ;; *) fail "unexpected version: $version" ;; esac
-digest "$stage/blush" > "$stage/receipt"
+digest "$stage/blush" > "$stage/receipt" || fail "cannot checksum $source"
 
 if [ "$system" = Darwin ]; then
     # BSD tools use -h to avoid following a destination symlink.
@@ -88,4 +111,5 @@ else
     ln -T "$stage/blush" "$target"
     ln -T "$stage/receipt" "$receipt"
 fi
+cleanup
 echo "Installed $version at $target"
