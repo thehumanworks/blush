@@ -96,6 +96,14 @@ class Terminal:
         assert b"\x1b[?1049hstdout\r\n" in self.until(b"stderr ready\r\n")
         assert os.tcgetpgrp(self.fd) != self.pid
 
+    def finish_prompt(self):
+        # Darwin can wait for the PTY reader to drain the last prompt
+        # writes before the shell exits. Read them before waiting for it.
+        self.send(b"\x04")
+        self.until(b"\x1b[?2004l")
+        self.until(b"\r\n")
+        return self.finish()
+
     def finish(self):
         end = time.monotonic() + 5
         while time.monotonic() < end:
@@ -167,8 +175,7 @@ with tempfile.TemporaryDirectory() as directory:
         term.prompt()
         term.command(b"interact pwd")
         assert b"/\r\n" in term.prompt()
-        term.send(b"\x04")
-        assert term.finish() == 0
+        assert term.finish_prompt() == 0
 
     probe = b"interact python3 probe.py --fixture"
     with Terminal() as term:
@@ -218,10 +225,7 @@ with tempfile.TemporaryDirectory() as directory:
         term.ready()
         term.send(b"\x1a")
         assert b"suspended" in term.prompt()
-        term.send(b"\x04")
-        term.until(b"\x1b[?2004l")
-        term.until(b"\r\n")
-        term.finish()
+        term.finish_prompt()
         end = time.monotonic() + 5
         while not (work / "hung-up").exists():
             assert time.monotonic() < end, "stopped job did not receive SIGHUP"
