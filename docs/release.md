@@ -5,23 +5,22 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
-## Candidate record for 0.1.0-rc.3
-
-The [tested revision](https://github.com/thehumanworks/blush/commit/313b5f478d75f7d3e51e551d642260f09cd03775)
-passed [both native runs](https://github.com/thehumanworks/blush/actions/runs/52895958324).
-Later review found a foreground cancellation bug. With an existing lock
-on the new job's worker lease, this build can return status zero before
-the queued job is cancelled. The [correction](https://github.com/thehumanworks/blush/issues/57)
-on `main` records cancellation before returning. A prompt interrupt
-pending at native launch also stops the command before redirection or
-process creation. Use the corrected source for further release testing.
+## Candidate record for 0.1.0-rc.4
 
 This source candidate targets Apple Silicon on macOS 15 or newer and
-x86-64 Linux. It adds the two offline agent skills, stage-specific
-diagnostic delivery, a direct `failure_stage` number on job reports,
-cursor-based job queries, bounded JSON row results,
-multiline prompt editing and standalone archives. See the
+x86-64 Linux. It includes two offline agent skills, stage-specific
+diagnostic delivery, `failure_stage` on job reports, cursor-based job
+queries, bounded JSON row results, multiline prompt editing and
+standalone archives. See the
 [install guide](install.md) for platform requirements.
+
+Agents can [send a complete script on stdin](../README.md#send-a-script-from-an-agent)
+and locate a failure by line, branch, job and stage. The shell checks
+the full source before the first effect. Each job retains its own
+durability boundary. Immediate foreground commands [reuse the open
+store](benchmarks.md#reusing-the-store-for-an-immediate-reservation)
+while reserving a slot. The candidate also corrects the cancellation
+failure that held up rc.3.
 
 The two native jobs for the same revision must pass before publication.
 Each job tests the shell, runs the compiler handoff and measures the
@@ -35,6 +34,16 @@ their own sender names without authentication. Jobs can outlive the
 initiating terminal. A host failure can leave the outcome unknown.
 Reusing a request key recovers the original receipt. Blush cannot undo
 external effects or prove that an interrupted process made no changes.
+
+## Why 0.1.0-rc.3 was withheld
+
+The [tested revision](https://github.com/thehumanworks/blush/commit/313b5f478d75f7d3e51e551d642260f09cd03775)
+passed [both native runs](https://github.com/thehumanworks/blush/actions/runs/52895958324).
+Later review found a foreground cancellation bug. With an existing lock
+on the new job's worker lease, this build can return status zero before
+the queued job is cancelled. The [correction](https://github.com/thehumanworks/blush/issues/57)
+records cancellation before returning. A prompt interrupt pending at
+native launch also stops the command before redirection or process creation.
 
 ## Why 0.1.0-rc.2 was withheld
 
