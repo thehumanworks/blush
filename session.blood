@@ -48,8 +48,9 @@ __blush_complete() {
     if (( n == 1 )); then
         mode=__commands
     elif [[ $cmd == cell ]]; then
-        if (( n == 2 )); then choices='new list show diff enter box vm'
-        elif (( n == 3 )) && [[ $op != new && $op != list ]]; then mode=__cells
+        if (( n == 2 )); then choices='new fit list show diff enter box vm'
+        elif (( n >= 4 )) && [[ $op == fit ]]; then mode=__cells
+        elif (( n == 3 )) && [[ $op != new && $op != fit && $op != list ]]; then mode=__cells
         elif (( n == 4 )) && [[ $op == new ]]; then choices=--head
         elif (( n == 4 )) && [[ $op == vm || $op == box ]]; then choices='--offline --'
         fi

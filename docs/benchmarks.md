@@ -129,6 +129,26 @@ RSS as the cost of a VM or dividing total RAM by these short samples
 to predict safe concurrency. The two KVM observations are a functional
 check of simultaneous boots. Run more trials for capacity planning.
 
+### Combining eight cells
+
+Pass `--fit` to time a combination separately. After measuring entry,
+the probe stages one distinct marker in each checkout. It then times
+`cell fit` through publication and verifies the result tree and every
+marker's bytes. Staging and verification stay outside `fit_ns`.
+
+```sh
+./scripts/bench-cells ./blush --source /path/to/project --sessions 8 --parallel 2 --fit
+```
+
+On x86-64 Linux, three alternating pairs with 10,000 small tracked
+files in 100 directories gave 3.86–4.44 s with serial patch scans and
+2.18–2.27 s with four scans at a time. The median dropped from 4.06 to
+2.19 s. This includes making another independent checkout. With the
+smaller Blush project at `597d819`, two runs with parallel scans took
+549 and 553 ms. The `--parallel` argument controls the benchmark's
+creators and writers. Blush bounds the scans independently, checks each
+outcome in input order and publishes only after the complete fold.
+
 ## Reading source in the terminal
 
 The [optional source viewer](../README.md#read-highlighted-source) uses

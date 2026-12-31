@@ -187,14 +187,17 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
     line.unlink()
     blush("cell", "show", "Lin", error="cell_index_incomplete")
     assert not run(binary, "cell", "diff", "Lin", code=1)
+    blush("cell", "fit", "blocked", "lin", "Lin", error="cell_index_incomplete")
     line.write_text("base\nLin later\n")
     git("update-index", "--no-skip-worktree", "line.txt", cwd=work)
     if os.geteuid():
         (work / "sub").chmod(0)
         try:
             assert not run(binary, "cell", "diff", "Lin", code=1)
+            blush("cell", "fit", "blocked", "lin", "Lin", error="cell_review_incomplete")
         finally:
             (work / "sub").chmod(0o755)
+        blush("cell", "show", "blocked", error="cell_not_found")
     (work / "sub/old").unlink()
     (work / "note").write_text("not for sharing")
     # The cell's own config and hooks are irrelevant to host review.

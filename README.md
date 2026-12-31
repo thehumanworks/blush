@@ -124,6 +124,19 @@ Use `b cell show build` and `b cell diff build`
 to review changes against the saved base. The [two-terminal walkthrough](docs/cells.md)
 covers re-entry, checked patches and explicit handoff.
 
+When the writers have paused, test the combination in a third cell.
+Blush uses their original shared base even if the project has moved on.
+Conflicts leave the target unpublished. Neither input changes.
+
+```bash
+b cell fit candidate build review &&
+b cell enter candidate -- make test
+```
+
+[`cell fit`](docs/cells.md#test-a-combination-before-merging) keeps
+Git tree IDs for each input and the staged result. Use Git to decide
+which changes to integrate.
+
 Ordinary cells run on the host with your user access. For a separate
 Linux kernel, run `b cell vm build -- make test` on x86-64 Linux or
 Apple Silicon with the optional [VM launcher](docs/microvm.md). Linux

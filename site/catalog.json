@@ -11,6 +11,7 @@
         "required": true,
         "choices": [
           "new",
+          "fit",
           "list",
           "show",
           "diff",
@@ -31,7 +32,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "Use --json for new, list and show. Diff writes a binary Git patch against the saved base. Stage additions first. Enter and guest commands pass through the program status.",
+    "output": "Use --json for new, fit, list and show. Fit combines 2 to 128 cells from one project and base in a fresh checkout, recording the input and result trees. Conflicts identify the failing input and paths. Diff writes a binary Git patch against the saved base. Stage additions first. Enter and guest commands pass through the program status.",
     "effects": [
       "read project",
       "create checkout",
@@ -41,6 +42,7 @@
     "example": "blush cell new tests",
     "forms": [
       "cell new NAME [--head]",
+      "cell fit NEW A B [C...]",
       "cell list",
       "cell show NAME",
       "cell diff NAME",

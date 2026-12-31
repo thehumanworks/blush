@@ -14,6 +14,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Interactive Bash and attached agents | [session](../session.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
 | Checkouts and independent homes | [cells](../cells.blood), [commands](../cell_commands.blood), [Git](../cell_git.blood), [team](../team.blood) | [parallel edits and receipt provenance](../tests/cells.py), [live playbook](../playbooks/cells.md) |
+| Candidate composition | [cell fit](../cell_fit.blood), [Git operations](../cell_git.blood) | [combined changes](../tests/cell_fit.py), [live task](../playbooks/fit.md) |
 | Guest execution | [common preflight](../isolation/checkout.py), [namespaces](../box/launch.py), [VM transport](../vm/launch.py), [Apple boot](../vm/Boot.swift) | [real namespace drill](../box/check.py), [KVM and Apple VM drill](../vm/check.py) |
 | Peer presence and wakeups | [peers](../peers.blood), [await](../await.blood), [wait set](../job_wait.blood) | [selection property](../job_wait_tests.blood), [process tests](../tests/wait_any.py), [concurrent readers](../scripts/bench-peers) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
@@ -645,6 +646,26 @@ The deadline starts at native execution, excluding queue time. Cancellation
 and deadlines are cooperative checks around process launches and polling.
 A blocked filesystem operation, kernel scheduling or a process in
 uninterruptible sleep can extend elapsed time.
+
+## Candidate composition
+
+Each cell scan rebuilds its own temporary index and writes a patch
+inside a private staging directory. Blood's `std.sys.run_batch` limits
+the read-only scans to four concurrent Git processes. The coordinator
+checks their statuses and warnings in input order, applies each patch
+to an independent index at the saved base, and folds the resulting
+trees in that order. A nonempty patch must change the base tree.
+All object writes happen in the fresh clone.
+
+For Git versions that require commits, each pair of trees is wrapped
+in two unreferenced commit objects with the original base as their only
+parent. No branch moves. Git reads the base's merge attributes from the
+index. Only the final checkout writes working files, using the final
+tree's attributes. Refusing existing paths also catches two spellings
+that would overwrite one another on a case-insensitive volume.
+The input and result trees have local refs so ordinary Git garbage
+collection preserves the receipt. Publishing the directory is the last
+step. The shell never starts a test as part of fitting.
 
 ## Evidence and boundaries
 

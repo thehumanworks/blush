@@ -70,14 +70,20 @@ def cleanup_jobs(cell=None):
                 for j in call("referee", "jobs", cell=cell)), "work still active at cleanup")
 
 
+def cleanup_cells():
+    # An agent can create a new cell after the playbook starts.
+    with ExitStack() as jobs:
+        for member in call("referee", "cell", "list")["cells"]:
+            jobs.callback(cleanup_jobs, member["name"])
+
+
 def agents(*roles, cells=None):
     # Start both sides before waiting. The peer protocol is Blush mail.
     deadline = time.monotonic() + opts.timeout
     sessions = []
     with ExitStack() as resources, selectors.DefaultSelector() as output:
         resources.callback(cleanup_jobs)
-        for name in cells or ():
-            resources.callback(cleanup_jobs, name)
+        resources.callback(cleanup_cells)
         for who, book in roles:
             if cells:
                 cwd = Path(cells[who]["work"])
@@ -310,11 +316,86 @@ print(platform, digest, secrets.token_hex(12), file=sys.stderr)
     return dict(cells=2, jobs=[1, 1], messages=2, verified_patches=2)
 
 
+def fit():
+    source = root / "driver"
+    source.mkdir()
+    git(source, "init", "-q", "--template=")
+    limit = 10 + secrets.randbelow(90)
+    files = {"parser": b"1", "compiler": b"1", "limit": str(limit).encode(),
+             "check.py": b"""from pathlib import Path
+import secrets, sys
+with Path("attempts").open("ab") as f:
+    f.write(b"+")
+demand = sum(int(Path(n).read_text()) for n in ("parser", "compiler"))
+limit = int(Path("limit").read_text())
+print(f"{demand}/{limit} {secrets.token_hex(12)}")
+print("local notes", file=sys.stderr)
+sys.exit(0 if demand <= limit else 42)
+"""}
+    for name, data in files.items():
+        (source / name).write_bytes(data)
+    git(source, "add", ".")
+    git(source, "commit", "-qm", "starting budget")
+    base = git(source, "rev-parse", "HEAD").decode().strip()
+    value = str(limit - 1).encode()
+    members = {}
+    for who in ("parser", "compiler"):
+        members[who] = call("referee", "cell", "new", who, cwd=source)
+        (Path(members[who]["work"]) / who).write_bytes(value)
+        call(who, "task", "verify", "--", "python3", "-B", "check.py", cell=who)
+        call(who, "task", "verify", "wait", cell=who)
+    git(source, "commit", "--allow-empty", "-qm", "newer source")
+    moved = git(source, "rev-parse", "HEAD")
+    agents(("driver", "fit"))
+
+    same_files(source, files, git=True)
+    require(git(source, "rev-parse", "HEAD") == moved and not git(source, "status", "--porcelain"),
+            "source changed")
+    listing = call("referee", "cell", "list")
+    require(not listing["staging"] and sorted(c["name"] for c in listing["cells"]) ==
+            ["candidate", "compiler", "parser"], "wrong candidate set")
+    trial = call("referee", "cell", "show", "candidate")["cell"]
+    work = Path(trial["work"])
+    require(trial["base"] == base == git(work, "rev-parse", "HEAD").decode().strip()
+            and git(work, "write-tree").decode().strip() == trial["fit"]["tree"], "wrong candidate base or tree")
+    git(work, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--")
+    inputs = trial["fit"]["inputs"]
+    require([c["name"] for c in inputs] == list(members), "wrong integration order")
+    for item in inputs:
+        who = item["name"]
+        original = Path(members[who]["work"])
+        same_files(original, {**files, who: value, "attempts": b"+"}, git=True)
+        require(item["instance"] == members[who]["instance"]
+                and git(original, "rev-parse", "HEAD").decode().strip() == base, "original cell changed")
+        for tool in members:
+            require(git(work, "show", f"{item['tree']}:{tool}") == (value if who == tool else files[tool]),
+                    "wrong input tree")
+        git(original, "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv")
+    same_files(work, dict(files, parser=value, compiler=value, attempts=b"+"), git=True)
+    task = call("candidate", "task", "verify", "wait", code=42, cell="candidate")
+    plan = call("candidate", "invocation", "--id", "verify", cell="candidate")
+    require(task["id"] == 1 and task["outcome"]["reason"] == "finished"
+            and plan["background"] and plan["stages"] == [["python3", "-B", "check.py"]]
+            and Path(plan["cwd"]) == work and len(call("candidate", "jobs", cell="candidate")) == 1,
+            "expected a single completed candidate check")
+    letter = call("release", "team", "read", "capacity")
+    message = letter["message"]
+    require(letter["pending"] and message["sender"] == "candidate" and message["to"] == "release"
+            and message["output"] == dict(job=1, stream="out", cell="candidate", base=base,
+                                         instance=trial["instance"]), "wrong evidence origin")
+    data = base64.b64decode(message["body"]["base64"], validate=True)
+    expected = call("candidate", "task", "verify", "out", cell="candidate")
+    require(re.fullmatch((f"{2*(limit-1)}/{limit} " + r"[0-9a-f]{24}\n").encode(), data)
+            and base64.b64decode(expected["base64"], validate=True) == data, "wrong result bytes")
+    require(call("referee", "home", "--cursor")["cursor"] == 1, "unexpected team effects")
+    return dict(inputs=2, solo=[0, 0], combined=42, effects=1, tree=trial["fit"]["tree"])
+
+
 def terminate(signum, frame):
     raise RuntimeError("agent run interrupted")
 
 
-BOOK = {"recover": recover, "handoff": handoff, "cells": cells}
+BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

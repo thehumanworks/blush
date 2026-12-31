@@ -1,0 +1,188 @@
+namespace blush
+
+// Record exactly the trees tested at creation. A cell may change again
+// immediately. A saved input name alone cannot identify the snapshot.
+@derive(std.Json)
+priv struct FitInput { name: str, instance: str, tree: str }
+
+@derive(std.Json)
+priv struct CellFit { inputs: Vec<FitInput>, tree: str }
+
+priv const FIT_LIMIT: u64 = 128
+
+priv fn valid_fit(cell: Cell, fit: CellFit) -> bool {
+    if !valid_base(fit.tree) || fit.tree.len() != cell.base.len() ||
+       fit.inputs.len() < 2 || fit.inputs.len() > FIT_LIMIT { return false }
+    let seen = std.Set.new<str>()
+    for input in fit.inputs {
+        if !valid_label(input.name) || input.name == cell.name || !valid_label(input.instance) ||
+           !valid_base(input.tree) || input.tree.len() != cell.base.len() || !seen.insert(input.name.clone()) {
+            return false
+        }
+    }
+    true
+}
+
+@derive(std.Json)
+priv struct FitError {
+    error: str, input: str,
+    @std.Json(omit_empty) paths: Vec<str> = [],
+    @std.Json(omit_empty) expected_base: str = "",
+    @std.Json(omit_empty) actual_base: str = "",
+}
+
+priv struct FitStop { detail: FitError }
+
+// Only read-only scans run concurrently. Each process has an independent
+// index, patch file and status. Keep the peak number of patches bounded.
+priv const FIT_WIDTH: u64 = 4
+
+priv fn fit_scan(saved: str, prefix: str, input: Cell) -> std.sys.Command
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let view = review_view(input, "$prefix.index")?
+    review_index(saved, view)?
+    let cmd = git_command(saved, review_args(input.base, true), .Some(move view))
+    cmd.stdout = .File { path: "$prefix.patch" }
+    move cmd
+}
+
+// Start every patch at the exact common base. The resulting objects
+// live only in the new clone, never in a source cell.
+priv fn fit_input(building: str, input: Cell, prefix: str, original: str) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let view = GitView { work: "$building/work", index: "$prefix.index" }
+    let file = "$prefix.patch"
+    defer {
+        std.sys.Fs.remove(view.index) ?? ()
+        std.sys.Fs.remove(file) ?? ()
+    }
+    let git = "$building/work/.git"
+    let _ = cell_git(git, ["read-tree", input.base.clone()], .Some(view.clone()))?
+    let changed = std.sys.Fs.stat(file)?.len > 0
+    if changed {
+        // Running apply from inside .git silently skips all paths outside
+        // that prefix, even in cached mode. Always start at the work root.
+        let _ = cell_git(git, ["-C", view.work.clone(), "apply", "--cached", "--whitespace=nowarn",
+                               "--", file.clone()], .Some(view.clone()))?
+    }
+    let tree = git_line(cell_git(git, ["write-tree"], .Some(view.clone()))?)?
+    if !valid_base(tree) { fail Problem { error: "cell_git_failed" } }
+    if (tree != original) != changed { fail Problem { error: "cell_review_incomplete" } }
+    move tree
+}
+
+// Older merge-tree implementations require commits. Supply unreferenced
+// objects in the new checkout with the same single parent, even on later
+// rounds of a fold. This needs no user identity and moves no branch.
+priv fn fit_parent(work: str, base: str, tree: str) -> str
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    git_line(cell_git(work, ["-c", "user.name=Blush", "-c", "user.email=fit@blush.invalid",
+                             "commit-tree", tree.clone(), "-p", base.clone(), "-m", "Blush fit"])?)?
+}
+
+priv fn fit_merge(work: str, base: str, left: str, right: FitInput) -> str
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem, FitStop } {
+    if left == right.tree { return left.clone() }
+    let a = fit_parent(work, base, left)?
+    let b = fit_parent(work, base, right.tree)?
+    let cmd = git_command(work, ["merge-tree", "--write-tree", "--no-messages", "--name-only", a, b], .None)
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status == (std.sys.Exit.Code { code: 1 }) {
+        let paths = change_lines(result.stdout)
+        if paths.is_empty() || !valid_base(paths[0]) { fail Problem { error: "cell_git_failed" } }
+        let _ = paths.try_remove(0)
+        fail FitStop { detail: FitError { error: "cell_conflict", input: right.name.clone(), paths } }
+    }
+    if result.status != (std.sys.Exit.Code { code: 0 }) || !result.stderr.is_empty() {
+        fail Problem { error: "cell_merge_failed" }
+    }
+    let tree = git_line(move result.stdout)?
+    if !valid_base(tree) { fail Problem { error: "cell_git_failed" } }
+    move tree
+}
+
+priv fn build_fit(team: str, name: str, building: str, cells: Vec<Cell>) -> Cell
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem, FitStop } {
+    let base = cells[0].base.clone()
+    let saved = base_path(team, base)
+    cell_folder(saved)?
+    let work = "$building/work"
+    snapshot(work, saved, base, .Index)?
+    let original = git_line(cell_git(work, ["rev-parse", "HEAD^{tree}"])?)?
+    let fit = CellFit { inputs: [], tree: "" }
+    let first = 0u64
+    while first < cells.len() {
+        let end = std.num.min(cells.len(), first + FIT_WIDTH)
+        let scans: Vec<std.sys.Command> = []
+        for i in first..end {
+            let scan = fit_scan(saved, "$building/$i", cells[i]) catch {
+                Problem { error } => fail FitStop { detail: FitError { error, input: cells[i].name.clone() } },
+                _ => ?,
+            }
+            scans.push(move scan)
+        }
+        let outputs = std.sys.run_batch(scans, FIT_WIDTH)?
+        for i in first..end {
+            let cell = cells[i]
+            if outputs[i-first].status != (std.sys.Exit.Code { code: 0 }) ||
+               !outputs[i-first].stderr.is_empty() {
+                fail FitStop { detail: FitError { error: "cell_review_incomplete", input: cell.name.clone() } }
+            }
+            let tree = fit_input(building, cell, "$building/$i", original) catch {
+                Problem { error } => fail FitStop { detail: FitError { error, input: cell.name.clone() } },
+                _ => ?,
+            }
+            let input = FitInput { name: cell.name.clone(), instance: cell.instance.clone(), tree }
+            let ordinal = i + 1
+            let _ = cell_git(work, ["update-ref", "refs/blush/fit/inputs/$ordinal", input.tree.clone()])?
+            fit.tree = if fit.inputs.is_empty() { input.tree.clone() }
+                       else { fit_merge(work, base, fit.tree, input)? }
+            fit.inputs.push(move input)
+        }
+        first = end
+    }
+    // The detached HEAD stays at base. A clean stage of the complete
+    // result makes additions visible to the same cell diff path.
+    let _ = cell_git(work, ["update-ref", "refs/blush/fit/result", fit.tree.clone()])?
+    checkout_files(work, fit.tree)?
+    std.sys.Fs.create_dir_mode("$building/state", 0o700)?
+    publish_cell(team, building, Cell { name: name.clone(), source: cells[0].source.clone(),
+                 base, head_only: true, fit: .Some(move fit) })?
+}
+
+priv fn fit_cell(team: str, name: str, args: Vec<str>) -> Cell
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem, FitStop } {
+    if args.len() < 5 || args.len() > FIT_LIMIT + 3 { fail Problem { error: "cell_fit_usage" } }
+    let cells: Vec<Cell> = []
+    let seen = std.Set.new<str>()
+    let _ = seen.insert(name.clone())
+    for i in 3..args.len() {
+        let source = cell_name(args[i])?
+        if !seen.insert(source.clone()) {
+            fail FitStop { detail: FitError { error: "cell_duplicate", input: source } }
+        }
+        let cell = load_cell(team, source) catch {
+            Problem { error } => fail FitStop { detail: FitError { error, input: source.clone() } },
+            _ => ?,
+        }
+        if !cells.is_empty() && (cell.base != cells[0].base || cell.source != cells[0].source) {
+            fail FitStop { detail: FitError { error: "cell_incompatible", input: source,
+                expected_base: cells[0].base.clone(), actual_base: cell.base.clone() } }
+        }
+        cells.push(move cell)
+    }
+    let target = cell_dir(team, name)
+    let lock = std.sys.Fs.lock_path(target)?
+    defer std.sys.Fs.Lock.release(move lock)
+    if std.sys.Fs.exists(target)? { fail Problem { error: "cell_exists" } }
+    let building = stage_directory(cells_dir(team))
+    std.sys.Fs.create_dir_mode(building, 0o700)?
+    build_fit(team, name, building, cells) catch {
+        err => {
+            // This directory was created exclusively by us and has never
+            // been entered. A process crash can still leave a hidden stage.
+            std.sys.Fs.remove_tree(building) ?? ()
+            fail err
+        }
+    }
+}

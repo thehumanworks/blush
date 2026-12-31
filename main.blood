@@ -11,6 +11,7 @@ Blush  •  a shell for coding agents
   blush                                     interactive Bash with Blush commands via b
   blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
   blush cell new NAME [--head]              start an independent checkout from HEAD
+  blush cell fit NEW A B [C...]             combine tracked changes at their shared base
   blush cell list | show NAME | diff NAME   find cells and review their changes
   blush cell enter NAME [-- PROGRAM ARG...] rejoin files and durable jobs
   blush team peers|inbox|await|read|send|reply|ack   coordinate across cells
@@ -174,7 +175,10 @@ priv fn guidance(error: str) -> str {
         "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
         "await_usage" => "Use await TIMEOUT_MS [mail|mail:ID|task:KEY|job:ID]... with up to 20 sources. For example, await 30000 mail task:build.",
         "no_attachment" => "No matching attachment. Read the message first. Use out or err for a stream, stderr for a stage.",
-        "cell_usage" => "Try cell new NAME [--head], list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
+        "cell_usage" => "Try cell new NAME [--head], fit NEW A B, list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
+        "cell_fit_usage" => "Use cell fit NEW A B [C...] with 2 to 128 distinct cells from one project and base.",
+        "cell_merge_failed" => "Git could not combine these trees. Check git merge-tree --write-tree support and inspect the input cells.",
+        "cell_checkout_failed" => "Git could not write every tracked path. Check for names that collide on this filesystem.",
         "team_usage" => "Use team peers, team inbox, team await MS [mail|mail:ID], team read ID, team send, team send-output, team send-stderr, team reply or team ack. Jobs stay local.",
         "invalid_cell_name" => "Choose a label other than . or .. that does not begin with a dash.",
         "cell_dirty" => "The source has local changes. Commit them first or use cell new NAME --head for committed content only.",

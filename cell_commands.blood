@@ -80,14 +80,26 @@ priv fn cell_command(opts: Options, move args: Vec<str>) -> u8
     }
     if args.len() < 3 { fail Problem { error: "cell_usage" } }
     let name = cell_name(args[2])?
-    if args[1] == "new" {
-        let head = args.len() == 4 && args[3] == "--head"
-        if !head && args.len() != 3 { fail Problem { error: "cell_usage" } }
-        let cell = create_cell(team, name, head)?
+    if args[1] == "new" || args[1] == "fit" {
+        let cell = if args[1] == "new" {
+            let head = args.len() == 4 && args[3] == "--head"
+            if !head && args.len() != 3 { fail Problem { error: "cell_usage" } }
+            create_cell(team, name, head)?
+        } else {
+            ensure_home(team)?
+            fit_cell(team, name, args) catch {
+                FitStop { detail } => {
+                    std.sys.Stdio.eprintln(std.json.encode(detail))
+                    return 1
+                }
+                _ => ?,
+            }
+        }
         if opts.json || !std.sys.Stdio.is_tty(1) {
             emit(std.json.encode(cell), opts.json)?
         } else {
-            std.sys.Stdio.write_out_no_sigpipe("  @$name  ${cell.base[..12]}  ·  b cell enter $name\n")?
+            let summary = if cell.fit is .Some(fit) { "  ·  ${fit.inputs.len()} cells  ·  tree ${fit.tree[..12]}" } else { "" }
+            std.sys.Stdio.write_out_no_sigpipe("  @$name  ${cell.base[..12]}$summary  ·  b cell enter $name\n")?
         }
         return 0
     }

@@ -15,6 +15,7 @@ the tasks uses no model.
 ./scripts/playbooks recover --binary ./blush
 ./scripts/playbooks handoff --binary ./blush --feedback
 ./scripts/playbooks cells --binary ./blush --feedback
+./scripts/playbooks fit --binary ./blush --feedback
 ./scripts/playbooks all --binary ./blush --timeout 240
 ```
 
@@ -31,6 +32,7 @@ untrusted text. It has no vote in the verdict.
 | `recover` | [Publisher](recover.md) finds a lost export after a disconnect. The same command produced a more recent preview. | The correct receipt and all 8,201 random bytes, no new work and exactly two original effects. |
 | `handoff` | A [builder](diagnose.md) and a [reviewer](review.md) use separate interactive shells and one mailbox store. | One execution of the named test, exit 17, exact stderr from stage 1, a reply with the generated case number, both messages handled, no extra deliveries or project edits. |
 | `cells` | [Two agents](cells.md) fix different records in one manifest from independent Git cells. Both name their local task `verify`. | Same job number, different origins, two verified checksums, exact cross-delivery of fresh receipts, pending wake records, unchanged source and two patches that work together in a separate checkout. |
+| `fit` | [An integrator](fit.md) checks two agents' changes after the source has moved on. Both passed on their own. | The original base, ordered inputs, matching candidate bytes and index, one failing combined task and a pending team message with that task's exact stdout. |
 
 ## Boundaries
 
@@ -42,7 +44,7 @@ Codex and its provider have their own logging and data handling. Use a
 trusted installation and a machine suitable for running agents. The
 workspace sandbox limits writes and can read other accessible files.
 
-The handoff and cell prompts request a persistent interactive terminal.
+The handoff, cells and fit prompts request a persistent interactive terminal.
 The verdict checks their effects. [Separate PTY tests](../tests/bash_session.py)
 drive the editor, completion and team exchange directly. The cell playbook
 uses two trusted host sessions and requires Git. The roles named `linux`

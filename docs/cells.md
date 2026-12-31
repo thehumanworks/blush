@@ -163,6 +163,57 @@ ends guest processes and discards its home. Changes written to the
 checkout remain. Treat guest files, including Git config and hooks, as
 untrusted before using host tools in that directory.
 
+## Test a combination before merging
+
+Two local checks can pass while their combination fails. Once the writers
+pause, compose their tracked changes in a fresh named cell. Run the test
+you would run on a branch. For example, with a parser and a compiler
+working on one project, use the following commands in the parent shell.
+
+```bash
+b cell fit candidate parser compiler
+b cell show candidate
+b cell enter candidate -- make test
+```
+
+You can also give the test its own guest and a durable host receipt.
+This example requires the [VM launcher](microvm.md).
+
+```bash
+b task joined.1 -- "$BLUSH" cell vm candidate --offline -- make test
+b task joined.1 wait
+b task joined.1 err
+```
+
+`fit` accepts 2 to 128 distinct inputs from the same saved project
+and commit. The source may have moved on or disappeared. Stop writers
+before composing. Each snapshot is taken separately, with up to four
+read-only scans at once. The inputs follow `cell diff` rules. Stage new
+files before sharing. Untracked files, submodule contents and previous
+jobs stay behind.
+
+Blush combines the trees in argument order with
+[`git merge-tree --write-tree`](https://git-scm.com/docs/git-merge-tree).
+We tested with Git 2.40.1, 2.56.1 and Apple Git 2.54.0.
+The base's Git merge attributes apply. For example, a committed union
+rule can combine overlapping lines without a conflict. Review and test
+the result. A clean fit only establishes that Git could combine it.
+
+A conflict reports `cell_conflict`, the current input and Git-quoted
+paths. Missing or incompatible inputs, an unreadable tree or a filename
+collision at checkout also stop publication. An existing target stays
+intact. After losing a response, inspect `b --json cell show candidate`
+before choosing a new name.
+
+On success, HEAD in the new checkout is detached at the common base,
+with the combination staged. The `cell.fit` record in `cell show`
+retains the initial result tree and ordered input names, instances and
+trees. These snapshots remain available in the new Git clone under
+`refs/blush/fit/result` and `refs/blush/fit/inputs/1`, `2`, and so on.
+Later edits do not change that receipt. Treat the checkout as containing
+the inputs as well as the result, especially before publishing any refs.
+The [live integrator playbook](../playbooks/fit.md) exercises this workflow.
+
 ## Review without merging
 
 ```bash
