@@ -403,7 +403,7 @@
     "schema_version": 1,
     "name": "task",
     "kind": "builtin",
-    "summary": "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY in the same home and identity. Add wait, out, err or cancel. A changed launch conflicts. Use a fresh key for new work.",
+    "summary": "Start once with task KEY -- PROGRAM [ARG...]. Recover the original run with task KEY in the same home and identity. A changed launch conflicts. A matching key can return an old result after edits. Measure working files separately if you need to compare them later.",
     "options": [],
     "arguments": [
       {

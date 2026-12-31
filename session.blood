@@ -108,7 +108,7 @@ PS2='  … '
 if [[ -n ${BLUSH_CELL-} ]]; then
   __blush_help='b team peers  ·  b team inbox  ·  b help cell'
 else
-  __blush_help='b tasks  ·  b peers  ·  b cell list  ·  b help'
+  __blush_help='b tasks  ·  b peers  ·  b cell list  ·  b help task'
 fi
 echo "Blush Bash  ·  b home --resume  ·  b task KEY -- PROGRAM  ·  $__blush_help" >&2
 unset __blush_help

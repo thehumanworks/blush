@@ -228,7 +228,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         effects: ["bind batch to identity and directory", "submit once per key", "reconcile jobs", "stop on request"],
         example: "batch ci.1 --jobs 3 checks.json" },
     CommandSpec { name: "task", result: TASK_RESULT,
-        summary: "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY in the same home and identity. Add wait, out, err or cancel. A changed launch conflicts. Use a fresh key for new work.",
+        summary: "Start once with task KEY -- PROGRAM [ARG...]. Recover the original run with task KEY in the same home and identity. A changed launch conflicts. A matching key can return an old result after edits. Measure working files separately if you need to compare them later.",
         arguments: [ArgumentSpec { name: "key" }, ArgumentSpec { name: "action", required: false, choices: TASK_ACTIONS }, EXTRA_ARGS],
         input: "Literal program arguments after --. The detached command receives EOF.",
         forms: ["task KEY -- PROGRAM [ARG...]", "task KEY [wait|out|err|cancel]"],
@@ -467,6 +467,17 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
     text.push("  Example  ${spec.example}\n")
     if spec.kind == "builtin" && spec.name != "let" && spec.name != "exit" && spec.name != "cd" && spec.name != "fg" {
         text.push("  Bash     b ${spec.example}\n")
+    }
+    if spec.name == "task" {
+        text.push("\nRecover without relaunching. Use task KEY wait, then task KEY out or err.\n")
+        text.push("Check invocation --id KEY for the original argv. Keep private details local.\n")
+        text.push("Before launch and on return, have a local tool read this at the Git root.\n")
+        text.push("  git ls-files -z --cached --others --exclude-standard\n")
+        text.push("Compare sorted paths, working bytes, modes, link text and missing files.\n")
+        text.push("Status and diff can miss edits. Account for ignored inputs separately.\n")
+        text.push("A missing measurement leaves the comparison unknown. Matching endpoints\n")
+        text.push("do not prove which bytes the program read or exclude temporary edits.\n")
+        text.push("Use a new key for new work. For a frozen combined tree, see help cell.\n")
     }
     if spec.name == "bash" || spec.name == "join" || spec.name == "task" {
         text.push("\nUse task KEY -- PROGRAM in native Blush, b task KEY -- PROGRAM in Bash.\n")

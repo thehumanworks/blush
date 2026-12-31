@@ -279,6 +279,23 @@ With `--json`, streams return their first 4 KiB as a [byte window](#jobs-and-sav
 Use `--json --rows` with inspection or waiting for a small JSON Lines result.
 An expired stream stays expired even if you repeat the launch.
 
+**Does an earlier pass apply to this checkout?** Use `invocation --id check.1`
+to verify the original program, arguments and directory. An exact retry
+can still return a passing result after you edit the source. Blush does
+not fingerprint working files when you launch a task.
+
+If you need a comparison, measure the same scope before launching and on
+return. In an ordinary Git checkout, have your comparison tool read
+`git ls-files -z --cached --others --exclude-standard` at the root. Keep
+the paths local. Compare sorted names, working bytes, modes, missing
+entries and link text. A file can change without affecting `git status` or `git diff`.
+Check ignored inputs, tools and environment separately. Report gaps when
+either measurement is unavailable. Even equal scans can mix versions that
+never existed together and cannot establish which bytes the process read.
+
+For a combined change from multiple cells, [check the frozen tree](docs/cells.md#test-a-combination-before-merging)
+before offering it for review.
+
 `tasks` lists the current identity’s request keys in byte order, 16 at
 a time. Pass the last key to `tasks AFTER` while `more` is true. This
 includes foreground and script requests with `--id`. A key of `42` still

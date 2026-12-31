@@ -261,6 +261,7 @@ tasks
 task unit.1 wait
 task unit.1 err | tail -n 20</code></pre>
       <p>Rejoin the same home and identity to use a task key. Job numbers belong to the home. For example, if <code>%41</code> failed, inspect it with <code>%41</code> or read <code>%41.err</code>. Type <code>peers</code> to find another session. Press Tab to discover commands, local task keys and references.</p>
+      <p>A task key can recover an old pass after the files change. Use <code>invocation --id unit.1</code> to confirm the command. Check inputs separately before claiming the current checkout passed. Type <code>help task</code> for the workflow.</p>
       <p>For an unrecorded foreground program use <code>b --private run -- PROGRAM</code>. To select a program whose name is also a Blush command, quote it as in <code>'task' build</code>. This is an ordinary <em>recorded</em> program.</p>
 
       <h3 id="bash">Bring a Bash program</h3>
