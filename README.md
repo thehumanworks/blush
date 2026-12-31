@@ -58,6 +58,22 @@ receive exported variables and literal arguments. A non-exported local
 variable or function stays in this interpreter. To save a whole pipeline,
 run `b task check.1 -- bash -o pipefail -c 'make test | tail'`.
 
+Give `b` a receipt's exact reference as one argument. For example, if a
+failed task returned `err.ref` equal to `%41.err`, try these inside Blush.
+
+```bash
+b %41
+b %41.err | tail -n 20
+b --json %41.err
+```
+
+Tab after `b %41.` completes the retained streams. Bare `%41` stays
+with Bash job control. Passing the reference to `b` reads the same job
+in this home, even if another agent just started a command. A terminal
+shows a preview with controls escaped. A pipe or file receives the full
+saved stream, including non-text bytes. JSON returns one
+[resumable window](#jobs-and-saved-bytes).
+
 An existing agent can join without an interactive prompt. For example,
 `./blush join lin -- codex` replaces the launcher with the installed program.
 It inherits the terminal, exported environment, `BLUSH_AS`, the resolved
@@ -1105,10 +1121,16 @@ The `tail` keyword is for completed output and cannot be used with `--wait`.
 
 ## Jobs and saved bytes
 
+- In joined Bash, `b %15` inspects the job and `b %15.err` previews
+  up to 4096 bytes at the terminal. `b --json %15.err` returns the same
+  window as `b --json output 15 err`. To filter the entire saved stream
+  use `b %15.err | tail -n 20`. Bash owns that pipe. Neither the read nor
+  the filter creates a Blush job. Look for `blush %JOB.err` in the
+  `forms` from `describe refs` before using this on earlier builds.
 - `home` shows your pending message IDs, the newest 16 jobs and any other
   active jobs. `jobs` shows just the jobs. Use `inspect ID`, `wait ID` or
   `cancel ID`. Both `%41` and `41` work. Interrupting a wait leaves its job alone.
-- Use the exact ID printed by `jobs`. If `clear` is `%1` and `make` is `%15`,
+- In the native editor, use the exact ID printed by `jobs`. If `clear` is `%1` and `make` is `%15`,
   enter `%15` to inspect the build and `%15.err | tail -n 20` to read its
   last 20 error lines. A bare `%15.err` or `%15.out` reads the complete saved
   stream without launching a job. With `--json` it returns the first window.

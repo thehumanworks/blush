@@ -161,6 +161,53 @@ priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
     }
 }
 
+// A returned address is one argument, even inside a Bash pipeline. Never
+// turn a malformed address into an external command or a second pipeline.
+priv fn direct_reference(opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { kv.Error, Problem, std.sys.IoError } {
+    if args.len() != 1 { fail Problem { error: "reference_usage" } }
+    if opts.ephemeral { fail Problem { error: "private_job_only" } }
+    if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+    let addr = args[0]
+    match word_kind(addr) {
+        .Job => {
+            let id = job_number(addr)?
+            let session = open_session(opts, false)?
+            emit_report(session.home, find_job(session.home, id)?, false, opts)?
+        }
+        .Saved => {
+            let Saved { job: id, stream } = saved_address(addr)?
+            let session = open_session(opts, false)?
+            let job = find_job(session.home, id)?
+            if !opts.json && std.sys.Stdio.is_tty(1) {
+                preview_reference(session.home, job, stream)?
+            } else {
+                read_saved(session, opts, job, stream)?
+            }
+        }
+        _ => fail Problem { error: "reference_usage" },
+    }
+    0
+}
+
+// Match a JSON window on the terminal. Keep control characters and
+// arbitrarily long logs out of the prompt. A pipe gets all saved bytes.
+priv fn preview_reference(home: str, job: Job, stream: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, Problem } {
+    let buf = std.bytes.Bytes.new()
+    let addr = stream_ref(job.id, stream)
+    let page = window(home, job, stream, 0, 4096, false, mut buf)?
+    if !buf.is_empty() { std.sys.Stdio.write_out_no_sigpipe(diagnostic_text(buf.view_of()))? }
+    if page.state == "eof" {
+        if buf.is_empty() {
+            let program = std.text.escape_term_hazards(summary(job).program)
+            std.sys.Stdio.write_out_no_sigpipe("  $addr is empty ($program)\n")?
+        }
+    } else if page.state == "more" || page.state == "live" {
+        std.sys.Stdio.write_out_no_sigpipe("  $addr  ${page.state}  ·  b --json output ${job.id} $stream ${page.next}\n")?
+    } else { fail Problem { error: page.state.clone() } }
+}
+
 // Reading a saved stream must not allocate a new job or depend on cat.
 // Raw reads stream the entire capture. JSON readers get a resumable window.
 priv fn show_saved(session: Session, opts: Options, id: u64, stream: str)

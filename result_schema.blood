@@ -29,7 +29,7 @@ priv const RESULT_HELP: str = r##"Read a job receipt
   blush --json output 41 err       Read a window using that receipt's id
 
 A receipt's out.ref and err.ref address that exact job in this home.
-Use a returned reference like %41.err with blush -c or the native editor.
+Pass a reference as one argument, for example b --json %41.err in Bash.
 An empty stream at eof has zero bytes. A gap or expired capture cannot
 prove the absence of errors. A null outcome has no recorded program status.
 A cancellation before launch still makes wait exit 130.
@@ -98,11 +98,11 @@ priv const RESULT_SCHEMA: str = r##"{
       "description":"live can grow. eof is complete, including zero bytes. gap has missing bytes. expired lost its saved file. unavailable has no recorded total. unknown cannot establish completeness."
     },
     "stderr":{"type":"object","required":["ref","state"],"properties":{
-      "ref":{"type":"string","pattern":"^%[1-9][0-9]*[.]err$","description":"Pass this exact reference to -c for aggregate stderr, or use output ID err."},
+      "ref":{"type":"string","pattern":"^%[1-9][0-9]*[.]err$","description":"Pass this exact reference as one argument for aggregate stderr, or use output ID err."},
       "state":{"$ref":"#/$defs/capture"}
     }},
     "stdout":{"type":"object","required":["ref","state"],"properties":{
-      "ref":{"type":"string","pattern":"^%[1-9][0-9]*[.]out$","description":"Pass this exact reference to -c for stdout, or use output ID out."},
+      "ref":{"type":"string","pattern":"^%[1-9][0-9]*[.]out$","description":"Pass this exact reference as one argument for stdout, or use output ID out."},
       "state":{"$ref":"#/$defs/capture"},
       "rows_state":{"enum":["complete","unknown","live","failed","redirected","gap","expired","too_large","invalid_utf8","invalid_json"]},
       "rows":{"type":["array","null"],"description":"Only with --rows. An array requires successful complete JSON Lines up to 16384 bytes. Empty stdout gives []. Check rows_state on null."}

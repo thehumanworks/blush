@@ -109,6 +109,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert list(map(json.loads, data.splitlines())) == rows
     assert not home.exists()
     assert call("describe", "refs") == call("help", "%41.err") == call("help", "@lin")
+    assert "blush %JOB.err" in call("describe", "refs")["forms"]
     assert call("describe", "refs") == call("help", "%tests.err")
     assert "duplicate=true" in call("describe", "refs")["output"]
     assert b"--id ci42.note -c" in call("help", "--id", plain=True)

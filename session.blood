@@ -42,11 +42,23 @@ __blush_prompt() {
     fi
 }
 __blush_complete() {
-    local cur=${COMP_WORDS[COMP_CWORD]} word mode= choices= n=$COMP_CWORD
-    local cmd=${COMP_WORDS[1]} op=${COMP_WORDS[2]}
+    local cur=${COMP_WORDS[COMP_CWORD]-} word mode= choices= n=$COMP_CWORD first=1 arg= rows=
+    while (( first < n )); do
+        case ${COMP_WORDS[first]-} in --json) ;; --rows) rows=1 ;; *) break ;; esac
+        ((first++))
+    done
+    local cmd=${COMP_WORDS[first]-} op=${COMP_WORDS[first+1]-}
+    n=$((n-first+1))
     COMPREPLY=()
     if (( n == 1 )); then
-        mode=__commands
+        if [[ $cur == %* ]]; then
+            mode=__refs; arg=$cur
+            if [[ $rows ]]; then mode=__ids; fi
+        elif [[ $rows ]]; then choices='inspect wait task run -c'
+        else mode=__commands
+        fi
+    elif (( n == 2 )) && [[ $cmd == help || $cmd == describe ]]; then
+        mode=__topics
     elif [[ $cmd == cell ]]; then
         if (( n == 2 )); then choices='new fit list show diff enter box vm'
         elif (( n >= 4 )) && [[ $op == fit ]]; then mode=__cells
@@ -56,12 +68,13 @@ __blush_complete() {
         fi
     elif [[ $cmd == task ]]; then
         if (( n == 2 )); then mode=__keys
-        elif (( n == 3 )); then choices='-- wait out err cancel'
+        elif (( n == 3 )); then
+            if [[ $rows ]]; then choices=wait; else choices='-- wait out err cancel'; fi
         fi
     elif [[ $cmd == team && $n == 2 ]]; then
         choices='peers inbox await read send send-output send-stderr reply ack'
     else
-        if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${COMP_WORDS[3]}; ((n--))
+        if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${COMP_WORDS[first+2]-}; ((n--))
         else mode=__peers
         fi
         [[ ( $n == 2 || ( $n == 3 && $op == @ ) ) && ( $cmd == send || $cmd == send-stderr || $cmd == send-output ) ]] || return 0
@@ -70,7 +83,7 @@ __blush_complete() {
         while IFS= read -r word; do
             if [[ $cur == @* ]]; then word=@$word; fi
             if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
-        done < <("$BLUSH" "$mode")
+        done < <("$BLUSH" "$mode" ${arg:+"$arg"})
     else
         for word in $choices; do
             if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
@@ -166,14 +179,26 @@ priv fn session_command(opts: Options, move args: Vec<str>, tty: bool) -> u8
     enter_session(["bash"], who)?
 }
 
-priv fn session_commands() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let result = ""
+priv fn session_commands(topics: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let result = if topics { "--id\nrefs\nresult\n" } else { "" }
     for spec in COMMANDS {
-        if spec.kind == "cli" || spec.kind == "builtin" || spec.kind == "filter" {
+        if topics { result.push("${spec.name}\n") }
+        else if spec.kind == "cli" || spec.kind == "builtin" || spec.kind == "filter" {
             if spec.name == "fg" || spec.name == "let" || spec.name == "exit" || spec.name == "cd" { continue }
             result.push("${spec.name}\n")
         }
     }
     std.sys.Stdio.write_out_no_sigpipe(result)?
+    0
+}
+
+priv fn session_refs(prefix: str, ids_only: bool) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { kv.Error, Problem, std.sys.IoError } {
+    if !prefix.starts_with("%") { return 0 }
+    let local = Session { home: state_path()?, who: "", cwd: .None, interactive: false, locals: empty_bindings() }
+    let expected = if ids_only { "job" } else { "reference" }
+    let result = Suggestions { start: 0, end: prefix.len(), stage: 0, argument: 0, expected }
+    suggest_records(mut result, local, prefix)?
+    for item in result.items { std.sys.Stdio.write_out_no_sigpipe("${item.value}\n")? }
     0
 }

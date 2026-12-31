@@ -192,15 +192,39 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"exit 17" in sh.command("b task check wait")
         assert b"ok-42\r\n" in sh.command("b task check out | head -1")
         assert b"exit 17" in sh.command("b task check wa\t")
+        saved_job = json.loads(run(binary, "--json", "jobs").stdout)[0]
+        ref = "%" + str(saved_job["id"])
+        sh.command("set -u")
+        assert b"ok-42\r\n" in sh.command(f"b {ref}.o\t | tail -n 1")
+        assert (ref + ".err is empty (sh)").encode() in sh.command(f"b {ref}.e\t")
+        assert b'"stream":"err"' in sh.command(f"b --json {ref}.e\t")
+        assert b"Read a job receipt" in sh.command("b help res\t")
+        assert b'"failure_stage":1' in sh.command(f"b --json {ref}")
+        assert b'"rows_state":"failed"' in sh.command("b --json --rows %\t")
+        sh.command("set +u")
+        # Bash jobs remain in their own namespace while b reads a receipt.
+        sh.command("sleep 15 &")
+        assert b"ok-42" in sh.command(f"b {ref}.out")
+        assert b"sleep 15" in sh.command("jobs %+")
+        sh.command("kill %+; wait")
         sh.finish(12)
     assert not (root / "started").exists()
     assert (root / ".bash_history").read_text() == "echo unrelated-session\n"
     assert len(json.loads(run(binary, "--json", "jobs").stdout)) == 1
+    report = json.loads(run(binary, "--json", "run", "--", sys.executable, "-c",
+                            "import os; os.write(2, b'bad\\x1b[2J\\r\\xff\\n' + b'x'*70000)").stdout)
+    err = report["err"]["ref"]
     with session("join", "ada", color=True) as sh:
         intro = sh.until()
         assert b"@ada" in intro and b"\x1b[38;5;204m" in intro, intro
         assert b"ok-42" in sh.command("b task check out")
         assert b"check" in sh.command("b tasks")
+        preview = sh.command(f"b {err}")
+        assert b"bad\\x1b[2J" in preview and b"\x1b[2J" not in preview
+        assert f'b --json output {report["id"]} err 4096'.encode() in preview
+        assert b"70010" in sh.command(f"b {err} | wc -c")
+        sh.command(f"b {err} > saved.err")
+        assert (root / "saved.err").read_bytes() == b'bad\x1b[2J\r\xff\n' + b'x'*70000
         sh.finish(0)
     with session("join", "@west", POSIXLY_CORRECT="1", POSIX_PEDANTIC="1", SHELLOPTS="posix") as sh:
         assert b"@west" in sh.until()

@@ -52,9 +52,10 @@ priv const WAIT_OUTPUT_ARGS: Vec<ArgumentSpec> = [
 ]
 priv const REFERENCES: CommandSpec = CommandSpec {
     name: "refs", kind: "syntax",
-    summary: "Inspect %41 or read its stdout with %41.out and stderr with %41.err. Pipe to a command or send @peer a reference inside this home with an optional quoted note. In Bash use b team send-output @peer ID 41 out to copy up to 12000 bytes across cells. In a script or prompt, make test & %tests names the job. Later use wait %tests or %tests.err. Names are local and cannot be reassigned. Append --id KEY after %tests to recover that launch with inspect --id KEY.",
+    forms: ["blush %JOB", "blush %JOB.out", "blush %JOB.err", "%JOB.STREAM | @PEER [NOTE]"],
+    summary: "In Bash use b %41 to inspect a job and b %41.err or b %41.out to read the receipt’s exact reference. Bash owns bare %41. Inside the native editor or -c, pipe a reference to a command or send @peer a reference inside this home with an optional quoted note. In Bash use b team send-output @peer ID 41 out to copy up to 12000 bytes across cells. In a script or prompt, make test & %tests names the job. Later use wait %tests or %tests.err. Names are local and cannot be reassigned. Append --id KEY after %tests to recover that launch with inspect --id KEY.",
     input: "a saved reference in the prompt or a -c line",
-    output: "A bare stream reads bytes or a JSON window. A filter creates a new job. Share its out.ref in a second command. With automatic IDs, repeating a handoff with the same sender, peer, job ID, stream and note returns the same message ID and duplicate=true. If you used an explicit --id before -c, reuse that ID too.",
+    output: "A direct stream argument gives a 4096-byte escaped preview at a terminal, complete bytes through a pipe or redirect, or a resumable window with --json. A filter creates a new job. Share its out.ref in a second command. With automatic IDs, repeating a handoff with the same sender, peer, job ID, stream and note returns the same message ID and duplicate=true. If you used an explicit --id before -c, reuse that ID too.",
     effects: ["read capture", "execute filter or send reference when piped"],
     example: "%41.err | @lin 'Check this failure'",
 }
@@ -309,7 +310,6 @@ priv fn argument_usage(args: Vec<ArgumentSpec>) -> str {
 
 priv fn command_usage(spec: CommandSpec) -> str {
     if !spec.forms.is_empty() { return std.text.join(spec.forms, "\n") }
-    if spec.kind == "syntax" { return "%JOB    %JOB.out    %JOB.err    %JOB.STREAM | @PEER [NOTE]" }
     if spec.name == "records" {
         let forms: Vec<str> = []
         for op in spec.operations { forms.push(record_signature(op)) }

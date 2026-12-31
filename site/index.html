@@ -275,7 +275,12 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>With empty stdout, check stderr. <code>wait_timeout</code> means no result was ready. <code>store_busy</code> means the lock was unavailable. Both exit 1 and leave the jobs alone. Use <code>0</code> for a single attempt.</p>
 
       <h3 id="streams">Read saved streams</h3>
-      <p>At the prompt, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its complete saved stdout and stderr. Piping a complete reference to a filter creates a new job with <code>source</code> pointing back to the original.</p>
+      <p>In joined Bash, give <code>b</code> the exact reference from a job receipt. Press Tab after <code>b %41.</code> to see retained streams. Use the actual job number in this home.</p>
+      <pre data-label="Inside Blush · main"><code>b %41
+b %41.err | tail -n 10
+b --json %41.err</code></pre>
+      <p>A terminal shows a 4,096-byte preview with controls escaped. Bash pipes and redirects receive complete saved bytes. JSON returns a window. Bare <code>%41</code> belongs to Bash job control.</p>
+      <p>In the native editor or <code>-c</code>, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its saved stdout and stderr. Piping a complete reference to a native filter creates a new job with <code>source</code> pointing back to the original.</p>
       <p>Use the ID on the failed job’s row. If <code>jobs</code> shows <code>%15  launch failed  %15.err  @local  make</code>, read <code>%15.err</code>. Job <code>%1</code> could be a successful <code>clear</code> with empty stderr. An <code>exit 127</code> row means the program ran and returned 127. Agents can check <code>outcome.reason</code>, <code>err.ref</code> and <code>err.state</code> in the JSON report.</p>
       <pre><code>./blush -c '%41.err | tail -n 10'
 ./blush output 41 err tail 4096

@@ -24,6 +24,12 @@ priv const STREAMS: Vec<str> = ["out", "err"]
 
 priv fn stream_ref(id: u64, stream: str) -> str { "%$id.$stream" }
 
+// Both entry points call this only for an exact .Saved word. No source
+// text from a receipt is ever evaluated by the direct argv interface.
+priv fn saved_address(addr: str) -> Saved fails { Problem } {
+    Saved { job: number(addr[1..addr.len() - 4])?, stream: addr[addr.len() - 3..].clone() }
+}
+
 priv fn check_stream(stream: str) fails { Problem } {
     if !STREAMS.contains(stream) { fail Problem { error: "invalid_stream" } }
 }

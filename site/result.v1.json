@@ -248,7 +248,7 @@
         "ref": {
           "type": "string",
           "pattern": "^%[1-9][0-9]*[.]err$",
-          "description": "Pass this exact reference to -c for aggregate stderr, or use output ID err."
+          "description": "Pass this exact reference as one argument for aggregate stderr, or use output ID err."
         },
         "state": {
           "$ref": "#/$defs/capture"
@@ -265,7 +265,7 @@
         "ref": {
           "type": "string",
           "pattern": "^%[1-9][0-9]*[.]out$",
-          "description": "Pass this exact reference to -c for stdout, or use output ID out."
+          "description": "Pass this exact reference as one argument for stdout, or use output ID out."
         },
         "state": {
           "$ref": "#/$defs/capture"

@@ -39,6 +39,15 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     link = run("describe", "inspect")["result"]
     validate = validator(run(*link["describe"]))
+    for args in [("%4.err", "extra"), ("%4.err | touch ran",), ("%4.log",), ("%task.err",),
+                 ("--id", "fresh", "%4"), ("--timeout-ms", "10", "%4.err"), ("--private", "%4")]:
+        p = subprocess.run([binary, "--json", *args], cwd=root,
+                           env=dict(os.environ, BLUSH_HOME=str(root / "state")),
+                           capture_output=True, timeout=5)
+        assert p.returncode == 1 and not p.stdout and json.loads(p.stderr)["error"] in {
+            "reference_usage", "job_options_only", "private_job_only"
+        }
+    assert not (root / "ran").exists()
     assert not (root / "state").exists()
     rows = ['{"severity":1,"message":"trace-secret"}', '{"severity":2,"message":"invalid return type"}']
     build = ("--id", "compile", "-c", r"printf '%s\n' $1 $2 | "
@@ -91,6 +100,14 @@ with tempfile.TemporaryDirectory() as directory:
     assert b"stage 2: ./missing-tool:" in diagnostic and b"arg-secret" not in diagnostic
     same_code = validate(run("run", "--", "sh", "-c", "exit 127", code=127))
     assert same_code["outcome"]["reason"] == "finished" and missing["outcome"]["reason"] == "launch_error"
+    # Keep the failed job's exact ref even after an unrelated exit 127
+    # and a completely empty diagnostic. No source parsing or new job.
+    before = run("home", "--cursor")
+    address = "%" + str(missing["id"])
+    assert run(address) == missing and run("--rows", address) == run("--rows", "inspect", address)
+    assert data(run(missing["err"]["ref"])) == diagnostic
+    assert not data(run(same_code["err"]["ref"]))
+    assert run("home", "--cursor") == before
     wake = validate(run("await", 0, f"job:{missing['id']}:err:0"), "wake")
     assert data(wake["output"]) == diagnostic and wake["code"] == 127
     assert validate(run("await", 0, "mail:absent", code=124), "wake")["state"] == "timeout"

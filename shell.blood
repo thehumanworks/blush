@@ -107,8 +107,7 @@ priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine,
             .Saved => {
                 if opts.ephemeral { fail Problem { error: "private_job_only" } }
                 let addr = first[0]
-                let id = number(addr[1..addr.len() - 4])?
-                let stream = addr[addr.len() - 3..].clone()
+                let Saved { job: id, stream } = saved_address(addr)?
                 if line.stages.len() == 2 && line.words[1][0].kind == .Peer {
                     return handoff(session, opts, id, stream, line.stages[1])?
                 }

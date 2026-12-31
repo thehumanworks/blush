@@ -21,6 +21,7 @@ Blush  •  a shell for coding agents
   blush peers                               show active labels in this home
   blush await MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...   wait for the first ready source
   blush await MS task:KEY:err:OFFSET job:ID:out:OFFSET mail   read a window and resume with next
+  blush %41.err                              read a saved stream. Use %41 to inspect the job
   blush bash [ARG...]                       pass a script or -c program to Bash
   blush --native                            native editor, %names and live notices
   blush [options] run -- PROGRAM ARG...     literal arguments
@@ -176,6 +177,7 @@ priv fn guidance(error: str) -> str {
         "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
         "await_usage" => "Use await TIMEOUT_MS with up to 20 sources. Try await 30000 team:review task:build:err:0 job:7 or see help await.",
         "no_attachment" => "No matching attachment. Read the message first. Use out or err for a stream, stderr for a stage.",
+        "reference_usage" => "Pass one numeric job reference such as %41, %41.out or %41.err. For named work use task KEY err.",
         "cell_usage" => "Try cell new NAME [--head], fit NEW A B, list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
         "cell_fit_usage" => "Use cell fit NEW A B [C...] with 2 to 128 distinct cells from one project and base.",
         "cell_merge_failed" => "Git could not combine these trees. Check git merge-tree --write-tree support and inspect the input cells.",
@@ -297,10 +299,16 @@ priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let opts = options(mut args)?
+    if !args.is_empty() && args[0].starts_with("%") { return direct_reference(opts, args)? }
     if !args.is_empty() && args[0] == "cell" { return cell_command(opts, move args)? }
     if !args.is_empty() && args[0] == "team" { return team_command(opts, move args)? }
     if !args.is_empty() && args[0] == "await" { return await_command(opts, args)? }
-    if args.len() == 1 && args[0] == "__commands" { return session_commands()? }
+    if args.len() == 1 && (args[0] == "__commands" || args[0] == "__topics") {
+        return session_commands(args[0] == "__topics")?
+    }
+    if args.len() == 2 && !opts.ephemeral && (args[0] == "__refs" || args[0] == "__ids") {
+        return session_refs(args[1], args[0] == "__ids")?
+    }
     if args.len() == 1 && !opts.ephemeral {
         if args[0] == "__cells" || args[0] == "__team_peers" {
             let team = team_home()?
