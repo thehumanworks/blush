@@ -1,0 +1,101 @@
+namespace blush
+
+// A focused lookup returns the same object that appears under
+// describe records. The two examples have different quoting rules.
+@derive(std.Json)
+priv struct RecordSpec {
+    schema_version: u64 = 1,
+    command: str = "records",
+    operation: str,
+    arguments: Vec<ArgumentSpec> = [],
+    summary: str,
+    input: str = "UTF-8 JSON Lines, up to 1 MiB per line and 32 nested containers",
+    output: str,
+    errors: Vec<str>,
+    example: str,
+    shell_example: str,
+    @std.Json(omit_empty) shell_note: str = "",
+}
+
+priv const RECORD_FIELD: ArgumentSpec = ArgumentSpec { name: "field" }
+priv const RECORD_POINTER: ArgumentSpec = ArgumentSpec { name: "pointer" }
+priv const RECORD_JSON: ArgumentSpec = ArgumentSpec { name: "json" }
+
+priv const RECORD_OPERATIONS: Vec<RecordSpec> = [
+    RecordSpec {
+        operation: "each", summary: "Expand each array one level. Skip this for a stream of objects.",
+        input: "JSON Lines with an array on every line",
+        output: "One JSON line per element, in order. Empty arrays emit nothing.",
+        errors: ["expected_array", "invalid_json", "invalid_utf8", "record_too_large"],
+        example: "records each", shell_example: r#"printf '%s\n' '[1,2]' | blush records each"#,
+    },
+    RecordSpec {
+        operation: "get", arguments: [RECORD_FIELD], summary: "Read a literal object key. A missing key stops the filter.",
+        output: "One JSON value per line. The last duplicate key wins. Strings retain JSON quotes.",
+        errors: ["missing_field", "invalid_json", "invalid_utf8", "record_too_large"],
+        example: "records get path", shell_example: r#"printf '%s\n' '{"path":"a b"}' | blush records get path"#,
+    },
+    RecordSpec {
+        operation: "where", arguments: [RECORD_FIELD, RECORD_JSON],
+        summary: "Keep objects whose literal key equals JSON. Skip missing keys.",
+        output: "Whole matching rows as JSON Lines. Quote a string as JSON and pass it as one argument.",
+        errors: ["invalid_json", "invalid_utf8", "record_too_large"],
+        example: r#"records where status '"??"'"#,
+        shell_note: "Replace %41.out with the saved Git change rows' out.ref. Pass the JSON string as $$1.",
+        shell_example: "blush --json -c '%41.out | records where status $$1 | records get path' '\"??\"'",
+    },
+    RecordSpec {
+        operation: "at", arguments: [RECORD_POINTER],
+        summary: "Read a JSON Pointer. A missing path stops the filter.",
+        output: "One JSON value per line. Array indices start at zero. Escape / as ~1 and ~ as ~0.",
+        errors: ["invalid_pointer", "missing_field", "invalid_json", "invalid_utf8", "record_too_large"],
+        example: "records at /jobs/0/id", shell_example: r#"printf '%s\n' '{"jobs":[{"id":7}]}' | blush records at /jobs/0/id"#,
+    },
+    RecordSpec {
+        operation: "match", arguments: [RECORD_POINTER, RECORD_JSON],
+        summary: "Keep rows whose JSON Pointer equals JSON. Skip missing paths.",
+        output: "Whole matching rows as JSON Lines. Array indices start at zero. Escape / as ~1 and ~ as ~0.",
+        errors: ["invalid_pointer", "invalid_json", "invalid_utf8", "record_too_large"],
+        example: "records match /outcome/code 1",
+        shell_example: r#"printf '%s\n' '{"outcome":{"code":1}}' | blush records match /outcome/code 1"#,
+    },
+    RecordSpec {
+        operation: "count", summary: "Count valid JSON lines after reading the whole stream.",
+        output: "One integer at EOF, including zero for an empty stream.",
+        errors: ["invalid_json", "invalid_utf8", "record_too_large"],
+        example: "records count", shell_example: r#"printf '%s\n' true null | blush records count"#,
+    },
+    RecordSpec {
+        operation: "git-status", summary: "Decode NUL-delimited Git status with both paths of a rename or copy.",
+        input: "git status --porcelain=v1 -z without branch headers",
+        output: "JSON Lines with status (two characters), path and original_path (null except for renames and copies). Paths are strings or base64 objects. Use records get path before records paths0.",
+        errors: ["invalid_git_status", "incomplete_git_status", "record_too_large", "failed_source", "redirected_source"],
+        example: "records git-status",
+        shell_note: "Run in a Git checkout. Check the entire job succeeded before using its out.ref.",
+        shell_example: "blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'",
+    },
+    RecordSpec {
+        operation: "paths0", summary: "Export a checked list of path values as NUL-terminated bytes.",
+        input: "JSON Lines of nonempty strings or objects with only a standard base64 field. Reject embedded NUL. Use records get path first for Git change rows.",
+        output: "One NUL after each name, up to 1 MiB total. All paths are validated before writing. Empty input emits nothing. Check the producer before taking action.",
+        errors: ["invalid_path", "paths_too_large", "binary_terminal", "invalid_json", "invalid_utf8", "record_too_large", "failed_source", "redirected_source"],
+        example: "records paths0 | wc -c",
+        shell_note: "Replace %42.out with the successful selection's out.ref. Run at the repository root.",
+        shell_example: "blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'",
+    },
+]
+
+priv fn record_signature(spec: RecordSpec) -> str {
+    "${spec.operation}${argument_usage(spec.arguments)}"
+}
+
+priv fn record_help(spec: RecordSpec) -> str {
+    let text = "records ${record_signature(spec)}\n${spec.summary}\n\n"
+    text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n")
+    text.push("  Errors   ${std.text.join(spec.errors, ", ")}\n")
+    text.push("\nBlush pipeline\n  ${spec.example}\n")
+    text.push("\nFrom a calling shell\n")
+    if !spec.shell_note.is_empty() { text.push("${spec.shell_note}\n") }
+    text.push("  ${spec.shell_example}\n")
+    text
+}

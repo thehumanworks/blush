@@ -72,3 +72,46 @@ test "unknown commands and malformed names have one discovery diagnostic" {
         std.test.fail_msg("unexpected descriptor for $name")
     }
 }
+
+test "every advertised operation has a unique and executable filter signature" {
+    let spec = describe_command("records")?
+    let names: Vec<str> = []
+    let seen = Set.new<str>()
+    for op in spec.operations {
+        assert seen.insert(op.operation.clone())
+        names.push(op.operation.clone())
+        let line = parse_line(op.example)?
+        let stage = line.stages[0]
+        assert stage[0] == op.command && stage[1] == op.operation
+        assert stage.len() == 2 + op.arguments.len()
+        let _ = record_op(stage)?
+        assert !op.errors.is_empty() && !op.input.is_empty() && !op.output.is_empty()
+        let help = record_help(op)
+        assert help.contains(op.example) && help.contains(op.shell_example)
+        assert command_usage(spec).contains(record_signature(op))
+        for verb in ["describe", "help"] {
+            let lookup = parse_line("$verb records ${op.operation}")?
+            assert lookup.stages[0].len() == 3
+        }
+    }
+    assert names == spec.arguments[0].choices && names == RECORD_OPS
+}
+
+test "a partial operation is completable while a misspelling or extra operand is invalid" {
+    for verb in ["help", "describe"] {
+        for op in RECORD_OPS {
+            let line = "$verb records "
+            for n in 1..op.len() {
+                let parsed = inspect_template("$line${op[..n]}")
+                if parsed.diagnostic is .Some(issue) {
+                    assert issue.incomplete && issue.start == line.len() && issue.end == line.len() + n
+                }
+                assert parsed.completion is .Some(slot) && slot.argument == 2
+            }
+            for invalid in ["$line$op?", "$line$op extra", "$verb git $op"] {
+                let parsed = inspect_template(invalid)
+                assert parsed.diagnostic is .Some(issue) && !issue.incomplete
+            }
+        }
+    }
+}

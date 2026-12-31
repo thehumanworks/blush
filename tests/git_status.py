@@ -108,7 +108,18 @@ with tempfile.TemporaryDirectory() as directory:
     assert list(map(json.loads, ignored.splitlines())) == expected + [row("!!", "ignored")]
     assert not (root / "state").exists()
 
-    current = report("--rows", "-c", status + decode)
+    # Execute the calling-shell examples from the public descriptors. Substitute
+    # only the returned numeric receipts. Never put path values into shell text.
+    (root / "blush").symlink_to(binary)
+
+    def example(op, ref=None):
+        command = report("describe", "records", op)["shell_example"]
+        if ref:
+            command = command.replace("%41.out" if op == "where" else "%42.out", ref)
+        return json.loads(subprocess.check_output(["sh", "-ec", command], cwd=repo, env=env,
+                                                  stdin=subprocess.DEVNULL, timeout=10))
+
+    current = example("git-status")
     assert current["out"]["rows_state"] == "complete" and current["out"]["rows"] == expected, current
     saved = report("-c", status)
     ref = saved["out"]["ref"]
@@ -154,6 +165,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert run("-c", export) == b"".join(path + b"\0" for path in paths)
     assert run("-c", ref) == raw and not (root / "invoked").exists()
     decoy.unlink()
+    filtered = example("where", current["out"]["ref"])
+    assert list(map(json.loads, run("-c", filtered["out"]["ref"]).splitlines())) == selected
+    attributes = example("paths0", filtered["out"]["ref"])
+    assert run("-c", attributes["out"]["ref"]) == b"".join(
+        path + b"\0diff\0unspecified\0" for path in paths)
     assert run("-c", export + " | git check-attr -z --stdin blush-test") == b"".join(
         path + b"\0blush-test\0unspecified\0" for path in paths)
     assert not (repo / "injected").exists()

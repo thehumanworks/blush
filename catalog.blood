@@ -23,6 +23,7 @@ priv struct CommandSpec {
     output: str,
     effects: Vec<str> = [],
     example: str,
+    @std.Json(omit_empty) operations: Vec<RecordSpec> = [],
 }
 
 priv const JOB_ARG: ArgumentSpec = ArgumentSpec { name: "job" }
@@ -63,6 +64,7 @@ priv fn overview() -> Overview {
 }
 priv const MESSAGE_ARG: ArgumentSpec = ArgumentSpec { name: "message" }
 priv const NAME_ARG: ArgumentSpec = ArgumentSpec { name: "name", required: false }
+priv const OPERATION_ARG: ArgumentSpec = ArgumentSpec { name: "operation", required: false, choices: RECORD_OPS }
 priv const EXTRA_ARGS: ArgumentSpec = ArgumentSpec { name: "arg", required: false, variadic: true }
 priv const REQUEST_ID: CommandSpec = CommandSpec {
     name: "--id", kind: "option", arguments: [ArgumentSpec { name: "key" }],
@@ -101,8 +103,8 @@ priv const COMMANDS: Vec<CommandSpec> = [
                     ArgumentSpec { name: "offset" }, ArgumentSpec { name: "length" }, ArgumentSpec { name: "ttl_ms" }],
         input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
         effects: ["reconcile jobs", "read capture", "serve selected bytes", "audit on stderr"], example: "blush grant %41 err 0 128 60000" },
-    CommandSpec { name: "records", kind: "filter", summary: "Use literal keys with get and where. With a JSON Pointer, at selects a nested value and match keeps matching rows. Use records git-status to decode git status --porcelain=v1 -z.",
-        arguments: [ArgumentSpec { name: "operation", required: false, choices: RECORD_OPS },
+    CommandSpec { name: "records", kind: "filter", summary: "Filter JSON Lines by literal key or JSON Pointer. Use records git-status for git status --porcelain=v1 -z. See help records OPERATION or describe records OPERATION for inputs, errors and examples.",
+        operations: RECORD_OPERATIONS, arguments: [OPERATION_ARG,
                     ArgumentSpec { name: "field", required: false }, ArgumentSpec { name: "value", required: false }],
         input: "JSON Lines, or NUL-delimited Git porcelain v1 for git-status",
         output: "JSON Lines except for paths0. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes. Use records get path | records paths0 to emit NUL-terminated bytes (1 MiB total).",
@@ -167,10 +169,10 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "skills", summary: "List built-in agent workflows or read one as SKILL.md. Reading instructions does not execute them.",
         arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW] }],
         output: "names and descriptions, or a portable skill document. With --json the document is in markdown.", example: "skills blush-triage" },
-    CommandSpec { name: "help", summary: "Show command help. Use help refs for saved streams and handoffs.",
-        arguments: [NAME_ARG], output: "help text or JSON descriptions", example: "help output" },
-    CommandSpec { name: "describe", summary: "Describe one command or list the catalog.",
-        arguments: [NAME_ARG], output: "versioned command descriptions", example: "describe git" },
+    CommandSpec { name: "help", summary: "Show command help. Use help refs for saved streams. Only records accepts an operation.",
+        arguments: [NAME_ARG, OPERATION_ARG], output: "help text or JSON descriptions", example: "help records where" },
+    CommandSpec { name: "describe", summary: "Describe one command or list the catalog. Only records accepts an operation.",
+        arguments: [NAME_ARG, OPERATION_ARG], output: "versioned command and operation descriptions", example: "describe records paths0" },
     CommandSpec { name: "complete", summary: "Suggest completions without executing the line.",
         options: ["--local"], arguments: [ArgumentSpec { name: "line" }], output: "completion candidates",
         effects: ["read local context with --local"], example: "complete 'git st'" },
@@ -222,7 +224,14 @@ priv fn argument_usage(args: Vec<ArgumentSpec>) -> str {
 
 priv fn command_usage(spec: CommandSpec) -> str {
     if spec.kind == "syntax" { return "%JOB    %JOB.out    %JOB.err    %JOB.STREAM | @PEER [NOTE]" }
-    if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | at POINTER | match POINTER JSON | count | git-status | paths0]" }
+    if spec.name == "records" {
+        let forms: Vec<str> = []
+        for op in spec.operations { forms.push(record_signature(op)) }
+        return "records [${std.text.join(forms, " | ")}]"
+    }
+    if spec.name == "help" || spec.name == "describe" {
+        return "${spec.name} [NAME]\n${spec.name} records OPERATION"
+    }
     if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"

@@ -231,7 +231,7 @@
     "schema_version": 1,
     "name": "records",
     "kind": "filter",
-    "summary": "Use literal keys with get and where. With a JSON Pointer, at selects a nested value and match keeps matching rows. Use records git-status to decode git status --porcelain=v1 -z.",
+    "summary": "Filter JSON Lines by literal key or JSON Pointer. Use records git-status for git status --porcelain=v1 -z. See help records OPERATION or describe records OPERATION for inputs, errors and examples.",
     "options": [],
     "arguments": [
       {
@@ -269,7 +269,198 @@
     "input": "JSON Lines, or NUL-delimited Git porcelain v1 for git-status",
     "output": "JSON Lines except for paths0. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes. Use records get path | records paths0 to emit NUL-terminated bytes (1 MiB total).",
     "effects": [],
-    "example": "records match /outcome/code 1"
+    "example": "records match /outcome/code 1",
+    "operations": [
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "each",
+        "arguments": [],
+        "summary": "Expand each array one level. Skip this for a stream of objects.",
+        "input": "JSON Lines with an array on every line",
+        "output": "One JSON line per element, in order. Empty arrays emit nothing.",
+        "errors": [
+          "expected_array",
+          "invalid_json",
+          "invalid_utf8",
+          "record_too_large"
+        ],
+        "example": "records each",
+        "shell_example": "printf '%s\\n' '[1,2]' | blush records each"
+      },
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "get",
+        "arguments": [
+          {
+            "name": "field",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          }
+        ],
+        "summary": "Read a literal object key. A missing key stops the filter.",
+        "input": "UTF-8 JSON Lines, up to 1 MiB per line and 32 nested containers",
+        "output": "One JSON value per line. The last duplicate key wins. Strings retain JSON quotes.",
+        "errors": [
+          "missing_field",
+          "invalid_json",
+          "invalid_utf8",
+          "record_too_large"
+        ],
+        "example": "records get path",
+        "shell_example": "printf '%s\\n' '{\"path\":\"a b\"}' | blush records get path"
+      },
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "where",
+        "arguments": [
+          {
+            "name": "field",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          },
+          {
+            "name": "json",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          }
+        ],
+        "summary": "Keep objects whose literal key equals JSON. Skip missing keys.",
+        "input": "UTF-8 JSON Lines, up to 1 MiB per line and 32 nested containers",
+        "output": "Whole matching rows as JSON Lines. Quote a string as JSON and pass it as one argument.",
+        "errors": [
+          "invalid_json",
+          "invalid_utf8",
+          "record_too_large"
+        ],
+        "example": "records where status '\"??\"'",
+        "shell_example": "blush --json -c '%41.out | records where status $1 | records get path' '\"??\"'",
+        "shell_note": "Replace %41.out with the saved Git change rows' out.ref. Pass the JSON string as $1."
+      },
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "at",
+        "arguments": [
+          {
+            "name": "pointer",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          }
+        ],
+        "summary": "Read a JSON Pointer. A missing path stops the filter.",
+        "input": "UTF-8 JSON Lines, up to 1 MiB per line and 32 nested containers",
+        "output": "One JSON value per line. Array indices start at zero. Escape / as ~1 and ~ as ~0.",
+        "errors": [
+          "invalid_pointer",
+          "missing_field",
+          "invalid_json",
+          "invalid_utf8",
+          "record_too_large"
+        ],
+        "example": "records at /jobs/0/id",
+        "shell_example": "printf '%s\\n' '{\"jobs\":[{\"id\":7}]}' | blush records at /jobs/0/id"
+      },
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "match",
+        "arguments": [
+          {
+            "name": "pointer",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          },
+          {
+            "name": "json",
+            "required": true,
+            "choices": [],
+            "hints": [],
+            "variadic": false
+          }
+        ],
+        "summary": "Keep rows whose JSON Pointer equals JSON. Skip missing paths.",
+        "input": "UTF-8 JSON Lines, up to 1 MiB per line and 32 nested containers",
+        "output": "Whole matching rows as JSON Lines. Array indices start at zero. Escape / as ~1 and ~ as ~0.",
+        "errors": [
+          "invalid_pointer",
+          "invalid_json",
+          "invalid_utf8",
+          "record_too_large"
+        ],
+        "example": "records match /outcome/code 1",
+        "shell_example": "printf '%s\\n' '{\"outcome\":{\"code\":1}}' | blush records match /outcome/code 1"
+      },
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "count",
+        "arguments": [],
+        "summary": "Count valid JSON lines after reading the whole stream.",
+        "input": "UTF-8 JSON Lines, up to 1 MiB per line and 32 nested containers",
+        "output": "One integer at EOF, including zero for an empty stream.",
+        "errors": [
+          "invalid_json",
+          "invalid_utf8",
+          "record_too_large"
+        ],
+        "example": "records count",
+        "shell_example": "printf '%s\\n' true null | blush records count"
+      },
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "git-status",
+        "arguments": [],
+        "summary": "Decode NUL-delimited Git status with both paths of a rename or copy.",
+        "input": "git status --porcelain=v1 -z without branch headers",
+        "output": "JSON Lines with status (two characters), path and original_path (null except for renames and copies). Paths are strings or base64 objects. Use records get path before records paths0.",
+        "errors": [
+          "invalid_git_status",
+          "incomplete_git_status",
+          "record_too_large",
+          "failed_source",
+          "redirected_source"
+        ],
+        "example": "records git-status",
+        "shell_example": "blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'",
+        "shell_note": "Run in a Git checkout. Check the entire job succeeded before using its out.ref."
+      },
+      {
+        "schema_version": 1,
+        "command": "records",
+        "operation": "paths0",
+        "arguments": [],
+        "summary": "Export a checked list of path values as NUL-terminated bytes.",
+        "input": "JSON Lines of nonempty strings or objects with only a standard base64 field. Reject embedded NUL. Use records get path first for Git change rows.",
+        "output": "One NUL after each name, up to 1 MiB total. All paths are validated before writing. Empty input emits nothing. Check the producer before taking action.",
+        "errors": [
+          "invalid_path",
+          "paths_too_large",
+          "binary_terminal",
+          "invalid_json",
+          "invalid_utf8",
+          "record_too_large",
+          "failed_source",
+          "redirected_source"
+        ],
+        "example": "records paths0 | wc -c",
+        "shell_example": "blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'",
+        "shell_note": "Replace %42.out with the successful selection's out.ref. Run at the repository root."
+      }
+    ]
   },
   {
     "schema_version": 1,
@@ -895,13 +1086,29 @@
     "schema_version": 1,
     "name": "help",
     "kind": "builtin",
-    "summary": "Show command help. Use help refs for saved streams and handoffs.",
+    "summary": "Show command help. Use help refs for saved streams. Only records accepts an operation.",
     "options": [],
     "arguments": [
       {
         "name": "name",
         "required": false,
         "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "operation",
+        "required": false,
+        "choices": [
+          "each",
+          "get",
+          "where",
+          "at",
+          "match",
+          "count",
+          "git-status",
+          "paths0"
+        ],
         "hints": [],
         "variadic": false
       }
@@ -910,13 +1117,13 @@
     "input": "none",
     "output": "help text or JSON descriptions",
     "effects": [],
-    "example": "help output"
+    "example": "help records where"
   },
   {
     "schema_version": 1,
     "name": "describe",
     "kind": "builtin",
-    "summary": "Describe one command or list the catalog.",
+    "summary": "Describe one command or list the catalog. Only records accepts an operation.",
     "options": [],
     "arguments": [
       {
@@ -925,13 +1132,29 @@
         "choices": [],
         "hints": [],
         "variadic": false
+      },
+      {
+        "name": "operation",
+        "required": false,
+        "choices": [
+          "each",
+          "get",
+          "where",
+          "at",
+          "match",
+          "count",
+          "git-status",
+          "paths0"
+        ],
+        "hints": [],
+        "variadic": false
       }
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "versioned command descriptions",
+    "output": "versioned command and operation descriptions",
     "effects": [],
-    "example": "describe git"
+    "example": "describe records paths0"
   },
   {
     "schema_version": 1,

@@ -191,7 +191,8 @@ pre code { font: inherit; }
 #catalog summary { display: flex; align-items: center; padding: 13px 0; gap: 8px; }
 #catalog summary::-webkit-details-marker { display: none; }
 #catalog summary::before { content: "+"; font: 19px var(--mono); color: var(--muted); width: 24px; }
-#catalog [open] summary::before { content: "−"; }
+#catalog [open] > summary::before { content: "−"; }
+#catalog details details { margin-left: 12px; }
 #catalog summary code { font-size: 16px; background: none; color: var(--ink); }
 #catalog small { margin-left: auto; color: var(--muted); font: 12px var(--mono); }
 

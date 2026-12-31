@@ -190,6 +190,7 @@ priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
         "stream" => check_stream(value)?,
         "stage" => { let _ = stage_number(value)? }
         "skill" if !arg.choices.contains(value) => fail Problem { error: "unknown_skill" },
+        "operation" if !arg.choices.contains(value) => fail Problem { error: "unknown_operation" },
         "cursor" | "timeout_ms" => { let _ = number(value)? }
         "offset" if !arg.hints.contains(value) => { let _ = number(value)? }
         "limit" => { check_limit(number(value)?)? }
@@ -213,6 +214,8 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         if first == 2 && variable_word(words[1]) { return bad_word("dynamic_command", words[1]) }
         let positional = if first == 2 && !spec.arguments_with_option.is_empty() { spec.arguments_with_option } else { spec.arguments }
         let count = args.len() - first
+        if (spec.name == "help" || spec.name == "describe") && count > 1 && args[1] != "records" &&
+           !(symbolic && variable_word(words[1])) { return bad_word("usage", words[2]) }
         if count < positional.len() && positional[count].required {
             return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
         }

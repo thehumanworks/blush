@@ -41,6 +41,49 @@ with tempfile.TemporaryDirectory() as directory:
     assert catalog == json.loads(published.read_text(encoding="utf-8")), (
         "Refresh the docs with ./blush --json describe | python3 -m json.tool --indent 2 > site/catalog.json"
     )
+    records = call("describe", "records")
+    operations = {op["operation"]: op for op in records["operations"]}
+    assert list(operations) == records["arguments"][0]["choices"]
+    for prefix in ["records ", "help records ", "describe records "]:
+        choices = call("complete", prefix)["items"]
+        assert [(c["value"], c["summary"]) for c in choices] == [
+            (name, op["summary"]) for name, op in operations.items()]
+    assert not values("help git ") and not values("describe records count ")
+    for name, op in operations.items():
+        assert call("describe", "records", name) == call("-c", "help records " + name) == op
+        assert call("--private", "records", "--help", name) == op
+        text = call("help", "records", name, plain=True)
+        for key in ("summary", "input", "output", "example", "shell_example"):
+            assert op[key].encode() in text
+        assert all(error.encode() in text for error in op["errors"])
+    for op in ("git-status", "paths0"):
+        assert {"redirected_source", "failed_source"} <= set(operations[op]["errors"])
+    for form in [("records", "--help"), ("help", "records"), ("describe", "records")]:
+        assert call("--timeout-ms", "50", *form, "where") == operations["where"]
+        assert call("--id", "test", *form, "where", code=1)["error"] == "job_options_only"
+    assert call("--timeout-ms", "50", "records", "count", code=1)["error"] == "job_options_only"
+    # A lookup works with no home or search path and leaves stdin untouched.
+    for args in (["describe", "records", "where"], ["-c", "help records where"],
+                 ["records", "--help", "where"]):
+        with tempfile.TemporaryFile() as source:
+            source.write(b'{"x":1}\n')
+            source.seek(0)
+            data = subprocess.check_output([binary, "--private", "--json", *args], cwd=root,
+                                           env={}, stdin=source, timeout=5)
+            assert source.tell() == 0 and json.loads(data) == operations["where"]
+    assert call("help", "paths0", code=1)["error"] == "unknown_command"
+    assert call("describe", "records", "bad", code=1)["error"] == "unknown_operation"
+    assert call("parse", "help records wh", code=1)["diagnostic"]["incomplete"]
+    assert call("parse", "describe records bad", code=1)["diagnostic"] == dict(
+        error="unknown_operation", start=17, end=20, incomplete=False)
+    assert call("records", "--help") == records
+    (root / "blush").symlink_to(binary)
+    for name, rows in {"each": [1, 2], "get": ["a b"], "at": [7],
+                       "match": [{"outcome": {"code": 1}}], "count": [2]}.items():
+        data = subprocess.check_output(["sh", "-ec", operations[name]["shell_example"]],
+                                       cwd=root, env=env, stdin=subprocess.DEVNULL, timeout=5)
+        assert list(map(json.loads, data.splitlines())) == rows
+    assert not home.exists()
     assert call("describe", "refs") == call("help", "%41.err") == call("help", "@lin")
     assert call("describe", "refs") == call("help", "%tests.err")
     assert "& %tests" in call("describe", "script")["summary"]
@@ -201,6 +244,8 @@ with tempfile.TemporaryDirectory() as directory:
     for invalid in ["%1.err | @lin " + "x" * 16400, "%1.err | @lin '" + '"' * 8400 + "'",
                     "jobs --history -1", "jobs --history 18446744073709551616", "jobs --history 1 2",
                     "inspect --id", "inspect --id a b", "true || inspect --id bad/key",
+                    "help records bad", "describe records count extra", "false && help git paths0",
+                    "true || describe records wh", "cat | records --help",
                     "wait --any", "wait --any 0", "wait --any -1 2", "wait --any 0 1 2 %bad",
                     "echo hi | @lin", "%1.err | @lin one two", "exit", "send @lin id 1",
                     "send lin id nope", "output 1 invalid", "output 1 out 0 0", "wait 1 2"]:

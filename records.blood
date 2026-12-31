@@ -101,8 +101,12 @@ priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "at", "match", "count
 
 priv fn path_filter(op: str) -> bool { op == "git-status" || op == "paths0" }
 
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn record_arity(op: str) -> u64 {
-    match op { "each" | "count" | "git-status" | "paths0" => 2, "get" | "at" => 3, "where" | "match" => 4, _ => 0 }
+    for spec in RECORD_OPERATIONS {
+        if op == spec.operation { return 2 + spec.arguments.len() }
+    }
+    0
 }
 
 priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {

@@ -583,6 +583,19 @@ the user. Local queries read a directory or bounded indexes only when needed.
 The filesystem provider collects a full listing before filtering, so latency
 can still depend on directory size.
 
+[Record operation descriptions](../record_catalog.blood) provide argument
+counts for parsing, completion summaries and the `records.operations`
+entries in the published catalog. A scoped lookup returns just that entry.
+This keeps the top-level command namespace unchanged. Operation names only
+have this meaning after `records`. The direct CLI accepts `records --help`
+before reading stdin. The pipeline parser rejects this spelling so help
+text cannot reach a data consumer accidentally.
+
+The [catalog checks](../catalog_tests.blood) compare the ordered operation
+names to the public choices and parse every example into the actual filter.
+The [discovery](../tests/discovery.py) and [Git](../tests/git_status.py)
+fixtures run the calling-shell examples, including the two saved references.
+
 [Bundled skills](../skills.blood) are compiled into the executable.
 The index and Markdown frontmatter use the same name and description.
 The lookup accepts only catalog names. Direct discovery and a standalone

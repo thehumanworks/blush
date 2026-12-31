@@ -139,7 +139,9 @@ function revealAnchor() {
   const target = document.getElementById(location.hash.slice(1));
   if (!target) return;
   if (platforms.includes(target)) platform(target.id);
-  if (target.tagName === 'DETAILS') target.open = true;
+  for (let panel = target.closest('details'); panel; panel = panel.parentElement.closest('details')) {
+    panel.open = true;
+  }
   target.scrollIntoView();
   trackSection();
 }
@@ -160,7 +162,7 @@ const index = all('h1,h2,h3,h4').map(heading => {
 
 function usage(entry) {
   if (entry.name === 'home') return 'home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]';
-  if (entry.name === 'records') return 'records [each | get FIELD | where FIELD JSON | at POINTER | match POINTER JSON | count | git-status | paths0]';
+  if (entry.name === 'help' || entry.name === 'describe') return entry.name + ' [NAME]\n' + entry.name + ' records OPERATION';
   function signature(args) {
     let brackets = 0;
     const words = args.map(arg => {
@@ -173,6 +175,9 @@ function usage(entry) {
     });
     return words.join(' ') + ']'.repeat(brackets);
   }
+  const operation = op => (op.operation + ' ' + signature(op.arguments)).trim();
+  if (entry.operations) return entry.name + ' [' + entry.operations.map(operation).join(' | ') + ']';
+  if (entry.operation) return entry.command + ' ' + operation(entry);
   const name = entry.kind === 'cli' ? 'blush ' + entry.name : entry.name;
   const base = (name + ' ' + signature(entry.arguments)).trim();
   if (entry.arguments_with_option.length) {
@@ -183,33 +188,46 @@ function usage(entry) {
   return base;
 }
 
+function addCommand(parent, entry) {
+  const title = entry.operation ? entry.command + ' ' + entry.operation : entry.name;
+  const kind = entry.operation ? 'operation' : entry.kind;
+  const details = element('details');
+  details.id = 'cmd-' + title.replace(' ', '-');
+  const summary = element('summary');
+  summary.append(element('code', title));
+  permalink(summary, details.id);
+  summary.append(element('small', kind));
+  details.append(summary, element('p', entry.summary));
+  const info = element('dl');
+  const syntax = element('dd');
+  syntax.append(element('code', usage(entry)));
+  info.append(element('dt', 'Usage'), syntax);
+  for (const [label, value] of [
+    ['Input', entry.input], ['Output', entry.output],
+    entry.operation ? ['Errors', entry.errors.join(', ')] : ['Effects', entry.effects.join(', ') || 'none']
+  ]) info.append(element('dt', label), element('dd', value));
+  const example = element('pre');
+  example.dataset.label = entry.operation ? 'Blush pipeline' : ['cli','external'].includes(entry.kind) ? 'Shell' : 'Blush prompt';
+  example.append(element('code', entry.example));
+  details.append(info, example);
+  snippet(example);
+  if (entry.shell_example) {
+    if (entry.shell_note) details.append(element('p', entry.shell_note));
+    const shell = element('pre');
+    shell.append(element('code', entry.shell_example));
+    details.append(shell);
+    snippet(shell);
+  }
+  parent.append(details);
+  if (location.hash === '#' + details.id) revealAnchor();
+  index.push({id: details.id, title, context: 'Command · ' + kind, body: details.textContent});
+  for (const op of entry.operations || []) addCommand(details, op);
+}
+
 async function loadCommands() {
   const response = await fetch('catalog.json');
   if (!response.ok) throw Error('Catalog unavailable');
-  for (const entry of await response.json()) {
-    const details = element('details');
-    details.id = 'cmd-' + entry.name;
-    const summary = element('summary');
-    summary.append(element('code', entry.name));
-    permalink(summary, details.id);
-    summary.append(element('small', entry.kind));
-    details.append(summary, element('p', entry.summary));
-    const info = element('dl');
-    const syntax = element('dd');
-    syntax.append(element('code', usage(entry)));
-    info.append(element('dt', 'Usage'), syntax);
-    for (const [label, value] of [
-      ['Input', entry.input], ['Output', entry.output], ['Effects', entry.effects.join(', ') || 'none']
-    ]) info.append(element('dt', label), element('dd', value));
-    const example = element('pre');
-    example.dataset.label = ['cli','external'].includes(entry.kind) ? 'Shell' : 'Blush prompt';
-    example.append(element('code', entry.example));
-    details.append(info, example);
-    snippet(example);
-    $('#catalog').append(details);
-    if (location.hash === '#' + details.id) revealAnchor();
-    index.push({id: details.id, title: entry.name, context: 'Command · ' + entry.kind, body: details.textContent});
-  }
+  for (const entry of await response.json()) addCommand($('#catalog'), entry);
   if (location.hash === '#releases' || location.hash === '#trust' || $('#trust').contains($(':target'))) revealAnchor();
   if (dialog.open) results();
 }

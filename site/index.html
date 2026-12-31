@@ -381,9 +381,12 @@ END</code></pre>
 ./blush --json describe inspect
 ./blush --json describe wait
 ./blush --json describe refs
+./blush --json describe records where
 ./blush --json complete '%41.'</code></pre>
       <p>Check each probe’s exit status. Before relying on <code>inspect --id</code> or <code>wait --any</code>, look for that flag in the command’s <code>options</code> array. Older builds may support only the plain command.</p>
       <p><code>describe</code> lists arguments, options, input, output, effects and examples. <code>parse</code> reports syntax and UTF-8 byte spans without running the line. By default <code>complete</code> uses only the catalog and parser. Opt into directory listings and local jobs and mail with <code>complete --local</code>.</p>
+
+      <p>For a single filter, try <a href="#cmd-records-where"><code>help records where</code></a> or <code>./blush records --help where</code>. The JSON result of <code>describe records where</code> has a Blush pipeline fragment in <code>example</code> and a command for a calling shell in <code>shell_example</code>. Check <code>shell_note</code> for any saved references to replace.</p>
 
       <h3 id="skills">Load a built-in skill</h3>
       <p>Read the built-in index and request a workflow by name. <code>blush-triage</code> locates the failed stage of a saved pipeline. <code>blush-follow</code> follows a running job and tracks a readiness marker across byte windows.</p>

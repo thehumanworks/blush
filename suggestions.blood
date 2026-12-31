@@ -335,6 +335,11 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     }
     for spec in COMMANDS {
         if quoted || spec.name != name || spec.kind == "cli" { continue }
+        if (name == "help" || name == "describe") && slot.argument > 1 &&
+           (slot.argument > 2 || line.stages[slot.stage][1] != "records") {
+            result.expected = "end of command"
+            return result
+        }
         if slot.argument > 1 && ((name == "home" && slot.argument >= home_arity(line.stages[slot.stage][1])) ||
            (name == "records" && slot.argument >= record_arity(line.stages[slot.stage][1]))) {
             result.expected = "end of command"
@@ -416,9 +421,13 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                     offer(mut result, skill.info.name, "skill", skill.info.description)
                 }
             }
+        } else if arg.name == "operation" {
+            for op in RECORD_OPERATIONS {
+                if path_filter(op.operation) && jobs_head(line) { continue }
+                if op.operation.starts_with(prefix) { offer(mut result, op.operation, "choice", op.summary) }
+            }
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
             for choice in arg.choices {
-                if name == "records" && path_filter(choice) && jobs_head(line) { continue }
                 if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
             }
             for hint in arg.hints {
@@ -451,6 +460,14 @@ priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
     } else if args.len() == 1 {
         if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(render(HELP, true, false))? }
         else { emit(std.json.encode(COMMANDS), opts.json)? }
+    } else if args.len() == 3 && args[1] == "records" {
+        for op in RECORD_OPERATIONS {
+            if op.operation != args[2] { continue }
+            if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(record_help(op))? }
+            else { emit(std.json.encode(op), opts.json)? }
+            return 0
+        }
+        fail Problem { error: "unknown_operation" }
     } else if args.len() == 2 {
         let spec = describe_command(args[1])?
         if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(command_help(spec))? }

@@ -125,6 +125,31 @@ never run the command under inspection.
 On `main`, `--json` by itself or with `--help` returns a short overview.
 `describe` without a name returns the versioned catalog. `help refs`
 explains the syntax behind a job report's `out` and `err` fields.
+
+To look up one filter, use `help records where` at the Blush prompt. From
+another shell, ask for the same help or request the JSON description.
+
+```sh
+./blush records --help where
+./blush --json describe records where
+./blush --json complete 'records '
+```
+
+The description includes the exact arguments, input, output and common
+errors. Use `example` inside a Blush pipeline and `shell_example` from
+a calling shell with `blush` on PATH. Read `shell_note` when present.
+For example, to select untracked paths from [saved Git rows](#filter-changed-git-paths),
+replace `%41.out` with the scan's `out.ref`. Pass the JSON string as a
+single argument so the quotes around `??` reach the filter.
+
+```sh
+blush --json -c '%41.out | records where status $1 | records get path' '"??"'
+```
+
+For a list, `./blush --json describe records` includes all eight entries
+in `operations`. Older versions can lack that field. The direct CLI accepts
+`records --help` outside a pipeline. Inside Blush, use `help records`.
+
 By default, `complete` consults only the catalog and parser. For example,
 `%41.` offers `%41.out` and `%41.err` even before you create a home. `--local` also allows
 directory listings, recent jobs, live jobs and pending message IDs. Tab uses
