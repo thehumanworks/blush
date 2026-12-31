@@ -41,6 +41,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert not list(root.iterdir())
     assert call("describe", "task")["kind"] == "cli"
     assert call("tasks") == dict(tasks=[], next=None, more=False)
+    # Race first use of a nested home. Even the parent is missing here.
+    home = root / "team" / "project" / "state"
     # Repeated launches by several sessions have a single effect. Shell
     # metacharacters, whitespace, empty values and newlines are data.
     words = ["", "$(touch ran)", "secret a b", ";", "a\nb", "--", "雪"]
@@ -115,3 +117,27 @@ sys.exit(17)
     stale = call("await", "0", "task:42:err:0")
     assert stale["output"]["state"] == "expired" and stale["next"] == []
     assert call(*launch)["id"] == job and (root / "count").read_bytes() == b"."
+
+    # A traversable directory need not be readable for a directory sync.
+    # Stop before admitting work. Once initialized, reads need only search.
+    outer = root / "outer"
+    home = outer / "nested" / "state"
+    home.mkdir(parents=True, mode=0o700)
+    attempt = ["task", "publish", "--", "sh", "-c", "printf + >> effect"]
+    outer.chmod(0o111)
+    try:
+        if not os.access(outer, os.R_OK):
+            call(*attempt, error="store_error: Error.Io")
+            assert not (home / "mail-v1" / "CURRENT").exists()
+            assert not (root / "effect").exists()
+    finally:
+        outer.chmod(0o700)
+    accepted = call(*attempt)
+    assert call("task", "publish", "wait")["id"] == accepted["id"]
+    outer.chmod(0o111)
+    try:
+        assert call(*attempt)["duplicate"] and (root / "effect").read_bytes() == b"+"
+    finally:
+        outer.chmod(0o700)
+
+print("Concurrent first launch, task recovery, lossless arguments and retention passed.")

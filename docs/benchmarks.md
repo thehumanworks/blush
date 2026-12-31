@@ -400,8 +400,38 @@ initialized empty one. In a separate traced experiment, delaying each
 call by 6 ms increased the median fresh launch by 129 ms and the
 initialized launch by 55 ms. The direct child changed by 0.33 ms.
 Tracing adds overhead. The original [251 ms block](https://github.com/thehumanworks/blush/issues/85)
-did not recur, so its cause remains open. [#86](https://github.com/thehumanworks/blush/issues/86)
-tracks recovery tests before any change to the write path.
+did not recur, so its cause remains open.
+
+#### First-use recovery
+
+For [#86](https://github.com/thehumanworks/blush/issues/86), I compared
+the previous build at `8f05565` (A) with the [parent sync](architecture.md#first-use)
+change (D). The order was D, A, A, D. Each block ran
+`scripts/bench-launch BINARY --storage-control on --samples 20`. Each
+row pools two blocks. Values are medians of 40 rounds in milliseconds.
+Each direct control invokes the same compiled child without Blush.
+
+| Host | Build | Fresh cursor | First job | Initialized home | Direct | Control file sync |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Linux ext4 | A | 43.94 | 69.55 | 31.27 | 1.56 | 3.37 |
+| Linux ext4 | D | 58.95 | 86.48 | 34.88 | 1.84 | 3.57 |
+| Apple Silicon APFS | A | 54.08 | 79.39 | 37.32 | 3.99 | 0.08 |
+| Apple Silicon APFS | D | 61.86 | 91.49 | 40.56 | 3.94 | 0.10 |
+
+First use was slower. Controls also varied, particularly on Linux.
+For a disposable home under `/tmp/DIR`, Linux `strace -f -yy -e fsync,fdatasync`
+showed the number of calls for a fresh cursor increase from 13 to 16
+and for a first job from 21 to 24. The walk covers `DIR`, `/tmp` and
+`/`. Two more missing levels added two calls. A warm cursor kept one
+sync and a job in an initialized home kept nine.
+
+A separate experiment created the empty KV directory under the lock.
+This saved one sync. In two pairs with the order reversed, median first
+launch was 82.78 ms with this shortcut versus 81.00 ms without it on
+Linux. On the Mac it was 113.16 versus 90.57 ms. Even the direct child
+varied between 4.54 and 4.06 ms there. The measurements gave no consistent
+reason to take over KV directory creation. Blush keeps the engine’s
+existing code for both fresh and interrupted opens.
 
 ### Comparing two builds on one machine
 

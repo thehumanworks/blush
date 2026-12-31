@@ -1,0 +1,113 @@
+namespace blush
+
+priv fn cold_admit() -> (u64, bool)
+    needs { std.sys.Fs, std.test.Asserts } fails { Problem, kv.Error, std.sys.IoError } {
+    let home = "/a/b/h"
+    ensure_home(home)?
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let plan = Invocation { stages: [["never"]], cwd: "/", source: .None, timeout_ms: 0, background: true }
+    let (job, guard, _) = submit_locked(mut store, home, "build", "verify", plan)?
+    assert job.owner == "build" && job.key == "verify" && job.plan == plan
+    if move guard is .Some(lock) {
+        defer std.sys.Fs.Lock.release(move lock)
+        assert job.phase == .Queued && change_cursor(mut store.db)? == 1
+        return (job.id, true)
+    }
+    assert job.phase == .Cancelled && change_cursor(mut store.db)? == 2
+    (job.id, false)
+}
+
+// SimDisk creates directories durably. Model a creator paused between
+// mkdir and the parent sync with unsynced sibling names. On this disk
+// every name in a synced directory survives. The unrelated control must
+// disappear for at least one seed. Stop before admission syncs home again.
+test "a racing opener publishes each link to the first manifest" {
+    let names = ["/a-link", "/a/b-link", "/a/b/h-link", "/a/b/h/db-link"]
+    let dropped = false
+    for seed in 0..16u64 {
+        provide { std.sim.SimDisk } {
+            provide { std.sys.SimFs } {
+                std.sys.Fs.make_dir_all("/a/b/h/mail-v1")?
+                std.sys.Fs.make_dir_all("/other")?
+                let fd = std.sys.Fs.open("/other/control", .Append)?
+                std.sys.Fs.close(move fd)?
+                for name in names {
+                    let witness = std.sys.Fs.open(name, .Append)?
+                    std.sys.Fs.close(move witness)?
+                }
+                let store = connect_store("/a/b/h")?
+                release_store(move store)
+            }
+            std.sim.Disk.crash(seed)
+            provide { std.sys.SimFs } {
+                for name in names { assert std.sys.Fs.exists(name)? }
+                assert std.sys.Fs.exists("/a/b/h/mail-v1/CURRENT")?
+                if !std.sys.Fs.exists("/other/control")? { dropped = true }
+            }
+        }
+    }
+    assert dropped
+}
+
+// A cut stops all subsequent writes including cleanup. An EIO can instead
+// return to a running system with the previous write visible in memory.
+priv fn retry_after_failure(crash: Option<u64>, cut: bool)
+    needs { std.sim.Disk, std.test.Asserts } fails { kv.Error, Problem, std.sys.IoError } {
+    let first: Option<u64> = provide { std.sys.SimFs } {
+        try {
+            let (id, dispatch) = cold_admit()?
+            assert dispatch
+            .Some(id)
+        } catch {
+            kv.Error.Io => .None,
+            kv.Error.CommitUnknown => .None,
+            std.sys.IoError { .. } => .None,
+            _ => ?,
+        }
+    }
+    if cut {
+        assert std.sim.Disk.run(.CutState)? is .Cut { hit: true, .. }
+    }
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+    if crash is .Some(seed) { let _ = std.sim.Disk.run(.CutCrash { seed })? }
+    let id = provide { std.sys.SimFs } {
+        let (again, dispatch) = cold_admit()?
+        if first is .Some(n) { assert !dispatch && again == n }
+        again
+    }
+    std.sim.Disk.crash((crash ?? 0) + 1)
+    provide { std.sys.SimFs } {
+        let (next, dispatch) = cold_admit()?
+        assert next == id && !dispatch
+    }
+}
+
+test "a failed first admission can be retried without a second dispatch" {
+    let count = provide { std.sim.SimDisk } {
+        provide { std.sys.SimFs } { let _ = cold_admit()? }
+        let assert .Cut { edges, .. } = std.sim.Disk.run(.CutState)?
+        edges
+    }
+    assert count > 0
+    for edge in 1..count + 1 {
+        for seed in 0..8u64 {
+            for before in [true, false] {
+                provide { std.sim.SimDisk } {
+                    let _ = std.sim.Disk.run(.Cut { at: edge, before })?
+                    retry_after_failure(.Some(seed), true) catch {
+                        _ => std.test.fail_msg("failed cut $edge seed $seed before $before")
+                    }
+                }
+            }
+        }
+        // More mutating edges than writes, syncs and truncates. The
+        // remaining attempts also check completed admissions.
+        for restart in [Option<u64>.None, .Some(2)] {
+            provide { std.sim.SimDisk } {
+                std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: edge, space: 0, drop_dirty_on_sync_eio: true })
+                retry_after_failure(restart, false) catch { _ => std.test.fail_msg("failed sync $edge") }
+            }
+        }
+    }
+}

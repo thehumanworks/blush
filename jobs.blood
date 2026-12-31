@@ -11,9 +11,30 @@ priv fn connect_store(home: str) -> Store needs { std.sys.Fs } fails { kv.Error,
     locked_store(path, move lock)?
 }
 
+// Before a first manifest can be published, make a newly created home
+// reachable after restart. Another creator may have stopped after any
+// mkdir, even if the entire directory tree is already visible. KV syncs
+// the link from the home to the store before publishing CURRENT.
+priv fn prepare_store(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("$path/CURRENT")? { return }
+    let home = std.path.parent(path) catch { _ => fail std.sys.io(.Invalid, path) }
+    let device = std.sys.Fs.stat(home)?.dev
+    let dir = home
+    while !std.path.is_root(dir) {
+        dir = std.path.parent(dir) catch { _ => fail std.sys.io(.Invalid, dir) }
+        let meta = std.sys.Fs.stat(dir)?
+        // A mount or symlink target is an existing location. Sync a
+        // symlink's target for children created there, then stop.
+        if meta.dev != device && meta.kind != .Symlink { break }
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+        if meta.kind == .Symlink { break }
+    }
+}
+
 priv fn locked_store(path: str, move lock: std.sys.Fs.Lock) -> Store needs { std.sys.Fs }
     fails { kv.Error } {
     errdefer std.sys.Fs.Lock.release(move lock)
+    prepare_store(path) catch { std.sys.IoError { .. } => fail kv.Error.Io }
     // Each fresh shell replays the active WAL. Trigger a flush before the
     // usual replay reaches a second 64 KiB chunk. Inline values avoid
     // accumulating open blob descriptors across frequent small flushes.

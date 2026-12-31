@@ -142,20 +142,23 @@ priv fn state_path() -> str needs { std.sys.Env } fails { Problem } {
 
 priv fn ensure_home(home: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if !std.path.is_abs(home) { fail Problem { error: "absolute_home_required" } }
-    if !std.sys.Fs.exists(home)? {
-        let parent = std.path.parent(home) catch { _ => fail Problem { error: "invalid_home" } }
-        std.sys.Fs.make_dir_all(parent)?
-        let created = try {
-            std.sys.Fs.create_dir_mode(home, 0o700)?
-            true
-        } catch {
-            // Another shell may have opened this home in the meantime.
-            std.sys.IoError { kind: .Exists, .. } => false,
-            _ => ?,
+    let stat = std.sys.Fs.stat(home) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            let parent = std.path.parent(home) catch { _ => fail Problem { error: "invalid_home" } }
+            std.sys.Fs.make_dir_all(parent)?
+            let created = try {
+                std.sys.Fs.create_dir_mode(home, 0o700)?
+                true
+            } catch {
+                // Another shell may have opened this home in the meantime.
+                std.sys.IoError { kind: .Exists, .. } => false,
+                _ => ?,
+            }
+            if created { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))? }
+            std.sys.Fs.stat(home)?
         }
-        if created { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))? }
+        _ => ?,
     }
-    let stat = std.sys.Fs.stat(home)?
     if !(stat.kind is .Dir) || stat.mode & 0o077u16 != 0 { fail Problem { error: "private_home_required" } }
 }
 
@@ -211,6 +214,8 @@ priv fn guidance(error: str) -> str {
         "no_working_directory" => "The current directory has no usable path. Use cd with an absolute path before launching work.",
         "invalid_exclusion" => "Each excluded job must belong to the candidate list.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
+        "store_error: Error.Io" => "Check free space and access to BLUSH_HOME. First use needs readable parent directories on a local filesystem that can sync them. Retry a lost launch with the original key.",
+        "commit_unknown" => "The write may have landed. Inspect the original key, batch or message ID before retrying. Never submit replacement work automatically.",
         "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
         "missing_request_key" => "Use make test & %tests --id ci42.tests with a distinct key for each intended launch.",
         "script_request_id" => "A script can have several effects. Put --id on each retryable launch inside it, as in make test & %tests --id $$1.tests. See help --id.",

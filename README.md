@@ -1516,7 +1516,10 @@ The native script grammar is deliberately small. Use the Bash engine
 for Bash code and keep `-c` input in the dialect selected by the caller.
 
 The default home is `$XDG_STATE_HOME/blush` or `$HOME/.local/state/blush`.
-Use a trusted local directory private to your OS account. `BLUSH_AS` defaults
+Use a trusted local directory private to your OS account. First use
+needs readable parent directories on a filesystem that can sync them.
+Keep the home and its ancestors stable. See [first-use recovery](docs/architecture.md#first-use).
+`BLUSH_AS` defaults
 to `local`. These names route mail. Anyone with access to the directory can
 use any identity, read saved data and control jobs. Arguments, output and mail
 are plaintext. Keep secrets out. Private mode skips Blush storage. Programs

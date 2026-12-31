@@ -609,6 +609,43 @@ coordinates can identify a stage in mail.
 
 ## Storage and observation
 
+### First use
+
+Creating a directory and making its name durable in its parent are
+separate operations. One shell can stop between them. Another can see
+the entire path and start work. Before KV bootstraps a store, Blush
+therefore syncs each parent of the home under the store lock, even for
+an existing empty home. The walk stops at the root, a device boundary
+or a symlink after syncing its target. Existing mount points and symlink
+targets must already be stable. The original creation sync also covers
+callers such as cell creation that can finish without opening a store.
+
+The pinned KV engine syncs the home before publishing its first manifest
+and `CURRENT`, including when an empty store directory already exists.
+Once `CURRENT` exists, the next opener skips the ancestor walk. KV still
+validates the store and applies its normal recovery barriers. This assumes
+an existing published store is reachable durably. It cannot repair a
+concurrent move, a changed alias or an earlier version’s missing sync.
+
+In [the bootstrap suite](../bootstrap_tests.blood), Blood cuts execution
+before and after each mutating filesystem operation in a real first keyed
+admission. It reopens after eight simulated crash choices per cut. A
+second sweep injects individual I/O failures with and without a crash.
+Failed syncs can lose dirty pages. A successful receipt must preserve its
+ID and cannot return a second dispatch guard. A failed attempt can leave
+a recoverable job or permit a fresh admission. The next crash must
+preserve that result too.
+
+SimDisk persists new directories immediately. A separate fixture starts
+from a visible empty store and uses unsynced sibling filenames as witnesses
+of each directory sync. It cuts power immediately after opening the store,
+before a job can sync the home. An unrelated unsynced control must disappear
+under at least one of the 16 crash choices. The [host test](../tests/tasks.py)
+races four first submissions and checks an actual external write. See
+[the traced calls and measured cost](benchmarks.md#first-use-recovery).
+
+### Retained bytes
+
 At admission, live job IDs and their saved inputs are pinned, including
 the new input. At most 20 live jobs plus their sources fit within 64
 capture slots. There is always an eligible victim when the ring is full.
