@@ -15,6 +15,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
 | Receipt recovery | [history](../history.blood), [requests](../jobs.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py), [key lookup](../tests/request_lookup.py) |
+| Durable names | [tasks](../tasks.blood) | [owner and cursor checks](../tasks_tests.blood), [rejoin and retry](../tests/tasks.py) |
 | Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
 | Waiting for selected jobs | [job waits](../job_wait.blood), [deadline](../change_wait.blood) | [selection property](../job_wait_tests.blood), [concurrent readers](../tests/wait_any.py) |
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |

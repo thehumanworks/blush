@@ -81,6 +81,81 @@
   },
   {
     "schema_version": 1,
+    "name": "task",
+    "kind": "cli",
+    "summary": "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY. Add wait, out, err or cancel in any session. A changed launch conflicts. Use a fresh key for new work.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "key",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "action",
+        "required": false,
+        "choices": [
+          "--",
+          "wait",
+          "out",
+          "err",
+          "cancel"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "Literal program arguments after --. The detached command receives EOF.",
+    "output": "Job report or launch receipt. wait returns the job status. out and err read a saved stream or its first JSON window. Use --rows only with task KEY or task KEY wait. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "effects": [
+      "execute program only after --",
+      "save job",
+      "reconcile jobs",
+      "read capture",
+      "cancel job"
+    ],
+    "example": "blush task build.1 -- make test",
+    "forms": [
+      "task KEY -- PROGRAM [ARG...]",
+      "task KEY [wait|out|err|cancel]"
+    ]
+  },
+  {
+    "schema_version": 1,
+    "name": "tasks",
+    "kind": "cli",
+    "summary": "List my keyed jobs in byte order. Pass the last key as an exclusive lower bound for the next page. Includes requests made with --id.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "after",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "tasks with key and job summary, next key or null, and more flag",
+    "effects": [
+      "reconcile jobs",
+      "reveal my request keys"
+    ],
+    "example": "blush tasks"
+  },
+  {
+    "schema_version": 1,
     "name": "-c",
     "kind": "cli",
     "summary": "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",

@@ -163,6 +163,7 @@ const index = all('h1,h2,h3,h4').map(heading => {
 });
 
 function usage(entry) {
+  if (entry.forms) return entry.forms.map(form => (entry.kind === 'cli' ? 'blush ' : '') + form).join('\n');
   if (entry.name === 'home') return 'home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]';
   if (entry.name === 'help' || entry.name === 'describe') return entry.name + ' [NAME]\n' + entry.name + ' records OPERATION';
   function signature(args) {

@@ -1,0 +1,98 @@
+namespace blush
+
+// A task is a named view of an existing request. One durable index serves
+// launches, retries and discovery. Task names never alias numeric job IDs.
+@derive(std.Json)
+priv struct Task { key: str, job: JobSummary }
+
+@derive(std.Json)
+priv struct TaskPage {
+    tasks: Vec<Task> = [],
+    next: Option<str> = .None,
+    more: bool = false,
+}
+
+priv fn task_page(mut db: kv.KvDb, home: str, who: str, after: str) -> TaskPage
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    // '/' ends the owner component. Its successor '0' excludes every other
+    // owner, including extensions of this name. NUL sorts before all valid
+    // label bytes, so "a" is excluded but "a-1" remains on the next page.
+    let prefix = request_path(who, "")
+    let lower = if after.is_empty() { prefix.clone() } else { "$prefix$after\x00" }
+    let upper = "request/${who}0"
+    let keys: Vec<(str, u64)> = []
+    let _ = db.scan_each_while(.Some(lower), .Some(upper)) { key, value =>
+        keys.push((std.text.from_utf8_slice(key) ?? "", std.json.decode_bytes<u64>(value) ?? 0))
+        keys.len() <= PAGE_SIZE
+    }?
+    let page = TaskPage { more: keys.len() > PAGE_SIZE }
+    for entry in keys {
+        let (path, id) = entry
+        if id == 0 || !path.starts_with(prefix) || !valid_label(path[prefix.len()..]) { fail kv.Error.Corrupt }
+        if page.tasks.len() == PAGE_SIZE { break }
+        let job = reconcile(mut db, home, id, path)?
+        page.tasks.push(Task { key: job.key.clone(), job: summary(job) })
+    }
+    if page.more { page.next = .Some(page.tasks[PAGE_SIZE - 1].key.clone()) }
+    page
+}
+
+priv fn list_tasks(session: Session, after: str, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
+    let page = {
+        let store = connect_store(session.home)?
+        defer release_store(move store)
+        task_page(mut store.db, session.home, session.who, after)?
+    }
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(page), json)? }
+    let color = use_color()
+    let text = ""
+    if page.tasks.is_empty() { text.push("  No tasks on this page. Start one with task KEY -- PROGRAM.\n") }
+    for item in page.tasks { text.push("  ${item.key}${job_row(item.job, color)}") }
+    if page.next is .Some(last) { text.push("  More tasks · tasks $last\n") }
+    std.sys.Stdio.write_out_no_sigpipe(text)?
+}
+
+priv const TASK_ACTIONS: Vec<str> = ["--", "wait", "out", "err", "cancel"]
+
+// Only an explicit separator grants admission. Every other action resolves
+// an existing request in the current identity and can never submit it.
+priv fn tasks(opts: Options, move args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    if opts.ephemeral { fail Problem { error: "private_job_only" } }
+    if !opts.key.is_empty() { fail Problem { error: "task_usage" } }
+    if args[0] == "tasks" {
+        if args.len() > 2 || opts.timeout > 0 { fail Problem { error: "task_usage" } }
+        let after = if args.len() > 1 { label(args[1])? } else { "" }
+        list_tasks(open_session(opts, false)?, after, opts.json)?
+        return 0
+    }
+    if args.len() < 2 { fail Problem { error: "task_usage" } }
+    let key = label(args[1])?
+    if args.len() >= 4 && args[2] == "--" {
+        let launch = opts.clone()
+        launch.key = move key
+        for _ in 0..3 { let _ = args.try_remove(0) }
+        let session = open_session(launch, false)?
+        return launch_job(mut session, launch, [move args], .None, Redirects {}, true)?
+    }
+    if opts.timeout > 0 || args.len() > 3 ||
+        (args.len() == 3 && (args[2] == "--" || !TASK_ACTIONS.contains(args[2]))) {
+        fail Problem { error: "task_usage" }
+    }
+    let action = if args.len() == 3 { args[2].clone() } else { "" }
+    let session = open_session(opts, false)?
+    let job = inspect_request(session.home, session.who, key, action == "cancel")?
+    if action == "out" || action == "err" {
+        read_saved(session, opts, job, action)?
+        return 0
+    }
+    if action == "wait" && !terminal(job.phase) {
+        job = await_jobs(session.home, [job.id], .None, request_path(session.who, key))?
+    }
+    if action == "wait" && !opts.json && std.sys.Stdio.is_tty(1) {
+        std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
+    } else { emit_report(session.home, job, false, opts)? }
+    if action == "wait" { exit_status(job) } else { 0 }
+}

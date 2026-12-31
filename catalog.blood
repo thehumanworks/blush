@@ -28,6 +28,7 @@ priv struct CommandSpec {
     effects: Vec<str> = [],
     example: str,
     @std.Json(omit_empty) operations: Vec<RecordSpec> = [],
+    @std.Json(omit_empty) forms: Vec<str> = [],
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
@@ -103,6 +104,19 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "start", kind: "cli", summary: "Start a detached job with closed input.",
         arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
+    CommandSpec { name: "task", kind: "cli",
+        summary: "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY. Add wait, out, err or cancel in any session. A changed launch conflicts. Use a fresh key for new work.",
+        arguments: [ArgumentSpec { name: "key" }, ArgumentSpec { name: "action", required: false, choices: TASK_ACTIONS }, EXTRA_ARGS],
+        input: "Literal program arguments after --. The detached command receives EOF.",
+        forms: ["task KEY -- PROGRAM [ARG...]", "task KEY [wait|out|err|cancel]"],
+        output: "Job report or launch receipt. wait returns the job status. out and err read a saved stream or its first JSON window. Use --rows only with task KEY or task KEY wait. $ROW_OUTPUT",
+        effects: ["execute program only after --", "save job", "reconcile jobs", "read capture", "cancel job"],
+        example: "blush task build.1 -- make test" },
+    CommandSpec { name: "tasks", kind: "cli",
+        summary: "List my keyed jobs in byte order. Pass the last key as an exclusive lower bound for the next page. Includes requests made with --id.",
+        arguments: [ArgumentSpec { name: "after", required: false }],
+        output: "tasks with key and job summary, next key or null, and more flag",
+        effects: ["reconcile jobs", "reveal my request keys"], example: "blush tasks" },
     CommandSpec { name: "-c", kind: "cli", summary: "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
@@ -244,6 +258,7 @@ priv fn argument_usage(args: Vec<ArgumentSpec>) -> str {
 }
 
 priv fn command_usage(spec: CommandSpec) -> str {
+    if !spec.forms.is_empty() { return std.text.join(spec.forms, "\n") }
     if spec.kind == "syntax" { return "%JOB    %JOB.out    %JOB.err    %JOB.STREAM | @PEER [NOTE]" }
     if spec.name == "records" {
         let forms: Vec<str> = []
@@ -271,7 +286,8 @@ priv fn command_usage(spec: CommandSpec) -> str {
 priv fn command_help(spec: CommandSpec) -> str {
     let prefix = if spec.kind == "cli" { "blush " } else { "" }
     let effects = if spec.effects.is_empty() { "none" } else { std.text.join(spec.effects, ", ") }
-    let text = "$prefix${command_usage(spec)}\n${spec.summary}\n\n"
+    let usage = if prefix.is_empty() { command_usage(spec) } else { command_usage(spec).replace("\n", "\n$prefix") }
+    let text = "$prefix$usage\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
     if spec.name == "refs" || spec.name == "--id" {

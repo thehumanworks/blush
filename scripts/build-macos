@@ -60,7 +60,7 @@ clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCE
 status=0
 python3 tests/pipe_race.py || status=1
 for suite in install skills native_process terminal interact handoff inputs request_lookup invocation directory stranded records nested_records tails grants \
-    record_pipelines git_status changes change_wait output_wait wait_any named_jobs keyed_launches recover_names queue_wait select_jobs stage_output stage_handoff job_reports job_history \
+    record_pipelines git_status changes change_wait output_wait wait_any named_jobs keyed_launches tasks recover_names queue_wait select_jobs stage_output stage_handoff job_reports job_history \
     job_queries history_queries rows query_races discovery bindings redirection conditionals \
     script_errors script_stdin notices release shell; do
     echo "Checking $suite"

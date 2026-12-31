@@ -126,6 +126,7 @@ print("built")
         assert active["phase"] == "Running" and active["failure_stage"] is None
         assert call("wait", "--any", 0, job, code=1)["error"] == "wait_timeout"
         assert call("inspect", "--id", "release-test") == active
+        assert call("task", "release-test") == active
         assert call("inspect", "--id", "release-test", who="reader", code=1)["error"] == "request_not_found"
         plan = call("invocation", "--id", "release-test")
         assert plan["id"] == job and plan["cwd"] == str(root.resolve()) and plan["background"]
@@ -153,6 +154,7 @@ print("built")
     assert rejoin() == dict(result, duplicate=True)
     assert call("wait", "--any", 0, job, code=17) == result
     assert call("inspect", "--id", "release-test") == result
+    assert call("task", "release-test") == result
     assert call("invocation", job) == plan
     assert result["failure_stage"] == 1
     assert result["err"] == {"ref": f"%{job}.err", "state": "eof"}

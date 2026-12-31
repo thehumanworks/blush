@@ -19,7 +19,7 @@ priv fn watch_job(mut reader: ChangeReader, path: str) -> i32 needs { std.sys.Fs
 
 // A wake is only a hint. Observe all requested jobs under one lock, even
 // after finding a result, so a missing ID cannot silently shrink the set.
-priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None) -> Job
+priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None, request: str = "") -> Job
     needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let timeout_ms = budget ?? std.u64.MAX
     let start = std.sys.Clock.now()
@@ -33,7 +33,9 @@ priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None) -> Job
             let store = wait_store(mut reader, path, "", start, timeout_ms)?
             defer release_store(move store)
             for id in ids {
-                let current = reconcile(mut store.db, home, id)?
+                // A keyed wait must keep checking the same owner and key
+                // whenever storage reopens, including the polling fallback.
+                let current = reconcile(mut store.db, home, id, request)?
                 consider_job(mut ready, move current)
             }
             if ready is .None && reader.fd < 0 && !polling && timeout_ms > 0 {

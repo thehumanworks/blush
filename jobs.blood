@@ -182,13 +182,14 @@ priv fn indexed_request(mut db: kv.KvDb, home: str, request: str) -> Option<Job>
     .Some(reconcile(mut db, home, id, request)?)
 }
 
-priv fn inspect_request(home: str, owner: str, key: str) -> Job
+priv fn inspect_request(home: str, owner: str, key: str, cancel: bool = false) -> Job
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let store = connect_store(home)?
     defer release_store(move store)
     let .Some(job) = indexed_request(mut store.db, home, request_path(owner, key))? else {
         fail Problem { error: "request_not_found" }
     }
+    if cancel { cancel_locked(mut store.db, home, mut job)? }
     move job
 }
 
@@ -276,11 +277,16 @@ priv fn cancel_job(home: str, id: u64) -> Job
     let store = connect_store(home)?
     defer release_store(move store)
     let job = reconcile(mut store.db, home, id)?
+    cancel_locked(mut store.db, home, mut job)?
+    job
+}
+
+priv fn cancel_locked(mut db: kv.KvDb, home: str, mut job: Job)
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError } {
     // Publish the signal first. A crash after the write still reaches the
     // worker, which may finish directly from Running with a Stopped event.
     if job.phase is .Running | .Cancelling {
-        std.sys.Fs.write_atomic("${job_dir(home,id)}/cancel", "")?
+        std.sys.Fs.write_atomic("${job_dir(home,job.id)}/cancel", "")?
     }
-    let _ = commit_phase(mut store.db, mut job, .Cancel)?
-    job
+    let _ = commit_phase(mut db, mut job, .Cancel)?
 }

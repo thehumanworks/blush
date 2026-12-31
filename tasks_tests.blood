@@ -1,0 +1,42 @@
+namespace blush
+
+// Compare the real half-open scan with a model in index order. Include
+// labels immediately before and after the owner's path separator.
+priv fn compare_tasks(mut t: std.Tape) -> bool
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let db = kv.KvDb.open("/tasks")?
+    defer kv.KvDb.close_quiet(move db)
+    let batch = kv.WriteBatch.new()
+    let who = "a${t.pick(10)}"
+    let stem = "build-${t.pick(1_000)}"
+    let keys: Vec<str> = [stem.clone(), "$stem-", "$stem.", "${stem}0"]
+    for _ in 0..t.pick(35) { keys.push("${keys[keys.len() - 1]}_") }
+    let plan = Invocation { stages: [["never"]], cwd: "/", source: .None, timeout_ms: 0, background: true }
+    let id: u64 = 0
+    for owner in ["$who.", who.clone(), "${who}0"] {
+        for key in keys {
+            id += 1
+            let job = Job { id, key: key.clone(), owner: owner.clone(), plan: plan.clone(), phase: .Cancelled, outcome: .None }
+            batch.put(request_path(owner, key), std.json.encode(id))
+            batch.put("job/$id", std.json.encode(job))
+        }
+    }
+    db.write_batch_with(batch, .Stable)?
+    let first = t.pick(keys.len() + 1)
+    let after = if first == 0 { "" } else { keys[first - 1].clone() }
+    let page = task_page(mut db, "/", who, after)?
+    let end = std.num.min(first + PAGE_SIZE, keys.len())
+    if page.tasks.len() != end - first || page.more != (end < keys.len()) { return false }
+    if page.next != (if page.more { .Some(keys[end - 1].clone()) } else { .None }) { return false }
+    for i in first..end {
+        let item = page.tasks[i - first]
+        if item.key != keys[i] || item.job.owner != who || item.job.id != keys.len() + i + 1 { return false }
+    }
+    true
+}
+
+test "task pages preserve owner and exclusive key bounds across prefix collisions" {
+    verify.property(seed: 93, trials: 64) { mut t =>
+        provide { std.sys.MemFs } { compare_tasks(mut t) ?? false }
+    }
+}

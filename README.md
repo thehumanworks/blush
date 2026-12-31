@@ -14,8 +14,9 @@ Blush combines **Bl**ood and **sh**ell.
 ~/work ❯ %tests.err | @lin "Can you reproduce this failure?"
 ```
 
-This guide follows the [0.1.0-rc.6 source candidate](docs/release.md#source-candidate-for-010-rc6), built in
-[Blood](https://github.com/anomalyco/blood) for Apple Silicon and x86-64 Linux.
+This guide tracks `main` (0.1.0-rc.7-dev), built in [Blood](https://github.com/anomalyco/blood)
+for Apple Silicon and x86-64 Linux. The [rc.6 guide](https://github.com/thehumanworks/blush/blob/2a3d410564499d4d9d25297fa660f8df5aa5b690/README.md)
+matches the pinned source candidate.
 Use the [tested source revision](docs/install.md#pin-a-tested-revision) or
 `main` for scripts that write files. The public Linux prerelease
 [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
@@ -31,6 +32,37 @@ no model. The [design sketch](VISION.md) explores where the shell could go next.
 
 For contributors, start with the [handover](docs/handover.md) and the
 [prioritized feature list](docs/roadmap.md).
+
+## Start a task and return by name
+
+On `main`, a request key doubles as the permanent name for one piece of
+work. Run this from an ordinary shell. A new terminal can use the same
+name if it has the same `BLUSH_HOME` and `BLUSH_AS`.
+
+```sh
+./blush task check.1 -- printf 'ready\n'
+./blush tasks
+./blush task check.1 wait
+./blush task check.1 out | grep ready
+```
+
+Only the form with `-- PROGRAM` starts work. It takes literal arguments,
+inherits the exported environment and closes stdin. A retry with the same
+arguments, working directory and timeout returns the original receipt.
+A changed request conflicts. Use a **new key** to run again after an edit.
+Never put secrets in keys, arguments or captured bytes.
+
+`task check.1` inspects the job. Add `wait` to return its exit status,
+`out` or `err` to read saved bytes, or `cancel` to request cancellation.
+With `--json`, streams return their first 4 KiB as a [byte window](#jobs-and-saved-bytes).
+Use `--json --rows` with inspection or waiting for a small JSON Lines result.
+An expired stream stays expired even if you repeat the launch.
+
+`tasks` lists the current identity’s request keys in byte order, 16 at
+a time. Pass the last key to `tasks AFTER` while `more` is true. This
+includes foreground and script requests with `--id`. A key of `42` still
+means the name `42`. For job number 42 use `inspect 42`. Names like
+`%tests` in the [native prompt](#name-a-job-in-a-script-or-prompt) are local.
 
 ## Take it for a spin
 
@@ -643,7 +675,7 @@ or disable a tool's option or pattern handling.
 ### Read a small result with its receipt
 
 On `main`, add `--rows` to `--json` for a durable `run`, a single foreground
-`-c` pipeline, `inspect` or `wait`. For example, get the IDs of recent jobs
+`-c` pipeline, `inspect`, `wait`, `task KEY` or `task KEY wait`. For example, get the IDs of recent jobs
 that exited with code 1.
 
 ```sh

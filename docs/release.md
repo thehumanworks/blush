@@ -5,6 +5,14 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
+## Development on main
+
+The development version is 0.1.0-rc.7-dev. [Named tasks](../README.md#start-a-task-and-return-by-name)
+use the existing request index. Check that a task started from one terminal
+can be listed and read by name from another, even after a lost receipt.
+See [the task drill](../tests/tasks.py) for concurrent retries and expiry.
+The source pin below is unchanged.
+
 ## Source candidate for 0.1.0-rc.6
 
 The [reviewed revision](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690)

@@ -69,7 +69,9 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
     let (job, dispatch) = admit_job(mut session, opts, plan)?
     let .Some(pending) = move dispatch else {
         if background { return acknowledge_background(mut session, opts, job, binding, true)? }
-        if !terminal(job.phase) { job = await_jobs(session.home, [job.id])? }
+        if !terminal(job.phase) {
+            job = await_jobs(session.home, [job.id], .None, request_path(session.who, opts.key))?
+        }
         emit_report(session.home, job, true, opts)?
         return exit_status(job)
     }
@@ -162,17 +164,24 @@ priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
 // Reading a saved stream must not allocate a new job or depend on cat.
 // Raw reads stream the entire capture. JSON readers get a resumable window.
 priv fn show_saved(session: Session, opts: Options, id: u64, stream: str)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { kv.Error, Problem, std.sys.IoError } {
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
+    read_saved(session, opts, find_job(session.home, id)?, stream)?
+}
+
+priv fn read_saved(session: Session, opts: Options, job: Job, stream: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { Problem, std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
     if opts.json {
-        return output_page(session.home, ["output", "$id", stream.clone()], true, false)?
+        let page = window(session.home, job, stream, 0, 4096, false, mut buf)?
+        page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
+        return emit(std.json.encode(page), true)?
     }
-    let job = find_job(session.home, id)?
     let path = saved_input(session.home, job, stream)?
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
-    let buf = std.bytes.Bytes.new()
     let partial = false
     while std.sys.Fs.read_some_max(fd, mut buf, 65_536)? > 0 {
         std.sys.Stdio.write_out_no_sigpipe(buf.view_of())?

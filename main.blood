@@ -1,6 +1,6 @@
 namespace blush
 
-priv const VERSION: str = "0.1.0-rc.6"
+priv const VERSION: str = "0.1.0-rc.7-dev"
 
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
@@ -15,6 +15,9 @@ Blush  •  a shell for coding agents
   blush records paths0                      turn JSON path values into NUL-delimited bytes
   blush interact -- PROGRAM ARG...          give a program the terminal, no capture
   blush [options] start -- PROGRAM ARG...   detached job
+  blush task KEY -- PROGRAM ARG...          start once or recover the same job
+  blush task KEY [wait|out|err|cancel]      use its name across sessions
+  blush tasks [AFTER]                       list my named work, ordered by key
   blush [options] -c 'COMMAND | COMMAND &' [ARG...]
   blush --version                           show the installed version
   blush help [NAME] | describe [NAME]       discover arguments, examples and effects
@@ -48,7 +51,7 @@ Blush  •  a shell for coding agents
 Options before the command
   --json            return records instead of echoing command output
   --rows            with --json, include up to 16 KiB of complete JSON Lines as out.rows
-                    for run, one foreground -c pipeline, inspect or wait
+                    for run, one foreground -c pipeline, inspect, wait, task KEY or task KEY wait
   --script-errors   with --json script, report the stopping line and stage on stderr
   --id KEY          retry a request without launching it twice
   --timeout-ms N    stop the pipeline after N milliseconds
@@ -149,6 +152,7 @@ priv fn guidance(error: str) -> str {
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
+        "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
         "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
         "job_name_scope" => "Declare job names in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
         "empty_job_set" => "Every candidate was excluded. Use distinct IDs or remove an exclusion.",
@@ -171,7 +175,7 @@ priv fn guidance(error: str) -> str {
         "stage_not_started" => "This stage never started. For a launch error, inspect the job and read err.ref for the shell diagnostic. This combined log may include other programs' stderr.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
-        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect or wait on a durable job. For saved JSON Lines from %41.out use blush --json --rows inspect 41.",
+        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect, wait, task KEY or task KEY wait. For saved JSON Lines from %41.out use blush --json --rows inspect 41.",
         _ => "",
     }
 }
@@ -320,6 +324,7 @@ priv fn cli(move args: Vec<str>) -> u8
     }
     if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
     if !interactive && args[0] == "script" { return run_script(opts, args)? }
+    if !interactive && (args[0] == "task" || args[0] == "tasks") { return tasks(opts, move args)? }
     if !interactive && job_declaration(args) {
         fail Problem { error: "job_name_scope" }
     }
