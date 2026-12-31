@@ -207,7 +207,18 @@ export PATH="$profile/bin:$PATH"</code></pre>
 
     <section id="shell">
       <h2>Interactive shell</h2>
-      <p>Open <code>./blush</code> in a terminal. Try these lines one at a time. The first line names a job that deliberately exits 17. The name <code>%tests</code> still identifies that job if another terminal starts work.</p>
+      <p>On <a href="https://github.com/thehumanworks/blush#live-inside-blush">main</a>, open <code>./blush join ada</code> or just <code>./blush</code>. Bash runs your commands. Type <code>b</code> for a summary, <code>b help</code> for discovery or <code>b task</code> to give work a durable name. The pinned rc.6 quickstart opens the <a href="#native">native editor</a> instead.</p>
+      <pre data-label="Inside Blush · main"><code>checks=(one two)
+for check in "${checks[@]}"; do
+    b task "demo.$check" -- printf '%s\n' "$check"
+done
+b tasks
+b task demo.two wait
+b task demo.two out | tr a-z A-Z</code></pre>
+      <p>Leave with <code>exit</code>. Join as <code>ada</code> again in the same home and run <code>b task demo.two out</code> to recover the result. To repeat the work after an edit, choose a new key. Ordinary Bash commands and Bash background jobs stay outside Blush’s job store.</p>
+      <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. It can run <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush bash -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
+      <h3 id="native">Native editor</h3>
+      <p>On main run <code>./blush --native</code>. On the pinned rc.6 build run <code>./blush</code>. Examples labeled “Blush prompt” use this editor. Try these lines one at a time. The first line names a job that deliberately exits 17. The name <code>%tests</code> still identifies that job if another terminal starts work.</p>
       <pre data-label="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp; %tests
 jobs
 wait %tests
@@ -303,7 +314,7 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>Use <code>run --</code> to pass literal arguments directly to an executable. For a Blush line, keep the source fixed and pass data separately as <code>$1</code>, <code>$2</code> and so on. Even text containing pipes stays a single argument.</p>
       <pre><code>./blush --json parse 'printf %s $1' 'a | b'
 ./blush -c 'printf %s $1' 'a | b'</code></pre>
-      <p>Double quotes allow substitution. Single quotes keep the dollar literal. <code>let name $1</code> binds a value for subsequent lines in this script or prompt. Blush does not expand environment variables implicitly, glob paths or support command substitution or semicolon separators.</p>
+      <p>Double quotes allow substitution. Single quotes keep the dollar literal. <code>let name $1</code> binds a value for subsequent lines in this native script or prompt. Use the Bash session for environment expansion, globbing, command substitution and semicolon separators.</p>
 
       <p>Pass a nonempty path to <code>cd "$1"</code>. An empty value stops the whole script before any effects, even in a skipped branch. Use <code>cd .</code> to stay here. A missing nonempty directory fails at execution, so <code>cd project || pwd</code> can handle it.</p>
       <h3 id="directory">Recover a working directory</h3>

@@ -33,7 +33,7 @@ def prompt():
         stack.callback(os.close, master)
         stack.callback(os.close, slave)
         shell = stack.enter_context(subprocess.Popen(
-            [binary], stdin=slave, stdout=slave, stderr=slave, env=dict(env, TERM="xterm", NO_COLOR="1")))
+            [binary, "--native"], stdin=slave, stdout=slave, stderr=slave, env=dict(env, TERM="xterm", NO_COLOR="1")))
         stack.callback(shell.kill)
         data = b""
         for expected, keys in [("[directory unavailable] ❯ ", b"interact true\r"),

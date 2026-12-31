@@ -20,6 +20,7 @@
 #include <unistd.h>
 #ifdef __APPLE__
 #include "macos.h"
+#define spawn_command literal_command
 #include "pipe_writer.h"
 #else
 #include <linux/magic.h>
@@ -29,6 +30,8 @@
 #define wait_readable ppoll
 #define spawn_command posix_spawnp
 #endif
+
+#include "launch.h"
 
 enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED, INPUT_ERROR, OUTPUT_ERROR,
        DIRECTORY_REPLACED, DIRECTORY_UNAVAILABLE };
@@ -454,6 +457,8 @@ static char *word(const uint8_t **p, const uint8_t *end) {
 static int same_directory(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
 }
+
+#include "session.h"
 
 // Each shell owns its process cwd. A new worker inherits the same reference
 // before acknowledging a submission. Pin the requested target before

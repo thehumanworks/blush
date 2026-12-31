@@ -1,17 +1,17 @@
 # Blush
 
-A shell for coding agents. Start a build, end the session, then let a
-different agent inspect the result, pipe its output or send it to a teammate.
-You can follow and steer the same work from a terminal.
-Blush combines **Bl**ood and **sh**ell.
+A shell for coding agents. Bring your Bash programs, run checks in parallel,
+then disconnect and come back to the same work by name. A second agent
+can inspect the evidence and reply from its own terminal.
 
 ```text
-~/work ❯ make test & %tests
+@dev ~/work ❯ b task tests.1 -- make test
   %41  queued  @dev  make
 
-~/work ❯ wait %tests
-~/work ❯ %tests.err | tail -n 10
-~/work ❯ %tests.err | @lin "Can you reproduce this failure?"
+@dev ~/work ❯ b task tests.1 wait
+  %41  exit 2  @dev  make
+@dev ~/work [2] ❯ b task tests.1 err | tail -n 10
+@dev ~/work ❯ b -c '%41.err | @lin "Can you reproduce this failure?"'
 ```
 
 This guide tracks `main` (0.1.0-rc.7-dev), built in [Blood](https://github.com/anomalyco/blood)
@@ -32,6 +32,50 @@ no model. The [design sketch](VISION.md) explores where the shell could go next.
 
 For contributors, start with the [handover](docs/handover.md) and the
 [prioritized feature list](docs/roadmap.md).
+
+## Live inside Blush
+
+From a [development build](#take-it-for-a-spin), run `./blush` or
+`./blush join ada`. Bash owns the terminal. Variables, functions, arrays,
+here-documents and job control work across prompts. Type `b` for home,
+`b tasks` for saved work and `b help` for commands. Tab completes Blush
+command names after `b`. No project startup file is required.
+
+```bash
+checks=(unit integration)
+for suite in "${checks[@]}"; do
+    b task "ci.1.$suite" -- make "$suite"
+done
+b task ci.1.unit wait || b task ci.1.unit err | tail
+```
+
+Ordinary Bash commands run directly. Bash `&`, `jobs` and `wait` belong
+to the current shell. Use `b task` for durable background work and
+`b run -- PROGRAM ARG...` for recorded foreground work. Detached programs
+receive exported variables and literal arguments. A non-exported local
+variable or function stays in this interpreter. To save a whole pipeline,
+run `b task check.1 -- bash -o pipefail -c 'make test | tail'`.
+
+An existing agent can join without an interactive prompt. For example,
+`./blush join lin -- codex` replaces the launcher with the installed program.
+It inherits the terminal, exported environment, `BLUSH_AS`, the resolved
+`BLUSH_HOME` and the absolute path `BLUSH`. A child can run
+`"$BLUSH" --json tasks` even outside the installation directory. The `b`
+and `blush` functions live only in the interactive Bash session.
+
+Blush uses the Bash on `PATH`. Its interactive startup file comes from
+the Blush executable. It leaves your personal Bash setup alone and keeps
+line history in memory. Explicit `blush bash` arguments use Bash's own
+[startup rules](https://www.gnu.org/software/bash/manual/html_node/Bash-Startup-Files.html).
+Run `./blush bash ./script.sh` or `./blush bash -c 'echo "$BASH_VERSION"'`.
+This targets the installed Bash version, including its version-specific
+features.
+
+**Native Blush syntax** is available with `./blush --native`, `./blush -c`
+and `./blush script`. This is the editor with live mail notices, saved
+streams like `%41.err` and automatic job receipts for external pipelines.
+Examples below that use bare Blush commands at a prompt refer to this
+editor. The two languages never retry each other's failing commands.
 
 ## Start a task and return by name
 
@@ -114,10 +158,10 @@ On either platform start with an empty, disposable home.
 ```sh
 home=$(mktemp -d) &&
 export BLUSH_HOME="$home" &&
-BLUSH_AS=dev ./blush
+BLUSH_AS=dev ./blush --native
 ```
 
-In the prompt, try the following commands. The first job in this fresh
+In the native prompt, try the following commands. The first job in this fresh
 home is `%1`. Later IDs can skip numbers.
 
 ```text
@@ -146,7 +190,7 @@ get its deterministic receipt.
 
 ## Discover a command
 
-At the prompt, press Tab after `jo`, `git st`, `output %1 ` or `cd `. A single
+At the native prompt, press Tab after `jo`, `git st`, `output %1 ` or `cd `. A single
 match edits the word under the cursor. Multiple matches show choices without
 changing the draft. Use `help output` to see its arguments, effects and example.
 
@@ -271,17 +315,20 @@ codes, expand tabs or change line breaks. See the [viewer comparison](docs/bench
 
 | Invocation | Behavior |
 | --- | --- |
-| `./blush` | Interactive prompt on a terminal. Use arrows for editing and history, Ctrl-C to interrupt, Ctrl-D on an empty line to leave. |
+| `./blush` | Interactive Bash with `b` for Blush operations. |
+| `./blush join NAME -- PROGRAM ARG...` | Start an existing agent under a mailbox label. |
+| `./blush bash -c 'printf "%s\n" *.sh'` | Run Bash source. Arguments after the program supply Bash’s `$0`, `$1` and so on. |
+| `./blush --native` | Native editor with live notices and receipt history. Ctrl-D on an empty line leaves the prompt. |
 | `./blush run -- PROGRAM ARG...` | Forward literal arguments directly to an executable. |
 | `./blush start -- PROGRAM ARG...` | Start a detached job with closed input and return its receipt. |
-| `./blush -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the prompt. Append `&` for background work. |
+| `./blush -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the native editor. Append `&` for background work. |
 | `./blush --json parse LINE` | Inspect arguments, UTF-8 byte spans, diagnostics and completion position without opening state or executing anything. |
 | `./blush script FILE [ARG...]` | Parse the whole UTF-8 file first, then run one line at a time. Stop at the first foreground failure. |
 | `./blush script - [ARG...]` | Send trusted script source on stdin. Close the writer to start execution. |
 | `./blush --private run -- PROGRAM` | Run in the foreground without creating or accessing Blush state. |
 | `./blush --json --id tests --timeout-ms 30000 start -- make test` | Submit a retryable request with a 30-second execution deadline. |
 
-Put options before the command. Shell words support single quotes, double
+Put options before the command. Native shell words support single quotes, double
 quotes and backslash escapes. Quote wildcard characters to pass them literally.
 Blush rejects unsupported syntax such as globbing, command
 substitution and `;`. Scripts can contain blank lines and whole-line
@@ -317,7 +364,7 @@ through symlinks or `..`, and absolute operands can still change. Check
 prior effects before trying again. A matching key returns the original
 receipt even after the checkout is restored. Use a new key for a new run.
 
-The prompt highlights source as you type and keeps up to 100 history entries
+The native prompt highlights source as you type and keeps up to 100 history entries
 in memory. Long commands and output wrap to the terminal width. The cursor
 follows edits across rows, even after a resize. If the draft is taller than
 the screen, the prompt keeps the cursor in view. Wrapping never adds line
@@ -1259,7 +1306,8 @@ reservation produces `Unknown` on reconciliation. An effect may have occurred,
 and a child may still be alive. Investigate before issuing a new request.
 Cancellation targets the process group and direct children. Descendants
 that leave the group can survive. Captured jobs and interactive programs have different lifetimes.
-Blush implements its own small shell grammar and has no POSIX compatibility mode.
+The native script grammar is deliberately small. Use the Bash engine
+for Bash code and keep `-c` input in the dialect selected by the caller.
 
 The default home is `$XDG_STATE_HOME/blush` or `$HOME/.local/state/blush`.
 Use a trusted local directory private to your OS account. `BLUSH_AS` defaults

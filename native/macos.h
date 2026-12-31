@@ -54,28 +54,3 @@ static int snapshot_input(const char *source) {
     close(fds[0]);
     return -1;
 }
-
-// Darwin's posix_spawnp can interpret an executable text file without
-// a shebang as a shell script. Resolve PATH with posix_spawn so a literal
-// argv launch never falls back to evaluating shell source.
-static int spawn_command(pid_t *pid, const char *program, const posix_spawn_file_actions_t *actions,
-                         const posix_spawnattr_t *attr, char **argv, char **env) {
-    if (strchr(program, '/')) return posix_spawn(pid, program, actions, attr, argv, env);
-    const char *path = getenv("PATH");
-    if (!path) path = "/usr/bin:/bin";
-    int denied = 0;
-    for (;;) {
-        const char *end = strchr(path, ':');
-        size_t len = end ? (size_t)(end - path) : strlen(path);
-        char file[PATH_MAX];
-        if (len + strlen(program) + 2 <= sizeof(file)) {
-            if (len) snprintf(file, sizeof(file), "%.*s/%s", (int)len, path, program);
-            else strcpy(file, program);
-            int rc = posix_spawn(pid, file, actions, attr, argv, env);
-            if (rc == EACCES) denied = 1;
-            else if (rc != ENOENT && rc != ENOTDIR) return rc;
-        }
-        if (!end) return denied ? EACCES : ENOENT;
-        path = end + 1;
-    }
-}

@@ -112,7 +112,7 @@
         inherit BLOOD_LIBLLVM;
         BLOOD_CPU = "generic";
         BLUSH_BLOOD_DEPS = bloodDeps;
-        packages = [ blood pkgs.clang pkgs.git pkgs.python3 pkgs.bubblewrap pkgs.tmux ];
+        packages = [ pkgs.bashInteractive blood pkgs.clang pkgs.git pkgs.python3 pkgs.bubblewrap pkgs.tmux ];
       };
     };
 }

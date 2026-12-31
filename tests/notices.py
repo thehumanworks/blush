@@ -36,7 +36,7 @@ class Prompt:
         termios.tcsetwinsize(slave, (24, 120))
         try:
             self.child = subprocess.Popen(
-                [binary], cwd=home, env=env, stdin=slave, stdout=slave, stderr=slave,
+                [binary, "--native"], cwd=home, env=env, stdin=slave, stdout=slave, stderr=slave,
                 start_new_session=True, preexec_fn=claim_terminal,
             )
         finally:

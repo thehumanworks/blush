@@ -29,6 +29,33 @@ threshold is used to compare different hosts. The standalone `bench`
 script reports a null toolchain when Blood is absent and a null filesystem
 on macOS. History memory measurements use KiB on both platforms.
 
+## First prompt and repeated commands
+
+```sh
+./scripts/bench-session ./blush --sessions 40 --lines 20 > session.json
+```
+
+The [session benchmark](../scripts/bench-session) pairs the new default
+terminal with the Bash on PATH using `--noprofile --norc -i`. It alternates
+order, discards two warmup pairs and starts each in a fresh home. Startup
+includes the PTY fork, Blush home creation where applicable and reading the
+first prompt. Each subsequent sample runs Bash’s `printf` builtin and reads
+both a known result and the next prompt. The first round trip is discarded.
+RSS is measured after the final prompt. It includes shared pages.
+
+For example, during development of [#92](https://github.com/thehumanworks/blush/issues/92),
+40 pairs on x86-64 Linux with Bash 5.3.20 gave these observations.
+
+| Session | First prompt p50 / p95 | Builtin round trip p50 / p95 | Median RSS |
+| --- | --- | --- | --- |
+| Plain Bash | 7.46 / 14.23 ms | 149 / 327 µs | 4,868 KiB |
+| Blush with Bash | 14.32 / 32.40 ms | 205 / 471 µs | 4,904 KiB |
+
+These describe a single machine and include local scheduling variance.
+Use the raw per-session samples when comparing revisions. This measures
+terminal editing and prompt overhead. The [launch tests](#separating-storage-waits-from-launch-time)
+cover the cost of saving durable work.
+
 ## Reading source in the terminal
 
 The [optional source viewer](../README.md#read-highlighted-source) uses

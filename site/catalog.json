@@ -1,6 +1,90 @@
 [
   {
     "schema_version": 1,
+    "name": "join",
+    "kind": "cli",
+    "summary": "Start a Bash session or an existing agent as NAME. The child inherits BLUSH_AS, a resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "name",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "separator",
+        "required": false,
+        "choices": [
+          "--"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "An interactive session needs a terminal. An explicit program inherits the caller's streams.",
+    "output": "Agent or shell I/O and exit status. Only explicit Blush operations store jobs.",
+    "effects": [
+      "open home",
+      "replace the calling process"
+    ],
+    "example": "blush join lin",
+    "forms": [
+      "join NAME",
+      "join NAME -- PROGRAM [ARG...]"
+    ]
+  },
+  {
+    "schema_version": 1,
+    "name": "bash",
+    "kind": "cli",
+    "summary": "The default interactive shell uses the Bash on PATH with an in-memory startup file. Type b for home, b help to discover commands or b task KEY -- PROGRAM to save work. Pass Bash arguments through unchanged for scripts.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "Terminal, stdin, script or arguments for Bash. Use blush bash -c 'COMMAND' for Bash syntax.",
+    "output": "Bash stdout, stderr and status. Use the BLUSH executable variable for explicit durable commands in scripts.",
+    "effects": [
+      "replace the calling process",
+      "execute Bash input"
+    ],
+    "example": "blush bash -c 'printf hello'"
+  },
+  {
+    "schema_version": 1,
+    "name": "--native",
+    "kind": "cli",
+    "summary": "Use the Blush editor with live notifications, Tab completion, local %names and saved pipes. Use exit to leave.",
+    "options": [],
+    "arguments": [],
+    "arguments_with_option": [],
+    "input": "Terminal. This editor shares the Blush script grammar and -c syntax.",
+    "output": "Interactive job output, receipts and notices.",
+    "effects": [
+      "execute input",
+      "save jobs unless private"
+    ],
+    "example": "blush --native"
+  },
+  {
+    "schema_version": 1,
     "name": "run",
     "kind": "cli",
     "summary": "Run a program with literal arguments.",
@@ -158,7 +242,7 @@
     "schema_version": 1,
     "name": "-c",
     "kind": "cli",
-    "summary": "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
+    "summary": "Run a native Blush line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
     "options": [],
     "arguments": [
       {

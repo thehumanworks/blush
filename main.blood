@@ -8,7 +8,10 @@ priv struct Version { name: str = "blush", version: str = VERSION }
 priv const HELP: str = """
 Blush  •  a shell for coding agents
 
-  blush                                     interactive prompt on a terminal
+  blush                                     interactive Bash with Blush commands via b
+  blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
+  blush bash [ARG...]                       pass a script or -c program to Bash
+  blush --native                            native editor, %names and live notices
   blush [options] run -- PROGRAM ARG...     literal arguments
   blush records [each|get|where|at|match|count]   filter JSON Lines on stdin
   blush records git-status                  decode git status --porcelain=v1 -z
@@ -18,16 +21,16 @@ Blush  •  a shell for coding agents
   blush task KEY -- PROGRAM ARG...          start once or recover the same job
   blush task KEY [wait|out|err|cancel]      use its name across sessions
   blush tasks [AFTER]                       list my named work, ordered by key
-  blush [options] -c 'COMMAND | COMMAND &' [ARG...]
+  blush [options] -c 'COMMAND | COMMAND &' [ARG...]  native Blush syntax
   blush --version                           show the installed version
   blush help [NAME] | describe [NAME]       discover arguments, examples and effects
   blush help records OPERATION              see filter inputs, errors and quoting
   blush skills [NAME]                       list agent workflows or read a SKILL.md
   blush help refs                           read, filter and share saved streams
-  blush complete [--local] LINE             ask for the same suggestions as Tab
+  blush complete [--local] LINE             ask for native editor Tab suggestions
   blush parse LINE [ARG...]                 inspect syntax without execution
   blush script FILE [ARG...]                preflight a file or use - for stdin
-    make test & %tests                      name a job in a script or prompt
+    make test & %tests                      name a job in a script or native prompt
     make test & %tests --id ci42.tests      retry one launch by key
     let --id %tests ci42.tests              recover it in a new script or prompt
     wait %tests                             use %tests.err to read its stderr
@@ -57,10 +60,12 @@ Options before the command
   --timeout-ms N    stop the pipeline after N milliseconds
   --private         foreground only, keep no record
 
-%41 inspects job 41. Use out.ref (%41.out) for stdout and err.ref (%41.err)
-for stderr in the prompt or with -c. Pipe either to a command or directly to @lin.
+In Bash, try b task tests -- make test, b task tests wait and b task tests err.
+Ordinary Bash commands are unrecorded. Use b --json run -- PROGRAM for a receipt.
+In the native editor or with -c, %41 inspects job 41. Pipe out.ref (%41.out)
+or err.ref (%41.err) to a command or directly to @lin.
 BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.
-Jobs save arguments and output in plaintext by default.
+Jobs save arguments and output in plaintext by default.\n
 """
 
 priv fn valid_label(value: str) -> bool {
@@ -258,7 +263,18 @@ priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let opts = options(mut args)?
-    let interactive = args.is_empty() && !opts.json && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    if args.len() == 1 && args[0] == "__commands" { return session_commands()? }
+    let terminal = (args.is_empty() || args[0] == "--native" || args[0] == "join" || args[0] == "bash") &&
+                   std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    if (args.is_empty() && terminal && !opts.json && !opts.ephemeral) ||
+        (!args.is_empty() && (args[0] == "join" || args[0] == "bash")) {
+        return session_command(opts, move args, terminal)?
+    }
+    if args.len() == 1 && args[0] == "--native" {
+        if !terminal || opts.json { fail Problem { error: "terminal_required" } }
+        let _ = args.try_remove(0)
+    }
+    let interactive = args.is_empty() && !opts.json && terminal
     if !interactive && (args.is_empty() || args[0] == "--help") {
         if opts.json {
             emit(std.json.encode(overview()), true)?

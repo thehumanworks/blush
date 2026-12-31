@@ -28,7 +28,7 @@ class Terminal:
         self.pid, self.fd = pty.fork()
         if not self.pid:
             os.chdir(env["BLUSH_HOME"])
-            os.execve(binary, [binary], env)
+            os.execve(binary, [binary, "--native"], env)
         self.prompt()
 
     def until(self, needle):

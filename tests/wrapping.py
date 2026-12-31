@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix="blush wrapping ", dir="/tmp") as root:
     for name in ("TMUX", "TMUX_PANE", "NO_COLOR"):
         env.pop(name, None)
     transcript = []
-    tmux("new-session", "-d", "-x", "16", "-y", "24", "env", binary)
+    tmux("new-session", "-d", "-x", "16", "-y", "24", "env", binary, "--native")
     try:
         expect()
         start, tail = "echo abcdefghi", "jklmnopqrstuvwxyz01234"

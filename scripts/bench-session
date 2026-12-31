@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Pair interactive startup and builtin round trips on a controlling PTY."""
+import argparse
+import errno
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import pty
+import select
+import shutil
+import signal
+import statistics
+import subprocess
+import tempfile
+import termios
+import time
+
+
+def receive(fd, needle):
+    data = bytearray()
+    deadline = time.monotonic() + 8
+    while needle not in data:
+        if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+            raise RuntimeError((needle, data[-200:]))
+        chunk = os.read(fd, 8192)
+        if not chunk:
+            raise RuntimeError("session ended before prompt")
+        data.extend(chunk)
+    return data
+
+
+def run(argv, env, marker, lines):
+    start = time.perf_counter_ns()
+    pid, fd = pty.fork()
+    if not pid:
+        os.chdir(env["HOME"])
+        termios.tcsetwinsize(0, (24, 120))
+        os.execve(argv[0], argv, env)
+    try:
+        first = receive(fd, marker)
+        startup = time.perf_counter_ns() - start
+        if b"not found" in first:
+            raise RuntimeError(first)
+        # Require actual builtin output followed by the next prompt.
+        # A repaint or local echo of the input cannot satisfy this test.
+        rounds = []
+        for _ in range(lines + 1):
+            start = time.perf_counter_ns()
+            os.write(fd, b"printf 'round%d\\n' 42\r")
+            data = receive(fd, b"round42\r\n")
+            if marker not in data.split(b"round42\r\n", 1)[1]:
+                receive(fd, marker)
+            rounds.append(time.perf_counter_ns() - start)
+        rss = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)]))
+        os.write(fd, b"exit 0\r")
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            if select.select([fd], [], [], .02)[0]:
+                try:
+                    os.read(fd, 8192)
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                pid = None
+                if os.waitstatus_to_exitcode(status):
+                    raise RuntimeError("session failed")
+                return {"start_ns": startup, "round_ns": rounds[1:], "rss_kib": rss}
+        raise RuntimeError("session did not exit")
+    finally:
+        os.close(fd)
+        if pid:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+
+
+def summary(values):
+    return {"p50": statistics.median(values), "p95": sorted(values)[math.ceil(.95 * len(values)) - 1]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", default="./blush")
+    parser.add_argument("--sessions", type=int, default=20)
+    parser.add_argument("--lines", type=int, default=20)
+    args = parser.parse_args()
+    if min(args.sessions, args.lines) < 1:
+        parser.error("use positive counts")
+    binary = str(Path(args.binary).resolve(strict=True))
+    bash = shutil.which("bash")
+    if not bash:
+        parser.error("bash is required")
+    controls = {
+        "bash": ([bash, "--noprofile", "--norc", "-i"], b"ready> "),
+        "blush": ([binary], "@bench ~ ❯ ".encode()),
+    }
+    output = {"platform": platform.platform(), "bash": subprocess.check_output(
+        [bash, "--version"], text=True).splitlines()[0],
+        "blush": subprocess.check_output([binary, "--version"], text=True).strip()}
+    env = dict(PATH=os.environ["PATH"], LC_ALL=os.environ.get("LANG") or "C",
+               BLUSH_AS="bench", PS1="ready> ", TERM="xterm-256color", NO_COLOR="1", HISTFILE="/dev/null")
+    samples = {name: [] for name in controls}
+    for i in range(args.sessions + 2):
+        for name in list(controls)[::1 if i % 2 == 0 else -1]:
+            with tempfile.TemporaryDirectory() as tmp:
+                env["HOME"] = str(Path(tmp).resolve())
+                env["BLUSH_HOME"] = env["HOME"] + "/state"
+                argv, marker = controls[name]
+                sample = run(argv, env, marker, args.lines)
+                if i >= 2:
+                    samples[name].append(sample)
+    for name, data in samples.items():
+        output[name + "_results"] = dict(
+            startup_ns=summary([s["start_ns"] for s in data]),
+            builtin_ns=summary([v for s in data for v in s["round_ns"]]),
+            rss_kib=summary([s["rss_kib"] for s in data]), samples=data)
+    print(json.dumps(output, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

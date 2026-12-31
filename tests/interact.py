@@ -67,7 +67,7 @@ class Terminal:
             os.close(self.fd)
             os.login_tty(slave)
             signal.signal(signal.SIGTSTP, signal.SIG_IGN)  # The child must reset this.
-            os.chdir(work if args else root)
+            os.chdir(root if args == ("--native",) else work)
             os.execve(binary, [binary, *args], env)
         os.close(slave)
 
@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert term.finish() == 130
     assert not home.exists()
 
-    with Terminal() as term:
+    with Terminal("--native") as term:
         term.prompt()
         vanishing = root / "vanishing"
         vanishing.mkdir()
@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert term.finish_prompt() == 0
 
     probe = b"interact python3 probe.py --fixture"
-    with Terminal() as term:
+    with Terminal("--native") as term:
         term.prompt()
         term.command(b"cd work")
         term.prompt()

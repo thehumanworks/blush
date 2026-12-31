@@ -12,6 +12,9 @@ archive's platform suffix before running it.
   package on NixOS. Linux ARM and musl are outside this build.
 
 The extracted executable runs without Blood, Nix or a compiler.
+The default terminal session uses Bash on `PATH`, with Readline for Tab
+completion. Run `blush --native` to use the built-in editor. Blush scripts,
+literal launches, saved tasks and mail have no Bash dependency.
 
 From the extracted directory, try an offline read and a private command.
 

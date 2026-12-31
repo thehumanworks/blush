@@ -49,7 +49,7 @@ def terminal():
 
     try:
         child = subprocess.Popen(
-            [binary], cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave,
+            [binary, "--native"], cwd=repo, env=env, stdin=slave, stdout=slave, stderr=slave,
             start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
         )
         try:

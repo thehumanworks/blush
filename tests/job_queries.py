@@ -41,7 +41,7 @@ def at_prompt(expected):
         return data.partition(b"\x1b[?2004l")[2].partition(b"\x1b[?2004h")[0].strip()
 
     try:
-        with subprocess.Popen([binary], cwd=root, env=env, pass_fds=(slave,),
+        with subprocess.Popen([binary, "--native"], cwd=root, env=env, pass_fds=(slave,),
                               preexec_fn=lambda: os.login_tty(slave)) as shell:
             try:
                 command()

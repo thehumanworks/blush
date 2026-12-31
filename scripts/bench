@@ -57,7 +57,7 @@ def measure(name, operation):
 
 def redraw(env):
     master, slave = pty.openpty()
-    proc = subprocess.Popen([binary], env=env, stdin=slave, stdout=slave, stderr=slave)
+    proc = subprocess.Popen([binary, "--native"], env=env, stdin=slave, stdout=slave, stderr=slave)
 
     def read_to(marker):
         data = bytearray()

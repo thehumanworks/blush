@@ -7,7 +7,11 @@ evidence. Agents own their reasoning.
 
 ## Development on main
 
-The development version is 0.1.0-rc.7-dev. [Named tasks](../README.md#start-a-task-and-return-by-name)
+The development version is 0.1.0-rc.7-dev. [Interactive sessions](../README.md#live-inside-blush)
+use Bash by default. Test a fresh Bash terminal and the built-in editor
+with `--native`. The native editor was the default through rc.6. Run
+[the differential corpus](../tests/bash_session.py) on both operating systems.
+[Named tasks](../README.md#start-a-task-and-return-by-name)
 use the existing request index. Check that a task started from one terminal
 can be listed and read by name from another, even after a lost receipt.
 See [the task drill](../tests/tasks.py) for concurrent retries and expiry.

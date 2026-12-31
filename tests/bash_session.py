@@ -1,0 +1,196 @@
+"""Compare actual Bash workloads and use Blush from one resident interpreter."""
+from contextlib import contextmanager
+import errno
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+mark = "❯ ".encode()
+bash = shutil.which("bash")
+assert bash, "The Bash session tests require bash on PATH"
+
+
+def run(*args, data=b"", env=None):
+    return subprocess.run(args, cwd=root, env=env or environment, input=data,
+                          capture_output=True, timeout=10)
+
+
+def same(*args, data=b""):
+    # Name the interpreter exactly the same way in diagnostics and $0.
+    direct = run("bash", *args, data=data)
+    actual = run(binary, "bash", *args, data=data)
+    assert (actual.stdout, actual.stderr, actual.returncode) == (
+        direct.stdout, direct.stderr, direct.returncode), (direct, actual)
+
+
+class Shell:
+    def __init__(self, fd, pid):
+        self.fd = fd
+        self.pid = pid
+        self.pending = b""
+
+    def until(self, end=mark):
+        stop = time.monotonic() + 7
+        while end not in self.pending:
+            assert select.select([self.fd], [], [], max(0, stop - time.monotonic()))[0], (
+                end, self.pending[-400:])
+            chunk = os.read(self.fd, 65536)
+            assert chunk, self.pending
+            self.pending += chunk
+        head, self.pending = self.pending.split(end, 1)
+        return head
+
+    def command(self, text):
+        os.write(self.fd, text.encode() + b"\r")
+        # Readline may repaint a colored prompt before accepting input.
+        # Cross the submitted line first so a repaint cannot end a command.
+        self.until(b"\n")
+        return self.until()
+
+    def finish(self, code):
+        # Drain through shell shutdown. Darwin may wait on outstanding PTY output.
+        os.write(self.fd, f"exit {code}\r".encode())
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            if select.select([self.fd], [], [], .03)[0]:
+                try:
+                    os.read(self.fd, 65536)
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+            done, status = os.waitpid(self.pid, os.WNOHANG)
+            if done:
+                self.pid = None
+                assert os.waitstatus_to_exitcode(status) == code
+                return
+        raise AssertionError("session failed to close")
+
+
+@contextmanager
+def session(*args, who="ada", color=False, **variables):
+    env = dict(environment, TERM="xterm-256color", BLUSH_AS=who, **variables)
+    if not color:
+        env["NO_COLOR"] = "1"
+    pid, fd = pty.fork()
+    if not pid:
+        os.chdir(root)
+        termios.tcsetwinsize(0, (30, 120))
+        os.execve(binary, [str(binary), *args], env)
+    sh = Shell(fd, pid)
+    try:
+        yield sh
+    finally:
+        os.close(fd)
+        if sh.pid is not None:
+            try:
+                os.kill(sh.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(sh.pid, 0)
+
+
+with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
+    root = Path(directory).resolve()
+    home = root / "shared home"
+    environment = dict(PATH=os.environ["PATH"], HOME=str(root), BLUSH_HOME=str(home),
+                       LC_ALL=os.environ.get("LC_ALL") or os.environ.get("LANG") or "C")
+    (root / ".bashrc").write_text("echo unexpected-startup > started\n")
+    (root / ".bash_history").write_text("echo unrelated-session\n")
+    (root / "one file.txt").write_text("word\n")
+    (root / "another.txt").write_text("next\n")
+    (root / "env.sh").write_text("export ACTUAL=42\n")
+    (root / "input.sh").write_text('printf "script <%s>\\n" "$0" "$1" "$@"\nexit 6\n')
+    for script in (
+        'set -e; for f in *.txt; do printf "<%s>\\n" "$f"; done',
+        "a=('a b' 'two'); f() { printf '<%s>\\n' \"$@\"; }; f \"${a[@]}\"",
+        'set -o pipefail; (exit 19) | cat',
+        'printf "%s\\n" "$0" "$1" "$2" "$#" "$@"',
+        'echo "$(cat <(printf ok))"; A=4 bash -c \'echo "$A"\'',
+        "cat <<'BODY'\n$literal %88.err | @no-one\nBODY\n",
+        'source ./env.sh; [[ $ACTUAL == 42 ]] && echo $((ACTUAL * 2))',
+        "trap 'echo final' EXIT; false || exit 23",
+        'printf "%s\\n" "$@" | while read -r row; do echo "$row"; done',
+        "printf 'not-run\\n'; do",
+        "cat; exit 127",
+    ):
+        same("-c", script, "agent", "a b", "%x.out", "", data=b"in\0line\n")
+    same("input.sh", "a b", "")
+    same("-s", "--", "one", data=b'printf "arg <%s>\\n" "$1"\n')
+    same(data=b"echo stdin\nexit 7\n")
+    same("-c", 'printf "%s" "$1"', "agent", b"raw-\xff")
+    assert not home.exists()
+    for args in (["--json", "bash", "-c", "touch ran"], ["join", "lin", "touch", "ran"],
+                 ["join", "../bad", "--", "touch", "ran"], ["join", "lin", "--"],
+                 ["--id", "id", "join", "lin", "--", "touch", "ran"], ["join", "lin"],
+                 ["--native"], ["--private", "bash", "-c", "touch ran"]):
+        result = run(binary, *args)
+        assert result.returncode and not (root / "ran").exists() and not home.exists(), result
+    # Blush source stays in its own language. There is never a second parse.
+    result = run(binary, "-c", "touch ran; false")
+    assert result.returncode and not (root / "ran").exists() and not home.exists()
+    missing = run(binary, "bash", "-c", "echo bad", env=dict(environment, PATH=directory))
+    assert missing.returncode == 127 and b"--native" in missing.stderr
+    plain = root / "plain"
+    plain.write_text("echo ran > ran\n")
+    plain.chmod(0o700)
+    for name in ("./plain", "plain"):
+        rejected = run(binary, "join", "review", "--", name, env=dict(environment, PATH=directory))
+        assert rejected.returncode == 126 and not (root / "ran").exists(), rejected
+    raw = run(binary, "join", "review", "--", "bash", "-c", 'printf "%s" "$1"', "example", b"\xfe")
+    assert raw.returncode == 0 and raw.stdout == b"\xfe", raw
+    with session() as sh:
+        intro = sh.until()
+        assert b"b task" in intro and b"@ada ~ " in intro and b"\x1b[38;" not in intro, intro
+        assert os.tcgetpgrp(sh.fd) == sh.pid
+        assert b"unrelated-session" not in sh.command("history")
+        sh.command("source ./env.sh; f() { printf 'from function %s\\n' \"$ACTUAL\"; }")
+        sh.command("a=('a b' c)")
+        assert b"from function 42\r\n" in sh.command("f")
+        assert b"[a b][c]\r\n" in sh.command("printf '[%s]' \"${a[@]}\"; echo")
+        assert b"one file.txt" in sh.command('printf "%s\\n" *.txt')
+        assert b"[1]" in sh.command("false")
+        assert b"status=1\r\n" in sh.command('echo status=$?')
+        assert b"0 1 0\r\n" in sh.command('true | false | true; echo "${PIPESTATUS[*]}"')
+        assert b"Saved " in sh.command("cat <<'END'\nSaved $1\nEND")
+        assert b"@ada ~/sub " in sh.command("mkdir sub && cd sub")
+        # Both b and the full shell name resolve when it isn't in PATH.
+        assert b"@ada" in sh.command("b")
+        assert b"blush task KEY" in sh.command("blush help task")
+        assert b"No tasks" in sh.command("b tasks")
+        assert b"queued" in sh.command("b task check -- sh -c 'echo ok-$ACTUAL; exit 17'")
+        assert b"exit 17" in sh.command("b task check wait")
+        assert b"ok-42\r\n" in sh.command("b task check out | head -1")
+        assert b"exit 17" in sh.command("b task check wa\t")
+        sh.finish(12)
+    assert not (root / "started").exists()
+    assert (root / ".bash_history").read_text() == "echo unrelated-session\n"
+    assert len(json.loads(run(binary, "--json", "jobs").stdout)) == 1
+    with session("join", "ada", color=True) as sh:
+        intro = sh.until()
+        assert b"@ada" in intro and b"\x1b[38;5;204m" in intro, intro
+        assert b"ok-42" in sh.command("b task check out")
+        assert b"check" in sh.command("b tasks")
+        sh.finish(0)
+    with session("join", "west", POSIXLY_CORRECT="1", POSIX_PEDANTIC="1", SHELLOPTS="posix") as sh:
+        assert b"@west" in sh.until()
+        assert b"request_not_found" in sh.command("b task check")
+        sh.finish(0)
+    # Command mode is a normal process with literal argv and regular pipes.
+    child = run(binary, "join", "west", "--", sys.executable, "-c",
+                "import os, sys, json; print(json.dumps([os.getenv(k) for k in "
+                "['BLUSH_AS','BLUSH_HOME','BLUSH']] + sys.argv[1:] + [sys.stdin.read()])); sys.exit(23)",
+                "x y", "$(touch ran)", "", data=b"stdin")
+    assert child.returncode == 23 and not child.stderr, child
+    assert json.loads(child.stdout) == ["west", str(home), str(binary), "x y", "$(touch ran)", "", "stdin"]
+    assert not (root / "ran").exists()
+print("Bash differential corpus, interactive state, completion, history, task recovery and named agents passed.")

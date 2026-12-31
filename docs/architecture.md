@@ -12,6 +12,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Local arguments and control flow | [bindings](../bindings.blood), [conditions](../conditionals.blood), [redirects](../redirect.blood) | [argument tests](../tests/bindings.py), [file tests](../tests/redirection.py), [chains](../tests/conditionals.py) |
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
+| Interactive Bash and attached agents | [session](../session.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
 | Receipt recovery | [history](../history.blood), [requests](../jobs.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py), [key lookup](../tests/request_lookup.py) |
@@ -29,6 +30,20 @@ lets a second shell inspect, read or send a result without launching it again.
 | Stage delivery | [stderr](../stage_output.blood), [mailbox](../mailbox.blood) | [delivery and retention](../tests/stage_handoff.py), [retry properties](../stage_output_tests.blood) |
 
 ## Platform boundary
+
+The entry point selects a language before parsing. A terminal with no
+arguments enters Bash. The native editor, scripts and direct `-c` keep
+the Blush grammar. Neither engine reinterprets a failed line using the
+other. A program launched by `join` replaces the caller. Terminal
+ownership, job control and child status stay with that program.
+
+Blush passes an in-memory startup file through a pipe to the managed Bash
+session. The file contains static shell functions and a descriptor number.
+Labels, directories and executable paths cross as data. The descriptor
+closes on startup. No persistent proxy reads keystrokes or records prompts.
+The Bash functions call Blush through its absolute path, which may point
+to a newer binary after an upgrade. Scripts supplied explicitly to
+`blush bash` receive their original argument bytes and Bash startup rules.
 
 Blood owns the shared plan, job lifecycle, capture limits and mailbox
 protocol. The [Unix adapter](../native/pipeline.c) launches literal
