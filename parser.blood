@@ -183,6 +183,7 @@ priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
         "job" | "before" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,
         "stage" => { let _ = stage_number(value)? }
+        "skill" if !arg.choices.contains(value) => fail Problem { error: "unknown_skill" },
         "cursor" | "timeout_ms" => { let _ = number(value)? }
         "offset" if !arg.hints.contains(value) => { let _ = number(value)? }
         "limit" => { check_limit(number(value)?)? }

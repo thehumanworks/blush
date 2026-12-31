@@ -273,6 +273,12 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             for item in COMMANDS {
                 if item.name.starts_with(prefix) { offer(mut result, item.name, item.kind, item.summary) }
             }
+        } else if arg.name == "skill" {
+            for skill in SKILLS {
+                if skill.info.name.starts_with(prefix) {
+                    offer(mut result, skill.info.name, "skill", skill.info.description)
+                }
+            }
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
             for choice in arg.choices {
                 if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
@@ -291,13 +297,15 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
 }
 
 priv fn discovery_command(name: str) -> bool {
-    name == "help" || name == "describe" || name == "complete"
+    name == "help" || name == "describe" || name == "complete" || name == "skills"
 }
 
 priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
     needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
-    if args[0] == "complete" {
+    if args[0] == "skills" {
+        show_skills(args, opts.json)?
+    } else if args[0] == "complete" {
         let local = args.len() == 3 && args[1] == "--local"
         if !local && (args.len() != 2 || args[1] == "--local") { fail Problem { error: "usage" } }
         let line = args[args.len() - 1]

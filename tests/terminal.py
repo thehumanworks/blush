@@ -115,6 +115,7 @@ with tempfile.TemporaryDirectory() as home:
         assert b"printf" in tty.command(b"jobs --hi\t")
         assert b"No earlier jobs." in tty.command(b"jobs --history %1")
         assert b"Read a byte window" in tty.command(b"help outp\t")
+        assert b"name: blush-triage" in tty.command(b"skills blush-t\t")
         os.write(tty.fd, b"touch ignored\x03")
         tty.until(disable)
         tty.prompt()

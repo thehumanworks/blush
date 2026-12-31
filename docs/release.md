@@ -78,7 +78,7 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | Gate | Repeatable evidence | Still required |
 | --- | --- | --- |
 | Install, upgrade and remove | `tests/install.py`, [install guide](install.md) | Repeat with two published release versions |
-| Discover without execution | `tests/discovery.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
+| Discover without execution | `tests/discovery.py`, `tests/skills.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
 | Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/notices.py`, `tests/interact.py`, `tests/release.py` | Repeat the [build](../scripts/build.blush) and [integration](../scripts/integration.blush) scripts on release candidates |
 | Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, `tests/stage_output.py`, crash fixtures in `tests/shell.py` | Repeat the live upgrade drill across each supported data format |
 | Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py`, `tests/records.py`, `tests/record_pipelines.py`, `tests/nested_records.py`, `grant_tests.blood`, `tests/grants.py` | Repeat the [Bubblewrap exercise](grants.md#check-the-recipient-boundary) where user namespaces are available |

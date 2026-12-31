@@ -16,6 +16,7 @@ Blush  •  a shell for coding agents
   blush [options] -c 'COMMAND | COMMAND &' [ARG...]
   blush --version                           show the installed version
   blush help [NAME] | describe [NAME]       discover arguments, examples and effects
+  blush skills [NAME]                       list agent workflows or read a SKILL.md
   blush help refs                           read, filter and share saved streams
   blush complete [--local] LINE             ask for the same suggestions as Tab
   blush parse LINE [ARG...]                 inspect syntax without execution

@@ -50,7 +50,7 @@ priv struct Overview {
     options: Vec<str> = ["--json", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox.",
-    discovery: str = "Use describe NAME for arguments and effects, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
+    discovery: str = "Use skills for agent workflows, describe NAME for arguments and effects, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
     commands: Vec<str> = [],
 }
 
@@ -135,7 +135,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "read", summary: "Read a message without acknowledging it.",
         arguments: [MESSAGE_ARG], output: "message and pending state", effects: ["read mail"],
         example: "read review" },
-    CommandSpec { name: "send", summary: "Send a JSON message with a unique ID.",
+    CommandSpec { name: "send", summary: "Send a JSON value up to 16 KiB with an ID unique in this home. Retry the same sender, peer, ID and body to recover a duplicate receipt. Changed content conflicts.",
         arguments: [ArgumentSpec { name: "peer" }, ArgumentSpec { name: "new_id" }, ArgumentSpec { name: "json" }],
         output: "message receipt", effects: ["send mail"], example: r#"send lin review '{"job":41}'"# },
     CommandSpec { name: "reply", summary: "Reply and acknowledge the original message together.",
@@ -144,6 +144,9 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "ack", summary: "Acknowledge a message without replying.",
         arguments: [MESSAGE_ARG], output: "message receipt", effects: ["acknowledge mail"], example: "ack review" },
 
+    CommandSpec { name: "skills", summary: "List built-in agent workflows or read one as SKILL.md. Reading instructions does not execute them.",
+        arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW] }],
+        output: "names and descriptions, or a portable skill document. With --json the document is in markdown.", example: "skills blush-triage" },
     CommandSpec { name: "help", summary: "Show command help. Use help refs for saved streams and handoffs.",
         arguments: [NAME_ARG], output: "help text or JSON descriptions", example: "help output" },
     CommandSpec { name: "describe", summary: "Describe one command or list the catalog.",

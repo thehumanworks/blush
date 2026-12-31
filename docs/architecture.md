@@ -283,6 +283,14 @@ the user. Local queries read a directory or bounded indexes only when needed.
 The filesystem provider collects a full listing before filtering, so latency
 can still depend on directory size.
 
+[Bundled skills](../skills.blood) are compiled into the executable.
+The index and Markdown frontmatter use the same name and description.
+The lookup accepts only catalog names. Direct discovery and a standalone
+`-c 'skills NAME'` require no workspace and perform no filesystem search.
+The reader decides what to do with the instructions. The
+[portable export test](../tests/skills.py) copies the executable into an
+isolated directory containing a decoy program and project skill.
+
 A skill can consult `blush --json describe NAME` and use the declared example
 and effects. An MCP adapter could map specific approved operations to tools
 and pass literal argv. A description conveys no permission. Third-party

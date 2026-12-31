@@ -94,6 +94,38 @@ the indicated half-open UTF-8 byte range. Filenames are already quoted for
 Blush. The first Git subcommands are a static example, and undescribed
 programs still work with ordinary argv.
 
+## Read a built-in agent skill
+
+On `main`, type `skills` in the prompt or ask the executable for a short
+index. An agent can choose one workflow by its description and load just
+that document.
+
+```sh
+./blush --json skills
+./blush skills blush-triage
+./blush --json skills blush-follow
+```
+
+| Skill | When to use it |
+| --- | --- |
+| `blush-triage` | Diagnose a saved pipeline failure and hand off a single stage's diagnostic without relaunching the build. |
+| `blush-follow` | Wait for readiness across byte windows, resume after a disconnect and check the final exit status. |
+
+The JSON index contains `skills` with names and descriptions. A named
+lookup returns the full `markdown`. Both include `schema_version`, the
+Blush `version` and `source` (`builtin`). Plain named lookup emits a
+portable `SKILL.md` including frontmatter. For example, from another shell
+you can export a copy into a new directory.
+
+```sh
+mkdir blush-triage && ./blush skills blush-triage > blush-triage/SKILL.md
+```
+
+Direct lookup works offline without a workspace. Blush bundles the skills
+in the binary, ignores project files during lookup and never installs or
+runs instructions for you. Your agent chooses which steps to take within
+its existing permissions.
+
 ## Give a program the terminal
 
 Use `interact` for a pager, editor or coding agent that needs a real terminal.
