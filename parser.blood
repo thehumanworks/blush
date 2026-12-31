@@ -210,7 +210,7 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         if count < positional.len() && positional[count].required {
             return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
         }
-        if !positional.is_empty() && positional[positional.len() - 1].variadic {
+        if spec.name == "interact" {
             if count > MAX_STAGE_WORDS { return bad_word("invalid_command", words[first + MAX_STAGE_WORDS]) }
             if args[first].is_empty() { return bad_word("invalid_command", words[first]) }
             for i in first..args.len() {
@@ -218,7 +218,11 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             }
             return .None
         }
-        if count > positional.len() {
+        let many = !positional.is_empty() && positional[positional.len() - 1].variadic
+        if many && count > 1 + MAX_LIVE_JOBS {
+            return bad_word("usage", words[first + 1 + MAX_LIVE_JOBS])
+        }
+        if !many && count > positional.len() {
             if positional.is_empty() && first == 1 && words[1].end == end && matching_prefix(spec.options, args[1]) {
                 return .Some(ParseDiagnostic { error: "usage", start: words[1].start, end, incomplete: true })
             }
@@ -234,7 +238,7 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             if args.len() > expected { return bad_word("usage", words[expected]) }
         }
         for i in 0..count {
-            let arg = positional[i]
+            let arg = positional[std.num.min(i, positional.len() - 1)]
             let value = args[first + i]
             let word = words[first + i]
             if symbolic && variable_word(word) { continue }

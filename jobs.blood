@@ -1,5 +1,7 @@
 namespace blush
 
+priv const MAX_LIVE_JOBS: u64 = 20
+
 // Keep the cross-process store lock out of all blocking process and terminal I/O.
 priv struct Store { db: kv.KvDb, lock: std.sys.Fs.Lock }
 
@@ -190,7 +192,7 @@ priv fn indexed_ids(db: kv.KvDb, prefix: str, limit: u64) -> Vec<u64> needs { st
 priv fn recent(mut db: kv.KvDb, home: str) -> Vec<JobSummary> needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let results: Vec<JobSummary> = []
     let ids = indexed_ids(db, "recent/", 16)?
-    for id in indexed_ids(db, "live/", 20)? {
+    for id in indexed_ids(db, "live/", MAX_LIVE_JOBS)? {
         if !ids.contains(id) { ids.push(id) }
     }
     for id in ids { results.push(summary(reconcile(mut db, home, id)?)) }
@@ -209,13 +211,13 @@ priv fn submit_locked(mut store: Store, home: str, owner: str, key: str, plan: I
             return (move existing, .None, "")
         }
     }
-    let active = indexed_ids(store.db, "live/", 20)?
-    if active.len() >= 20 {
+    let active = indexed_ids(store.db, "live/", MAX_LIVE_JOBS)?
+    if active.len() >= MAX_LIVE_JOBS {
         let live: u64 = 0
         for id in active {
             if !terminal(reconcile(mut store.db, home, id)?.phase) { live += 1 }
         }
-        if live >= 20 { fail Problem { error: "queue_full" } }
+        if live >= MAX_LIVE_JOBS { fail Problem { error: "queue_full" } }
     }
     // Sample exactly once under the admission lock, after resolving retries
     // and before allocating an ID. Reconciliation can advance next_seq.

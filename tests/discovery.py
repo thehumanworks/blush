@@ -77,6 +77,19 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("complete", "output --wait 0 1 out 0 1 ")["expected"] == "end of command"
     assert call("parse", "output $1 1 %1", "--wait", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert call("parse", "output --wait $1 $2 $3 $4 $5", "0", "%1", "err", "4", "2")["diagnostic"] is None
+    wait = call("describe", "wait")
+    assert values("wait --a") == wait["options"] == ["--any"]
+    assert [(arg["name"], arg["variadic"]) for arg in wait["arguments_with_option"]] == [
+        ("timeout_ms", False), ("job", True)]
+    assert b"wait --any TIMEOUT_MS JOB..." in call("help", "wait", plain=True)
+    assert call("complete", "wait --any ")["expected"] == "timeout_ms"
+    full = "wait --any 123 " + "%1 " * 20
+    assert call("complete", full)["expected"] == "end of command"
+    assert call("parse", full)["diagnostic"] is None
+    assert call("parse", full + "2", code=1)["diagnostic"]["start"] == len(full)
+    assert call("parse", "wait $1 1 2", "--any", code=1)["diagnostic"]["error"] == "dynamic_command"
+    assert call("parse", "wait --any 0", code=1)["diagnostic"]["incomplete"]
+    assert call("--private", "wait", "--any", "0", "1", code=1)["error"] == "private_job_only"
     assert values("jo") == ["jobs"]
     assert values("jobs ") == values("jobs --hi") == ["--history"]
     assert call("complete", "jobs --history ")["expected"] == "before"
@@ -122,6 +135,7 @@ with tempfile.TemporaryDirectory() as directory:
     for invalid in ["%1.err | @lin " + "x" * 16400, "%1.err | @lin '" + '"' * 8400 + "'",
                     "jobs --history -1", "jobs --history 18446744073709551616", "jobs --history 1 2",
                     "inspect --id", "inspect --id a b", "true || inspect --id bad/key",
+                    "wait --any", "wait --any 0", "wait --any -1 2", "wait --any 0 1 2 %bad",
                     "echo hi | @lin", "%1.err | @lin one two", "exit", "send @lin id 1",
                     "send lin id nope", "output 1 invalid", "output 1 out 0 0", "wait 1 2"]:
         script = root / "broken.blush"
@@ -138,6 +152,8 @@ with tempfile.TemporaryDirectory() as directory:
     job = call("jobs")[0]["id"]
     assert values("jobs --history %", local=True) == values("inspect %", local=True) == [f"%{job}"]
     assert values("output --wait 0 %", local=True) == values("output %", local=True) == [f"%{job}"]
+    assert values("wait --any 10 7 %", local=True) == [f"%{job}"]
+    assert not values("wait --any 10 7 %")
     assert not values("output --wait 0 %")
     assert values(f"%{job}.e", local=True) == [f"%{job}.err"]
     assert values(f"\\%{job}.e", local=True) == []

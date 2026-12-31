@@ -39,6 +39,12 @@ Reuse the job ID and BLUSH_HOME. Use `blush --json inspect JOB` to check the job
 
 If you lost the job ID, use `blush --json inspect --id KEY` with the original BLUSH_AS and request key. Use the returned id for output and wait. On request_not_found check the home and identity. An in-flight submission could still appear.
 
+## Rejoin parallel checks
+
+Take the exact id from each start receipt. Run `blush --json wait --any 2000 JOB JOB` with 1 to 20 IDs. Read stdout even on a nonzero exit. Save the report before removing its id from your set. The first ready argument wins each time. A report with phase Unknown means an effect may already have happened.
+
+Empty stdout and wait_timeout on stderr mean no result was ready. On store_busy the reader could not observe the jobs. Retry either wait within your remaining budget. Leave the workers alone.
+
 ## Wait for bytes
 
 1. Keep a separate byte offset for each home, job and stream. Start at 0 for a new reader. Pick out or err explicitly.

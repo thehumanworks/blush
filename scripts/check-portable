@@ -15,6 +15,13 @@ if [ "$(uname -s)" = Darwin ]; then
     libraries=$(otool -L "$binary")
     printf '%s\n' "$libraries"
     printf '%s\n' "$libraries" | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { exit 1 }'
+    # A standalone archive check also needs the kqueue registration probe.
+    if [ -z "${BLUSH_TEST_PROCESS:-}" ]; then
+        probe=$(mktemp -d)
+        trap 'rm -r "$probe"' EXIT
+        export BLUSH_TEST_PROCESS="$probe/test-process"
+        clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCESS"
+    fi
 else
     test "$(patchelf --print-interpreter "$binary")" = /lib64/ld-linux-x86-64.so.2
     test "$(patchelf --print-needed "$binary")" = libc.so.6
@@ -25,6 +32,6 @@ if grep -aFq '/nix/store/' "$binary"; then exit 1; fi
 env -i "$binary" --version
 env -i "$binary" skills blush-triage >/dev/null
 python3 tests/install.py "$binary" "$dir/install"
-for suite in skills rows stage_handoff terminal script_stdin request_lookup release; do
+for suite in skills rows stage_handoff terminal script_stdin request_lookup wait_any release; do
     python3 "tests/$suite.py" "$binary"
 done

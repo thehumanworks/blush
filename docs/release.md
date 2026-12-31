@@ -13,6 +13,11 @@ requires a newer reader. The [upgrade exercise](#upgrade-rehearsal)
 looks up an old running job before completion and again after rollback
 and reinstallation.
 
+The same exercise checks [bounded waits for selected jobs](../README.md#wait-for-any-selected-job)
+against the older supervisor before and after it commits a failure. The
+extracted packages also run two readers concurrently and distinguish a
+quiet timeout from a child exiting 124.
+
 ## Candidate record for 0.1.0-rc.4
 
 The [candidate commit](https://github.com/thehumanworks/blush/commit/0ea875e735e7c1a6b28f5e1b4939bb914fd12930)

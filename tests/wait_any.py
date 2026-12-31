@@ -1,0 +1,140 @@
+"""Join the first finished job in a set, independently in each shell."""
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+from waiting import finish, registered
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+worker = """
+import fcntl, sys
+with open(sys.argv[1], "rb") as gate:
+    fcntl.flock(gate, fcntl.LOCK_SH)
+    print(42)
+    sys.exit(int(sys.argv[2]))
+"""
+
+
+def start(*args, who="lin", stdin=subprocess.DEVNULL):
+    return subprocess.Popen([binary, "--json", *map(str, args)], cwd=root, stdin=stdin,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=dict(os.environ, HOME=str(root), BLUSH_HOME=str(home), BLUSH_AS=who))
+
+
+def call(*args, code=0, **options):
+    return finish(start(*args, **options), code)
+
+
+@contextmanager
+def held(name, code, who):
+    # Closing a gate also releases a worker that hasn't reached flock yet.
+    with (root / name).open("wb") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        job = call("--timeout-ms", 30000, "start", "--", sys.executable, "-c", worker, name, code, who=who)["id"]
+        try:
+            # A zero-budget observation must not race the reservation write.
+            deadline = time.monotonic() + 5
+            while call("inspect", job)["phase"] != "Running":
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+            yield job, gate.close
+        finally:
+            gate.close()
+            call("wait", job, code=code)
+
+
+@contextmanager
+def listen(ms, *jobs, **options):
+    with start("wait", "--any", ms, *jobs, **options) as reader:
+        try:
+            yield registered(reader, home)
+        finally:
+            reader.kill()
+
+
+def problem(reader, error):
+    with reader:
+        try:
+            out, err = reader.communicate(timeout=6)
+        except subprocess.TimeoutExpired:
+            reader.kill()
+            raise
+    assert reader.returncode == 1 and not out and json.loads(err)["error"] == error, (reader.args, out, err)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    with held("slow", 0, "lin") as (slow, release), held("fast", 124, "peer") as (fast, complete):
+        jobs = slow, f"%{fast}"
+        problem(start("wait", "--any", 0, *jobs), "wait_timeout")
+        (root / "check.blush").write_text("wait --any 0 $1 $2 && touch advanced\n")
+        timeout = call("--script-errors", "script", "check.blush", *jobs, code=1)
+        assert timeout == dict(error="wait_timeout", line=1, branch=1, code=1, job=None, stage=None, hint=None)
+        assert not (root / "advanced").exists()
+        retry = ("-c", "wait --any 0 $1 || cd .", slow)
+        assert call(*retry)["error"] == "wait_timeout"
+        store = home / "mail-v1"
+        with (home / ".mail-v1.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            problem(start("wait", "--any", 100, *jobs), "store_busy")
+            assert call(*retry)["error"] == "store_busy"
+
+        # Wake both inotify and kqueue without competing for the lock at
+        # expiry. Two separate job budgets would take at least 1200 ms.
+        began = time.monotonic()
+        with listen(600, *jobs) as reader:
+            hint = store / "wake"
+            while reader.poll() is None and time.monotonic() - began < 1.1:
+                hint.write_bytes(b"hint")
+                hint.unlink()
+                time.sleep(.02)
+            assert reader.poll() is not None and time.monotonic() - began >= .55
+            problem(reader, "wait_timeout")
+
+        with listen(15000, *jobs) as reader:
+            moved = store.rename(home / "moved")
+            try:
+                problem(reader, "watch_unavailable")
+                assert not store.exists()
+            finally:
+                moved.rename(store)
+
+        with tempfile.TemporaryFile(dir=root) as stream:
+            stream.write(b"for the next command")
+            stream.seek(0)
+            with listen(15000, *jobs, stdin=stream) as first, listen(15000, fast, slow, who="peer") as second:
+                call("send", "lin", "request", "null", who="peer")
+                call("run", "--", "true")
+                call("run", "--", "true", who="other")
+                assert first.poll() is None and second.poll() is None
+                complete()
+                failed = finish(first, code=124)
+                assert failed == finish(second, code=124) == call("wait", fast, code=124)
+                assert failed["outcome"]["reason"] == "finished" and stream.tell() == 0
+        assert call("read", "request")["pending"]
+        assert call("inspect", slow)["phase"] == "Running"
+        assert call("wait", "--any", 0, *jobs, code=124) == failed
+
+        # Both terminal now. Neither completion order nor job number breaks ties.
+        release()
+        done = call("wait", slow)
+        events = call("home", "--since", 0)
+        assert call("wait", "--any", 0, *jobs) == done
+        assert call("wait", "--any", 0, fast, slow, code=124) == failed
+        assert call("wait", "--any", 0, *([slow] * 20)) == done
+        problem(start("wait", "--any", 0, *([slow] * 21)), "usage")
+        problem(start("wait", "--any", 0, slow, 999999), "job_not_found")
+        problem(start("wait", "--any", 0, slow, "bad"), "invalid_number")
+        rows = call("--rows", "wait", "--any", 0, f"%{slow}")
+        assert call("--rows", "-c", "wait --any 0 $1 $2", *jobs) == rows
+        assert rows == call("--rows", "wait", slow) and rows["out"]["rows"] == [42]
+        assert call("home", "--since", 0) == events
+
+print("Independent wait sets, caller order, job status, stdin, deadlines and watch failures passed.")

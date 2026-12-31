@@ -227,6 +227,12 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
 ./blush --json wait 41</code></pre>
       <p><code>wait</code> returns the job’s exit status. Interrupting the wait leaves the job running. Use <code>./blush cancel 41</code> to request cancellation. Descendants that leave the process group can survive.</p>
 
+      <h3 id="wait-any">Rejoin parallel checks</h3>
+      <p>On <code>main</code>, take the exact IDs from your start receipts. Job numbers can skip. Replace the example IDs below with 1 to 20 jobs in the same home.</p>
+      <pre><code>./blush --json wait --any 2000 41 53 62</code></pre>
+      <p>This gives all three jobs one two-second wait. If several results are ready, the first argument wins. Save the report on stdout even when the job failed. Remove its <code>id</code> from your list before waiting again. Other readers can still retrieve it.</p>
+      <p>With empty stdout, check stderr. <code>wait_timeout</code> means no result was ready. <code>store_busy</code> means the lock was unavailable. Both exit 1 and leave the jobs alone. Use <code>0</code> for a single attempt.</p>
+
       <h3 id="streams">Read saved streams</h3>
       <p>At the prompt, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its complete saved stdout and stderr. Piping a complete reference to a filter creates a new job with <code>source</code> pointing back to the original.</p>
       <pre><code>./blush -c '%41.err | tail -n 10'

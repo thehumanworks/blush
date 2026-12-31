@@ -169,11 +169,13 @@ with tempfile.TemporaryDirectory() as home:
         os.write(tty.fd, b"\x03")
         tty.prompt()
         assert not (Path(home) / "stale").exists()
-        os.write(tty.fd, f"wait {active['id']}\r".encode())
-        tty.until(disable)
-        time.sleep(.06)
-        os.write(tty.fd, b"\x03")
-        tty.prompt()
+        for wait in ("wait", "wait --any 10000"):
+            os.write(tty.fd, f"{wait} %{active['id']} && touch stale || touch stale\r".encode())
+            tty.until(disable)
+            time.sleep(.06)
+            os.write(tty.fd, b"\x03")
+            tty.prompt()
+            assert not (Path(home) / "stale").exists()
         jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
         assert jobs[0]["phase"] == "Running"
         assert b"Earlier jobs" in tty.command(b"jobs --history")

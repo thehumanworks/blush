@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory() as directory:
     for bad, error in [
         ("true &&", "trailing_condition"), ("let bad-name $1", "invalid_variable"),
         ("true || printf $missing", "undefined_variable"), ("true || interact vi", "terminal_options"),
+        ("true || wait --any 1 2 3 $value", "invalid_number"),
+        ("true || wait --any 0 " + "1 " * 21, "usage"),
     ]:
         text = "touch ran\n  # comment\n\nlet value $1\n" + bad
         assert not check(text, "arg-secret", code=1, line=5, error=error)
@@ -69,6 +71,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert [stage["value"] for stage in failed["outcome"]["stages"]] == [0, 17, 0]
     assert (root / "path-secret").read_text() == "arg-secret"
     waited, = check(f"wait {failed['id']}\n", code=17, line=1, branch=1, stage=2)
+    assert check("wait --any 0 $1 $2 && touch ran\n", str(failed["id"]), str(first["id"]),
+                 code=17, line=1, branch=1, stage=2) == [waited]
     assert waited["id"] == failed["id"] and (root / "starts").read_text() == "x\n"
 
     derived, = check(f"# 雪\r\n\r\n%{first['id']}.out | sh -c 'exit 7' | cat\r\n",

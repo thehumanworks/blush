@@ -299,16 +299,21 @@ def supervision():
                                 env=dict(os.environ, BLUSH_AS="lead", BLUSH_HOME=str(home)),
                                 stdout=subprocess.PIPE)
 
-    with listen("home", "--wait", cursor, 3000) as reader, listen("output", "--wait", 3000, job) as stream:
+    with listen("home", "--wait", cursor, 3000) as reader, listen("output", "--wait", 3000, job) as stream, \
+            listen("wait", "--any", 3000, job) as selected:
         registered(reader, home)
         registered(stream, home, watches=2)
+        registered(selected, home)
         os.kill(pid, signal.SIGKILL)
+        receipt = json.loads(selected.communicate(timeout=5)[0])
+        assert selected.returncode == 125
         page_data = json.loads(reader.communicate(timeout=5)[0])
         assert json.loads(stream.communicate(timeout=5)[0])["state"] == "unknown"
         assert reader.returncode == stream.returncode == 0
         assert any(e["job"] == job and e["kind"] == "unknown" and e["sequence"] > cursor
                    for e in page_data["events"]), page_data
     lost = run("wait", job, code=125)
+    assert receipt == lost
     assert lost["phase"] == "Unknown" and lost["outcome"] is None
     assert lost["failure_stage"] is None
     assert lost["out"]["state"] == lost["err"]["state"] == "unknown"
@@ -343,6 +348,7 @@ def retention():
     assert run("inspect", first)["out"] == {"ref": f"%{first}.out", "state": "expired"}
     assert not run("complete", "--local", f"%{first}.")["items"]
     assert run("output", "--wait", 3000, first)["state"] == "expired"
+    assert run("wait", "--any", 0, first, second) == run("wait", first)
     assert run(*derived)["duplicate"]
     assert run("-c", f"%{first}.out | cat", code=1)["error"] == "expired"
     assert run("--id", "first", "run", "--", "printf", "first")["duplicate"]

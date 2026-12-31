@@ -119,7 +119,8 @@ priv const COMMANDS: Vec<CommandSpec> = [
         options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }],
         arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. Use --json --rows for complete JSON Lines up to 16 KiB in out.rows, otherwise null with out.rows_state.",
         effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
-    CommandSpec { name: "wait", summary: "Wait for a job and return its exit status.",
+    CommandSpec { name: "wait", summary: "Return a job's report and status. With --any, return the first ready job in argument order from 1 to 20 IDs. Remove its ID before waiting again. Use 0 ms for one attempt. With no report, wait_timeout or store_busy on stderr exits 1 and leaves jobs running.",
+        options: ["--any"], arguments_with_option: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "job", variadic: true }],
         arguments: [JOB_ARG], output: "job report with failure_stage (one-based or null) and optional JSON Lines in out.rows using --json --rows", effects: ["reconcile jobs", "check captures"], example: "wait %41" },
     CommandSpec { name: "cancel", summary: "Request cancellation of a job.",
         arguments: [JOB_ARG], output: "job report", effects: ["cancel job"], example: "cancel %41" },
@@ -236,7 +237,13 @@ priv fn command_help(spec: CommandSpec) -> str {
     }
     let row_help: Vec<str> = ["-c", "run", "jobs", "inspect", "wait"]
     if row_help.contains(spec.name) {
-        text.push("\n  blush --json --rows -c 'jobs --history | records at /jobs | records each | records get id'\n")
+        if spec.name == "wait" {
+            text.push("\n  blush --json --rows wait --any 2000 %41 %53\n")
+            text.push("Read stdout even on failure. A job exiting 1 prints a report there.\n")
+            text.push("An empty stdout with wait_timeout or store_busy means try again within your budget.\n")
+        } else {
+            text.push("\n  blush --json --rows -c 'jobs --history | records at /jobs | records each | records get id'\n")
+        }
         text.push("For successful jobs, out.rows includes all JSON Lines up to 16 KiB. An empty\n")
         text.push("stream gives []. If out.rows is null, check out.rows_state and out.ref.\n")
     }

@@ -116,6 +116,7 @@ print("built")
         assert version != old_version
         active = call("inspect", job)
         assert active["phase"] == "Running" and active["failure_stage"] is None
+        assert call("wait", "--any", 0, job, code=1)["error"] == "wait_timeout"
         assert call("inspect", "--id", "release-test") == active
         assert call("inspect", "--id", "release-test", who="reader", code=1)["error"] == "request_not_found"
         history = call("jobs", "--history")
@@ -134,6 +135,7 @@ print("built")
     finally:
         (root / "finish").touch()
     result = call("wait", job, code=17)
+    assert call("wait", "--any", 0, job, code=17) == result
     assert call("inspect", "--id", "release-test") == result
     assert result["failure_stage"] == 1
     assert result["err"] == {"ref": f"%{job}.err", "state": "eof"}

@@ -214,17 +214,17 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             emit_report(home, job, false, opts)?
             return 0
         }
-        "inspect" | "wait" | "cancel" if args.len() == 2 => {
+        "inspect" | "cancel" if args.len() == 2 => {
             let id = job_number(args[1])?
-            let job = match args[0] {
-                "inspect" => find_job(home, id)?,
-                "wait" => wait_job(home, id)?,
-                _ => cancel_job(home, id)?,
-            }
-            emit_report(session.home, job, false, opts)?
-            if args[0] != "wait" { return 0 }
+            let job = if args[0] == "inspect" { find_job(home, id)? } else { cancel_job(home, id)? }
+            emit_report(home, job, false, opts)?
+            return 0
+        }
+        "wait" => {
+            let job = wait_command(home, args)?
+            emit_report(home, job, false, opts)?
             if opts.script_errors {
-                session.failure.job = .Some(id)
+                session.failure.job = .Some(job.id)
                 if job.outcome is .Some(outcome) { session.failure.stage = failure_stage(outcome) }
             }
             return exit_status(job)

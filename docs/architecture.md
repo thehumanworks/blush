@@ -16,6 +16,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
 | Receipt recovery | [history](../history.blood), [requests](../jobs.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py), [key lookup](../tests/request_lookup.py) |
 | Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
+| Waiting for selected jobs | [job waits](../job_wait.blood), [deadline](../change_wait.blood) | [selection property](../job_wait_tests.blood), [concurrent readers](../tests/wait_any.py) |
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Unix adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
@@ -292,6 +293,14 @@ With no live jobs the reader can sleep for the remaining budget. The
 timeout bounds intentional waits. Opening the store and reading a page
 can still take time. Keep the home at a stable path during use.
 
+`wait --any` uses the same registration rule, monotonic deadline and
+250 ms lease check. Each observation reconciles just the requested IDs
+in argument order under one lock. The first terminal job wins, but every
+ID must resolve. Duplicate IDs count toward the input limit of 20 and
+are reconciled once. The reader releases the lock before reporting or
+sleeping. Completion remains visible to all peers. The caller keeps the
+outstanding set. There is no new cursor, queue or durable reader state.
+
 `output --wait` watches both the store and the job directory on one
 inotify or kqueue descriptor. The reader records each watch ID by role and checks
 both before reopening the store. That also catches a parent rename or an
@@ -347,6 +356,9 @@ each reachable decision with production code.
   functioning watch. [Workspace](../tests/change_wait.py) and [output](../tests/output_wait.py)
   fixtures exercise watch loss, independent readers, lock contention,
   partial writes and history rollover.
+- A generated property compares the selected job after every prefix of
+  512 job lists with a reverse scan over the six phases. It checks both
+  the final observation at zero budget and the live lease check interval.
 
 These models assume serialized, durable store decisions and exclusive leases.
 They establish safety within the modeled state spaces. Linux file locking,

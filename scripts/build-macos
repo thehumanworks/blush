@@ -66,7 +66,7 @@ clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCE
 status=0
 python3 tests/pipe_race.py || status=1
 for suite in install skills native_process terminal interact handoff inputs request_lookup records nested_records tails grants \
-    record_pipelines changes change_wait output_wait stage_output stage_handoff job_reports job_history \
+    record_pipelines changes change_wait output_wait wait_any stage_output stage_handoff job_reports job_history \
     job_queries history_queries rows query_races discovery bindings redirection conditionals \
     script_errors script_stdin notices release shell; do
     echo "Checking $suite"
@@ -97,6 +97,7 @@ fi
 # Exercise the installed distribution after removing the build toolchain.
 export PATH="$original_path"
 rm -r "$toolchain"
+unset BLUSH_TEST_PROCESS
 ./scripts/check-portable "$build_dir/$bundle"
 if [ "$upgrade" = yes ]; then
     python3 tests/upgrade.py "$build_dir/previous" "$build_dir/$bundle/blush" 0.1.0-rc.3 "$build_dir/$bundle/install"

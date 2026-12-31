@@ -22,6 +22,7 @@ Blush  •  a shell for coding agents
   blush parse LINE [ARG...]                 inspect syntax without execution
   blush script FILE [ARG...]                preflight a file or use - for stdin
   blush jobs | inspect ID | wait ID | cancel ID
+  blush wait --any TIMEOUT_MS ID...         first ready job in caller order
   blush inspect --id KEY                    recover my job without submitting it
   blush jobs --history [BEFORE]             page back through saved job receipts
   blush output ID [out|err [OFFSET|tail [LIMIT]]]

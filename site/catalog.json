@@ -476,8 +476,10 @@
     "schema_version": 1,
     "name": "wait",
     "kind": "builtin",
-    "summary": "Wait for a job and return its exit status.",
-    "options": [],
+    "summary": "Return a job's report and status. With --any, return the first ready job in argument order from 1 to 20 IDs. Remove its ID before waiting again. Use 0 ms for one attempt. With no report, wait_timeout or store_busy on stderr exits 1 and leaves jobs running.",
+    "options": [
+      "--any"
+    ],
     "arguments": [
       {
         "name": "job",
@@ -487,7 +489,22 @@
         "variadic": false
       }
     ],
-    "arguments_with_option": [],
+    "arguments_with_option": [
+      {
+        "name": "timeout_ms",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
     "input": "none",
     "output": "job report with failure_stage (one-based or null) and optional JSON Lines in out.rows using --json --rows",
     "effects": [

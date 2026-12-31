@@ -251,6 +251,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                     let action = match flag {
                         "--history" => "page through older jobs",
                         "--id" => "find my request without submitting it",
+                        "--any" => "wait for any selected job",
                         _ => "wait for output",
                     }
                     offer(mut result, flag, "option", action)
@@ -263,7 +264,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         }
         if positional.is_empty() { return result }
         let last = positional.len() - 1
-        if index > last && !positional[last].variadic {
+        if (index > last && !positional[last].variadic) || (alternate && name == "wait" && index > MAX_LIVE_JOBS) {
             if alternate { result.expected = "end of command" }
             return result
         }

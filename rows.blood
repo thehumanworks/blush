@@ -10,7 +10,7 @@ priv fn rows_command(args: Vec<str>) -> bool {
         "-c" => args.len() >= 2,
         "run" => args.len() >= 3 && args[1] == "--",
         "inspect" => args.len() == 2 || (args.len() == 3 && args[1] == "--id"),
-        "wait" => args.len() == 2,
+        "wait" => args.len() == 2 || (args.len() >= 4 && args[1] == "--any"),
         _ => false,
     }
 }

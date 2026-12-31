@@ -301,7 +301,9 @@ A suspended terminal program, status 130 or status 125 stops a chain even
 if a recovery branch follows. This also applies when a program deliberately
 returns one of these reserved codes. A foreground stage killed by SIGINT
 sets status 130 even if a later stage handles the interrupt differently.
-Store and transport failures abort the chain.
+Storage and I/O exceptions abort the chain. A bounded wait can instead
+return a recoverable builtin error such as `wait_timeout` or `store_busy`.
+Both skip `&&` and allow an `||` fallback.
 
 Blush uses the same language to [build a checkout](scripts/build.blush) and
 [run its integration suites](scripts/integration.blush).
@@ -748,6 +750,32 @@ The `tail` keyword is for completed output and cannot be used with `--wait`.
   Writers continue draining past that limit.
   New submissions evict the oldest eligible capture, skipping active jobs
   and their inputs. Job metadata and mailbox records remain indefinitely.
+
+## Wait for any selected job
+
+On `main`, an agent can start parallel checks, close the terminal, then
+wait for whichever result is ready. Keep the exact `id` from each start
+receipt. Job numbers can skip. Substitute your own IDs here.
+
+```sh
+./blush --json wait --any 2000 41 53 62
+```
+
+This gives the whole set two seconds. The first ready argument wins each
+time Blush checks. A result stays available to every reader. Save the
+report and remove its `id` from your list before waiting again. You can
+pass 1 to 20 job numbers or `%N` references. A missing ID fails the call
+with `job_not_found`, even if another job is ready.
+
+| What the process returned | What to do |
+| --- | --- |
+| A report on stdout | Read `phase`, `outcome` and `failure_stage` even when the process exited nonzero. A child exiting 1 or 124 also returns a report. |
+| Empty stdout and `wait_timeout` on stderr | No selected job was ready. The wait exits 1 and leaves the workers alone. |
+| Empty stdout and `store_busy` on stderr | Blush could not acquire the store lock in time. Retry within your budget. This can happen immediately after launch with a zero budget. |
+
+Use `0` to try once. Positive budgets cover lock retries and sleeping.
+Store access and rendering can take additional time. Ctrl-C interrupts
+the wait. Use `cancel ID` separately to stop a job.
 
 ## Recover a job by request key
 

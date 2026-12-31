@@ -1,0 +1,36 @@
+namespace blush
+
+// Each prefix either has no ready job or has an immutable winner. Generate
+// job lists up to the admission limit, checking every prefix against a
+// reference scan in reverse order. IDs decrease so sorting changes the result.
+test "bounded waits always prefer the first terminal argument even at expiry" {
+    verify.property(seed: 65, trials: 512) { mut t =>
+        let phases: Vec<Phase> = [.Queued, .Running, .Cancelling, .Done, .Cancelled, .Unknown]
+        let plan = Invocation { stages: [["check"]], cwd: "/", source: .None, timeout_ms: 0, background: true }
+        let input: Vec<Phase> = []
+        let ready: Option<Job> = .None
+        let correct = true
+        let size = 1 + t.pick(MAX_LIVE_JOBS)
+        for i in 0..size {
+            let phase = phases[t.pick(phases.len())]
+            input.push(phase)
+            let job = Job { id: size - i, key: "", owner: "agent", plan: plan.clone(), phase, outcome: .None }
+            consider_job(mut ready, move job)
+            let expected: Option<u64> = .None
+            for j in 0..input.len() {
+                let index = i - j
+                if input[index] is .Done | .Cancelled | .Unknown { expected = .Some(size - index) }
+            }
+            let actual: Option<u64> = match ready { .Some(pick) => .Some(pick.id), .None => .None }
+            let available = ready is .Some(_)
+            let at_deadline = wait_decision(available, true, 0)
+            let waiting = wait_decision(available, true, 1000)
+            correct = correct && actual == expected && (if expected is .Some(_) {
+                at_deadline == .Deliver && waiting == .Deliver
+            } else {
+                at_deadline == .Timeout && waiting == .Sleep { ms: 250 }
+            })
+        }
+        correct
+    }
+}
