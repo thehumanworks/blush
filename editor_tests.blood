@@ -68,11 +68,11 @@ test "a bracketed paste is text until a separate Enter and rejects unsafe conten
 test "highlighting follows the parser and wraps at display cell boundaries" {
     let text = "%1.err | @lin '雪' &"
     let styled = ""
-    append_input(mut styled, text, input_colors(text), 0, text.len())
+    append_input(mut styled, text, input_colors(inspect_template(text), text.len()), 0, text.len())
     assert styled == "$SCALAR%1.err$RESET $RED|$RESET $RED@lin$RESET $SCALAR'雪'$RESET $RED&$RESET"
     let partial = "echo 'é"
     let shown = ""
-    append_input(mut shown, partial, input_colors(partial), 0, partial.len())
+    append_input(mut shown, partial, input_colors(inspect_template(partial), partial.len()), 0, partial.len())
     assert shown == "${KEY}echo$RESET $RED'é$RESET"
     let edit = Editor { text: "abcde雪", cursor: 5 }
     let previous = PromptFrame {}

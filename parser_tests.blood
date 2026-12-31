@@ -1,5 +1,27 @@
 namespace blush
 
+test "the terminal boundary depends on command shape and the executable, never argument contents" {
+    let extra: Vec<str> = ["jobs", "python3", "b", "task", "records"]
+    for line in ["jobs", "task entry -- codex", "b run -- codex", "b --private run -- codex",
+                 "records count", "codex-helper", "true && codex", "codex || true", "codex &",
+                 "codex > file", "codex < file", "codex | cat", "echo hi | codex"] {
+        let parsed = inspect_template(line)
+        assert parsed.diagnostic is .None && !direct_terminal(parsed, extra)
+    }
+    verify.property(seed: 115, trials: 256) { mut t =>
+        let apps = ["codex", "claude", "./bin/vim", "'path with spaces/less'", "python3", "'jobs'"]
+        let words = ["", "  ", "--", "exec", "> file", "&& true", "| cat", "&", "雪", "%1.err", "@peer"]
+        let exe = apps[t.pick(apps.len())]
+        let word = words[t.pick(words.len())]
+        let command = "$exe '$word'"
+        let before = inspect_template(command)
+        let after = inspect_line(command)
+        direct_terminal(before, extra) && direct_terminal(after, extra) &&
+            !direct_terminal(inspect_template("$command | cat"), extra) &&
+            !direct_terminal(inspect_template("task build -- $command"), extra)
+    }
+}
+
 test "the jobs source consumes no executable stage and accepts only literal records filters" {
     let full = "jobs${std.text.repeat(" | records", MAX_STAGES)}"
     let line = parse_line(full)?

@@ -132,15 +132,26 @@ priv fn erase_prompt(mut frame: PromptFrame, ansi: bool, cols: u64) -> str requi
 }
 
 priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols: u64, rows: u64,
-               action: EditAction, mut previous: PromptFrame, badge: str = "", who: str = "", receipt: bool = false) -> str
+               action: EditAction, mut previous: PromptFrame, badge: str = "", who: str = "", receipt: bool = false,
+               terminal_apps: Vec<str> = []) -> str
                requires cols > 0 && rows > 0 {
+    // The badge and syntax colors share one symbolic parse. Never expand
+    // variables or touch the filesystem to predict a terminal handoff.
+    let ink: Vec<Ink> = []
+    let direct = false
+    if !edit.text.is_empty() && (color || !badge.is_empty()) {
+        let parsed = inspect_template(edit.text)
+        direct = direct_terminal(parsed, terminal_apps)
+        if color { ink = input_colors(parsed, edit.text.len()) }
+    }
     let mark = if cols <= 3 { "" } else if (status == 0 && !receipt) || cols < 20 { "❯ " } else { "[$status] ❯ " }
     // Prefer the recording boundary and identity to a truncated directory.
     // Leave room for the mark and the first input cluster on small screens.
     let limit = cols / 2
     let label = ""
     if !badge.is_empty() && cols >= 20 {
-        label = if std.text.str_width(badge) + 1 <= limit { "$badge " } else { "native " }
+        label = if direct { if limit >= 11 { "native·tty " } else { "tty " } }
+            else if std.text.str_width(badge) + 1 <= limit { "$badge " } else { "native " }
         if std.text.str_width(label) + who.len() + 2 <= limit && cwd != "[directory unavailable]" {
             label.push("@$who ")
         }
@@ -187,7 +198,6 @@ priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols
         out.push(mark)
         if color { out.push(RESET) }
     }
-    let ink: Vec<Ink> = if color { input_colors(edit.text) } else { [] }
     let frame = PromptFrame { cols }
     for i in top..bottom {
         let line = layout.lines[i]

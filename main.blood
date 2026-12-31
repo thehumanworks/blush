@@ -13,6 +13,7 @@ Blush  •  a shell for coding agents
   Direct argv      use the absolute value of BLUSH as the executable, followed by tasks
 
   blush                                     native prompt with live jobs and mail
+  codex, vim, less at the native prompt      direct terminal, no job. See help interact
   blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
   blush cell new NAME [--head]              start an independent checkout from HEAD
   blush cell fit NEW A B [C...]             combine tracked changes at their shared base
@@ -191,6 +192,9 @@ priv struct Guidance { error: str, hint: str }
 priv fn guidance(error: str) -> str {
     match error {
         "invalid_shell" => "Set BLUSH_SHELL to native or bash. You can also choose explicitly with blush --native or blush bash.",
+        "terminal_required" => "Use a controlling terminal with stdin, stdout and stderr in the foreground. On a tool PTY without job control, try bash and start the program there.",
+        "terminal_options" => "Run a terminal app without --json, --id or --timeout-ms. In a prompt started with a deadline, exit and reopen Blush without it.",
+        "interactive_job_stopped" => "Use fg to resume the stopped program. Exit it before starting another terminal program.",
         "bash_syntax" | "unsupported_syntax" | "unsupported_descriptor" => "In native Blush, enter bash or use bash -c 'COMMAND' for unrecorded Bash. Quote a program name to run it literally. For private argv use b --private run -- PROGRAM.",
         "undefined_variable" => "Native variables come from let. For Bash variables or environment expansion enter bash or use bash -c 'COMMAND'.",
         "dynamic_command" => "Use literal command and program names. Pass variables as data after the name.",
@@ -281,6 +285,7 @@ priv struct Options {
 
 priv struct Session {
     home: str, who: str, cwd: Option<str>, interactive: bool, locals: Bindings,
+    terminal_apps: Vec<str> = [],
     suspended: bool = false, failure: ScriptFailure = ScriptFailure {},
     receipt: Option<u64> = .None,
 }

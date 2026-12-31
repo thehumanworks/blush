@@ -26,9 +26,10 @@ def check(text, *args, code=0, line=None, branch=None, stage=None, error="script
     if code:
         job = rows[-1]["id"] if error == "script_failed" and not private else None
         expected = dict(error=error, line=line, branch=branch, code=code, job=job, stage=stage, hint=None)
-        if error == "undefined_variable":
+        hints = {"undefined_variable": ("let", "bash -c"), "terminal_options": ("--json", "--timeout-ms")}
+        if error in hints:
             hint = json.loads(p.stderr)["hint"]
-            assert "let" in hint and "bash -c" in hint
+            assert all(token in hint for token in hints[error])
             expected["hint"] = hint
         assert len(p.stderr.splitlines()) == 1 and json.loads(p.stderr) == expected, (p.stderr, expected)
     else:

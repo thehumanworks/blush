@@ -196,7 +196,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         input: "JSON Lines, or NUL-delimited Git porcelain v1 for git-status",
         output: "JSON Lines except for paths0. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes. Use records get path | records paths0 to emit NUL-terminated bytes (1 MiB total).",
         example: "records match /outcome/code 1" },
-    CommandSpec { name: "interact", summary: "Run a program directly on your terminal without capturing it.",
+    CommandSpec { name: "interact", summary: "Give a program your terminal. No job, output capture or prompt history. Ctrl-Z stops it and fg resumes it. The native prompt does this automatically for a single foreground command named codex, claude, opencode, gemini, aider, vi, vim, nvim, hx, nano, emacs, less, more, man, top, htop, btop, tmux. Paths and arguments count, even codex exec. Add basenames to BLUSH_INTERACTIVE separated by colons. Use b run -- PROGRAM to record. Pipes, redirects, chains, background work, -c and scripts keep normal job behavior.",
         options: ["--"], arguments: [ArgumentSpec { name: "program" }, EXTRA_ARGS], input: "terminal",
         output: "terminal", effects: ["execute program", "transfer terminal control"], example: "interact vi README.md" },
     CommandSpec { name: "fg", summary: "Resume the program stopped in this prompt.",

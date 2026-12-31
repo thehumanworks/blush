@@ -5,7 +5,7 @@ test "job-name diagnostics and color runs end at scalar boundaries" {
                  "true & %check --id 雪", "true & %check --id ok 🪻", "true & %check --id '🪻"] {
         let assert .Some(issue) = inspect_line(text).diagnostic
         assert text.get_view(issue.start, issue.end) is .Some(_)
-        let ink = input_colors(text)
+        let ink = input_colors(inspect_template(text), text.len())
         let shown = ""
         append_input(mut shown, text, ink, 0, text.len())
         for i in 1..text.len() {

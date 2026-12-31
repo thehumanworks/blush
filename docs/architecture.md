@@ -52,12 +52,22 @@ execution and Bash entry. The prompt identifies the last foreground job
 and its exit code when space allows. A later conditional branch clears the
 previous receipt to avoid associating the wrong status with a job.
 
+The native editor and submission path share a single predicate for
+[automatic terminal handoff](https://github.com/thehumanworks/blush/issues/115#issuecomment-8263060306).
+At edit time the predicate reads the symbolic parse used for color. At
+submission it sees the validated line before either history or launch.
+A lone foreground executable on the terminal list goes through `interact`
+exactly once. An explicit job, a pipe, a redirect or a conditional chain
+keeps its original semantics. Scripts and `-c` never use the prompt rule.
+The executable name must be literal. Its arguments can contain arbitrary
+data without changing the decision.
+
 Native commands have the same meaning with or without the optional `b`
 or `blush` prefix. Quote a program name to request a literal executable.
 Session transitions are standalone. The editor starts a child, lends it
 the terminal and waits. Neither the transition nor the line supplied to
-`bash -c` enters Blush history or the store. A quoted executable, a task
-or an explicitly recorded launch follows the ordinary job rules. Outer
+`bash -c` enters Blush history or the store. Quoting a name bypasses
+builtin dispatch. Tasks and explicitly recorded launches follow ordinary job rules. Outer
 redirects, pipes and background markers on a session transition fail
 preflight. A direct CLI `join NAME -- PROGRAM` replaces the caller.
 

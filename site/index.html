@@ -272,9 +272,11 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>Use regular files outside the Blush home. Blush rejects final symlinks, aliases of the input, descriptor syntax such as <code>2&gt;</code> and file input with <code>--id</code>.</p>
 
       <h3 id="interact">Give a program the terminal</h3>
-      <p>Run <code>interact vim README.md</code> at the prompt. Ctrl-Z suspends the attached program and <code>fg</code> resumes it. Blush omits its invocation from prompt history and leaves its I/O uncaptured. The program can still save its own history.</p>
+      <p>Type <code>codex</code>, <code>vim README.md</code> or <code>less build.log</code>. The prompt changes to <code>native·tty</code>. Blush hands over the terminal, skips prompt history and saves no job. The app can still save its own history. Ctrl-Z suspends it and <code>fg</code> resumes it.</p>
+      <p>Run <code>help interact</code> to find the default apps. Blush matches the executable basename with all arguments, including <code>codex exec</code>. Add names with <code>BLUSH_INTERACTIVE=my-agent:my-editor</code> before starting Blush. Use <code>interact PROGRAM</code> once for any other tool.</p>
+      <p>Use <code>b run -- codex exec "check formatting"</code> for a recorded job. Pipes, redirects, conditional chains, tasks, background work, scripts and <code>-c</code> keep normal recording behavior. Check the prompt before you press Enter.</p>
       <pre><code>./blush interact -- less README.md</code></pre>
-      <p>All three standard descriptors must be terminals. <code>interact</code> cannot be combined with JSON, deadlines, request keys, pipes or background execution.</p>
+      <p>Blush needs foreground ownership on all three standard streams. A tool PTY without job control can still enter <code>bash</code> with limited signal support. <code>interact</code> rejects JSON, deadlines, request keys, pipes and background execution.</p>
 
       <h3 id="source">Read highlighted source</h3>
       <p>With Blood’s optional <a href="https://github.com/anomalyco/blood/tree/v0.0.28/apps/bbat">bbat</a> on your PATH, display a Blood file directly or page through a shell script with Bash highlighting in <code>less</code>. Press <kbd>q</kbd> to leave the pager.</p>

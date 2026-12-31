@@ -49,7 +49,17 @@ def fixture():
     signal.signal(signal.SIGHUP, hangup)
     os.write(1, b"\x1b[?1049hstdout\n")
     os.write(2, b"stderr ready\n")
-    assert select.select([0], [], [], 8)[0] and os.read(0, 1) == b"q"
+    # Darwin can report readiness on SIGCONT before a key is available
+    # on the restored nonblocking PTY. Wait within the original budget.
+    end = time.monotonic() + 8
+    while True:
+        remaining = end - time.monotonic()
+        assert remaining > 0 and select.select([0], [], [], remaining)[0]
+        try:
+            assert os.read(0, 1) == b"q"
+            break
+        except BlockingIOError:
+            continue
     sys.exit(37)
 
 
@@ -84,11 +94,11 @@ class Terminal:
 
     def command(self, text):
         self.send(text + b"\r")
-        self.until(b"\x1b[?2004l")
+        return self.until(b"\x1b[?2004l")
 
     def prompt(self):
         result = self.until(b"\x1b[?2004h")
-        self.until("❯ ".encode())
+        self.badge = self.until("❯ ".encode())
         assert os.tcgetpgrp(self.fd) == self.pid
         return result
 
@@ -248,5 +258,40 @@ with tempfile.TemporaryDirectory() as directory:
         term.until(b"\n")
         assert term.finish() == 128 + signal.SIGTSTP
     assert json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5)) == []
+
+    # Add the actual interpreter by basename. Its probe needs all three
+    # streams, terminal control and an unmodified argv through suspend/fg.
+    env.update(BLUSH_INTERACTIVE="other:python3", NO_COLOR="1")
+    with Terminal("--native") as term:
+        term.prompt()
+        term.command(b"cd work")
+        term.prompt()
+        term.command(b"printf before")
+        assert b"before" in term.prompt() and b"%" in term.badge
+        submitted = term.command("""python3 probe.py --fixture '' 'a | b' '$(exit 1)' 🩸""".encode())
+        term.ready()
+        assert "native·tty".encode() in submitted
+        term.send(b"\x1a")
+        assert b"suspended" in term.prompt()
+        term.command(b"python3 -c 'open(\"unwanted\",\"w\")'")
+        assert b"interactive_job_stopped" in term.prompt() and not (work / "unwanted").exists()
+        term.command(b"fg")
+        term.until(b"resumed\r\n")
+        term.send(b"q")
+        result = term.prompt()
+        assert b"[37]" in term.badge and b"%" not in term.badge, (result, term.badge)
+        # Up skips the direct program, the rejected attachment and fg.
+        term.command(b"\x1b[A")
+        assert b"before" in term.prompt()
+        for cmd in (b"b run -- python3 -c 'print(45)'", b"python3 -c 'print(45)' | cat"):
+            assert "native·tty".encode() not in term.command(cmd)
+            assert b"45" in term.prompt()
+        assert term.finish_prompt() == 0
+    jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
+    assert len(jobs) == 4, jobs
+    for path in home.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert b"probe.py" not in data and b"unwanted" not in data, path
 
 print("Interactive terminal ownership, resize, interruption, suspend/resume and cleanup passed.")

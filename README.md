@@ -50,12 +50,17 @@ task tests.1 wait
 task tests.1 err | tail -n 20
 ```
 
-**Recording is on by default.** A foreground program or pipeline runs
-directly and saves its arguments and output in plaintext. Look for the
+**Recording is on by default.** Ordinary foreground jobs and pipelines
+save arguments and output in plaintext. Look for the
 job number and exit code in the next prompt, for example `%41` and `[23]`.
 The prompt shortens on narrow screens. Use `jobs` to find older receipts.
 Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
 Only run trusted programs and keep secrets out of saved commands and output.
+
+Type `codex` to open the agent in this terminal. The prompt changes from
+`native·rec` to `native·tty` for a [direct terminal app](#give-a-program-the-terminal).
+Blush skips recording and prompt history for that invocation. Run
+`interact PROGRAM` to give any other app the same treatment.
 
 An agent can leave without losing a detached task. Rejoin the same home and
 identity to use its key. A job number is scoped to the home. The prompt can
@@ -528,20 +533,41 @@ its existing permissions.
 
 ## Give a program the terminal
 
-Use `interact` for a pager, editor or coding agent that needs a real terminal.
-In a Blush prompt, run `interact vim README.md`. From another shell, use
-`./blush interact -- less README.md`. Programs inherit the session directory
-and take over the controlling terminal. Their input and output stay out of
-saved jobs. Blush also omits the invocation from prompt history. The program
-itself can still write files, use the network and maintain its own history.
+At the native prompt, type `codex`, `vim README.md` or `less build.log`.
+The program inherits the session directory and takes over your terminal.
+Blush skips prompt history, job creation and stream capture. The program
+can still write files, use the network and maintain its own history.
+
+| At the native prompt | What happens |
+| --- | --- |
+| `codex` or `/path/to/codex resume` | The agent owns the terminal until it exits or stops. |
+| `interact my-editor README.md` | Attach any executable explicitly. |
+| `b run -- codex exec "check formatting"` | Record a one-shot invocation and its output. |
+| `codex exec "check formatting" \| cat` | The pipeline runs as an ordinary recorded job. |
+
+The automatic rule matches one foreground command by executable basename,
+including quoted paths and **all** arguments. Even `codex exec` alone runs
+unsaved. Pipes, redirects, `&&`, `||`, background work, tasks, scripts and
+`-c` keep their normal behavior. A command can therefore become recorded
+as you edit it. Watch for `native·tty` or `native·rec` before pressing Enter.
+Blush never retries a failed command on a different kind of terminal.
+
+The defaults are `codex`, `claude`, `opencode`, `gemini`, `aider`, `vi`,
+`vim`, `nvim`, `hx`, `nano`, `emacs`, `less`, `more`, `man`, `top`, `htop`,
+`btop` and `tmux`. Run `help interact` to check your version. Set
+`BLUSH_INTERACTIVE=my-editor:my-agent` in the environment that starts
+Blush to add names. From another shell use `./blush interact -- PROGRAM`.
 
 In the prompt, Ctrl-Z suspends one interactive program and `fg` resumes it.
 `jobs` shows a local reminder while it is suspended. Exit sends the stopped
 group a hangup and continues it so it can handle the signal. A one-shot
 invocation does the same if suspended, since it has no prompt to resume from.
 Programs that ignore hangup can survive. A second attachment requires the
-first to finish. This mode requires all three terminal descriptors. It does
-not accept `--json`, `--timeout-ms`, `--id`, pipelines or background execution.
+first to finish. The shell must own the foreground on stdin, stdout and
+stderr. If a tool supplies a PTY without job control, enter `bash` and
+start the app there. Signals and suspension are limited in that case.
+Explicit `interact` rejects `--json`, `--timeout-ms`, `--id`, pipes and
+background execution.
 
 ### Read highlighted source
 
@@ -553,6 +579,9 @@ a shell script. Press `/` to search in `less` and `q` to quit.
 ./blush interact -- bbat -p --paging=never -- main.blood
 ./blush interact -- bbat -p -l bash --paging=always --pager 'less -R' -- scripts/build-macos
 ```
+
+For the standalone [Blood syntax highlighter](https://github.com/thehumanworks/blood-syntax-highlighter),
+use `./blush interact -- blood-highlight --palette=truecolor -- main.blood`.
 
 Use `-A` to make control characters visible, or set `NO_COLOR=1` to
 disable automatic color. Blush leaves `cat` and `less` on your PATH alone.

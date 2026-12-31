@@ -867,7 +867,7 @@
     "schema_version": 1,
     "name": "interact",
     "kind": "builtin",
-    "summary": "Run a program directly on your terminal without capturing it.",
+    "summary": "Give a program your terminal. No job, output capture or prompt history. Ctrl-Z stops it and fg resumes it. The native prompt does this automatically for a single foreground command named codex, claude, opencode, gemini, aider, vi, vim, nvim, hx, nano, emacs, less, more, man, top, htop, btop, tmux. Paths and arguments count, even codex exec. Add basenames to BLUSH_INTERACTIVE separated by colons. Use b run -- PROGRAM to record. Pipes, redirects, chains, background work, -c and scripts keep normal job behavior.",
     "options": [
       "--"
     ],

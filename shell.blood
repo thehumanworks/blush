@@ -186,6 +186,11 @@ priv fn repl(mut session: Session, opts: Options) -> u8
     fails { std.sys.IoError, Problem } {
     if !opts.key.is_empty() || opts.json { fail Problem { error: "interactive_options" } }
     prepare_native(mut session)?
+    if std.sys.Env.var("BLUSH_INTERACTIVE") is .Some(names) {
+        for name in std.text.split(names, ":") {
+            if !name.is_empty() { session.terminal_apps.push(name.clone()) }
+        }
+    }
     if Native.interactive() != 0 { fail Problem { error: "signal_setup" } }
     defer Native.hangup()
     if opts.ephemeral {
@@ -194,6 +199,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         let peers = if active_team(session.home).is_empty() { "peers  ·  cell list" } else { "team peers  ·  team inbox" }
         std.sys.Stdio.eprintln("Blush native  ·  run programs directly  ·  one line per prompt  ·  help")
         std.sys.Stdio.eprintln("Jobs save arguments and output in plaintext. The next prompt shows %job and [exit code].")
+        std.sys.Stdio.eprintln("codex, vim and other terminal apps run unsaved · help interact")
         std.sys.Stdio.eprintln("task KEY -- PROGRAM  ·  tasks  ·  $peers  ·  %1.err")
         std.sys.Stdio.eprintln("For private work use b --private run -- PROGRAM. Enter bash for unrecorded Bash syntax.")
     }
@@ -216,15 +222,24 @@ priv fn repl(mut session: Session, opts: Options) -> u8
                 !parsed.line.words[0][0].quoted { return status }
             if !parsed.following.is_empty() { check_modes(parsed, opts, false)? }
             else { check_path_output(parsed.line, opts)? }
-            let remember = remember_line(parsed.line)
-            for part in parsed.following {
-                if !remember_line(part.line) { remember = false }
+            if direct_terminal(parsed, session.terminal_apps) {
+                if opts.timeout != 0 { fail Problem { error: "terminal_options" } }
+                std.sys.Stdio.eprintln(if opts.ephemeral { "  terminal · unsaved" }
+                                      else { "  terminal · unsaved · use b run -- to record" })
+                let args: Vec<str> = ["interact", "--"]
+                for word in parsed.line.stages[0] { args.push(word.clone()) }
+                builtin(mut session, opts, args)?
+            } else {
+                let remember = remember_line(parsed.line)
+                for part in parsed.following {
+                    if !remember_line(part.line) { remember = false }
+                }
+                if remember {
+                    if history.len() == 100 { let _ = history.try_remove(0) }
+                    history.push(line.clone())
+                }
+                execute_chain(mut session, opts, parsed)?
             }
-            if remember {
-                if history.len() == 100 { let _ = history.try_remove(0) }
-                history.push(line.clone())
-            }
-            execute_chain(mut session, opts, parsed)?
         } catch {
             Problem { error: "interrupted" } => 130,
             Problem { error } => report(Problem { error }),

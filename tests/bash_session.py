@@ -160,6 +160,14 @@ b task check wait || blush task check err
             assert b"broken\r\n" in sh.command("task check err")
             sh.finish(0, native=True)
         assert not json.loads(run(binary, "peers").stdout)["peers"]
+    # isatty alone cannot establish foreground ownership. No fallback
+    # launch or receipt when the caller supplied a PTY without control.
+    with session(controlled=False, BLUSH_INTERACTIVE="touch") as sh:
+        sh.until()
+        error = sh.command("touch wrong CANARY")
+        assert b"terminal_required" in error and b"bash" in error, error
+        sh.finish(1, native=True)
+    assert not (root / "CANARY").exists()
     command = 'unset -f b; PATH=/missing; "$BLUSH" --json task check'
     again = run(binary, "join", "ada", "--", "bash", "-c", command)
     assert json.loads(again.stdout)["id"] == job["id"]

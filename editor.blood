@@ -185,9 +185,8 @@ priv fn color_pipeline(mut ink: Vec<Ink>, line: CommandLine) {
     }
 }
 
-priv fn input_colors(text: str) -> Vec<Ink> {
-    let parsed = inspect_template(text)
-    let ink = std.Vec.filled(text.len(), Ink.Plain)
+priv fn input_colors(parsed: LineInspection, length: u64) -> Vec<Ink> {
+    let ink = std.Vec.filled(length, Ink.Plain)
     color_pipeline(mut ink, parsed.line)
     for part in parsed.following {
         for i in part.operator.start..part.operator.end { ink[i] = .Accent }
@@ -270,7 +269,7 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
         let rows = if size.rows == 0 { 24u64 } else { size.rows.to_u64() }
         if tmux { reflow_tmux(mut previous, cols, counts_padding) }
         let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous,
-                            badge, session.who, session.receipt is .Some(_))
+                            badge, session.who, session.receipt is .Some(_), session.terminal_apps)
         std.sys.Stdio.write_out(screen)?
         match action {
             .Submit => return .Some(move edit.text),

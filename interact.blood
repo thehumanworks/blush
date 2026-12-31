@@ -4,6 +4,26 @@ namespace blush
 // terminal until it exits or stops. A stopped job belongs to this process.
 priv fn terminal_command(name: str) -> bool { name == "interact" || name == "fg" }
 
+// Select before history or execution. An app can perform effects before
+// it checks isatty, and even a successful pager may have dumped its input.
+priv const TERMINAL_APPS: Vec<str> = [
+    "codex", "claude", "opencode", "gemini", "aider", "vi", "vim", "nvim", "hx",
+    "nano", "emacs", "less", "more", "man", "top", "htop", "btop", "tmux",
+]
+
+priv fn direct_terminal(parsed: LineInspection, extra: Vec<str>) -> bool {
+    let line = parsed.line
+    if parsed.diagnostic is .Some(_) || !parsed.following.is_empty() ||
+       line.stages.len() != 1 || line.background || !line.targets.is_empty() ||
+       line.job_binding is .Some(_) || line.request is .Some(_) || line.bridge is .Some(_) { return false }
+    let head = line.words[0][0]
+    let program = line.stages[0][0]
+    // records is a built-in filter, outside the catalog's builtin group.
+    if head.kind != .Literal || (!head.quoted && (program == "records" || is_builtin(program))) { return false }
+    let .Some(name) = std.path.file_name_view(program) else { return false }
+    TERMINAL_APPS.contains(name) || extra.contains(name)
+}
+
 @derive(Copy)
 priv struct TerminalExit { status: u8, suspended: bool = false }
 
