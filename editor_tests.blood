@@ -65,17 +65,20 @@ test "a bracketed paste is text until a separate Enter and rejects unsafe conten
     assert keys(mut edit, [], std.text.from_scalar(0x202e)) == .Reject
 }
 
-test "highlighting follows the parser and clips at display cell boundaries" {
+test "highlighting follows the parser and wraps at display cell boundaries" {
     let text = "%1.err | @lin '雪' &"
-    let styled = paint_input(text, 0, text.len())
+    let styled = ""
+    append_input(mut styled, text, input_colors(text), 0, text.len())
     assert styled == "$SCALAR%1.err$RESET $RED|$RESET $RED@lin$RESET $SCALAR'雪'$RESET $RED&$RESET"
     let partial = "echo 'é"
-    assert paint_input(partial, 0, partial.len()) == "${KEY}echo$RESET $RED'é$RESET"
-    let edit = Editor { text: "abcdef雪", cursor: 6 }
-    let previous: u64 = 0
-    let plain = redraw(edit, "/long/path", 0, false, 8, mut previous)
-    assert plain == "\r❯ def雪\x08\x08"
-    assert previous == 7
+    let shown = ""
+    append_input(mut shown, partial, input_colors(partial), 0, partial.len())
+    assert shown == "${KEY}echo$RESET $RED'é$RESET"
+    let edit = Editor { text: "abcde雪", cursor: 5 }
+    let previous = PromptFrame {}
+    let plain = redraw(edit, "/long/path", 0, false, true, 8, 20, .Editing, mut previous)
+    assert plain == "\r❯ abcde\r\n雪\r"
+    assert previous.widths.len() == 2 && previous.row == 1
 }
 
 test "paste confirmation needs a fresh input read, including after a Tab" {
@@ -90,13 +93,67 @@ test "paste confirmation needs a fresh input read, including after a Tab" {
     }
 }
 
-test "shrinking a terminal never clears past its new width" {
-    let edit = Editor { text: "abc雪é", cursor: 3 }
-    for cols in 1..40u64 {
-        let previous: u64 = 100
-        let row = redraw(edit, "/long/path", 127, false, cols, mut previous)
-        assert previous < cols
-        let end = std.bytes.find_byte(row, 1, row.len(), '\x08')
-        assert std.text.str_width(row[1..end]) < cols
+test "a margin cursor gets its own row until Enter" {
+    let frame = PromptFrame {}
+    let edit = Editor { text: "123456", cursor: 6 }
+    let typing = redraw(edit, "/long/path", 0, false, true, 8, 4, .Editing, mut frame)
+    assert typing == "\r❯ 123456\r\n" && frame.widths.len() == 2 && frame.row == 1
+    let final = redraw(edit, "/long/path", 0, false, true, 8, 4, .Submit, mut frame)
+    assert final.ends_with("❯ 123456") && frame.widths.len() == 1
+}
+
+test "generated wraps preserve graphemes and locate the cursor in display cells" {
+    verify.property(seed: 41, trials: 512) { mut t =>
+        let alphabet: Vec<str> = ["a", "雪", "é", "🪻", "👩‍💻", " "]
+        let cols = 2 + t.pick(29)
+        let prefix = t.pick(cols)
+        let text = ""
+        let edges: Vec<u64> = [0]
+        for _ in 0..t.pick(64) {
+            text.push(alphabet[t.pick(alphabet.len())])
+            edges.push(text.len())
+        }
+        let cursor = edges[t.pick(edges.len())]
+        let layout = layout_prompt(text, cursor, prefix, cols, false)
+        if layout.row >= layout.lines.len() || layout.col >= cols { return false }
+        for i in 0..layout.lines.len() {
+            let line = layout.lines[i]
+            let pad = if i == 0 { prefix } else { 0u64 }
+            let end = if i + 1 == layout.lines.len() { text.len() } else { layout.lines[i + 1].start }
+            if !edges.contains(line.start) || !edges.contains(end) || line.width > cols { return false }
+            if pad + std.text.str_width_range(text, line.start, end) != line.width { return false }
+            if end < text.len() && line.width + std.text.cluster_at(text, end).width <= cols { return false }
+            if i == layout.row {
+                if cursor < line.start || cursor > end { return false }
+                if pad + std.text.str_width_range(text, line.start, cursor) != layout.col { return false }
+            }
+        }
+        true
     }
+}
+
+test "tall drafts track the cursor and only scroll the entire command on submission" {
+    let frame = PromptFrame {}
+    let edit = Editor { text: "abcdefghijklmnopqrs", cursor: 19 }
+    let tail = redraw(edit, "/long/path", 0, false, true, 6, 2, .Editing, mut frame)
+    assert tail == "\rklmnopqrs"
+    edit.cursor = 0
+    let head = redraw(edit, "/long/path", 0, false, true, 6, 1, .Editing, mut frame)
+    assert head.ends_with("❯ abcd\r\x1b[2C") && frame.widths == [6u64]
+    let clear = redraw(Editor {}, "/long/path", 0, false, true, 6, 1, .Editing, mut frame)
+    assert clear == "\r\x1b[K❯ "
+    let cancelled = redraw(edit, "/long/path", 0, false, true, 6, 1, .Cancel, mut frame)
+    assert cancelled.ends_with("qrs") && !cancelled.contains("abcd")
+    let final = redraw(edit, "/long/path", 0, false, true, 6, 1, .Submit, mut frame)
+    assert final.ends_with("❯ abcdefghijklmnopqrs")
+}
+
+test "a dumb terminal can append rows without repeating the whole draft" {
+    let frame = PromptFrame {}
+    let edit = Editor { text: "abcdefgh", cursor: 8 }
+    let shown = redraw(edit, "/long/path", 0, false, false, 8, 4, .Editing, mut frame)
+    assert shown == "\r❯ abcdef\r\ngh"
+    edit.cursor = 7
+    let left = redraw(edit, "/long/path", 0, false, false, 8, 4, .Editing, mut frame)
+    assert left == "\rgh\x08"
 }

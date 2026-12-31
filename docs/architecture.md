@@ -34,11 +34,21 @@ default to foreground with no code. Notifications reveal only sanitized
 routing labels, message IDs and the current owner's final background states.
 
 The editor waits for stdin, a resize or a store change. No idle database
-polling is needed. A notice clears the visible row and redraws the same
-draft, cursor and partial input. Terminal resize clips by display width.
+polling is needed. A notice clears the visible prompt rows and redraws the
+same draft, cursor and partial input.
 A linear Blood value owns the watch descriptor. A lost watch leaves the
 prompt usable and points to `home` for recovery. See [notices](../notices.blood)
 and the [PTY fixture](../tests/notices.py).
+
+[Prompt layout](../prompt.blood) maps byte offsets in the original command
+to screen cells at grapheme boundaries. Styles consume no cells. Full rows
+wrap naturally so the terminal can reflow them. A wide glyph with one cell
+left starts on the next row. An insertion point just past the right margin
+gets a temporary empty row. Enter drops that row and leaves the cursor at
+the end of the command before handing off to the runner. The editor restores
+terminal auto-wrap at each prompt without modifying program output.
+The [narrow terminal test](../tests/wrapping.py) checks rendered rows, cursor
+position and scrollback separately from the captured bytes.
 
 ## Terminal ownership
 

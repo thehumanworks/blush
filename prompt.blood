@@ -1,0 +1,168 @@
+namespace blush
+
+// Byte offsets refer to the unstyled command. Screen coordinates count
+// display cells, including the path and prompt mark on the first row.
+@derive(Copy)
+priv struct PromptRow { start: u64, width: u64, wide: bool = false }
+
+priv struct PromptLayout {
+    lines: Vec<PromptRow> = [],
+    row: u64 = 0, col: u64 = 0,
+}
+
+priv fn layout_prompt(text: str, cursor: u64, prefix: u64, cols: u64, finish: bool) -> PromptLayout
+    requires cols > 0 && prefix < cols && cursor <= text.len() {
+    let layout = PromptLayout {}
+    let line = PromptRow { start: 0, width: prefix }
+    let at = 0u64
+    while at < text.len() {
+        let cluster = std.text.cluster_at(text, at)
+        let cells = std.num.min(cluster.width, cols)
+        if line.width + cells > cols {
+            layout.lines.push(line)
+            line = PromptRow { start: at, width: 0 }
+        }
+        if at <= cursor && cursor < cluster.end {
+            layout.row = layout.lines.len()
+            layout.col = line.width
+        }
+        line.width += cells
+        if cells > 1 { line.wide = true }
+        at = cluster.end
+    }
+    // A terminal leaves the final cell in a pending-wrap state. Make the
+    // insertion point explicit, but let Enter supply the final newline.
+    if !finish && cursor == text.len() && line.width == cols {
+        layout.lines.push(line)
+        line = PromptRow { start: text.len(), width: 0 }
+    }
+    if finish || cursor == text.len() {
+        layout.row = layout.lines.len()
+        layout.col = line.width
+    }
+    layout.lines.push(line)
+    move layout
+}
+
+// Store display widths between explicit line breaks. Soft-wrapped lines
+// reflow on resize, so row and col here refer to logical lines and cells.
+priv struct PromptFrame {
+    widths: Vec<u64> = [],
+    row: u64 = 0, col: u64 = 0,
+}
+
+priv fn erase_prompt(mut frame: PromptFrame, ansi: bool, cols: u64) -> str requires cols > 0 {
+    if frame.widths.is_empty() { return "" }
+    if !ansi {
+        let clear = "\r${std.text.repeat(" ", frame.widths[0])}\r"
+        frame = PromptFrame {}
+        return clear
+    }
+    let up = 0u64
+    let height = 0u64
+    for i in 0..frame.widths.len() {
+        let width = frame.widths[i]
+        let rows = if width == 0 { 1u64 } else { 1 + (width - 1) / cols }
+        if i < frame.row { up += rows }
+        // A resize can put the last cell exactly on the new margin.
+        // There is no extra cursor row until we explicitly paint it.
+        if i == frame.row { up += std.num.min(frame.col / cols, rows - 1) }
+        height += rows
+    }
+    frame = PromptFrame {}
+    let out = "\r"
+    if up > 0 { out.push("\x1b[${up}A") }
+    // Erase only our rows. Erase-to-end-of-screen at the top of a tmux
+    // pane would push each unsubmitted draft into scrollback.
+    out.push("\x1b[K")
+    if height > 1 {
+        out.push("\x1b7")
+        out.push(std.text.repeat("\x1b[B\x1b[K", height - 1))
+        out.push("\x1b8")
+    }
+    out
+}
+
+priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols: u64, rows: u64,
+               action: EditAction, mut previous: PromptFrame) -> str requires cols > 0 && rows > 0 {
+    let mark = if cols <= 3 { "" } else if status == 0 || cols < 20 { "❯ " } else { "[$status] ❯ " }
+    let path = if cols < 6 { "" } else if std.text.str_width(cwd) + 1 <= cols / 2 {
+        "$cwd "
+    } else if std.path.file_name_view(cwd) is .Some(name) && std.text.str_width(name) + 3 <= cols / 2 {
+        "…/$name "
+    } else { "" }
+    let prefix = std.text.str_width(path) + std.text.str_width(mark)
+    let finish = action is .Submit | .Cancel | .Reject | .Eof
+    let layout = layout_prompt(edit.text, edit.cursor, prefix, cols, finish)
+    let count = layout.lines.len()
+    // Keep the insertion point on screen. Only print the whole command
+    // into scrollback on submission, never on each key of a tall paste.
+    let top = if action == .Submit || count <= rows { 0u64 } else { std.num.min(layout.row, count - rows) }
+    let bottom = if action == .Submit { count } else { std.num.min(top + rows, count) }
+    let old = if previous.widths.is_empty() { 0u64 } else { previous.widths[0] }
+    let simple = previous.widths.len() <= 1 && old < cols && count == 1 && layout.lines[0].width < cols
+    let out = "\r"
+    if !ansi {
+        // A dumb terminal cannot move up. Repaint the current row, append
+        // new ones on overflow and start a fresh row for backward crossings.
+        if previous.row > layout.row {
+            out.push("\n")
+            top = layout.row
+        } else { top = std.num.max(top, previous.row) }
+        bottom = layout.row + 1
+    } else if (!simple || old > layout.lines[0].width) && !previous.widths.is_empty() {
+        // Clear from column zero on shortening. Clearing just the suffix
+        // leaves padding in the terminal's backing grid on resize.
+        out = erase_prompt(mut previous, ansi, cols)
+    }
+    if top == 0 {
+        out.push(path)
+        if color { out.push(RED) }
+        out.push(mark)
+        if color { out.push(RESET) }
+    }
+    let ink: Vec<Ink> = if color { input_colors(edit.text) } else { [] }
+    let frame = PromptFrame {}
+    for i in top..bottom {
+        let line = layout.lines[i]
+        // Keep full rows connected for reflow and copying. During editing,
+        // isolate rows with wide glyphs so terminal padding on resize cannot
+        // shift the remaining rows. Always break for an empty cursor row.
+        let wrap = ansi && i > top && layout.lines[i - 1].width == cols &&
+            (finish || !layout.lines[i - 1].wide) && line.start < edit.text.len()
+        if !wrap {
+            if i != top { out.push("\r\n") }
+            if ansi { frame.widths.push(0) }
+        }
+        if ansi {
+            let last = frame.widths.len() - 1
+            if i == layout.row {
+                frame.row = last
+                frame.col = frame.widths[last] + layout.col
+            }
+            frame.widths[last] += line.width
+        }
+        let stop = if i + 1 == count { edit.text.len() } else { layout.lines[i + 1].start }
+        append_input(mut out, edit.text, ink, line.start, stop)
+    }
+    let used = layout.lines[bottom - 1].width
+    if !ansi {
+        frame.row = layout.row
+        frame.widths.push(used)
+    }
+    if simple || !ansi {
+        let clear = if !ansi && previous.row == layout.row && old > used { old - used } else { 0u64 }
+        if clear > 0 { out.push(std.text.repeat(" ", clear)) }
+        let end = if ansi { used } else { std.num.min(used + clear, cols - 1) }
+        if end > layout.col { out.push(std.text.repeat("\x08", end - layout.col)) }
+    } else if !finish {
+        let up = bottom - 1 - layout.row
+        if up > 0 || layout.col != used {
+            out.push("\r")
+            if up > 0 { out.push("\x1b[${up}A") }
+            if layout.col > 0 { out.push("\x1b[${layout.col}C") }
+        }
+    }
+    previous = move frame
+    out
+}

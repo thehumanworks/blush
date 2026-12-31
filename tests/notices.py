@@ -119,12 +119,12 @@ with tempfile.TemporaryDirectory() as home:
         term.until(disable)
         term.prompt()
 
-        # No key should be necessary to reclip or restore the draft.
+        # No key should be necessary to rewrap or restore the draft.
         draft = b"echo abcdefghijklmnopqrstuvwxyz"
         term.send(draft)
         term.until(mark + draft)
         termios.tcsetwinsize(term.fd, (24, 12))
-        term.until(mark + b"rstuvwxyz")
+        term.until(mark + draft)
         termios.tcsetwinsize(term.fd, (24, 120))
         term.until(mark + draft)
         term.send(b"\x03")

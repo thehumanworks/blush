@@ -175,7 +175,7 @@ priv fn color_pipeline(mut ink: Vec<Ink>, line: CommandLine) {
     }
 }
 
-priv fn paint_input(text: str, start: u64, end: u64) -> str {
+priv fn input_colors(text: str) -> Vec<Ink> {
     let parsed = inspect_template(text)
     let ink = std.Vec.filled(text.len(), Ink.Plain)
     color_pipeline(mut ink, parsed.line)
@@ -186,7 +186,11 @@ priv fn paint_input(text: str, start: u64, end: u64) -> str {
     if parsed.diagnostic is .Some(d) {
         for j in d.start..d.end { ink[j] = .Accent }
     }
-    let out = ""
+    move ink
+}
+
+priv fn append_input(mut out: str, text: str, ink: Vec<Ink>, start: u64, end: u64) {
+    if ink.is_empty() { out.push(text[start..end]); return }
     let at = start
     while at < end {
         let style = match ink[at] {
@@ -202,52 +206,6 @@ priv fn paint_input(text: str, start: u64, end: u64) -> str {
         if !style.is_empty() { out.push(RESET) }
         at = next
     }
-    out
-}
-
-// Clip horizontally on grapheme boundaries. Keep the cursor and the next
-// character visible, with one free terminal cell to prevent automatic wrap.
-priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, cols: u64, mut previous: u64) -> str {
-    let mark = if cols <= 3 { "" } else if status == 0 || cols < 20 { "❯ " } else { "[$status] ❯ " }
-    let path = if cols < 6 { "" } else if std.text.str_width(cwd) + 1 <= cols / 2 {
-        "$cwd "
-    } else if std.path.file_name_view(cwd) is .Some(name) && std.text.str_width(name) + 3 <= cols / 2 {
-        "…/$name "
-    } else { "" }
-    let prompt = if color { "$path$RED$mark$RESET" } else { "$path$mark" }
-    let prefix = std.text.str_width(path) + std.text.str_width(mark)
-    let room = if cols > prefix { cols - prefix - 1 } else { 0u64 }
-    let left = edit.cursor
-    let right = edit.cursor
-    let width: u64 = 0
-    if right < edit.text.len() {
-        let next = std.text.cluster_at(edit.text, right)
-        if next.width <= room { right = next.end; width = next.width }
-    }
-    let tail = width
-    while left > 0 {
-        let prev = std.text.prev_grapheme(edit.text, left)
-        let cells = std.text.str_width_range(edit.text, prev, left)
-        if width + cells > room { break }
-        left = prev
-        width += cells
-    }
-    while right < edit.text.len() {
-        let next = std.text.cluster_at(edit.text, right)
-        if width + next.width > room { break }
-        right = next.end
-        width += next.width
-        tail += next.width
-    }
-    let line = if color { paint_input(edit.text, left, right) } else { edit.text[left..right].clone() }
-    let used = prefix + width
-    let visible = if cols > 0 { std.num.min(previous, cols - 1) } else { 0u64 }
-    let clear = if visible > used { visible - used } else { 0u64 }
-    previous = used
-    let out = "\r$prompt$line"
-    out.push(std.text.repeat(" ", clear))
-    out.push(std.text.repeat("\x08", tail + clear))
-    out
 }
 
 // Tab is the only editor action that queries local context. A unique
@@ -285,15 +243,17 @@ priv fn complete_edit(mut edit: Editor, session: Session, color: bool) -> str ne
     list
 }
 
-priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str>, status: u8, color: bool, mut notices: ChangeReader) -> Option<str>
+priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str>, status: u8, color: bool, ansi: bool, mut notices: ChangeReader) -> Option<str>
     needs { std.sys.Tty, std.sys.Stdio, std.sys.Fs, Native } fails { std.sys.IoError } {
     let edit = Editor {}
     let input = std.bytes.Bytes.new()
-    let previous: u64 = 0
+    let previous = PromptFrame {}
     let action = EditAction.Editing
     loop {
-        let cols = std.sys.Tty.winsize(fd)?.cols.to_u64()
-        let screen = redraw(edit, cwd, status, color, if cols == 0 { 80u64 } else { cols }, mut previous)
+        let size = std.sys.Tty.winsize(fd)?
+        let cols = if size.cols == 0 { 80u64 } else { size.cols.to_u64() }
+        let rows = if size.rows == 0 { 24u64 } else { size.rows.to_u64() }
+        let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous)
         std.sys.Stdio.write_out(screen)?
         match action {
             .Submit => return .Some(move edit.text),
@@ -310,16 +270,16 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                 edit.paste = false
                 edit.pasted = true
                 input.clear()
-                previous = 0
-                std.sys.Stdio.write_out("\r\nBlush discarded unsafe or multiline input.\r\n")?
+                let clear = erase_prompt(mut previous, ansi, cols)
+                std.sys.Stdio.write_out("${clear}Blush discarded unsafe or multiline input.\r\n")?
                 action = .Editing
                 continue
             }
             .Suggest => {
                 let display = complete_edit(mut edit, session, color)
                 if !display.is_empty() {
-                    std.sys.Stdio.write_out("\r\n$display")?
-                    previous = 0
+                    let clear = erase_prompt(mut previous, ansi, cols)
+                    std.sys.Stdio.write_out("$clear$display")?
                 }
                 action = if input.is_empty() { .Editing } else { feed(mut edit, history, mut input) }
                 continue
@@ -339,19 +299,18 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                 action = feed(mut edit, history, mut input)
                 break
             }
-            let width = std.sys.Tty.winsize(fd)?.cols.to_u64()
+            let current = std.sys.Tty.winsize(fd)?
             if lost || notices.retry {
                 let notice = if lost { "notifications unavailable · run home" }
                              else { refresh_notices(mut notices, session) }
                 if !notice.is_empty() {
-                    let clear = if width == 0 { previous } else { std.num.min(previous, width - 1) }
+                    let clear = erase_prompt(mut previous, ansi, if current.cols == 0 { 80u64 } else { current.cols.to_u64() })
                     let badge = if color { "$RED•$RESET" } else { "•" }
-                    std.sys.Stdio.write_out("\r${std.text.repeat(" ", clear)}\r$badge $notice\r\n")?
-                    previous = 0
+                    std.sys.Stdio.write_out("$clear$badge $notice\r\n")?
                     break
                 }
             }
-            if width != cols { break }
+            if current.cols != size.cols || current.rows != size.rows { break }
         }
     }
 }
@@ -371,11 +330,13 @@ priv fn edit_line(session: Session, history: Vec<str>, status: u8, mut notices: 
     defer { let _ = std.os.into_raw(move fd) }
     let mode = std.sys.Tty.raw_mode(fd)?
     errdefer { let _ = try std.sys.Tty.restore(fd, mode) }
-    if bracketed { std.sys.Stdio.write_out("\x1b[?2004h")? }
+    // Restore terminal auto-wrap at the prompt. Foreground output, pipes
+    // and saved captures all keep their original bytes.
+    if bracketed { std.sys.Stdio.write_out("\x1b[?2004h\x1b[?7h")? }
     errdefer {
         if bracketed { let _ = try std.sys.Stdio.write_out("\x1b[?2004l") }
     }
-    let result = read_command(fd, session, path, history, status, color, mut notices)?
+    let result = read_command(fd, session, path, history, status, color, bracketed, mut notices)?
     if bracketed { std.sys.Stdio.write_out("\x1b[?2004l")? }
     std.sys.Stdio.write_out("\r\n")?
     std.sys.Tty.restore(fd, mode)?

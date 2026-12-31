@@ -60,10 +60,10 @@ def redraw(env):
 
     def key(index):
         # Alternate insertion and deletion at a fixed position. Wait for the
-        # final reset or cursor motion so the sample covers the full redraw.
+        # final reset of the command or empty prompt to cover the full redraw.
         delete = index % 2
         os.write(master, b"\x7f" if delete else b"x")
-        data = read_to(b" \x08" if delete else b"x\x1b[0m")
+        data = read_to("❯ \x1b[0m".encode() if delete else b"x\x1b[0m")
         return lambda: "❯ ".encode() in data
 
     try:

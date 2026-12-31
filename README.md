@@ -139,8 +139,14 @@ failures 127 and cancellation 130. Inspect the reason and stage kinds to tell
 these apart from a program explicitly exiting with the same code.
 
 The prompt highlights source as you type and keeps up to 100 history entries
-in memory. `NO_COLOR=1` disables color. `TERM=dumb` disables ANSI sequences.
-Use `--json` for compact records without styling, including at a terminal.
+in memory. Long commands and output wrap to the terminal width. The cursor
+follows edits across rows, even after a resize. If the draft is taller than
+the screen, the prompt keeps the cursor in view. Wrapping never adds line
+breaks to commands, pipes or saved output.
+
+`NO_COLOR=1` disables color. `TERM=dumb` disables ANSI sequences, so moving
+back to an earlier row prints that row again. Use `--json` for compact
+records without styling, including at a terminal.
 
 ### Stay in the middle of a thought
 
