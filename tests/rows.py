@@ -93,9 +93,12 @@ with tempfile.TemporaryDirectory() as directory:
     assert redirected["stdout_redirected"] and (root / "saved-secret").read_bytes() == b"42\n"
     failure = check("-c", "echo '{}' | records get missing-secret | records count", state="failed", code=1)
     assert [s["value"] for s in failure["outcome"]["stages"]] == [0, 1, 0]
+    jobs = record("jobs")
+    assert check("inspect", failure["id"], state="failed") == failure
+    assert check("wait", failure["id"], state="failed", code=1) == failure
+    assert check("wait", "--any", 0, failure["id"], state="failed", code=1) == failure
     assert output(failure["id"]) == b"0\n"
-    check("inspect", failure["id"], state="failed")
-    check("wait", failure["id"], state="failed", code=1)
+    assert record("jobs") == jobs
 
     # A valid, visible prefix cannot stand in for the finished result.
     sleeper = ("--", "sh", "-c", "echo 1; exec sleep 15")

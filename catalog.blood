@@ -64,6 +64,7 @@ priv fn overview() -> Overview {
 priv const MESSAGE_ARG: ArgumentSpec = ArgumentSpec { name: "message" }
 priv const NAME_ARG: ArgumentSpec = ArgumentSpec { name: "name", required: false }
 priv const EXTRA_ARGS: ArgumentSpec = ArgumentSpec { name: "arg", required: false, variadic: true }
+priv const ROW_OUTPUT: str = "With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref."
 priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
     ArgumentSpec { name: "separator", choices: ["--"] }, ArgumentSpec { name: "program" }, EXTRA_ARGS,
 ]
@@ -72,13 +73,13 @@ priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
 // a redraw needs neither allocation nor a probe of the filesystem or PATH.
 priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "run", kind: "cli", summary: "Run a program with literal arguments.",
-        arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON job report with out.ref and err.ref. Add --rows to --json for complete JSON Lines. Private runs return only the outcome.",
+        arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON job report with out.ref and err.ref. Private runs return only the outcome. $ROW_OUTPUT",
         effects: ["execute program", "save job unless private"], example: "blush run -- printf hello" },
     CommandSpec { name: "start", kind: "cli", summary: "Start a detached job with closed input.",
         arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
     CommandSpec { name: "-c", kind: "cli", summary: "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
-        arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Use --json --rows for one durable foreground pipeline to include JSON Lines in out.rows.",
+        arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
     CommandSpec { name: "script", kind: "cli", summary: "Preflight an entire file or use script - for stdin. Stop on failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
         arguments: [ArgumentSpec { name: "file", hints: ["-"] }, EXTRA_ARGS], input: "UTF-8, up to 1 MiB. With - close stdin to start execution. Children receive EOF unless redirected or piped. The terminal commands interact and fg require a file script. Use ./- for a file named -. Bind the first argument with let src $$1 and use $$src on a later line.", output: "command results, JSON Lines with --json",
@@ -113,15 +114,15 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
-        output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Filter receipts keep history.next and history.more. Use --json --rows before -c for out.rows.",
+        output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. $ROW_OUTPUT",
         effects: ["reconcile jobs", "submit a foreground job when piped"], example: "jobs" },
     CommandSpec { name: "inspect", summary: "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. A miss returns request_not_found. Pass the one-based failure_stage to stderr ID STAGE when present. For launch_error read err.ref.",
         options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }],
-        arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. Use --json --rows for complete JSON Lines up to 16 KiB in out.rows, otherwise null with out.rows_state.",
+        arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. $ROW_OUTPUT",
         effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
     CommandSpec { name: "wait", summary: "Return a job's report and status. With --any, return the first ready job in argument order from 1 to 20 IDs. Remove its ID before waiting again. Use 0 ms for one attempt. With no report, wait_timeout or store_busy on stderr exits 1 and leaves jobs running.",
         options: ["--any"], arguments_with_option: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "job", variadic: true }],
-        arguments: [JOB_ARG], output: "job report with failure_stage (one-based or null) and optional JSON Lines in out.rows using --json --rows", effects: ["reconcile jobs", "check captures"], example: "wait %41" },
+        arguments: [JOB_ARG], output: "job report with failure_stage (one-based or null). $ROW_OUTPUT", effects: ["reconcile jobs", "check captures"], example: "wait %41" },
     CommandSpec { name: "cancel", summary: "Request cancellation of a job.",
         arguments: [JOB_ARG], output: "job report", effects: ["cancel job"], example: "cancel %41" },
     CommandSpec { name: "stderr", summary: "Read the last 16 KiB of one program's stderr. Stages start at 1. For launch_error use the job's err.ref instead. Preview send-stderr with --json.",
@@ -244,8 +245,7 @@ priv fn command_help(spec: CommandSpec) -> str {
         } else {
             text.push("\n  blush --json --rows -c 'jobs --history | records at /jobs | records each | records get id'\n")
         }
-        text.push("For successful jobs, out.rows includes all JSON Lines up to 16 KiB. An empty\n")
-        text.push("stream gives []. If out.rows is null, check out.rows_state and out.ref.\n")
+        text.push("An empty complete stream gives []. If out.rows is null, check out.rows_state.\n")
     }
     if spec.name == "records" {
         text.push("\nat selects one value and fails on a missing path. match keeps whole rows\n")

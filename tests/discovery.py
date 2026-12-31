@@ -97,7 +97,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert "history.next" in call("describe", "jobs")["output"]
     assert "--rows" in intro["options"]
     for name in ["run", "-c", "jobs", "inspect", "wait"]:
-        assert "--rows" in call("describe", name)["output"]
+        output_help = call("describe", name)["output"]
+        assert "--rows" in output_help
+        assert all(term in output_help for term in ("16 KiB", "out.rows_state=failed", "out.rows=null", "out.ref"))
         assert b"out.rows_state" in call("help", name, plain=True)
     assert "records at /jobs" in call("complete", "jobs --history | ")["items"][0]["summary"]
     assert b"history.more" in call("help", "jobs", plain=True)

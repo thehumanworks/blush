@@ -299,7 +299,8 @@ END</code></pre>
 
       <h3 id="rows">Read rows with a receipt</h3>
       <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code> or <code>wait</code>. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
-      <p>Other states return <code>null</code> for the entire array. Wait on a live job, check the outcome of a failed job, or read the original bytes via <code>out.ref</code> for a result that’s too large or invalid. For redirected output, read the destination file.</p>
+      <p>Other states return <code>null</code> for the entire array. A failed pipeline can still print valid JSON. When <code>out.rows_state</code> is <code>failed</code>, check <code>failure_stage</code> and use <code>out.ref</code> to inspect the retained bytes.</p>
+      <p>Wait on a live job, read the destination file for redirected output, or use <code>out.ref</code> for a result that’s too large or invalid.</p>
     </section>
 
     <section id="agents">
@@ -308,9 +309,12 @@ END</code></pre>
       <pre><code>./blush --json --version
 ./blush --json --help
 ./blush --json describe start
+./blush --json describe inspect
+./blush --json describe wait
 ./blush --json describe refs
 ./blush --json complete '%41.'</code></pre>
-      <p>Check the exit status of each call. <code>describe</code> lists arguments, options, input, output, effects and examples. <code>parse</code> reports syntax and UTF-8 byte spans without running the line. By default <code>complete</code> uses only the catalog and parser. Opt into directory listings and local jobs and mail with <code>complete --local</code>.</p>
+      <p>Check each probe’s exit status. Before relying on <code>inspect --id</code> or <code>wait --any</code>, look for that flag in the command’s <code>options</code> array. Older builds may support only the plain command.</p>
+      <p><code>describe</code> lists arguments, options, input, output, effects and examples. <code>parse</code> reports syntax and UTF-8 byte spans without running the line. By default <code>complete</code> uses only the catalog and parser. Opt into directory listings and local jobs and mail with <code>complete --local</code>.</p>
 
       <h3 id="skills">Load a built-in skill</h3>
       <p>Read the built-in index and request a workflow by name. <code>blush-triage</code> locates the failed stage of a saved pipeline. <code>blush-follow</code> follows a running job and tracks a readiness marker across byte windows.</p>

@@ -32,7 +32,7 @@
     ],
     "arguments_with_option": [],
     "input": "stdin",
-    "output": "program output or JSON job report with out.ref and err.ref. Add --rows to --json for complete JSON Lines. Private runs return only the outcome.",
+    "output": "program output or JSON job report with out.ref and err.ref. Private runs return only the outcome. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "effects": [
       "execute program",
       "save job unless private"
@@ -103,7 +103,7 @@
     ],
     "arguments_with_option": [],
     "input": "depends on command",
-    "output": "command result. Use --json --rows for one durable foreground pipeline to include JSON Lines in out.rows.",
+    "output": "command result. Row reports require one durable foreground pipeline. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "effects": [
       "execute line"
     ],
@@ -431,7 +431,7 @@
       }
     ],
     "input": "none",
-    "output": "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Filter receipts keep history.next and history.more. Use --json --rows before -c for out.rows.",
+    "output": "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "effects": [
       "reconcile jobs",
       "submit a foreground job when piped"
@@ -465,7 +465,7 @@
       }
     ],
     "input": "none",
-    "output": "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. Use --json --rows for complete JSON Lines up to 16 KiB in out.rows, otherwise null with out.rows_state.",
+    "output": "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Pair pipeline with outcome.stages. Follow source for saved input. jobs_snapshot identifies a jobs query. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "effects": [
       "reconcile jobs",
       "check captures"
@@ -506,7 +506,7 @@
       }
     ],
     "input": "none",
-    "output": "job report with failure_stage (one-based or null) and optional JSON Lines in out.rows using --json --rows",
+    "output": "job report with failure_stage (one-based or null). With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "effects": [
       "reconcile jobs",
       "check captures"

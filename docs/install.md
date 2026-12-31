@@ -95,11 +95,18 @@ interactive terminal and leave the default workspace alone.
 ./blush --json --version
 ./blush --json describe
 ./blush --json skills
+./blush --json describe inspect
+./blush --json describe wait
 ./blush --json describe send-stderr
 ```
 
-Check the exit status before using a result. A failed lookup means the
-agent cannot rely on that feature. To install from another directory,
+Check each probe's exit status before relying on that command. Older
+versions recognize `inspect` and `wait` but may lack some options.
+Look for `--id` in the `options` array from `describe inspect` and
+`--any` in the array from `describe wait`. Keep the numeric ID returned
+at submission so you can still use `wait JOB` on older builds.
+
+To install from another directory,
 supply the executable explicitly with
 `"$dir/install" --prefix "$HOME/tools" "$dir/blush"`, where `dir` is the
 absolute path to the extracted directory. Verify the full installed
