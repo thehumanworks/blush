@@ -23,7 +23,7 @@ def call(*args, code=0, who="lin"):
 
 
 def listen(cursor, ms=4000, **options):
-    return registered(start("home", "--wait", cursor, ms, **options))
+    return registered(start("home", "--wait", cursor, ms, **options), home)
 
 
 with tempfile.TemporaryDirectory() as directory:

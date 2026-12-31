@@ -1,8 +1,34 @@
-# Install Blush on Linux
+# Install Blush on macOS or Linux
 
-Use x86-64 Linux and a recent Nix with `nix-command` and `flakes` enabled.
-Blush 0.1.0-rc.1 is a release candidate. Install only from a repository or revision
-you trust. You can run it alongside your usual shell.
+Install only from a repository or revision you trust. Run Blush alongside
+your usual shell. The installer leaves your login shell and startup files
+alone. The published 0.1.0-rc.1 prerelease is Linux-only. The following
+macOS and portable Linux builds use `main`.
+
+## Apple Silicon on macOS
+
+Use macOS 15 or newer and Xcode Command Line Tools. From a checkout,
+run the following commands.
+
+```sh
+./scripts/build-macos
+./blush --version
+./blush skills
+./scripts/install
+"$HOME/.local/bin/blush" --private -c 'printf hello'
+```
+
+The build downloads the pinned [Blood compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
+for arm64, checks its SHA-256 digest and runs it from a temporary directory.
+It fetches the locked packages, builds `./blush` and removes the temporary
+toolchain. The resulting shell runs without Blood or Nix. Intel Macs are
+outside this build.
+
+Run `./scripts/install --prefix "$HOME/tools"` to choose another location.
+Use the same prefix for later operations. To upgrade, build the next
+revision and run `./scripts/install --replace`. To remove the executable
+and its checksum receipt, run `./scripts/install --remove`. Saved jobs and
+mail stay in the home you used.
 
 ## Run on a machine without Nix
 
@@ -39,6 +65,8 @@ and `--remove`. See the [included guide](portable.md) for details.
 The existing 0.1.0-rc.1 tag predates this packaging option.
 
 ## Install from GitHub
+
+Use x86-64 Linux and a recent Nix with `nix-command` and `flakes` enabled.
 
 Give Blush its own Nix profile so upgrades and rollbacks affect only Blush.
 Run these commands in your usual shell, from any directory. They track

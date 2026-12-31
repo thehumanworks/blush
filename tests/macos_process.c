@@ -1,9 +1,12 @@
 // Synchronize only with the Blush processes launched by the test suite.
 #include <libproc.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/proc_info.h>
+#include <unistd.h>
 
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
@@ -15,18 +18,19 @@ int main(int argc, char **argv) {
         puts(name);
         return 0;
     }
-    // Each reader has a store directory, WAL and, for output, a job
-    // directory and its captures. Observe the wait after registration.
+    // Blush creates its kqueue while holding the home lock. Acquiring
+    // the same lock after observing the queue establishes that registration
+    // finished, even if the reader isn't inside pselect at this instant.
     struct proc_fdinfo files[256];
     int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, files, sizeof(files));
-    int selected = 0, vnodes = 0;
+    if (size <= 0) { perror("proc_pidinfo"); return 2; }
     for (int i = 0; i < size / (int)sizeof(*files); ++i) {
-        if (files[i].proc_fd < 3) continue;
-        if (files[i].proc_fdtype == PROX_FDTYPE_VNODE) vnodes++;
         if (files[i].proc_fdtype != PROX_FDTYPE_KQUEUE) continue;
-        struct kqueue_fdinfo info;
-        if (proc_pidfdinfo(pid, files[i].proc_fd, PROC_PIDFDKQUEUEINFO, &info, sizeof(info)) == sizeof(info))
-            selected |= info.kqueueinfo.kq_state & PROC_KQUEUE_SELECT;
+        int lock = open(argv[2], O_RDONLY);
+        if (lock < 0) return 1;
+        int ready = flock(lock, LOCK_EX | LOCK_NB) == 0;
+        close(lock);
+        return ready ? 0 : 1;
     }
-    return selected && vnodes >= 2 * atoi(argv[2]) ? 0 : 1;
+    return 1;
 }

@@ -300,8 +300,8 @@ def supervision():
                                 stdout=subprocess.PIPE)
 
     with listen("home", "--wait", cursor, 3000) as reader, listen("output", "--wait", 3000, job) as stream:
-        registered(reader)
-        registered(stream, watches=2)
+        registered(reader, home)
+        registered(stream, home, watches=2)
         os.kill(pid, signal.SIGKILL)
         page_data = json.loads(reader.communicate(timeout=5)[0])
         assert json.loads(stream.communicate(timeout=5)[0])["state"] == "unknown"

@@ -19,12 +19,15 @@ def finish(child, code=0):
     return json.loads(out or err)
 
 
-def registered(child, watches=1):
+def registered(child, home, watches=1):
     deadline = time.monotonic() + 3
     while child.poll() is None and time.monotonic() < deadline:
         if sys.platform == "darwin":
-            if subprocess.call([os.environ["BLUSH_TEST_PROCESS"], str(child.pid), str(watches)]) == 0:
+            status = subprocess.call([os.environ["BLUSH_TEST_PROCESS"], str(child.pid), home / ".mail-v1.lock"])
+            if status == 0 and child.poll() is None:
                 return child
+            if status not in (0, 1):
+                break
             time.sleep(.002)
             continue
         for fd in Path(f"/proc/{child.pid}/fdinfo").glob("*"):

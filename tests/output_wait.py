@@ -39,7 +39,7 @@ def raw(*args):
 
 
 def listen(*args, stdin=subprocess.DEVNULL):
-    return registered(start(*args, stdin=stdin), watches=2)
+    return registered(start(*args, stdin=stdin), home, watches=2)
 
 
 def data(page):

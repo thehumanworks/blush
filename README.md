@@ -23,6 +23,11 @@ no model. The [design sketch](VISION.md) explores where the shell could go next.
 
 ## Take it for a spin
 
+On Apple Silicon with macOS 15 or newer and Xcode Command Line Tools,
+build from a checkout with `./scripts/build-macos`. The
+[macOS install guide](docs/install.md#apple-silicon-on-macos) covers
+installation and removal.
+
 On x86-64 Linux with Nix and flakes enabled, try
 `nix run 'github:thehumanworks/blush/v0.1.0-rc.1#blush'` or [install a profile](docs/install.md).
 To follow the examples below, build from a checkout. The flake pins Blood
@@ -31,7 +36,13 @@ To follow the examples below, build from a checkout. The flake pins Blood
 on one machine and copy it to an x86-64 Linux agent with glibc 2.39 or newer.
 
 ```sh
+# Build on Linux. On macOS use ./scripts/build-macos above.
 nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
+```
+
+On either platform start with an empty, disposable home.
+
+```sh
 export BLUSH_HOME="$(mktemp -d)"
 BLUSH_AS=dev ./blush
 ```
@@ -758,12 +769,17 @@ identical JSON can appear to them as a duplicate.
 
 ## Development
 
+On Apple Silicon, `./scripts/build-macos --check` runs native Blood tests
+and integration suites in a temporary build. Install Python 3.11 or newer
+for the integration tests. On x86-64 Linux run
+
 ```sh
 nix develop -c ./scripts/check
 nix develop -c ./scripts/check-upgrade
 ```
 
-CI runs both commands. `scripts/with-source` copies the current package,
+Linux CI adds `--portable` to the upgrade command to check the extracted
+archive on Ubuntu. `scripts/with-source` copies the current package,
 including uncommitted sources, into a temporary directory. It leaves a
 Nix `result` symlink in place. Use absolute paths for compiler outputs
 you want to keep. The first command checks the pinned dependencies, Blood

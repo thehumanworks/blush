@@ -13,12 +13,12 @@ lets a second shell inspect, read or send a result without launching it again.
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
-| OS execution | [runner](../runner.blood), [Linux adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood) |
+| OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
 | Receipt history | [history](../history.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py) |
 | Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
-| Large logs | [Linux adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
+| Large logs | [Unix adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
 | JSON Lines | [records](../records.blood) | [filter properties](../records_tests.blood), [pipeline tests](../tests/record_pipelines.py), [nested handoff](../tests/nested_records.py) |
 | Job queries | [admission](../jobs.blood), [input](../worker.blood) | [prompt and script](../tests/job_queries.py), [concurrent snapshots](../tests/query_races.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
@@ -209,7 +209,7 @@ Each ring slot contains its own sequence so a stale slot cannot masquerade
 as a valid event. Polling checks live leases first, allowing a lost worker
 to produce an unknown outcome without requiring a separate lookup.
 
-`home --wait` reads a page and registers an inotify watch under one
+`home --wait` reads a page and registers a kernel watch under one
 store lock. It releases the lock before sleeping. After a wake the reader
 checks that the path still names the watched directory before reopening
 the store. The kernel only signals when to look. A hidden prefix can be
@@ -222,7 +222,7 @@ timeout bounds intentional waits. Opening the store and reading a page
 can still take time. Keep the home at a stable path during use.
 
 `output --wait` watches both the store and the job directory on one
-inotify descriptor. The reader records each watch ID by role and checks
+inotify or kqueue descriptor. The reader records each watch ID by role and checks
 both before reopening the store. That also catches a parent rename or an
 exchange of directory names. A supervisor writes the capture outside the
 store lock, so the reader arms the watch **before** sampling bytes. Only

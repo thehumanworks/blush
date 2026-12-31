@@ -1,14 +1,34 @@
 #!/bin/sh
-# Run in a checkout on Apple Silicon with the pinned Blood toolchain.
+# Build from a checkout on Apple Silicon without changing the user's PATH.
 set -eu
 cd "$(dirname "$0")/.."
-test "$(uname -sm)" = "Darwin arm64"
+case "$#:${1-}" in
+    0:|1:--check) ;;
+    *) echo "Usage: scripts/build-macos [--check]" >&2; exit 1 ;;
+esac
+if [ "$(uname -sm)" != "Darwin arm64" ]; then
+    echo "This build requires Apple Silicon and macOS 15 or newer." >&2
+    exit 1
+fi
+xcrun --find clang >/dev/null
 build_dir=$(mktemp -d)
 trap 'rm -r "$build_dir"' EXIT
 build_dir=$(cd "$build_dir" && pwd -P)
 export TMPDIR="$build_dir"
-binary="$build_dir/blush"
 export MACOSX_DEPLOYMENT_TARGET=15.0
+(
+    cd "$build_dir"
+    curl -fLsS --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz
+    echo '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  blood.tar.gz' | shasum -a 256 -c -
+    tar -xzf blood.tar.gz
+)
+export PATH="$build_dir:$PATH"
+binary="$build_dir/blush"
+if [ "${1-}" != --check ]; then
+    ./scripts/with-source blood --frozen build -o "$PWD/blush"
+    ./blush --version
+    exit 0
+fi
 clang -std=c11 -Wall -Wextra -Werror -fsyntax-only native/pipeline.c
 export BLUSH_TEST_PROCESS="$build_dir/test-process"
 clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCESS"

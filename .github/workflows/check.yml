@@ -20,17 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Apple Silicon compiler
-        run: |
-          test "$(uname -sm)" = "Darwin arm64"
-          dir="$RUNNER_TEMP/blood"
-          mkdir "$dir"
-          cd "$dir"
-          curl -fLsS --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz
-          echo '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  blood.tar.gz' | shasum -a 256 -c -
-          tar -xzf blood.tar.gz
-          echo "$dir" >> "$GITHUB_PATH"
-      - run: ./scripts/check-macos
+      - run: ./scripts/build-macos --check
 
   linux:
     runs-on: ubuntu-24.04
