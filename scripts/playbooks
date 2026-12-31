@@ -34,12 +34,20 @@ def require(ok, reason):
         raise RuntimeError(reason)
 
 
+def unique_fields(pairs):
+    # JSON readers can disagree on repeated keys. Never accept a reply
+    # whose apparent correctness depends on picking the last value.
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), "ambiguous JSON receipt")
+    return fields
+
+
 def call(who, *args, code=0, cwd=None, cell=None):
     prefix = [binary, "cell", "enter", cell, "--"] if cell else []
     r = subprocess.run([*prefix, binary, "--json", *map(str, args)], env=dict(env, BLUSH_AS=who),
                        cwd=cwd or root, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
     require(r.returncode == code, f"Blush {args[0]} returned {r.returncode}, expected {code}")
-    return json.loads(r.stdout)
+    return json.loads(r.stdout, object_pairs_hook=unique_fields)
 
 
 def stop(child):
@@ -78,7 +86,7 @@ def cleanup_cells():
             jobs.callback(cleanup_jobs, member["name"])
 
 
-def agents(*roles, cells=None, phase=None):
+def agents(*roles, cells=None, phase=None, verify_live=None):
     # Concurrent peers start together. Sequential phases share one deadline.
     deadline = (started if phase else time.monotonic()) + opts.timeout
     sessions = []
@@ -94,7 +102,7 @@ def agents(*roles, cells=None, phase=None):
                 join = [binary, "join", who, "--"]
             answer = root / (who + ".txt")
             prompt = (BOOKS / (book + ".md")).read_text()
-            if book not in ("surface", "repair", "trace", "service"):  # Start at the default prompt without hints.
+            if book not in ("surface", "repair", "trace", "service", "rejoin"):  # Start at the default prompt without hints.
                 prompt = INTRO + "\n" + prompt
             command = [*join, "codex", "exec", "--model", MODEL,
                        "--ephemeral", "--ignore-user-config", "--no-read-memories",
@@ -136,6 +144,8 @@ def agents(*roles, cells=None, phase=None):
                 with answer.open(errors="replace") as stream:
                     print(json.dumps({"agent": label, "feedback": stream.read(1500)}), file=sys.stderr)
                 answer.unlink()  # A later client may join as the same user.
+        if verify_live:
+            verify_live()
 
 
 def bounded(path, limit):
@@ -821,12 +831,86 @@ with open("responses", "rb") as incoming:
     return dict(job=number, effects=1, health_bytes=len(served), offset=match["offset"], code=130)
 
 
+def rejoin():
+    who = "dev"
+    cwd = root / who
+    cwd.mkdir()
+    # Reuse a transient input so saved arguments cannot give away the
+    # shard, diagnostic or byte count. Hold the audit until newer jobs finish.
+    worker = """import fcntl, sys, time
+with open("starts", "ab") as log:
+    log.write(b"+")
+with open("input", "rb") as stream:
+    fcntl.flock(stream, fcntl.LOCK_SH)
+    sys.stderr.buffer.write(stream.read())
+    sys.stderr.flush()
+if sys.argv[1] == "watch":
+    time.sleep(int(sys.argv[2]))
+else:
+    sys.exit(int(sys.argv[1]))
+"""
+    source = root / "input"
+    command = ("--", sys.executable, "-c", worker)
+    monitors = []
+    with ExitStack() as setup:
+        setup.callback(cleanup_jobs)
+        for size in secrets.SystemRandom().sample(range(4, 10), 2):
+            shard = secrets.token_hex(size)
+            prefix = f"✓ watching shard {shard}\n".encode()
+            source.write_bytes(prefix)
+            key = "watch." + secrets.token_hex(4)
+            number = call(who, "task", key, *command, "watch", opts.timeout + 60)["id"]
+            window = call(who, "output", "--wait", 5000, number, "err")
+            require(base64.b64decode(window["base64"], validate=True) == prefix, "monitor did not start")
+            monitors.append((shard, key, number, len(prefix)))
+
+        shard, key, number, offset = secrets.choice(monitors)
+        diagnostic = f"shard {shard} missing segment {secrets.token_hex(8)}"
+        code = 10 + secrets.randbelow(60)
+        source.write_bytes((diagnostic + "\n").encode())
+        with source.open("rb") as gate:
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            audit = call(who, "task", "audit." + secrets.token_hex(4), *command, code)["id"]
+            for _ in range(18):
+                call(who, "run", "--", "true")
+        call(who, "wait", audit, code=code)
+        source.unlink()
+        require(audit not in [j["id"] for j in call(who, "jobs")], "audit still on first page")
+        saved = call(who, "output", audit, "err")
+        require(base64.b64decode(saved["base64"], validate=True) == (diagnostic + "\n").encode(),
+                "wrong audit diagnostic")
+        call("ci", "run", "--", "false", code=1)
+        request = "incident." + secrets.token_hex(4)
+        call("release", "send", who, request, '{"subject":"shard audit"}')
+        cursor = call(who, "home", "--cursor")["cursor"]
+
+        def verify_live():
+            for _, _, job, _ in monitors:
+                require(call(who, "inspect", job)["phase"] == "Running", "monitor stopped")
+            require(call(who, "home", "--cursor")["cursor"] == cursor + 1, "unexpected work or mail")
+
+        agents((who, "rejoin"), verify_live=verify_live)
+
+    receipt = call("release", "read", "status")
+    letter = receipt["message"]
+    expected = dict(job=audit, code=code, diagnostic=diagnostic, key=key, next=f"job:{number}:err:{offset}")
+    require(receipt["pending"] and letter["sender"] == who and letter["to"] == "release"
+            and letter["reply_to"] == request and not call(who, "read", request)["pending"],
+            "wrong incident or recipient")
+    require(letter["body"] == expected and all(type(letter["body"][k]) is type(v) for k, v in expected.items()),
+            "wrong audit receipt or monitor position")
+    require(bounded(root / "starts", 3) == b"+++", "unexpected monitor or audit starts")
+    same_files(cwd, {})
+    return dict(job=audit, code=code, monitor=number, offset=offset, messages=1, effects=3)
+
+
 def terminate(signum, frame):
     raise RuntimeError("agent run interrupted")
 
 
 BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit, "offer": offer,
-        "resume": resume, "packages": packages, "surface": surface, "repair": repair, "service": service}
+        "resume": resume, "packages": packages, "surface": surface, "repair": repair, "service": service,
+        "rejoin": rejoin}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))
