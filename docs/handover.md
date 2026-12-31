@@ -1,120 +1,115 @@
 # Blush handover
 
-**Resume with [#86](https://github.com/thehumanworks/blush/issues/86).**
-The first-open measurements are complete. The proposed storage change
-has not been implemented. The first product feature after that experiment
-is [machine-readable result descriptions](roadmap.md#priorities).
-
-Blush is a shell in Blood for independent coding agents. A caller owns
-its reasoning, credentials and retry decisions. Blush runs ordinary
-programs and keeps receipts, bounded output and mail across sessions.
-Use [the guide](https://thehumanworks.github.io/blush/) to try it and
-the [architecture map](architecture.md#where-changes-belong) to change it.
+Start with a [diagnostic handoff](#start-a-fresh-session) you can run
+from one shell. Then try [the same job from a tool call](https://github.com/thehumanworks/blush/issues/140).
+Some runners stop background work as soon as a command returns. The
+[roadmap](roadmap.md#priorities) links the evidence and release checks.
 
 ## Which build to use
 
-| Reference | Status at handover |
-| --- | --- |
-| [rc.6 at `2a3d410`](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690) | [Recommended source build](install.md#build-the-reviewed-source) for x86-64 Linux and Apple Silicon on macOS 15+. [Both native jobs](https://github.com/thehumanworks/blush/actions/runs/52943240611) passed 115 Blood tests and 44 integration suites per platform. |
-| [`457332e`](https://github.com/thehumanworks/blush/commit/457332ef9d1697b07c98ba9113f8441ba31a0e85) | [Verified benchmark revision](https://github.com/thehumanworks/blush/actions/runs/52946400059). Same shell version, with opt-in storage measurements. Use this revision or a descendant for #86. |
-| [Public rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1) | Linux only. Both rc.1 and the withheld rc.5 predate the [directory fixes](release.md#directory-fixes). Use the reviewed source for scripts that write files. |
-
-**Publication is pending.** There is no rc.6 release or tag. Check
-[#51](https://github.com/thehumanworks/blush/issues/51) for the candidate
-revision, rehearsal digests and owner decision. Wait for explicit approval
-before running manual release packaging, tagging or publishing. If approved,
-verify the actual archives and checksums from that run, then exercise the
-public downloads in disposable installs. The Mac build is unsigned and
-unnotarized. [#20](https://github.com/thehumanworks/blush/issues/20) still
-needs an upgrade between two published versions.
+- **Development** on `main` is `0.1.0-rc.7-dev`. Use this checkout for the
+  drill, [guide](../README.md) and [live playbooks](../playbooks/).
+- **Recommended source** is [rc.6 at `2a3d410`](install.md#build-the-reviewed-source).
+  [Both native jobs](https://github.com/thehumanworks/blush/actions/runs/52943240611)
+  passed on x86-64 Linux and Apple Silicon. Use the
+  [matching guide](https://github.com/thehumanworks/blush/blob/2a3d410564499d4d9d25297fa660f8df5aa5b690/README.md).
+- **Public prerelease** is [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+  for Linux only. It predates the [directory fixes](release.md#directory-fixes).
+  Use the reviewed source for scripts that write files.
 
 ## Start a fresh session
 
-Use a checkout with Git history. Check for local edits before building.
-On Linux with Nix and flakes enabled, run these from the repository root.
-The temporary build avoids replacing an existing `./blush`.
+Read [open issues](https://github.com/thehumanworks/blush/issues) and
+check `git status --short --branch` and `git log -1 --oneline`. From a
+checkout where you can write `./blush`, [build for your platform](../README.md#take-it-for-a-spin).
+On x86-64 Linux with Nix flakes, run
+`nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"`.
+On Apple Silicon with macOS 15+ and Xcode Command Line Tools, run
+`./scripts/build-macos`.
+
+From the repository root, run this in an ordinary shell with Python 3.
+Each call starts a new client. Two labels share one private home.
+The subshell prints its temporary directory and leaves it for inspection.
 
 ```sh
-git status --short --branch
-git log -1 --oneline
-work=$(mktemp -d) &&
-nix develop -c ./scripts/with-source blood --frozen build -o "$work/blush" &&
-"$work/blush" --version &&
-"$work/blush" --json describe inspect &&
-nix develop -c python3 tests/release.py "$work/blush"
+(
+  set -eu
+  BLUSH="$PWD/blush"
+  work=$(mktemp -d)
+  CDPATH= cd -P "$work"
+  printf '%s\n' "$PWD"
+  export BLUSH_HOME="$PWD/state" BLUSH_AS=build
+  "$BLUSH" --version
+
+  printf '%s\n' '{"price":}' > item.json
+  "$BLUSH" --json --id before run -- python3 -m json.tool item.json </dev/null || test "$?" -eq 1
+  printf '%s\n' '{"price":9}' > item.json
+  "$BLUSH" --json --id after run -- python3 -m json.tool item.json </dev/null
+
+  "$BLUSH" --json inspect --id before
+  "$BLUSH" task before err > before.err
+  cat before.err
+  "$BLUSH" send-stderr @review failure.1 task:before failure
+  BLUSH_AS=review "$BLUSH" read failure.1 stderr | cmp - before.err
+  BLUSH_AS=review "$BLUSH" reply failure.1 seen.1 '{"line":1,"column":10}'
+  "$BLUSH" read seen.1
+  "$BLUSH" ack seen.1
+)
 ```
 
-The [release drill](../tests/release.py) uses a disposable home. It
-disconnects a terminal during a real compiler failure, recovers the
-diagnostic in another session, checks the handoff and verifies a repair.
-On Apple Silicon with Xcode Command Line Tools and Python 3.11+, run
-`./scripts/build-macos --check` in a clean checkout for the native suite.
-It removes its temporary build. Run `./scripts/build-macos` to keep
-`./blush` for the following measurements and catalog check. On Linux,
-use `"$work/blush"` from the drill wherever these steps say `./blush`.
-[GitHub Actions](https://github.com/thehumanworks/blush/actions/workflows/check.yml)
-checks both platforms on a push to `main` or a pull request.
+Check the receipts for a finished program with exit 1 for `before` and
+0 for `after`. The lookup succeeds for either job. The reviewer receives the
+original “Expecting value” error. A silent `cmp` confirms the exact bytes.
+The reply acknowledges the request. To try separate checkouts, follow
+[the two-terminal cell drill](cells.md#try-two-terminals).
 
-## First task in detail
+## Test recovery with a fresh agent
 
-1. Reproduce the [four measurement blocks](benchmarks.md#separating-storage-waits-from-launch-time)
-   on one volume with the same binary. Record the build hash, filesystem
-   and direct control. On Linux, start the loop’s command with
-   `nix develop -c python3 scripts/bench-launch "$work/blush"` to supply
-   Clang and Python. The earlier slow block remains unexplained.
-2. Read `ensure_home` in [main.blood](../main.blood), then `connect_store`,
-   `locked_store` and `submit_locked` in [jobs.blood](../jobs.blood).
-   Inspect the pinned KV dependency’s `lock_manifest` before changing
-   directory creation. Its existing-empty-directory path also handles
-   interrupted initialization.
-3. Extend the [admission tests](../lifecycle_tests.blood) with
-   `std.sim.SimDisk` and `std.sys.SimFs`. A scratch trial reopened a
-   nested home and recovered a keyed job after simulated crashes. Its
-   only fault case failed the first sync and retried home creation.
-   No fault sweep or proof of physical persistence exists yet.
-4. Cut each write and sync in turn, with and without a subsequent crash.
-   A successful admission must retain the same job ID and never issue a
-   second dispatch guard. After a failed admission, a retry must start
-   cleanly or recover one consistent receipt. Race two real first users.
-   Check what happens if the creator exits before its parent directory
-   sync completes.
-5. Only then measure creating the empty store directory under the existing
-   lock. Compare cold and warm launches in both orders. Preserve the
-   original path if the gain is negligible or any recovery case regresses.
+Read the [repair](../playbooks/repair.md) and [recovery](../playbooks/trace.md)
+assignments. The [runner](../scripts/playbooks) checks for just two
+executions, the right job and status, and the exact original diagnostic.
+A third execution would invalidate the handoff. Use
+`./scripts/playbooks list` offline. Running
+`./scripts/playbooks repair --binary ./blush --feedback` starts real
+Codex clients and consumes model usage. Check the
+[requirements and trust boundary](../playbooks/README.md) first.
+
+For an offline regression test, [tests/release.py](../tests/release.py)
+disconnects a terminal before a compiler failure and verifies the
+handoff, keyed retry and repair. On Linux run
+`nix develop -c python3 tests/release.py ./blush`.
 
 ## Rules worth preserving
 
-- Keep validation ahead of effects. A matching request key recovers an
-  earlier job. A changed request conflicts. A lost worker may leave
-  `Unknown`. Check the external effect before deciding on any new launch.
-- Hold the store lock only for store operations. Keep process and terminal
-  waits outside it. Read [the launch boundary](architecture.md#the-launch-boundary)
-  before changing the order of durable writes.
-- Use an isolated, private `BLUSH_HOME` for experiments. Mailbox labels
-  route messages. Any reader of the home can assume a label. Arguments,
-  captures and mail are plaintext. Keep credentials and real logs out of fixtures.
-- Check [the open issues](https://github.com/thehumanworks/blush/issues)
-  before starting. Keep one implementation stream and a fresh independent
-  reviewer. Record the invariant, actual test results and remaining limits
-  in the issue. Keep the [roadmap](roadmap.md) in sync with those decisions.
+- Trace [admission](../jobs.blood) through [the launch boundary](architecture.md#the-launch-boundary).
+  Validate before effects. Only the worker that commits `Queued → Running`
+  may launch. Keep process and terminal waits outside the store lock.
+  The [Blood lifecycle model](../lifecycle_tests.blood) checks that a
+  lost receipt cannot authorize a second launch. Investigate external
+  effects before acting on `Unknown`.
+- The [mailbox model](../mailbox_model_tests.blood) checks that only
+  one reply wins. Two readers can still act before either replies.
+  Labels route mail in a trusted home. Arguments, captures and mail
+  are plaintext. Keep secrets out of fixtures.
+- The [first-use crash tests](../bootstrap_tests.blood) and
+  [measurements](benchmarks.md#first-use-recovery) explain why Blush
+  syncs the home's parents before opening a fresh store. Find the
+  relevant Blood code and host test in the [architecture map](architecture.md#where-changes-belong).
 
 ## Verify and deliver
 
-On Linux, run the following from the root. The upgrade drill needs
-history through `787c3c0`. Use a clean checkout of the exact changes
-for package verification.
-
-```sh
-nix develop -c ./scripts/check
-nix develop -c ./scripts/check-upgrade
-git diff --check
-```
-
-Check both hosted native jobs, including upgrade, rollback, packaged
-examples and narrow terminals. When CLI discovery changes, compare
+Use full Git history for upgrades. On Linux run `nix develop -c ./scripts/check`
+and `nix develop -c ./scripts/check-upgrade`. The Ubuntu job adds
+`--portable` to exercise the glibc archive. On macOS with Python 3.11+
+run `./scripts/build-macos --with-upgrade --check`. Run `git diff --check`
+and check [both native jobs](https://github.com/thehumanworks/blush/actions/workflows/check.yml)
+for the exact revision. For discovery changes, compare
 `./blush --json describe | python3 -m json.tool --indent 2` with
-[site/catalog.json](../site/catalog.json) using a freshly built binary.
-Changes under [site](../site/) deploy via the [Pages workflow](../.github/workflows/pages.yml).
-Check the live examples, search, copy controls and phone widths after deployment.
-Only the static site ships. The [4K artwork](https://thehumanworks.github.io/blush/assets/ruby.webp)
-is already rendered and requires no asset service to build the docs.
+[the site catalog](../site/catalog.json).
+
+Record the invariant, failure case, results and remaining limits in
+[the issue](https://github.com/thehumanworks/blush/issues). Get an
+independent review. Pin one verified revision. Wait for explicit owner
+approval before running a manual release workflow, tagging or publishing.
+Follow the candidate record in
+[#51](https://github.com/thehumanworks/blush/issues/51).

@@ -1,57 +1,74 @@
 # What to build next
 
-An agent should be able to start twelve checks, lose its terminal, and
-return with only the original plan. It should find the first failure,
-send a teammate just the relevant evidence and finish the remaining
-checks. Each admitted command should run at most once for its request key.
-
-Blush already has [keyed launches](../README.md#retry-a-script-launch),
-[single-stream waits](../README.md#wait-for-a-readiness-signal),
-[job selection](../README.md#wait-for-any-selected-job) and
-[diagnostic handoff](../README.md#send-just-one-stages-stderr).
-Today the caller tracks keys, byte offsets and outstanding work.
-The following features are **proposals**, in recommended build order.
-The [command reference](https://thehumanworks.github.io/blush/#commands)
-describes the current shell.
-
-## Before adding features
-
-Finish the first-launch recovery experiment in
-[#86](https://github.com/thehumanworks/blush/issues/86). Keep the
-current write path if a faster one cannot preserve acknowledged work.
-The [handover](handover.md) records the evidence and the release decision
-that is still pending. Feature work can proceed independently of publication.
+Can a second agent recover the original failure after a repair, without
+repeating the work? [Try it locally](handover.md#start-a-fresh-session).
+Blush runs ordinary programs and keeps receipts, bounded output and
+mail. Each agent owns its reasoning, credentials and retry decisions.
 
 ## Priorities
 
-| Order | Feature | What a new agent should be able to demonstrate |
-| --- | --- | --- |
-| 1 | [Machine-readable result descriptions](https://github.com/thehumanworks/blush/issues/87) | Discover the fields and possible states of a report before submitting work. Pick the failed job’s `err.ref` even when another job has empty stderr. |
-| 2 | [Wait on several streams and jobs](https://github.com/thehumanworks/blush/issues/88) | Wait once for a readiness marker or a completion. Disconnect, then continue each stream from its own saved offset. Surface lost bytes explicitly. |
-| 3 | [Resumable batches](https://github.com/thehumanworks/blush/issues/89) | Run twelve checks with a limit of three. Lose the reply halfway through and resume the same plan from another terminal without duplicating work. |
-| 4 | [Reusable scripts](https://github.com/thehumanworks/blush/issues/90) | Search user and project scripts, distinguish two with the same name, inspect one and run exactly the reviewed contents with literal arguments. |
-| 5 | [Storage and retention report](https://github.com/thehumanworks/blush/issues/91) | See which captures are protected or next to expire and what remains in mail. Keep private payloads out of the report. |
+1. **Recover work started inside agent tools.** In [the first trial](https://github.com/thehumanworks/blush/issues/136#issuecomment-8267951281)
+   six fresh agents found Blush through `"$BLUSH"` and all six lost
+   the background check before an observed start. A tool call may
+   end the whole process tree. [#140](https://github.com/thehumanworks/blush/issues/140)
+   tests how agents discover foreground checks and what they can
+   prove if the tool disappears. Keep recovery of a completed check
+   separate from an honest report of missing evidence.
+2. **Rehearse the next source build.** Verify one immutable revision on
+   both supported systems with [the release gates](release.md#release-gates)
+   and [#51](https://github.com/thehumanworks/blush/issues/51). The
+   [upgrade drill](../tests/upgrade.py) now carries a pending compiler
+   diagnostic through replacement and rollback from [rc.6](https://github.com/thehumanworks/blush/issues/137).
+   [#20](https://github.com/thehumanworks/blush/issues/20) still needs
+   an upgrade between two published versions.
+3. **Defer script discovery** in
+   [#90](https://github.com/thehumanworks/blush/issues/90). For a
+   known path you can already [review a script and run the checked bytes](../README.md#run-a-reviewed-script).
+   The digest covers the script alone. Finding user and project scripts
+   and resolving name collisions remain open.
 
-Start with report descriptions because every consumer needs to tell a
-failed command from missing evidence. Combine waits before scheduling
-batches so each caller can make progress with a single deadline.
-Exercise batches with a checked-in script before designing a script
-library. The storage report can be picked up independently.
+## What works on main
 
-## Decisions to defer
+The [command reference](https://thehumanworks.github.io/blush/#commands)
+tracks development. See [which build to use](handover.md#which-build-to-use)
+before trying these workflows.
 
-- **Undo and replay.** A receipt records what Blush observed. It cannot
-  undo an arbitrary command or establish whether a lost worker finished
-  a remote action. Start any future rollback work with one explicitly
-  reversible operation and a test for concurrent edits.
-- **Additional formats and plugins.** First prove that one external tool
-  can publish a bounded result description and round-trip real data.
-  Preserve ordinary byte pipes. Treat installation and execution as
-  separate decisions.
-- **Browser and model integrations.** Keep tools and agents independently
-  replaceable. An ordinary command should work offline, without starting
-  a model or connecting a browser account.
+- **Recover ordinary work.** [Native Blush](architecture.md#platform-boundary)
+  records ordinary foreground pipelines by default so the next agent
+  can inspect an unplanned failure. Use [managed Bash](../README.md#move-between-blush-and-bash)
+  for arrays, functions and job control. Its ordinary commands bypass
+  recording. Use `b task` or `b run` to save work there. A joined
+  subprocess can invoke `"$BLUSH"` directly if it loses Bash functions.
+  Neither shell retries a failed line in the other language.
+- **Return by name.** A [task](../README.md#start-a-task-and-return-by-name)
+  uses its request key as a durable name within one home and identity.
+  Matching retries recover the receipt. Changed arguments conflict.
+  After an edit, use a fresh key to test the new files. The old pass
+  describes the earlier run. If the outcome is `Unknown`, check effects
+  first. Lost the key? Start at [`home --resume`](../README.md#come-back-to-a-workspace)
+  and check older history if needed.
+- **Continue a plan.** [Result descriptions](../README.md#learn-the-result-before-launching-work),
+  [mixed waits](cells.md#wait-for-a-teammate-or-local-output) and
+  [resumable batches](../README.md#resume-a-batch-of-checks) are available.
+  Keep the plan and the outer `await` result's `next` selectors. A caller
+  must resume unsubmitted work. Check [retention with `home --storage`](../README.md#save-evidence-before-a-job-loses-its-output)
+  before relying on saved bytes. A receipt can outlive its capture.
 
-For every change, test the failure path with a second, independent caller.
-Record behavior on Linux and macOS, review it in a fresh context and
-update the [release checklist](release.md) when a new guarantee appears.
+## Before adding features
+
+Decide what the other agent must be able to read or change.
+
+- [Cells](cells.md) separate checkouts and job histories. Ordinary cells
+  run with host access. [Linux namespaces](namespaces.md) share the
+  kernel. [MicroVMs](microvm.md) add a Linux guest. Both optional launchers
+  preserve checkout edits. Networking is open unless you use `--offline`.
+- [Team mail](cells.md#share-a-result-with-another-cell) copies evidence
+  into a trusted home. Acknowledgement leaves the copy readable.
+  To share less, a [grant](grants.md) serves one bounded excerpt over
+  pipes. Isolate the recipient separately and give it only the pipes.
+  Expiry cannot recall bytes already copied.
+- [Web tools](../README.md#search-and-preview-the-web) require a separate
+  Blood Browser. Search sends the query to Brave. Challenges can stop it.
+  Treat results as untrusted. Two previews can both return HTTP 200.
+  Check the final URL and a distinguishing page value as in the
+  [preview playbook](../playbooks/preview.md).
