@@ -188,7 +188,7 @@ priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
         "variable" => check_name(value)?,
         "job" | "before" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,
-        "stage" => { let _ = stage_number(value)? }
+        "stage" if !arg.hints.contains(value) => { let _ = stage_number(value)? }
         "skill" if !arg.choices.contains(value) => fail Problem { error: "unknown_skill" },
         "operation" if !arg.choices.contains(value) => fail Problem { error: "unknown_operation" },
         "cursor" | "timeout_ms" => { let _ = number(value)? }

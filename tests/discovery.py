@@ -162,7 +162,19 @@ with tempfile.TemporaryDirectory() as directory:
     assert "--script-errors" in intro["options"] and "--script-errors" in script_help["summary"]
     assert "let src $1" in script_help["input"] and "$src" in script_help["input"]
     assert "err.ref" in call("describe", "inspect")["output"]
-    assert "launch_error" in call("describe", "stderr")["summary"]
+    diagnostic = call("describe", "stderr")
+    assert "launch_error" in diagnostic["summary"] and diagnostic["options"] == ["--id"]
+    assert [arg["name"] for arg in diagnostic["arguments_with_option"]] == ["key", "stage"]
+    assert diagnostic["arguments_with_option"][1] == diagnostic["arguments"][1]
+    assert values("stderr %build f") == values("stderr --id --id f") == ["failure"]
+    assert values("stderr --i") == ["--id"] and not values("stderr --id ", local=True)
+    assert diagnostic["arguments"][1]["hints"] == ["failure"]
+    assert not call("describe", "send-stderr")["arguments"][-1]["hints"]
+    assert not values("send-stderr lin report %build ")
+    assert call("parse", "send-stderr lin report %build failure", code=1)["diagnostic"]["error"] == "invalid_number"
+    assert call("parse", "stderr $1 key failure", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
+    assert call("parse", "stderr --id $1 failure", "--id")["line"]["job_refs"] == []
+    assert call("parse", "stderr %build failure")["line"]["job_refs"] == [dict(argument=1, name="build")]
     assert values("%41.") == ["%41.out", "%41.err"]
     assert values("%41.o") == values("%0041.o") == ["%41.out"]
     assert not values("%") and not values("%1.s") and not values(f"%{2**64}.")

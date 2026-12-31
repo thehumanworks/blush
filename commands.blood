@@ -240,7 +240,7 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             }
             return exit_status(job)
         }
-        "stderr" if args.len() == 3 => {
+        "stderr" => {
             show_stage_error(session, args, opts.json)?
             return 0
         }

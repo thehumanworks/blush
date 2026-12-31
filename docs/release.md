@@ -12,6 +12,12 @@ The same [fixture](../tests/recover_names.py) runs on native builds and
 extracted packages. It holds two checks open, loses both replies, recovers
 their IDs and verifies a single handoff across retries.
 
+An agent can also [read the failed program's stderr](../README.md#read-just-the-failed-stage)
+directly by request key. The [stage tests](../tests/stage_output.py)
+run against native and extracted builds. The release exercise uses the
+preview's job and stage numbers to send the compiler diagnostic and
+checks that the delivered bytes match.
+
 ## Source candidate for 0.1.0-rc.5
 
 The [pinned revision](https://github.com/thehumanworks/blush/commit/454e284f2b87a20b5f14d2808a7a71e32a958b70)

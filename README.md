@@ -729,6 +729,43 @@ whether to continue. The cursor survives capture expiry, but a retry cannot
 recreate expired results. To read that range again, start a fresh query
 with `history.before`. Job phases may have changed.
 
+## Read just the failed stage
+
+On `main`, an agent that saved only a request key can recover the failing
+program’s stderr in one call. Try this from a checkout with a fresh
+`BLUSH_HOME`. The first command deliberately exits 17.
+
+```sh
+./blush --json --id demo.compile -c "sh -c 'echo progress >&2; echo test' | sh -c 'cat >&2; exit 17'"
+```
+
+Start another session with the same `BLUSH_HOME` and `BLUSH_AS`.
+
+```sh
+./blush --json stderr --id demo.compile failure
+```
+
+The preview identifies the original job and stage 2. Decode `base64` to
+get just `test\n`. The first program's progress message stays out.
+Without `--json` the command writes the saved bytes directly. A script can
+use `stderr --id $1 failure` with a key passed as data. With a job number
+or local name use `stderr %41 failure` or `stderr %tests failure`.
+To select a particular program, replace `failure` with a one-based number.
+
+The selector follows `failure_stage` exactly. A null value gives
+`no_failure_stage`. Inspect the job to distinguish success, ongoing work
+and a stop without an attributable failure. For a launch error the program
+never ran. Expect `stage_not_started` and read the shell diagnostic via
+`err.ref`. A missing key gives `request_not_found`. None of these reads
+submits a command. The existing [16 KiB limit and retention rules](#jobs-and-saved-bytes)
+apply. An interrupted job may have missed bytes even if `truncated` is
+false. Before [sending a diagnostic](#send-just-one-stages-stderr), check
+that `outcome.reason` is `finished` and the preview is complete. Review
+the bytes and use the preview’s numeric `id` and `stage`.
+
+On rc.5, use `inspect --id KEY` and pass the returned job ID and
+`failure_stage` to `stderr JOB STAGE`.
+
 ## Follow a job report
 
 On `main`, start with the JSON result of a durable command, `inspect ID`

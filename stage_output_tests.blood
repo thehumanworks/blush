@@ -38,6 +38,49 @@ test "old combined stderr cannot be attributed to one of several programs" {
     }
 }
 
+// Persist a real receipt and unique payload per stage. Select by a key that
+// can look like a flag or a different job. The oracle is the planted failure,
+// independent of the status reducer and the capture offset calculation.
+priv fn saved_failure_trial(mut t: std.Tape) -> bool needs { std.sys.Fs }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    let key = ["1", "--id", "failure"][t.pick(3)]
+    let n = 1 + t.pick(MAX_STAGES)
+    let chosen = t.pick(n)
+    let plan = Invocation { stages: [], cwd: "/", source: .None, background: false, timeout_ms: 0 }
+    let result = Outcome { stages: [], reason: "finished", code: 17, stdout_bytes: 0, stderr_bytes: 0 }
+    let bytes = ""
+    for i in 0..n {
+        plan.stages.push(["tool"])
+        result.stages.push(stage_result(if i == chosen { 17 } else if i < chosen { 3 } else { 0 }))
+        let value = "stage-$i\n"
+        result.stage_stderr_bytes.push(value.len())
+        bytes.push(value)
+    }
+    result.stderr_bytes = bytes.len()
+    let job = Job { id: 7, owner: "me", key: key.clone(), plan, phase: .Done, outcome: .Some(move result) }
+    std.sys.Fs.make_dir_all("/home/run-7")?
+    std.sys.Fs.write_atomic("/home/run-7/err", bytes)?
+    if n > 1 { std.sys.Fs.write_atomic("/home/run-7/stages.err", bytes)? }
+    {
+        let store = connect_store("/home")?
+        defer release_store(move store)
+        let batch = kv.WriteBatch.new()
+        batch.put("job/7", std.json.encode(job))
+        batch.put(request_path("me", key), "7")
+        store.db.write_batch_with(batch, .Stable)?
+    }
+    let buf = std.bytes.Bytes.new()
+    let page = read_stage_error("/home", "me", ["stderr", "--id", key.clone(), "failure"], mut buf)?
+    page.id == 7 && page.stage == chosen + 1 && !page.truncated &&
+        std.bytes.eq(buf.view_of(), "stage-$chosen\n")
+}
+
+test "recovering a failed stage by key reads only the attributed program's bytes" {
+    verify.property(seed: 78, trials: 128) { mut t =>
+        provide { std.sys.MemFs } { saved_failure_trial(mut t) ?? false }
+    }
+}
+
 test "the encoded stage document fits exactly at the mailbox byte limit" {
     for n in [12_231u64, 12_232u64] {
         let buf = std.bytes.Bytes.new()

@@ -111,6 +111,7 @@ interactive terminal and leave the default workspace alone.
 ./blush --json skills
 ./blush --json describe inspect
 ./blush --json describe wait
+./blush --json describe stderr
 ./blush --json describe send-stderr
 ```
 
@@ -119,6 +120,11 @@ versions recognize `inspect` and `wait` but may lack some options.
 Look for `--id` in the `options` array from `describe inspect` and
 `--any` in the array from `describe wait`. Keep the numeric ID returned
 at submission so you can still use `wait JOB` on older builds.
+
+To read a failed stage by key, check that `describe stderr` includes
+`--id` in `options` and `failure` in the stage argument’s `hints`.
+Otherwise use `inspect --id KEY` where available and pass the returned
+`id` and one-based `failure_stage` to `stderr JOB STAGE` when present.
 
 To install from another directory,
 supply the executable explicitly with

@@ -35,7 +35,8 @@ Blush  •  a shell for coding agents
   blush jobs --history [BEFORE]             page back through saved job receipts
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
   blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
-  blush stderr JOB STAGE                    last 16 KiB from one stage
+  blush stderr JOB STAGE                    stage number or failure, last 16 KiB
+  blush stderr --id KEY STAGE               same read by request key
   blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
   blush home [--cursor | --since N]         catch up from your own bookmark
   blush home --wait CURSOR TIMEOUT_MS       sleep until a visible change
@@ -163,6 +164,8 @@ priv fn guidance(error: str) -> str {
         "unknown_operation" => "Run help records for the operation list, or help records where for one example.",
         "unknown_command" => "List commands with describe. For a filter use help records OPERATION.",
         "expected_json_filter" => "jobs produces JSON. Use records each, or records at /jobs then records each for history.",
+        "no_failure_stage" => "This job has no attributed failure. Check phase, outcome.reason and failure_stage with inspect JOB or inspect --id KEY.",
+        "stage_not_started" => "This stage never started. For a launch error, inspect the job and read err.ref for the shell diagnostic. This combined log may include other programs' stderr.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
         "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect or wait on a durable job. For saved JSON Lines from %41.out use blush --json --rows inspect 41.",

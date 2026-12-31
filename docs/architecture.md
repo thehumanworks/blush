@@ -395,6 +395,15 @@ migration. A number says which stage determined the status. Retention,
 diagnostic size and permission to share remain separate checks. Compact
 job summaries and private outcomes keep their existing shape.
 
+The [stage reader](../stage_output.blood) resolves either a job ID or
+the caller’s indexed request. It selects `failure` from the same receipt
+used to locate the capture. A key that looks like a number is still a key.
+If attribution is absent, the read returns `no_failure_stage` without
+opening the capture. The ordinary numeric reader then enforces stage
+boundaries and retention. No read falls back to a multi-program log.
+The preview carries a concrete job ID and stage. Only these numeric
+coordinates can identify a stage in mail.
+
 ## Storage and observation
 
 At admission, live job IDs and their saved inputs are pinned, including

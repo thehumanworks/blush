@@ -163,6 +163,12 @@ with tempfile.TemporaryDirectory() as home:
         assert b"duplicate_job_name" in tty.command(b"let --id %saved missing")
         assert b"printf" in tty.command(b"wait %saved")
         assert (Path(home) / "effects").read_bytes() == b"once"
+        assert b"no_failure_stage" in tty.command(b"stderr %saved fail\t")
+        tty.command(b"sh -c 'echo unrelated >&2' | sh -c 'echo target >&2; exit 3' & %broken --id demo.fail")
+        tty.command(b"wait %broken")
+        for line in [b"stderr %bro\tfai\t", b"stderr --i\tdemo.fail failure"]:
+            seen = tty.command(line)
+            assert b"target\r\n" in seen and b"unrelated" not in seen, seen
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
         # Tab and Enter may arrive in one OS read. Completion must use the

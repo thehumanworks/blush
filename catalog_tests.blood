@@ -38,19 +38,25 @@ test "each help example parses and agrees with its positional arguments" {
         let head: u64 = if spec.kind == "cli" { 1 } else { 0 }
         if head == 1 { assert words[0] == "blush" }
         assert words[head] == spec.name
-        let args = words.len() - head - 1
+        let first = head + 1
+        let flag = if first < words.len() && spec.options.contains(words[first]) {
+            words[first].clone()
+        } else { "" }
+        let positional = option_arguments(spec, flag)
+        if !flag.is_empty() { first += 1 }
+        let args = words.len() - first
         let optional = false
-        for i in 0..spec.arguments.len() {
-            let arg = spec.arguments[i]
+        for i in 0..positional.len() {
+            let arg = positional[i]
             if arg.required { assert !optional && i < args }
             else { optional = true }
-            if arg.variadic { assert i + 1 == spec.arguments.len() }
+            if arg.variadic { assert i + 1 == positional.len() }
             if i < args && !arg.choices.is_empty() {
-                assert arg.choices.contains(words[head + i + 1])
+                assert arg.choices.contains(words[first + i])
             }
         }
-        if args > spec.arguments.len() {
-            assert !spec.arguments.is_empty() && spec.arguments[spec.arguments.len() - 1].variadic
+        if args > positional.len() {
+            assert !positional.is_empty() && positional[positional.len() - 1].variadic
         }
     }
 }

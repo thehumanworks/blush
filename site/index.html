@@ -247,12 +247,14 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
         <dt>expired / unavailable / unknown</dt><dd>Check the job report. An absent capture tells you nothing about whether the command succeeded.</dd>
       </dl>
 
-      <h3 id="diagnostics">Find a failed stage</h3>
-      <p>Run a pipeline that deliberately fails in its second program. Expect exit code 17 and a report with <code>"failure_stage":2</code>. Use the new report’s <code>id</code> in place of <code>41</code> below.</p>
-      <pre><code>./blush --json -c "printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17'"</code></pre>
-      <p>Match <code>pipeline</code> with <code>outcome.stages</code> in order. Pass <code>failure_stage</code> unchanged to <code>stderr</code>. Program numbers start at 1. This example reads stage 2’s last 16 KiB with its byte count and truncation flag.</p>
-      <pre><code>./blush --json stderr 41 2</code></pre>
-      <p>For <code>launch_error</code>, read the job’s <code>err.ref</code> for the shell’s diagnostic. Check <code>outcome.reason</code> to distinguish deadlines (124), supervision failures (125), launch failures (127) and cancellation (130) from programs returning those codes themselves.</p>
+      <h3 id="diagnostics">Read just the failed stage</h3>
+      <p>Both programs write to stderr. The second deliberately exits 17. Run this once with a fresh key.</p>
+      <pre><code>./blush --json --id demo.compile -c "sh -c 'echo progress &gt;&amp;2; echo test' | sh -c 'cat &gt;&amp;2; exit 17'"</code></pre>
+      <p>From a new session with the same <code>BLUSH_HOME</code> and <code>BLUSH_AS</code>, recover the diagnostic with just the key.</p>
+      <pre><code>./blush --json stderr --id demo.compile failure</code></pre>
+      <p>The preview identifies the job and stage 2. Its <code>base64</code> field decodes to <code>test\n</code>. The progress message stays out. Drop <code>--json</code> to read raw bytes. The preview covers up to the last 16 KiB. Before <a href="#send-stderr">sharing</a>, check that <code>truncated</code> is false and <code>outcome.reason</code> is <code>finished</code>. An interrupted job may have missed bytes.</p>
+      <p>Use <code>stderr --id $1 failure</code> in a script or <code>stderr %tests failure</code> with a named job. The selector follows <code>failure_stage</code>. A null value gives <code>no_failure_stage</code>. Check the job’s phase and outcome. On rc.5, read <code>inspect --id KEY</code> first and pass the job ID and one-based stage to <code>stderr JOB STAGE</code>.</p>
+      <p>For <code>launch_error</code>, expect <code>stage_not_started</code>. The shell’s diagnostic lives in <code>err.ref</code>, a combined log that can contain other programs’ stderr. Check <code>outcome.reason</code> to distinguish deadlines (124), supervision failures (125), launch failures (127) and cancellation (130) from programs returning those codes themselves.</p>
 
       <h3 id="request-key">Recover a job by request key</h3>
       <p>Lost the job number or the original command? With the home from the <a href="#first-job">quickstart</a>, look up the key <code>demo</code> from any directory using the same identity. Use an absolute path to the executable if you changed directories.</p>
@@ -477,7 +479,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
     <section id="releases">
       <img class="ruby" src="assets/ruby.webp" width="4096" height="4096" alt="" loading="lazy">
       <h2>Releases</h2>
-      <p>This guide follows <strong>0.1.0-rc.6-dev</strong> on <code>main</code>, which adds <a href="#recover-names">job recovery inside scripts</a>. The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.5 source candidate</a> targets x86-64 Linux and Apple Silicon on macOS 15+.</p>
+      <p>This guide follows <strong>0.1.0-rc.6-dev</strong> on <code>main</code>, which adds <a href="#recover-names">job recovery inside scripts</a> and <a href="#diagnostics">failed stage diagnostics by key</a>. The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.5 source candidate</a> targets x86-64 Linux and Apple Silicon on macOS 15+.</p>
       <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> is the public prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>
       <p>For contributors, see the <a href="https://github.com/thehumanworks/blush/blob/main/docs/architecture.md">architecture guide</a>, <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md">benchmarks</a> and <a href="https://github.com/thehumanworks/blush">source repository</a>.</p>
     </section>

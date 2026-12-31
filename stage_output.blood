@@ -100,17 +100,34 @@ priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Rec
     post(mut db, who, to, id, body, .None, .Some(source))?
 }
 
+// Only a read can select the failure. Mail identity always contains the
+// concrete one-based stage that was previewed, even after capture expiry.
+priv fn read_stage_error(home: str, who: str, args: Vec<str>, mut buf: std.bytes.Bytes) -> StageError
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let keyed = args.len() > 1 && args[1] == "--id"
+    let first = if keyed { 2u64 } else { 1u64 }
+    if args.len() != first + 2 { fail Problem { error: "usage" } }
+    let value = args[first + 1]
+    let requested: Option<u64> = if value == "failure" { .None } else { .Some(stage_number(value)?) }
+    let job = if keyed {
+        inspect_request(home, who, label(args[first])?)?
+    } else {
+        find_job(home, job_number(args[first])?)?
+    }
+    if requested is .None { requested = report_failure_stage(job.phase, job.plan.stages.len(), job.outcome) }
+    let .Some(stage) = requested else { fail Problem { error: "no_failure_stage" } }
+    stage_error(home, job, stage, mut buf)?
+}
+
 priv fn show_stage_error(session: Session, args: Vec<str>, json: bool)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, std.sys.IoError, Problem } {
-    let stage = stage_number(args[2])?
-    let job = find_job(session.home, job_number(args[1])?)?
     let buf = std.bytes.Bytes.new()
-    let page = stage_error(session.home, job, stage, mut buf)?
+    let page = read_stage_error(session.home, session.who, args, mut buf)?
     if json {
         emit(stage_document(move page, buf), true)?
     } else {
         if session.interactive && page.truncated {
-            std.sys.Stdio.eprintln("  stage $stage · last ${buf.len()} of ${page.total} bytes")
+            std.sys.Stdio.eprintln("  stage ${page.stage} · last ${buf.len()} of ${page.total} bytes")
         }
         std.sys.Stdio.write_out_no_sigpipe(buf.view_of())?
         if session.interactive && buf.len() > 0 && buf.view_of()[buf.len() - 1] != '\n' {

@@ -113,7 +113,7 @@
     "schema_version": 1,
     "name": "script",
     "kind": "cli",
-    "summary": "Preflight a file or use script - for stdin. Stop on failure. Start a job with make test & %tests and use wait %tests later. For a retryable launch use make test & %tests --id $1.tests with a unique first argument. The key covers only this launch. Other effects can repeat. Reconnect with let --id %tests $1.tests. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    "summary": "Preflight a file or use script - for stdin. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $1.tests or read just the failed stage with stderr --id $1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
     "options": [],
     "arguments": [
       {
@@ -682,7 +682,7 @@
     "schema_version": 1,
     "name": "inspect",
     "kind": "builtin",
-    "summary": "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Pass the one-based failure_stage to stderr ID STAGE when present. For launch_error read err.ref.",
+    "summary": "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Use stderr ID failure to select failure_stage. For launch_error read err.ref.",
     "options": [
       "--id"
     ],
@@ -780,8 +780,10 @@
     "schema_version": 1,
     "name": "stderr",
     "kind": "builtin",
-    "summary": "Read the last 16 KiB of one program's stderr. Stages start at 1. For launch_error use the job's err.ref instead. Preview send-stderr with --json.",
-    "options": [],
+    "summary": "Read the last 16 KiB of one program's stderr. Use a stage number starting at 1 or failure for the job's failure_stage. With --id, look up a request in this home under BLUSH_AS. A null failure_stage returns no_failure_stage. For launch_error read err.ref. Preview with --json before send-stderr.",
+    "options": [
+      "--id"
+    ],
     "arguments": [
       {
         "name": "job",
@@ -794,18 +796,37 @@
         "name": "stage",
         "required": true,
         "choices": [],
-        "hints": [],
+        "hints": [
+          "failure"
+        ],
         "variadic": false
       }
     ],
-    "arguments_with_option": [],
+    "arguments_with_option": [
+      {
+        "name": "key",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "stage",
+        "required": true,
+        "choices": [],
+        "hints": [
+          "failure"
+        ],
+        "variadic": false
+      }
+    ],
     "input": "none",
-    "output": "raw bytes or a JSON excerpt with offset and total",
+    "output": "raw bytes or JSON with id, stage, offset, total, truncated and base64",
     "effects": [
       "reconcile jobs",
       "read capture"
     ],
-    "example": "stderr %41 2"
+    "example": "stderr --id ci42.tests failure"
   },
   {
     "schema_version": 1,

@@ -128,7 +128,7 @@ print('#include "main.c"')
     message, = agent("inbox")["messages"]
     assert message["id"] == request and message["body"] == dict(job=job, stream="err", note="Please reproduce")
     assert base64.b64decode(agent("output", job, "err", first["next"], 5)["base64"]) == b"ress\n"
-    page = agent("stderr", message["body"]["job"], 2)
+    page = agent("stderr", message["body"]["job"], "failure")
     error = base64.b64decode(page["base64"], validate=True)
     assert b"main.c:1:" in error and b"MISSING" in error and b"progress" not in error
     assert page["offset"] == 0 and page["total"] == len(error) and not page["truncated"]
@@ -141,9 +141,11 @@ print('#include "main.c"')
     again = agent(*retry, code=1)
     assert original["owner"] == "agent" and again["duplicate"] and again["id"] == original["id"]
     assert again["outcome"] == failed and launches.read_text() == "xx"
-    evidence = dict(job=again["id"], stage=2)
+    preview = agent("stderr", "--id", "reproduce", "failure")
+    assert preview == dict(page, id=again["id"])
+    evidence = dict(job=preview["id"], stage=preview["stage"])
     agent("reply", request, "reproduced", json.dumps(evidence))
-    delivery = ("send-stderr", "dev", "diagnostic", again["id"], 2)
+    delivery = ("send-stderr", "dev", "diagnostic", preview["id"], preview["stage"])
     agent(*delivery, discard=True)
     assert agent(*delivery) == dict(id="diagnostic", duplicate=True)
     with terminal() as dev:

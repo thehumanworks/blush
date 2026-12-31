@@ -63,6 +63,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert b"inspect --id KEY" in raw
         if name == "blush-follow":
             assert b"%tests --id $1.tests" in raw and b"let --id %tests $1.tests" in raw
+        else:
+            assert b"stderr --id KEY failure" in raw and b"stderr JOB failure" in raw
         assert raw == doc["markdown"].encode() == run("--private", "-c", "skills $1", name)
         assert raw.endswith(b"\n") and b"\x1b" not in raw and b"Project content" not in raw
         # The portable file uses YAML plain names and JSON-quoted descriptions.
@@ -82,15 +84,16 @@ with tempfile.TemporaryDirectory() as directory:
     # Rehearse a real handoff using the skill's contract. Stage 1's
     # diagnostic stays out of the message and a retried send has one ID.
     cmd = "sh -c 'echo unrelated >&2; echo x >> launches' | sh -c 'echo failure >&2; exit 17' | cat"
-    build = record("-c", cmd, who="builder", code=17)
+    build = record("--id", "ci.test", "-c", cmd, who="builder", code=17)
     report = record("inspect", build["id"], who="reviewer")
     number = report["failure_stage"]
     assert number == build["failure_stage"] == 2
-    stage = record("stderr", build["id"], number, who="reviewer")
+    stage = record("stderr", build["id"], "failure", who="reviewer")
+    assert record("stderr", "--id", "ci.test", "failure", who="builder") == stage
     raw = base64.b64decode(stage["base64"], validate=True)
     assert not stage["truncated"] and stage["offset"] == 0 and stage["total"] == len(raw)
     assert raw == b"failure\n"
-    send = ("send-stderr", "builder", "stage-2", build["id"], number)
+    send = ("send-stderr", "builder", "stage-2", stage["id"], stage["stage"])
     receipt = record(*send, who="reviewer")
     assert receipt["duplicate"] is False
     assert record(*send, who="reviewer") == dict(receipt, duplicate=True)
