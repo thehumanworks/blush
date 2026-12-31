@@ -63,6 +63,49 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("--json", "run", "--", "true")["phase"] == "Done"
 
 
+with tempfile.TemporaryDirectory() as directory:
+    home = Path(directory) / "state"
+    env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS="builder")
+    options = dict(cwd=directory, env=env, stdin=subprocess.DEVNULL)
+    # Stop a real foreground supervisor after the first effect. The child
+    # exits on its own even if the test process is interrupted.
+    marker = Path(directory) / "launches"
+    command = """import os, time
+parent = os.getppid()
+with open('launches', 'a') as marker:
+    marker.write('x')
+end = time.monotonic() + 10
+while os.getppid() == parent and time.monotonic() < end:
+    time.sleep(.01)
+"""
+    request = ("--json", "--id", "foreground", "run", "--", sys.executable, "-c", command)
+    with subprocess.Popen([binary, *request], stdout=subprocess.DEVNULL, **options) as supervisor:
+        try:
+            deadline = time.monotonic() + 5
+            while not marker.exists() or not marker.read_bytes():
+                assert supervisor.poll() is None and time.monotonic() < deadline
+                time.sleep(.01)
+            # Execution must release the store but retain all three guards.
+            with (home / ".mail-v1.lock").open("rb") as store:
+                fcntl.flock(store, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for name in ["run-1/.dispatch.lock", "run-1/.lease.lock", ".slot-0.lock"]:
+                    with (home / name).open("rb") as held:
+                        try:
+                            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            continue
+                        raise AssertionError(f"released {name} before child exit")
+        finally:
+            if supervisor.poll() is None:
+                supervisor.kill()
+    assert supervisor.returncode == -signal.SIGKILL
+    retry = call(*request, code=125)
+    assert retry["phase"] == "Unknown" and retry["duplicate"] and retry["id"] == 1
+    events = call("--json", "home", "--since", "0")["events"]
+    assert [e["kind"] for e in events] == ["queued", "running", "unknown"]
+    assert marker.read_bytes() == b"x"
+
+
 with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
     home = Path(directory) / "state"
     env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS="builder")

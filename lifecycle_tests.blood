@@ -32,6 +32,81 @@ priv struct JobModel { retry_unknown: bool = false }
 
 priv fn submitted(s: JobState) -> bool { s.a != .Fresh || s.b != .Fresh }
 
+// Stop the real admission path before it can launch. Losing the lease
+// here must have the same recovery rule as losing it after a child ran.
+priv fn lose_admission(background: bool, interrupted: bool)
+    needs { std.sys.Fs, std.test.Asserts } fails { kv.Error, std.sys.IoError, Problem } {
+    let home = "/test"
+    std.sys.Fs.make_dir_all(home)?
+    let plan = Invocation { stages: [["never"]], cwd: "/", source: .None,
+                            timeout_ms: 0, background }
+    let id = {
+        let store = connect_store(home)?
+        defer release_store(move store)
+        let (job, guard, _) = submit_locked(mut store, home, "dev", "key", plan)?
+        let .Some(dispatch) = move guard else { fail kv.Error.Corrupt }
+        defer std.sys.Fs.Lock.release(move dispatch)
+        assert job.phase == .Queued && change_cursor(mut store.db)? == 1
+        let ready = reserve_now(mut store.db, home, mut job, interrupted)?
+        if move ready is .Some(locks) {
+            let Reservation { lease, slot } = move locks
+            defer std.sys.Fs.Lock.release(move lease)
+            defer std.sys.Fs.Lock.release(move slot)
+            assert !background && !interrupted && job.phase == .Running
+        } else {
+            assert (background && job.phase == .Queued) ||
+                (!background && interrupted && job.phase == .Cancelled)
+        }
+        job.id
+    }
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let (again, guard, _) = submit_locked(mut store, home, "dev", "key", plan)?
+    if move guard is .Some(lock) {
+        std.sys.Fs.Lock.release(move lock)
+        fail kv.Error.Corrupt
+    }
+    let lost = !background && !interrupted
+    assert again.id == id && again.phase == (if lost { .Unknown } else { .Cancelled })
+    let page = change_page(mut store.db, "dev", 0)?
+    assert page.events.len() == (if lost { 3u64 } else { 2u64 })
+    assert page.events[0].kind == "queued"
+    if lost { assert page.events[1].kind == "running" && page.events[2].kind == "unknown" }
+    else { assert page.events[1].kind == "cancelled" }
+}
+
+test "admission loss never gives a keyed retry a new dispatch guard" {
+    for background in [false, true] {
+        for interrupted in [false, true] {
+            provide { std.sys.MemFs } { lose_admission(background, interrupted)? }
+        }
+    }
+}
+
+test "cancellation wins between admission and a delayed slot reservation" {
+    provide { std.sys.MemFs } {
+        let home = "/test"
+        std.sys.Fs.make_dir_all(home)?
+        let plan = Invocation { stages: [["never"]], cwd: "/", source: .None,
+                                timeout_ms: 0, background: false }
+        let (queued, guard, _) = {
+            let store = connect_store(home)?
+            defer release_store(move store)
+            submit_locked(mut store, home, "dev", "key", plan)?
+        }
+        let .Some(dispatch) = move guard else { fail kv.Error.Corrupt }
+        defer std.sys.Fs.Lock.release(move dispatch)
+        let cancelled = cancel_job(home, queued.id)?
+        assert queued.phase == .Queued && cancelled.phase == .Cancelled
+        let (current, granted) = reserve(home, queued.id)?
+        assert !granted && current.phase == .Cancelled
+        let store = connect_store(home)?
+        defer release_store(move store)
+        let page = change_page(mut store.db, "dev", 0)?
+        assert page.events.len() == 2 && page.events[1].kind == "cancelled"
+    }
+}
+
 priv fn job_actions(s: JobState) -> Vec<JobAction> {
     let actions: Vec<JobAction> = []
     if s.a != .Received { actions.push(.SubmitA) }

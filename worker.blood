@@ -4,6 +4,38 @@ namespace blush
 // locks, released by the kernel even if the supervising process dies.
 priv const WORKERS: u64 = 4
 
+priv struct Reservation { lease: std.sys.Fs.Lock, slot: std.sys.Fs.Lock }
+
+priv fn try_slot(home: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for slot in 0..WORKERS {
+        if std.sys.Fs.try_lock_path("$home/slot-$slot")? is .Some(lock) { return .Some(move lock) }
+    }
+    .None
+}
+
+// Admission still holds the store and dispatch lock. Only try nonblocking
+// acquisitions. A busy slot pool leaves the job queued. A lease conflict
+// on a fresh foreground job means this submitter cannot safely launch it.
+priv fn reserve_now(mut db: kv.KvDb, home: str, mut job: Job, interrupted: bool) -> Option<Reservation>
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    if job.plan.background { return .None }
+    let candidate: Option<std.sys.Fs.Lock> = if interrupted { .None } else {
+        std.sys.Fs.try_lock_path("${job_dir(home, job.id)}/lease")?
+    }
+    let .Some(lease) = move candidate else {
+        let _ = commit_phase(mut db, mut job, .Cancel)?
+        return .None
+    }
+    errdefer std.sys.Fs.Lock.release(move lease)
+    let .Some(slot) = try_slot(home)? else {
+        std.sys.Fs.Lock.release(move lease)
+        return .None
+    }
+    errdefer std.sys.Fs.Lock.release(move slot)
+    if !commit_phase(mut db, mut job, .Reserve)? { fail Problem { error: "stale_reservation" } }
+    .Some(Reservation { lease: move lease, slot: move slot })
+}
+
 priv fn reserve(home: str, id: u64) -> (Job, bool) needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let store = connect_store(home)?
     defer release_store(move store)
@@ -21,6 +53,20 @@ priv fn finish(home: str, id: u64, move result: Outcome) -> Job needs { std.sys.
     job.outcome = .Some(move result)
     if !commit_phase(mut store.db, mut job, event)? { fail Problem { error: "stale_completion" } }
     job
+}
+
+priv fn run_reserved(home: str, job: Job, echo: bool, snapshot: str) -> Job
+    needs { std.sys.Fs, std.sys.Process, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let dir = job_dir(home, job.id)
+    let source = if job.plan.jobs_snapshot {
+        snapshot.clone()
+    } else if job.plan.source is .Some(input) {
+        stream_path(home, input.job, input.stream)?
+    } else { "" }
+    let inherit = !job.plan.background && !job.plan.jobs_snapshot && job.key.is_empty()
+    let outcome = run_native(job.plan, dir, source, echo, inherit)
+    if setup_failed(outcome.reason) { capture_launch_error(dir, job.plan, mut outcome)? }
+    finish(home, job.id, move outcome)?
 }
 
 priv fn supervise(home: str, id: u64, echo: bool, background: bool, snapshot: str = "") -> Job
@@ -43,27 +89,15 @@ priv fn supervise(home: str, id: u64, echo: bool, background: bool, snapshot: st
         if initial.phase != .Queued { return initial }
         if !initial.plan.background { fail Problem { error: "invalid_worker" } }
     }
-    // The foreground path already holds the fresh submission. reserve()
-    // re-reads under the lock before accepting or rejecting the launch.
+    // The store was released. Re-read under the lock before accepting
+    // or rejecting a delayed reservation.
     loop {
         if !background && Native.interrupted() != 0 { return cancel_job(home, id)? }
-        for slot in 0..WORKERS {
-            if std.sys.Fs.try_lock_path("$home/slot-$slot")? is .Some(lock) {
-                defer std.sys.Fs.Lock.release(move lock)
-                let (job, granted) = reserve(home, id)?
-                if !granted { return job }
-                let source = if job.plan.jobs_snapshot {
-                    snapshot.clone()
-                } else if job.plan.source is .Some(input) {
-                    stream_path(home, input.job, input.stream)?
-                } else { "" }
-                let inherit = !background && !job.plan.jobs_snapshot && job.key.is_empty()
-                let outcome = run_native(job.plan, dir, source, echo, inherit)
-                if setup_failed(outcome.reason) {
-                    capture_launch_error(dir, job.plan, mut outcome)?
-                }
-                return finish(home, id, move outcome)?
-            }
+        if try_slot(home)? is .Some(lock) {
+            defer std.sys.Fs.Lock.release(move lock)
+            let (job, granted) = reserve(home, id)?
+            if !granted { return job }
+            return run_reserved(home, job, echo, snapshot)?
         }
         std.sys.Clock.sleep(std.time.millis(40))
         let current = find_job(home, id)?

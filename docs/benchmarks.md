@@ -65,6 +65,58 @@ For scripts, elapsed time is divided by the number of commands. The
 first and last marker intervals are per script. The p95 of round means
 does not measure the slowest individual launches.
 
+Two rounds of native CI measured the paths before changing foreground
+admission. The [first](https://github.com/thehumanworks/blush/actions/runs/52897014234)
+used the rc.3 shell. The [second](https://github.com/thehumanworks/blush/actions/runs/52898146639)
+included the foreground cancellation correction. Each pair of values
+below gives those two medians in order, in milliseconds per command.
+
+| Case | Apple Silicon, APFS | x86-64 Linux, GNU stat reported ext2/ext3 |
+| --- | ---: | ---: |
+| Start Blush and read its version | 3.531 / 4.191 | 0.859 / 0.680 |
+| Launch child directly | 2.814 / 2.996 | 0.614 / 0.511 |
+| Private command per invocation | 5.498 / 6.470 | 1.469 / 1.241 |
+| Private script | 3.248 / 2.839 | 0.697 / 0.616 |
+| First durable job in a new home | 53.670 / 47.149 | 8.214 / 8.849 |
+| First job in an initialized empty home | 30.509 / 38.000 | 4.380 / 4.193 |
+| Durable command per invocation | 37.628 / 40.210 | 4.954 / 5.404 |
+| Durable script | 35.896 / 37.627 | 3.992 / 3.862 |
+
+In all four runs, private scripts saved substantial startup time.
+Durable scripts still pay for each job's queue, reservation, captures
+and final receipt. Reuse an existing home for related work. Creating
+a different home for every command also prevents agents from recovering
+prior jobs by request key. Use separate homes for distinct trust boundaries.
+
+## Reusing the store for an immediate reservation
+
+The [admission change](architecture.md#foreground-admission) avoids
+reopening the store between a fresh foreground submission and a successful
+slot reservation. To compare it to `75bddc0`, build both Nix executables
+and run `scripts/bench-launch` four times on the same machine, in order
+before, after, after, before. Keep the disposable homes on the same
+filesystem and collect stdout for each run separately.
+
+These are nearest-rank milliseconds per operation across the 40 measured
+rounds per build on a local x86-64 Linux 6.18.63 machine with ext4.
+
+| Operation | Before p50 | After p50 | Before p95 | After p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Direct control | 2.069 | 2.056 | 2.333 | 2.281 |
+| Private command | 4.621 | 4.677 | 5.210 | 5.099 |
+| First job in an initialized empty home | 33.773 | 30.501 | 35.219 | 31.903 |
+| Durable command | 35.629 | 32.147 | 42.879 | 39.659 |
+| Durable script | 32.984 | 29.118 | 40.620 | 36.821 |
+
+The interval up to the durable command's marker fell from 21.923 to
+18.566 ms at the median. The interval after it stayed near 13.35 ms.
+An independent `strace -f -yy -T -e trace=fsync,fdatasync` of the
+second `blush --json run -- true` in a new home showed ten syncs before
+and nine after. One store directory sync disappeared. The three WAL
+syncs, both capture syncs and the home and capture directory syncs
+remained. These results describe this storage setup. Absolute timings
+on hosted runners differ.
+
 ## Generic x86-64 Linux packages
 
 For 0.1.0-rc.2-dev, a local comparison alternated 100 short-lived

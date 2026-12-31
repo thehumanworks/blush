@@ -131,6 +131,31 @@ histories look identical to a recovering shell. Replaying the request could
 repeat a file write or a deployment. A new launch needs a new intent.
 Slot counts apply to supervised jobs. Orphaned children are outside that guarantee.
 
+### Foreground admission
+
+For a new foreground job, [admission](../commands.blood) keeps the
+store open across the queued write and a nonblocking attempt to take
+the job lease and one of four slots. With both guards in hand,
+[reservation](../worker.blood) commits `Running` in a second stable
+write. A busy slot pool leaves the job queued. The supervisor releases
+the store before waiting and reads the current job again before making
+a delayed reservation. A duplicate receives no dispatch guard and
+cannot enter either launch path.
+
+This removes one store reopen and the directory sync it requires.
+Observers may first see the job already running. They still receive the
+ordered queued and running events. A crash between commits leaves
+queued work that can be cancelled safely. Losing the lease after the
+reservation yields `Unknown` even if the child never started. Waiting
+for a slot, executing the program, and writing the response all happen
+outside the store lock.
+
+The [admission loss test](../lifecycle_tests.blood) exercises the actual
+KV operations in a memory filesystem and retries without either guard.
+The [process test](../tests/query_races.py) takes the store lock while a
+foreground child runs, checks that the three other locks remain held,
+then kills the supervisor and verifies a single launch after a keyed retry.
+
 ## Job queries
 
 In `jobs | records each`, the dashboard supplies input and the first

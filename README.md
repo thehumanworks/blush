@@ -304,6 +304,14 @@ Store and transport failures abort the chain.
 Blush uses the same language to [build a checkout](scripts/build.blush) and
 [run its integration suites](scripts/integration.blush).
 
+For a sequence of short checks, `./blush --json script checks.blush`
+shares one shell startup and gives each external pipeline its own job
+report. This can save time on both [measured platforms](docs/benchmarks.md#starting-a-short-command).
+Use `--private` only when you can discard all results after the session.
+When an operation must survive a lost receipt, submit it separately
+with `--id`. A script has no single retry key. Running the whole file
+again can repeat earlier effects.
+
 ## Locate a script failure
 
 On `main`, use `./blush --json --script-errors script check.blush` to
