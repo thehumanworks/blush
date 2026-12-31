@@ -43,6 +43,26 @@ def queued(n):
         time.sleep(.01)
 
 
+with tempfile.TemporaryDirectory() as directory:
+    home = Path(directory) / "state"
+    home.mkdir(mode=0o700)
+    target = home / "run-1"
+    target.mkdir(mode=0o700)
+    env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS="builder")
+    options = dict(cwd=directory, env=env, stdin=subprocess.DEVNULL)
+    request = ("--json", "--id", "held", "run", "--", "touch", "unexpected")
+    with (target / ".lease.lock").open("a") as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        first = call(*request, code=130)
+        assert first["id"] == 1 and first["phase"] == "Cancelled" and first["outcome"] is None
+        assert not first["duplicate"]
+    assert call(*request, code=130) == dict(first, duplicate=True)
+    assert not (Path(directory) / "unexpected").exists()
+    events = call("--json", "home", "--since", "0")["events"]
+    assert [e["kind"] for e in events] == ["queued", "cancelled"]
+    assert call("--json", "run", "--", "true")["phase"] == "Done"
+
+
 with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
     home = Path(directory) / "state"
     env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS="builder")

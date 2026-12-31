@@ -670,6 +670,11 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
             if (save[i] < 0) goto cleanup;
         }
     }
+    // Ctrl-C can arrive while the job's durable reservation is committing.
+    // Transfer it after installing our handler and before a failed redirect
+    // could turn it into an ordinary error eligible for a recovery branch.
+    if ((flags & FOREGROUND) && blush_interrupted()) interrupted = SIGINT;
+    if (interrupted) { reason = INTERRUPTED; goto cleanup; }
     if (*in || *out) {
         base = open(cwd, DIRECTORY_ACCESS | O_DIRECTORY | O_CLOEXEC);
         if (base < 0) { reason = *in ? INPUT_ERROR : OUTPUT_ERROR; goto cleanup; }
@@ -885,5 +890,10 @@ cleanup:
             reason = IO_ERROR;
     }
     for (int i = 0; i < installed; ++i) sigaction(signals[i], &prior[i], NULL);
+    // If Ctrl-C arrived during a failing open or spawn, the prompt must
+    // still stop the command chain. Never mask an I/O or cleanup failure.
+    if ((flags & FOREGROUND) && interrupted &&
+        (reason == INPUT_ERROR || reason == OUTPUT_ERROR || reason == LAUNCH))
+        return INTERRUPTED;
     return reason;
 }

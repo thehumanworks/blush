@@ -7,6 +7,15 @@ evidence. Agents own their reasoning.
 
 ## Candidate record for 0.1.0-rc.3
 
+The [tested revision](https://github.com/thehumanworks/blush/commit/313b5f478d75f7d3e51e551d642260f09cd03775)
+passed [both native runs](https://github.com/thehumanworks/blush/actions/runs/52895958324).
+Later review found a foreground cancellation bug. With an existing lock
+on the new job's worker lease, this build can return status zero before
+the queued job is cancelled. The [correction](https://github.com/thehumanworks/blush/issues/57)
+on `main` records cancellation before returning. A prompt interrupt
+pending at native launch also stops the command before redirection or
+process creation. Use the corrected source for further release testing.
+
 This source candidate targets Apple Silicon on macOS 15 or newer and
 x86-64 Linux. It adds the two offline agent skills, stage-specific
 diagnostic delivery, a direct `failure_stage` number on job reports,

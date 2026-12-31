@@ -64,6 +64,19 @@ test "launch and interrupt attribution ignores cleanup and later exits" {
     assert attributed_stage("launch_error", 127, [127, -4096]) is .None
 }
 
+test "a foreground SIGINT stops recovery even when a later program fails to start" {
+    let codes: Vec<i32> = [258, -std.os.ENOENT, -4096]
+    let totals = Vec.filled<u64>(5, 0)
+    let foreground = pipeline_outcome(3, codes, totals, false)
+    assert foreground.reason == "interrupted" && foreground.code == 130
+    assert failure_stage(foreground) == .Some(1) && stop_chain(foreground.code, false)
+    assert foreground.stages[1].kind == "launch_error"
+    let detached = pipeline_outcome(3, codes, totals, true)
+    assert detached.reason == "launch_error" && failure_stage(detached) == .Some(2)
+    let failed = pipeline_outcome(4, codes, totals, false)
+    assert failed.reason == "io_error" && failed.code == 125
+}
+
 test "supervisor failures and inconsistent records have no program stage" {
     assert attributed_stage("timeout", 124, [124, 265]) is .None
     assert attributed_stage("cancelled", 130, [258]) is .None

@@ -138,13 +138,17 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
     if plan.jobs_snapshot { mode += 8 }
     let rc = Native.pipeline(data.view_of(), sizes, mut codes.view_of_mut(), mut totals.view_of_mut(),
                              plan.timeout_ms, STREAM_LIMIT, mode)
+    pipeline_outcome(rc, codes, totals, plan.background)
+}
+
+priv fn pipeline_outcome(rc: i32, codes: Vec<i32>, totals: Vec<u64>, background: bool) -> Outcome {
     let stages: Vec<Stage> = []
     for code in codes { stages.push(stage_result(code)) }
     let (status, _) = finished_status(stages)
     let reason = match rc {
-        // A later stage may trap Ctrl-C and exit 1. Do not run a recovery
-        // branch if any foreground stage was actually killed by SIGINT.
-        0 if !plan.background && codes.contains(258) => { status = 130; "interrupted" }
+        // A later stage may handle Ctrl-C differently or fail to start.
+        // A foreground SIGINT still stops the chain. Keep I/O errors distinct.
+        0 | 3 if !background && codes.contains(258) => { status = 130; "interrupted" }
         0 => "finished",
         1 => { status = 124; "timeout" }
         2 => { status = 130; "cancelled" }

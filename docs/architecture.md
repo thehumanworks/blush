@@ -120,6 +120,7 @@ path has no access to output capture or the job store.
 | Observation | Decision |
 | --- | --- |
 | Queued, neither dispatch nor worker lease held | Cancel without launching. Probe dispatch first to avoid a handover race. |
+| Fresh foreground request cannot acquire its worker lease | The submitter owns dispatch and cannot delegate this job. Commit cancellation and return status 130 without launching. |
 | Running or cancelling, worker lease lost | Record `Unknown`. Never infer success, failure or permission to retry from a PID. |
 | Cancellation requested while queued | Commit `Cancelled`. A stale reservation loses. |
 | Cancellation requested while running | Publish the stop marker before recording `Cancelling`. The actual outcome decides whether completion or cancellation won. |

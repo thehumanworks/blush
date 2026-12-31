@@ -1,6 +1,8 @@
 // Pause the actual supervisor just before the first write to its echo
 // pipe. The parent fills the pipe in this interval. All I/O is real.
 #define _GNU_SOURCE
+#include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <limits.h>
 #include <unistd.h>
@@ -15,11 +17,45 @@ static ssize_t competing_write(int fd, const void *data, size_t size) {
     return write(fd, data, size);
 }
 
+static int interrupt_on_open;
+static void before_open(void) {
+    if (interrupt_on_open) {
+        interrupt_on_open = 0;
+        if (raise(SIGINT)) _exit(84);
+    }
+}
+
+#define open(...) (before_open(), open(__VA_ARGS__))
 #define write competing_write
 #include "../native/pipeline.c"
 #undef write
+#undef open
+
+static int pending_interrupt(void) {
+    int32_t code = -4096;
+    uint64_t totals[3];
+    // SIGINT reached the prompt before the supervisor installed its
+    // handlers. This foreground request must not launch or consume a PID.
+    const uint8_t pending[] = "/\0\0\0\0\0\0true";
+    uint64_t one = 1;
+    if (blush_interactive() || raise(SIGINT)) return 81;
+    if (blush_pipeline(pending, sizeof pending, &one, 1, &code, 1, totals, 3,
+                       600, 65536, FOREGROUND) != INTERRUPTED || code != -4096 ||
+        blush_interrupted()) return 82;
+    const uint8_t missing[] = "/\0\0\0/dev/null/missing\0\0\0true";
+    if (raise(SIGINT) || blush_pipeline(missing, sizeof missing, &one, 1, &code, 1, totals, 3,
+                                        600, 65536, FOREGROUND) != INTERRUPTED ||
+        code != -4096 || blush_interrupted()) return 83;
+    // Deliver after handler installation, as the redirect base opens.
+    interrupt_on_open = 1;
+    if (blush_pipeline(missing, sizeof missing, &one, 1, &code, 1, totals, 3,
+                       600, 65536, FOREGROUND) != INTERRUPTED ||
+        interrupt_on_open || code != -4096 || blush_interrupted()) return 85;
+    return 0;
+}
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "interrupt")) return pending_interrupt();
     if (argc != 3) return 72;
     if (!strcmp(argv[1], "stage")) {
         alarm(6);
