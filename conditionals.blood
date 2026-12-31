@@ -96,6 +96,7 @@ priv fn execute_chain(mut session: Session, opts: Options, parsed: LineInspectio
     if stop_chain(status, session.suspended) { return status }
     for part in parsed.following {
         // A skipped branch preserves the previous status for the next condition.
+        if session.interactive && Native.interrupted() != 0 { return 130 }
         if should_run(part.operator.kind, status) {
             status = execute_branch(mut session, opts, part.line)?
             if stop_chain(status, session.suspended) { break }

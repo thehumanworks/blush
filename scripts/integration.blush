@@ -7,6 +7,7 @@ python3 tests/discovery.py $shell
 python3 tests/inputs.py $shell
 python3 tests/install.py $shell
 python3 tests/changes.py $shell
+python3 tests/change_wait.py $shell
 python3 tests/tails.py $shell
 python3 tests/interact.py $shell
 python3 tests/records.py $shell

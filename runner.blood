@@ -4,7 +4,8 @@ namespace blush
 // length-checked, NUL-delimited words and a vector of argument counts.
 priv extern service Native {
     fn interactive() -> i32 = "blush_interactive"
-    fn watch(path: [u8]) -> i32 = "blush_watch"
+    fn watch(path: [u8], existing: i32) -> i32 = "blush_watch"
+    fn change_wait(fd: i32, ms: u64) -> i32 = "blush_change_wait"
     fn unwatch(fd: i32) = "blush_unwatch"
     fn input_queued() -> i32 = "blush_input_queued"
     fn prompt_wait(fd: i32, retry: i32) -> i32 = "blush_prompt_wait"

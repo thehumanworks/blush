@@ -15,7 +15,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Linux adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood) |
 | Retention and byte windows | [output](../output.blood) | [retention and cursor tests](../tests/shell.py) |
-| Change cursors | [changes](../changes.blood) | [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
+| Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Linux adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
 | JSON Lines | [records](../records.blood) | [filter properties](../records_tests.blood), [pipeline tests](../tests/record_pipelines.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
@@ -115,6 +115,18 @@ Each ring slot contains its own sequence so a stale slot cannot masquerade
 as a valid event. Polling checks live leases first, allowing a lost worker
 to produce an unknown outcome without requiring a separate lookup.
 
+`home --wait` reads a page and registers an inotify watch under one
+store lock. It releases the lock before sleeping. After a wake the reader
+checks that the path still names the watched directory before reopening
+the store. The kernel only signals when to look. A hidden prefix can be
+skipped within one call, but expiry always uses the caller's original
+cursor. Empty wakeups and lock retries share one monotonic deadline.
+While jobs are live the reader checks leases at most 250 ms apart when
+idle, since a dead supervisor can lose a lease without writing an event.
+With no live jobs the reader can sleep for the remaining budget. The
+timeout bounds intentional waits. Opening the store and reading a page
+can still take time. Keep the home at a stable path during use.
+
 The runner keeps at most one pending echo chunk per stream. A slow terminal
 can apply backpressure to that stream. Other jobs have separate supervisors.
 The deadline starts at native execution, excluding queue time. Cancellation
@@ -125,7 +137,7 @@ uninterruptible sleep can extend elapsed time.
 ## Evidence and boundaries
 
 [Blood verify](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/verify)
-explores two finite models. Tests require an exhaustive verdict and compare
+explores three finite models. Tests require an exhaustive verdict and compare
 each reachable decision with production code.
 
 - The mailbox model covers seven states and 42 transitions. It replays each
@@ -136,6 +148,12 @@ each reachable decision with production code.
   It checks launch uniqueness and terminal stability against the pure
   decisions in `lifecycle.blood`. A deliberately unsafe retry rule must
   produce a second launch in seven actions.
+- The change reader model covers 13 states and 22 transitions for a visible
+  publication, unrelated wakes and a deadline. It uses the same delivery
+  decision as the shell. Separating the snapshot and watch must produce
+  the three-step counterexample `Check → Publish → Arm`. It assumes a
+  functioning watch. [Process tests](../tests/change_wait.py) exercise
+  watch loss, independent readers, lock contention and history rollover.
 
 These models assume serialized, durable store decisions and exclusive leases.
 They establish safety within the modeled state spaces. Linux file locking,
@@ -144,7 +162,7 @@ starvation are outside the proofs. The integration suites exercise real locks,
 processes, supervisor death, output pressure and terminal hangup.
 
 Run `nix develop -c ./scripts/check` for the full check. During development,
-`nix develop -c blood test --engine native lifecycle_tests.blood` targets
+`nix develop -c ./scripts/with-source blood --frozen test --engine native lifecycle_tests.blood` targets
 the job model. For a behavior change, add a counterexample or regression at
 the smallest boundary that exhibits it, then exercise the real shell. Use a
 temporary private home for manual tests.

@@ -183,7 +183,7 @@ priv fn check_argument(kind: str, value: str) fails { Problem } {
         "job" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,
         "stage" => { let _ = stage_number(value)? }
-        "cursor" => { let _ = number(value)? }
+        "cursor" | "timeout_ms" => { let _ = number(value)? }
         "offset" if value != "tail" => { let _ = number(value)? }
         "limit" => { check_limit(number(value)?)? }
         "peer" | "message" | "new_id" => { let _ = label(value)? }
@@ -216,14 +216,15 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         }
         if spec.name == "home" && count != 0 {
             let flag = args[1]
-            if flag == "--since" && count == 1 {
-                return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
-            }
-            if flag == "--cursor" && count > 1 { return bad_word("usage", words[2]) }
-            if flag != "--cursor" && flag != "--since" {
-                let partial = words[1].end == end && ("--cursor".starts_with(flag) || "--since".starts_with(flag))
+            let expected = home_arity(flag)
+            if expected == 0 {
+                let partial = false
+                for choice in spec.arguments[0].choices {
+                    if words[1].end == end && choice.starts_with(flag) { partial = true }
+                }
                 return .Some(ParseDiagnostic { error: "usage", start: words[1].start, end: words[1].end, incomplete: partial })
             }
+            if args.len() > expected { return bad_word("usage", words[expected]) }
         }
         for i in 0..count {
             let kind = spec.arguments[i].name
@@ -238,6 +239,9 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
                     return .Some(ParseDiagnostic { error, start: word.start, end: word.end, incomplete: partial })
                 }
             }
+        }
+        if spec.name == "home" && count > 0 && args.len() < home_arity(args[1]) {
+            return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
         }
         break
     }

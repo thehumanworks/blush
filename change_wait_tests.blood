@@ -1,0 +1,119 @@
+namespace blush
+
+// One visible publication, arbitrary unrelated wakeups, and a deadline.
+// A publisher can acquire the home lock between any two model actions.
+// The mutation splits the reader's initial check from watch registration.
+@derive(Copy, Eq, Hash, Show)
+priv enum ReaderPhase { Checking, Gap, Parked, Delivered, TimedOut }
+
+@derive(Copy, Eq, Hash, Show)
+priv struct ReaderState {
+    phase: ReaderPhase = .Checking,
+    visible: bool = false,
+    notified: bool = false,
+    elapsed: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+priv enum ReaderAction { Check, Arm, Publish, Hidden, Wake, Expire }
+
+@derive(Copy)
+priv struct ReaderModel { split: bool = false }
+
+impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
+    fn init(_m: Self, mut out: Vec<ReaderState>) { out.push(ReaderState {}) }
+
+    fn actions(_m: Self, s: ReaderState, mut out: Vec<ReaderAction>) {
+        match s.phase {
+            .Checking => out.push(.Check),
+            .Gap => out.push(.Arm),
+            .Parked => {
+                if s.notified || s.elapsed { out.push(.Wake) }
+                if !s.notified { out.push(.Hidden) }
+            }
+            .Delivered | .TimedOut => return,
+        }
+        if !s.visible { out.push(.Publish) }
+        if !s.elapsed { out.push(.Expire) }
+    }
+
+    fn step(m: Self, s: ReaderState, a: ReaderAction) -> Option<ReaderState> {
+        let next = s
+        match a {
+            .Check => {
+                let page = ChangePage { next: 0, oldest: 0, latest: 0 }
+                if s.visible {
+                    page.events.push(Change { sequence: 1, kind: "sent", job: 0, message: "hi",
+                                              sender: "a", recipient: "b", reply_to: .None })
+                }
+                next.phase = match change_decision(page, false, if s.elapsed { 0 } else { 1 }) {
+                    .Deliver => .Delivered,
+                    .Timeout => .TimedOut,
+                    .Sleep { .. } => if m.split { .Gap } else { .Parked },
+                }
+            }
+            .Arm => next.phase = .Parked,
+            .Publish => {
+                next.visible = true
+                if s.phase == .Parked { next.notified = true }
+            }
+            .Hidden => next.notified = true,
+            .Expire => next.elapsed = true,
+            .Wake => { next.notified = false; next.phase = .Checking }
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: ReaderState, mut broken: Vec<verify.FailureId>) {
+        if s.phase == .Parked && s.visible && !s.notified && !s.elapsed {
+            broken.push(verify.FailureId.invariant("reader", .Custom("lost_wakeup")))
+        }
+        if (s.phase == .Delivered && !s.visible) || (s.phase == .TimedOut && (s.visible || !s.elapsed)) {
+            broken.push(verify.FailureId.invariant("reader", .Custom("wrong_result")))
+        }
+    }
+}
+
+test "atomic check and registration prevent a visible publication from being slept through" {
+    let spec = verify.spec<ReaderModel, ReaderState, ReaderAction>(ReaderModel {})
+    let result = spec.try_explore(.{ name: "reader" })
+    let assert .Proved { stats: .Graph { states, edges, .. } } = result.verdict
+    assert states == 13 && edges == 22
+    let reach = verify.ReachTracker.new()
+    for name in ["delivered", "timeout", "hidden", "at deadline"] { reach.expect(.Sometimes, name) }
+    for i in 0..states {
+        let assert .Some(s) = result.space.get_cloned(i)
+        let _ = reach.sometimes("delivered", s.phase == .Delivered)
+        let _ = reach.sometimes("timeout", s.phase == .TimedOut)
+        let _ = reach.sometimes("hidden", s.notified && !s.visible)
+        let _ = reach.sometimes("at deadline", s.elapsed && s.phase == .Delivered)
+    }
+    reach.assert_all()
+    let split = verify.spec<ReaderModel, ReaderState, ReaderAction>(ReaderModel { split: true })
+    let bad = split.try_explore(.{ name: "reader" }).verdict
+    verify.breaks("split observation", bad, op: .Some("reader"), kind: .Some(.Custom("lost_wakeup"))).assert_caught()
+    let assert .Violated { witness: .Trace { steps, .. }, .. } = bad
+    assert steps == [.Check, .Publish, .Arm]
+}
+
+test "change waits preserve their budget across wakes and prioritize gaps at the deadline" {
+    provide { std.sys.Clock.Test } {
+        let start = std.sys.Clock.now()
+        let page = ChangePage { next: 0, oldest: 0, latest: 0 }
+        assert change_decision(page, false, 800) == .Sleep { ms: 800 }
+        assert change_decision(page, true, 800) == .Sleep { ms: 250 }
+        for ms in 0..800u64 {
+            let remaining = wait_remaining(start, 800)
+            assert remaining == 800 - ms
+            assert wait_remaining(start, std.u64.MAX) == std.u64.MAX - ms
+            assert change_decision(page, true, remaining) == .Sleep { ms: std.num.min(250u64, remaining) }
+            std.sys.Clock.Test.advance(std.time.millis(1))
+        }
+        assert wait_remaining(start, 800) == 0
+        assert change_decision(page, false, 0) == .Timeout
+        for state in ["expired", "future"] {
+            page.state = state.clone()
+            assert change_decision(page, true, 0) == .Deliver
+        }
+    }
+}

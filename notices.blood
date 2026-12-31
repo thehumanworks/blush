@@ -1,19 +1,6 @@
 namespace blush
 
-// A kernel event is only a wakeup. The same durable cursor used by an API
-// reader establishes order and visibility, including across WAL rotation.
-priv linear struct Notices {
-    fd: i32 = -1,
-    cursor: u64 = 0,
-    retry: bool = false,
-}
-
-priv fn release_notices(move feed: Notices) needs { Native } {
-    let Notices { fd, .. } = move feed
-    if fd >= 0 { Native.unwatch(fd) }
-}
-
-priv fn close_notices(mut feed: Notices) needs { Native } {
+priv fn close_notices(mut feed: ChangeReader) needs { Native } {
     if feed.fd >= 0 { Native.unwatch(feed.fd) }
     feed.fd = -1
     feed.retry = false
@@ -34,7 +21,7 @@ priv fn notice_line(event: Change, who: str) -> str {
     "%${event.job}  $state"
 }
 
-priv fn next_notices(mut feed: Notices, session: Session) -> str
+priv fn next_notices(mut feed: ChangeReader, session: Session) -> str
     needs { std.sys.Fs, Native } fails { std.sys.IoError, kv.Error } {
     if session.home.is_empty() { return "" }
     let path = std.path.join(session.home, "mail-v1")
@@ -49,7 +36,7 @@ priv fn next_notices(mut feed: Notices, session: Session) -> str
     if feed.fd < 0 {
         feed.cursor = change_cursor(mut store.db)?
         // The lock stays held until the watch and baseline are both ready.
-        feed.fd = Native.watch("$path\x00")
+        feed.fd = Native.watch("$path\x00", -1)
         if feed.fd < 0 { return "notifications unavailable · run home" }
         if delayed && feed.cursor > 0 { return "changes may have been missed · run home" }
         return ""
@@ -74,7 +61,7 @@ priv fn next_notices(mut feed: Notices, session: Session) -> str
 
 // Losing the optimization must not take away the prompt. No store lock is
 // held while waiting for terminal input or writing a notice.
-priv fn refresh_notices(mut feed: Notices, session: Session) -> str needs { std.sys.Fs, Native } {
+priv fn refresh_notices(mut feed: ChangeReader, session: Session) -> str needs { std.sys.Fs, Native } {
     next_notices(mut feed, session) catch {
         std.sys.IoError { .. } => {
             close_notices(mut feed)

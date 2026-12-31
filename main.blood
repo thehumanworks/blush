@@ -1,12 +1,12 @@
 namespace blush
 
-priv const VERSION: str = "0.1.0-rc.1"
+priv const VERSION: str = "0.1.0-rc.2-dev"
 
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
 
 priv const HELP: str = """
-Blush  •  a shell for people and agents
+Blush  •  a shell for coding agents
 
   blush                                     interactive prompt on a terminal
   blush [options] run -- PROGRAM ARG...     literal arguments
@@ -24,6 +24,7 @@ Blush  •  a shell for people and agents
   blush stderr JOB STAGE                    last 16 KiB from one stage
   blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
   blush home [--cursor | --since N]         catch up from your own bookmark
+  blush home --wait CURSOR TIMEOUT_MS       sleep until a visible change
   blush inbox | read ID | ack ID
   blush send TO ID JSON | reply ORIGINAL_ID NEW_ID JSON
 

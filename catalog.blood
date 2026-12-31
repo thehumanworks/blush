@@ -70,9 +70,9 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "cd", summary: "Change the session directory.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
-    CommandSpec { name: "home", summary: "Show pending mail and jobs. Use --cursor to bookmark now or --since N to catch up.",
-        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--cursor", "--since"] },
-                    ArgumentSpec { name: "cursor", required: false }],
+    CommandSpec { name: "home", summary: "Show pending mail and jobs. Bookmark with --cursor, catch up with --since or sleep with --wait.",
+        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--cursor", "--since", "--wait"] },
+                    ArgumentSpec { name: "cursor", required: false }, ArgumentSpec { name: "timeout_ms", required: false }],
         output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs.",
         output: "job summaries", effects: ["reconcile jobs"], example: "jobs" },
@@ -140,7 +140,7 @@ priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
 
 priv fn command_usage(spec: CommandSpec) -> str {
     if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | count]" }
-    if spec.name == "home" { return "home [--cursor | --since CURSOR]" }
+    if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     let text = spec.name.clone()
     for flag in spec.options { text.push(" [$flag]") }
     let optional: u64 = 0

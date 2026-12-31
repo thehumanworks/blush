@@ -1,0 +1,81 @@
+namespace blush
+
+// The deadline belongs to the caller. Wakeups, hidden mail and contention
+// never start a new timeout. Compare elapsed time to avoid overflowing an
+// absolute timestamp, even for a caller supplying u64.MAX milliseconds.
+priv fn wait_remaining(start: u64, timeout_ms: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let elapsed = if now >= start { (now - start) / 1_000_000 } else { timeout_ms }
+    timeout_ms - std.num.min(elapsed, timeout_ms)
+}
+
+@derive(std.Eq, Copy)
+priv enum ChangeDecision { Deliver, Timeout, Sleep { ms: u64 } }
+
+priv fn change_decision(page: ChangePage, live: bool, remaining: u64) -> ChangeDecision {
+    if page.state != "ok" || !page.events.is_empty() { return .Deliver }
+    if remaining == 0 { return .Timeout }
+    // A dead supervisor may drop its lease without writing an event. Check
+    // leases while any jobs are live. A quiet, idle home can sleep throughout.
+    .Sleep { ms: if live { std.num.min(remaining, 250) } else { remaining } }
+}
+
+priv fn observe_changes(mut reader: ChangeReader, session: Session, path: str, cursor: u64)
+    -> Option<(ChangePage, bool)> needs { std.sys.Fs, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    let .Some(guard) = std.sys.Fs.try_lock_path(path)? else { return .None }
+    // The store may have moved while waiting for the lock. Check its
+    // identity before open_with can create a replacement at the old path.
+    if reader.fd >= 0 && Native.watch("$path\x00", reader.fd) < 0 {
+        std.sys.Fs.Lock.release(move guard)
+        fail Problem { error: "watch_unavailable" }
+    }
+    let store = locked_store(path, move guard)?
+    defer release_store(move store)
+    let live = reconcile_live(mut store.db, session.home)?
+    let page = change_page(mut store.db, session.who, cursor, reader.cursor)?
+    if reader.fd < 0 && page.state == "ok" && page.events.is_empty() {
+        // Writers need this same lock. No commit can fit between the
+        // snapshot and registration, even on the very first open.
+        reader.fd = Native.watch("$path\x00", -1)
+    }
+    .Some((move page, live))
+}
+
+priv fn await_changes(session: Session, cursor: u64, timeout_ms: u64) -> ChangePage
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let start = std.sys.Clock.now()
+    let path = std.path.join(session.home, "mail-v1")
+    let reader = ChangeReader { cursor }
+    defer release_reader(move reader)
+    loop {
+        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+        let sample = observe_changes(mut reader, session, path, cursor)?
+        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+        let remaining = wait_remaining(start, timeout_ms)
+        let .Some(pair) = move sample else {
+            // No lock held. A busy store cannot truthfully return an empty
+            // page. Retry without spinning on an already readable watch.
+            if remaining == 0 { fail Problem { error: "store_busy" } }
+            if Native.change_wait(-1, std.num.min(remaining, 20)) < 0 {
+                fail Problem { error: "watch_unavailable" }
+            }
+            continue
+        }
+        let (page, live) = move pair
+        match change_decision(page, live, remaining) {
+            .Deliver => return move page,
+            .Timeout => {
+                page.state = "timeout"
+                return move page
+            }
+            .Sleep { ms } => {
+                // Skip only records with verified non-participation by this reader.
+                reader.cursor = page.next
+                if reader.fd < 0 || Native.change_wait(reader.fd, ms) < 0 {
+                    fail Problem { error: "watch_unavailable" }
+                }
+            }
+        }
+    }
+}

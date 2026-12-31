@@ -45,7 +45,7 @@ int32_t blush_interactive(void) {
 }
 int32_t blush_interrupted(void) {
     int signal_number = waiting_interrupt;
-    waiting_interrupt = 0;
+    if (signal_number) waiting_interrupt = 0;
     return signal_number;
 }
 
@@ -145,12 +145,19 @@ static void drop(int *fd) {
 
 // Watch the directory across WAL rotations. Even readers open the WAL for
 // writing, so IN_CLOSE_WRITE would make each refresh trigger another one.
-int32_t blush_watch(const uint8_t *bytes, size_t len) {
+int32_t blush_watch(const uint8_t *bytes, size_t len, int32_t existing) {
     if (!bytes || !len || len > PTRDIFF_MAX || bytes[0] != '/' ||
         memchr(bytes, 0, len) != bytes + len - 1) return -1;
+    uint32_t mask = IN_ONLYDIR | IN_MODIFY | IN_MOVE_SELF;
+    if (existing >= 0) {
+        // EEXIST proves that the path still names the watched directory.
+        // A parent rename need not signal IN_MOVE_SELF on this directory.
+        // On mismatch the caller closes the entire inotify instance.
+        int wd = inotify_add_watch(existing, (const char *)bytes, mask | IN_MASK_CREATE);
+        return wd < 0 && errno == EEXIST ? existing : -1;
+    }
     int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (fd >= 0 && inotify_add_watch(fd, (const char *)bytes,
-                                     IN_ONLYDIR | IN_MODIFY | IN_MOVE_SELF) < 0) drop(&fd);
+    if (fd >= 0 && inotify_add_watch(fd, (const char *)bytes, mask) < 0) drop(&fd);
     return fd;
 }
 
@@ -166,7 +173,8 @@ int32_t blush_input_queued(void) {
 enum { INPUT_READY = 1, STORE_CHANGED = 2, RESIZED = 4, WATCH_LOST = 8 };
 
 // A single read coalesces bursts without starving input under continuous
-// writes. Any overflow also asks the caller to read the current state.
+// writes. An overflow may hide a move or a lost watch. In that case
+// the descriptor can no longer be trusted to follow the store path.
 static int watch_events(int fd) {
     _Alignas(struct inotify_event) char events[4096];
     ssize_t n = TEMP_FAILURE_RETRY(read(fd, events, sizeof(events)));
@@ -175,10 +183,29 @@ static int watch_events(int fd) {
     int result = 0;
     for (ssize_t i = 0; i < n;) {
         struct inotify_event *event = (struct inotify_event *)(events + i);
-        result |= event->mask & (IN_IGNORED | IN_MOVE_SELF) ? WATCH_LOST : STORE_CHANGED;
+        result |= event->mask & (IN_IGNORED | IN_MOVE_SELF | IN_Q_OVERFLOW) ? WATCH_LOST : STORE_CHANGED;
         i += sizeof(*event) + event->len;
     }
     return result;
+}
+
+// Wait for a committed-work hint, never terminal input. Block SIGINT
+// across the flag check and let ppoll unmask it atomically for a prompt
+// builtin. Blood owns the absolute budget and rechecks state after a wake.
+int32_t blush_change_wait(int32_t fd, uint64_t ms) {
+    struct pollfd watch = {fd, POLLIN, 0};
+    if (ms > INT32_MAX) ms = INT32_MAX;
+    struct timespec delay = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000};
+    sigset_t block, prior;
+    sigemptyset(&block);
+    sigaddset(&block, SIGINT);
+    if (sigprocmask(SIG_BLOCK, &block, &prior)) return -1;
+    int n = waiting_interrupt ? 0 : ppoll(&watch, 1, &delay, &prior);
+    if (n < 0 && errno == EINTR) n = 0;
+    if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
+    if (n <= 0) return n;
+    if (watch.revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
+    return (watch_events(fd) & WATCH_LOST) ? -1 : 1;
 }
 
 // Block SIGWINCH between testing the flag and sleeping. A pending resize

@@ -1,7 +1,8 @@
 # Blush
 
-A shell for people and coding agents. Start a build, close the terminal,
-then pipe its output to a command or a teammate when you come back.
+A shell for coding agents. Start a build, end the session, then let a
+different agent inspect the result, pipe its output or send it to a teammate.
+You can follow and steer the same work from a terminal.
 Blush combines **Bl**ood and **sh**ell.
 
 ```text
@@ -12,8 +13,9 @@ Blush combines **Bl**ood and **sh**ell.
 ~/work ❯ %41.err | @lin "Can you reproduce this failure?"
 ```
 
-**0.1.0-rc.1** is a release candidate for x86-64 Linux, built in
-[Blood](https://github.com/anomalyco/blood).
+[**0.1.0-rc.1**](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+is the public prerelease for x86-64 Linux. This guide follows `main`
+(`0.1.0-rc.2-dev`), built in [Blood](https://github.com/anomalyco/blood).
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
@@ -22,13 +24,12 @@ no model. The [design sketch](VISION.md) explores where the shell could go next.
 ## Take it for a spin
 
 On x86-64 Linux with Nix and flakes enabled, try
-`nix run github:thehumanworks/blush#blush` or [install a profile](docs/install.md).
+`nix run 'github:thehumanworks/blush/v0.1.0-rc.1#blush'` or [install a profile](docs/install.md).
 To follow the examples below, build from a checkout. The flake pins Blood
 0.0.28 and supplies Clang and Python.
 
 ```sh
-nix develop -c blood pkg fetch
-nix develop -c blood --frozen build -o ./blush
+nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
 export BLUSH_HOME="$(mktemp -d)"
 BLUSH_AS=dev ./blush
 ```
@@ -282,6 +283,7 @@ terminal or agent state. When you return, ask what changed since that point.
 ```sh
 ./blush --json home --cursor
 ./blush --json home --since 42
+./blush --json home --wait 42 30000
 ```
 
 Here `42` stands for your last cursor. Process the events, then save `next`.
@@ -290,6 +292,14 @@ does not acknowledge mail or consume another reader's notifications. Job
 changes are visible across the home. Mail events include IDs and routing
 names for the participants only. The global sequence can reveal that other
 events occurred. Each page holds up to 16 visible events.
+
+On `main`, `--wait` returns the same page immediately if anything is ready.
+Otherwise it sleeps until a visible change or the timeout in milliseconds.
+A quiet timeout succeeds with `state: "timeout"` and an empty `events` array.
+Save `next` even then. A zero timeout takes a single snapshot. Waiting
+leaves stdin alone. A busy store at the deadline returns `store_busy`, and
+a lost directory watch returns `watch_unavailable`. Both fail with status 1.
+Keep your last saved cursor on errors and check the home before resuming.
 
 Keep the cursor specific to the home and identity. Only the most recent
 256 changes survive. `expired` means you missed history. `future` means the
@@ -404,11 +414,15 @@ nix develop -c ./scripts/check
 nix develop -c ./scripts/check-upgrade
 ```
 
-CI runs both commands. The first checks the pinned dependencies, Blood
+CI runs both commands. `scripts/with-source` copies the current package,
+including uncommitted sources, into a temporary directory. It leaves a
+Nix `result` symlink in place. Use absolute paths for compiler outputs
+you want to keep. The first command checks the pinned dependencies, Blood
 code, C adapter, lint and native tests. A fresh binary then runs the
 integration suites, including a [two-terminal release drill](tests/release.py).
-The second builds the Nix package and replaces an older executable while
-a job runs. It needs Git history through `787c3c0`. See [architecture and verification](docs/architecture.md)
+The second builds the Nix package and replaces each older executable
+(`0.1.0-dev` and `0.1.0-rc.1`) while a job runs. It needs Git history
+through `787c3c0`. See [architecture and verification](docs/architecture.md)
 for the invariants, proof boundaries and targeted checks.
 
 See the [performance baseline](docs/benchmarks.md) for a repeatable local benchmark.

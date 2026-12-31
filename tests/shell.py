@@ -279,10 +279,17 @@ def supervision():
     pid = int(pidfile.read_text())
     assert pid > 1 and Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
     cursor = run("home", "--cursor")["cursor"]
-    os.kill(pid, signal.SIGKILL)
-    event = wait_for(lambda: next((e for e in run("home", "--since", cursor)["events"]
-                                   if e["job"] == job and e["kind"] == "unknown"), None))
-    assert event["sequence"] > cursor
+    # A lost lease has no corresponding WAL write to wake a sleeping reader.
+    with subprocess.Popen([BIN, "--json", "home", "--wait", str(cursor), "3000"],
+                          env=dict(os.environ, BLUSH_AS="lead", BLUSH_HOME=str(home)),
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as reader:
+        wait_for(lambda: any(p.resolve().name == "anon_inode:inotify"
+                             for p in Path(f"/proc/{reader.pid}/fd").glob("*")))
+        os.kill(pid, signal.SIGKILL)
+        page_data = json.loads(reader.communicate(timeout=5)[0])
+        assert reader.returncode == 0
+        assert any(e["job"] == job and e["kind"] == "unknown" and e["sequence"] > cursor
+                   for e in page_data["events"]), page_data
     lost = run("wait", job, code=125)
     assert lost["phase"] == "Unknown" and lost["outcome"] is None
     assert page(job)[0]["state"] == "unknown"

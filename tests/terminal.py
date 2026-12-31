@@ -124,6 +124,13 @@ with tempfile.TemporaryDirectory() as home:
         tty.prompt()
         assert b"back\r\n" in tty.command(b"echo back")
         assert not (Path(home) / "stale").exists()
+        cursor = json.loads(subprocess.check_output([binary, "--json", "home", "--cursor"], env=env, timeout=5))
+        os.write(tty.fd, f"home --wait {cursor['cursor']} 10000 && touch stale || touch stale\r".encode())
+        tty.until(disable)
+        time.sleep(.06)
+        os.write(tty.fd, b"\x03")
+        tty.prompt()
+        assert not (Path(home) / "stale").exists()
         # The last stage handles Ctrl-C as exit 1. SIGINT in the first stage
         # must still prevent an unexpected recovery command.
         os.write(tty.fd, b"sleep 8 | sh -c 'trap \"exit 1\" INT; echo armed; cat' || touch stale\r")

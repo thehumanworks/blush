@@ -3,7 +3,7 @@
 Build once and then run the benchmark from the project root.
 
 ```sh
-nix develop -c blood build -o ./blush
+nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
 nix develop -c ./scripts/bench > /tmp/blush-bench.json
 ```
 
@@ -95,7 +95,7 @@ durable reservation and reads the current state under lock at reservation.
 Repeat the history probe with prebuilt executables from the checkout root.
 
 ```sh
-nix develop -c ./scripts/bench-history --jobs 1000 ./blush
+nix develop -c ./scripts/with-source "$PWD/scripts/bench-history" --jobs 1000 "$PWD/blush"
 ```
 
 Pass two binary paths for a comparison. The script reports each block's
@@ -147,3 +147,19 @@ jobs. Commands 17 through 1,000 averaged 38.71 ms each. The final project
 type check took 1.13 s and the cumulative child high-water mark reached
 241 MiB including the compiler. Compiler cache warmth was uncontrolled.
 These runs do not isolate shell memory from compiler memory.
+
+## Waiting for changes on main
+
+With the Linux Nix package at `0.1.0-rc.2-dev`, a fresh reader armed
+`home --wait CURSOR 5000` in an isolated home with no active jobs. Once
+the inotify descriptor appeared, we launched a separate `send` process
+and timed from its launch through sender completion and receipt of the
+reader's JSON on stdout. Each iteration used a new message ID and verified
+its delivery. Four warmups preceded 30 samples. The local median was 32.52 ms,
+p95 was 38.86 ms and the slowest sample was 40.35 ms. These times include
+process startup, durable publication and shutdown.
+
+During a separate one-second pause after registration, all counters in
+`/proc/PID/io` stayed unchanged, including six read calls since startup.
+Live jobs can require periodic lease checks. These timings describe one
+machine and do not impose a CI threshold.

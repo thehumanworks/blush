@@ -198,7 +198,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     }
     for spec in COMMANDS {
         if quoted || spec.name != name || spec.kind == "cli" { continue }
-        if slot.argument > 1 && ((name == "home" && line.stages[slot.stage][1] == "--cursor") ||
+        if slot.argument > 1 && ((name == "home" && slot.argument >= home_arity(line.stages[slot.stage][1])) ||
            (name == "records" && slot.argument >= record_arity(line.stages[slot.stage][1]))) {
             result.expected = "end of command"
             return result

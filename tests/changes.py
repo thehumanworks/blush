@@ -82,6 +82,8 @@ with tempfile.TemporaryDirectory() as root:
     assert first == since("lead", cursor) == since("lin", 14)
     assert first["more"] and first["next"] == 266 and len(first["events"]) == 16
     last = since("lin", first["next"])
+    for position in [0, cursor, first["next"]]:
+        assert call("lin", "home", "--wait", position, 0) == since("lin", position)
     assert not last["more"] and last["next"] == 270
     all_events = first["events"] + last["events"]
     assert [e["sequence"] for e in all_events] == list(range(251, 271))

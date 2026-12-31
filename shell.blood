@@ -102,8 +102,8 @@ priv fn repl(mut session: Session, opts: Options) -> u8
     if !opts.key.is_empty() || opts.json { fail Problem { error: "interactive_options" } }
     if Native.interactive() != 0 { fail Problem { error: "signal_setup" } }
     defer Native.hangup()
-    let notices = Notices {}
-    defer release_notices(move notices)
+    let notices = ChangeReader {}
+    defer release_reader(move notices)
     let warning = refresh_notices(mut notices, session)
     if !warning.is_empty() { std.sys.Stdio.eprintln(warning) }
     let history: Vec<str> = []
