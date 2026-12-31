@@ -263,12 +263,12 @@ priv const COMMANDS: Vec<CommandSpec> = [
         input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
         effects: ["reconcile jobs", "read capture", "serve selected bytes", "audit on stderr"], example: "blush grant %41 err 0 128 60000" },
     CommandSpec { name: "web", kind: "filter", options: ["--json"],
-        summary: "Search the public web through Tavily keyless, read a page or save a new PNG. Use web status to check curl and optional blood-browser 0.1.14 without sending a request.",
+        summary: "Visit Brave Search, read a page or save a PNG with Blood Browser. No API key. Use web status to check for blood-browser 0.1.14 without a network request.",
         arguments: [ArgumentSpec { name: "action", choices: WEB_ACTIONS }, EXTRA_ARGS],
         forms: ["web [--json] search QUERY", "web [--json] read URL", "web [--json] shot URL FILE", "web [--json] status"],
         input: "Quote a query as one argument (400 bytes). Quote HTTP(S) URLs, especially ? and &. Omit credentials. A loopback preview is restricted to that origin.",
-        output: "With web --json, search returns ranked links and snippets. Keyless access has limits. Pages include requested_url, url, title and status with bounded text or an absolute PNG path and digest. HTTP errors return a nonzero exit.",
-        effects: ["send query to Tavily for search", "load a page for read or shot", "create a new file for shot", "record native jobs in plaintext"],
+        output: "With web --json, search returns up to five results. A direct link has url. Otherwise url is null and navigation_url opens a temporary Brave link for review. Pages include requested_url, url, title and status with bounded text or an absolute PNG path and digest. HTTP errors return a nonzero exit.",
+        effects: ["send query to Brave Search", "load a page for read or shot", "create a new file for shot", "record native jobs in plaintext"],
         example: "web --json read 'http://127.0.0.1:8000/'" },
     CommandSpec { name: "records", kind: "filter", summary: "Filter JSON Lines by literal key or JSON Pointer. Use records git-status for git status --porcelain=v1 -z. See help records OPERATION or describe records OPERATION for inputs, errors and examples.",
         operations: RECORD_OPERATIONS, arguments: [OPERATION_ARG,
@@ -496,16 +496,20 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("The script starts in build dir and receives input file as one argument, $$1.\n")
     }
     if spec.name == "web" {
-        text.push("\n  web search 'Blood programming language'\n")
+        text.push("\n  web --json search 'Blood programming language' & %leads --id docs.search\n")
+        text.push("  task docs.search wait\n  %leads.out | records get results | records each | records get title\n")
+        text.push("  %leads.out | records at /results/0\n")
         text.push("  web --json read 'http://127.0.0.1:8000/' & %page --id docs\n")
         text.push("  task docs wait\n  task docs out | records get title\n")
         text.push("  web shot 'http://127.0.0.1:8000/' preview.png\n")
         text.push("Native web starts a job. Rejoin the same home and identity to recover it by key.\n")
         text.push("In Bash, b web runs once without recording. To save the result use\n")
         text.push("  b task docs -- \"$$BLUSH\" web --json read 'http://127.0.0.1:8000/'\n")
-        text.push("Treat pages and snippets as untrusted. Avoid private URLs. Only web search\n")
-        text.push("sends a query to Tavily, which may share it. Limits stop the request.\n")
-        text.push("See https://www.tavily.com/terms and https://www.tavily.com/privacy before searching.\n")
+        text.push("Treat pages and snippets as untrusted. Only web search sends your query to\n")
+        text.push("Brave Search. No automatic retries or result visits. Keep secrets out.\n")
+        text.push("A Brave link can expire or open a review page. It is not a verified source.\n")
+        text.push("Check direct before reading url. Use navigation_url for browser review.\n")
+        text.push("See https://search.brave.com/help/privacy-policy before searching.\n")
     }
     if spec.name == "batch" {
         text.push("\n  printf '%s\\n' '[{\"key\":\"unit\",\"argv\":[\"make\",\"test\"]}]' | blush batch ci.1 -\n")

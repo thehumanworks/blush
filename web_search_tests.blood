@@ -1,0 +1,20 @@
+namespace blush
+
+test "a search preserves one literal query and never promotes a provider link to a source" {
+    let prefix = "https://search.brave.com/search?q="
+    let pieces = ["雪", "+", "%2B", " ", "🌐", "://", "?q=", "'", "A", "&", "=", "#", "!g", "\\", "~", ";"]
+    verify.property(seed: 131, trials: 512) { mut t =>
+        let query = "q"
+        for _ in 0..t.pick(85) { query.push(pieces[t.pick(pieces.len())]) }
+        let url = search_url(query)
+        let encoded = url[prefix.len()..]
+        let decoded = std.enc.percent_decode_bytes(encoded) ?? []
+        let token = if t.pick(2) == 0 { "/go/v1/$encoded" } else { "/go/v1#$encoded" }
+        let card = BraveCard { title: "Link", display: "https://example.org", snippet: "", href: token.clone() }
+        let link = search_link(card, 1)
+        web_query(query) && url.starts_with(prefix) && !encoded.contains("&") && !encoded.contains("#") &&
+            !encoded.contains("+") && !encoded.contains("?") && !encoded.contains(" ") &&
+            std.bytes.eq(decoded.view_of(), query) &&
+            link is .Some(row) && !row.direct && row.url.is_none() && row.navigation_url == "$BRAVE_ORIGIN$token"
+    }
+}

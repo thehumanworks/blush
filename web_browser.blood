@@ -58,10 +58,48 @@ priv fn browser_command(path: str, move args: Vec<str>) -> std.sys.Command {
     cmd
 }
 
+// Keep the browser in the caller's process group for cancellation. Drain
+// only stdout, with one deadline for the whole stream and final exit. Never
+// publish partial data or let arbitrary child diagnostics reach the terminal.
+priv fn web_capture(cmd: std.sys.Command, limit: u64, timeout_ms: u64)
+    -> (std.sys.Exit, std.bytes.Bytes) needs { std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, Problem } {
+    let start = std.sys.Clock.now()
+    let opts = std.sys.SpawnOptions.piped()
+    opts.own_group = false
+    opts.stderr = .Null
+    let child = std.sys.spawn_io(cmd, opts)?
+    let out = std.bytes.Bytes.new()
+    try {
+        child.close_stdin()
+        let chunk = std.bytes.Bytes.new()
+        loop {
+            let left = wait_remaining(start, timeout_ms)
+            if left == 0 { fail Problem { error: "web_timeout" } }
+            chunk.clear()
+            let n = child.read_stdout_within(mut chunk, left * 1_000_000)?
+            if n == 0 { break }
+            if n > limit - out.len() { fail Problem { error: "web_too_large" } }
+            out.push_bytes(chunk.view_of())
+        }
+        let left = wait_remaining(start, timeout_ms)
+        if left == 0 || child.wait_within(left * 1_000_000)? is .None {
+            fail Problem { error: "web_timeout" }
+        }
+    } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => {
+            child.abort()
+            fail Problem { error: "web_timeout" }
+        }
+        err => { child.abort(); fail err }
+    }
+    (child.wait()?, move out)
+}
+
 priv fn checked_browser() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }
     fails { Problem } {
     let .Some(path) = browser_path() else { fail Problem { error: "web_browser_missing" } }
-    let (status, out) = web_capture(browser_command(path, ["--version"]), "", 256, 2000) catch {
+    let (status, out) = web_capture(browser_command(path, ["--version"]), 256, 2000) catch {
         _ => fail Problem { error: "web_browser_version" },
     }
     if status != (std.sys.Exit.Code { code: 0 }) || !std.bytes.eq(out.view_of(), "blood-browser 0.1.14\n") {
@@ -97,7 +135,7 @@ priv fn browser_page(url: str, shot: bool) -> BrowserPage
     args.push("--json")
     args.push(url.clone())
     let cmd = browser_command(checked_browser()?, move args)
-    let (status, out) = web_capture(cmd, "", STREAM_LIMIT, 12000) catch {
+    let (status, out) = web_capture(cmd, STREAM_LIMIT, 12000) catch {
         std.sys.IoError { .. } => fail Problem { error: "web_browser_failed" },
         _ => ?,
     }

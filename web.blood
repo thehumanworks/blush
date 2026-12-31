@@ -49,7 +49,7 @@ priv fn check_web(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool, sy
 
 @derive(std.Json)
 priv struct WebStatus {
-    provider: str = "tavily", client: str = "curl", search: str,
+    provider: str = "brave", client: str = "blood-browser", search: str,
     renderer: str = "blood-browser 0.1.14", browser: str,
 }
 
@@ -68,10 +68,11 @@ priv fn web_command(opts: Options, args: Vec<str>) -> u8
         "read" => web_browser(args[op + 1], .None, json)?,
         "shot" => web_browser(args[op + 1], .Some(args[op + 2].clone()), json)?,
         _ => {
-            let info = WebStatus { search: web_search_status(), browser: web_browser_status() }
+            let browser = web_browser_status()
+            let info = WebStatus { search: browser.clone(), browser }
             if json { emit(std.json.encode(info), true)? }
             else {
-                std.sys.Stdio.write_out_no_sigpipe("search     Tavily keyless (${info.client})  ${info.search}\nread/shot  ${info.renderer}  ${info.browser}\n")?
+                std.sys.Stdio.write_out_no_sigpipe("search     Brave Search via ${info.renderer}  ${info.search}\nread/shot  ${info.renderer}  ${info.browser}\n")?
             }
             0
         }
@@ -84,13 +85,11 @@ priv fn web_guidance(error: str) -> str {
     match error {
         "web_usage" => "Try web status, web search 'query', web read URL or web shot URL FILE. For structured output put --json immediately after web.",
         "web_first_stage" => "Web takes explicit arguments. Put web first without an input redirect, or quote 'web' to run a program on PATH.",
-        "web_search_query" => "Pass a single nonempty query up to 400 bytes without control characters. Tavily receives it.",
-        "web_curl_missing" => "Install a current HTTPS-enabled curl on PATH and check web status.",
-        "web_search_network" => "Check connectivity to api.tavily.com and local CA certificates. Search uses a direct HTTPS connection.",
-        "web_search_limited" => "Tavily limited keyless search. No automatic retries. Wait for the limit to reset or use web read with a known URL.",
-        "web_search_rejected" => "Tavily rejected the request. Check the query and keyless search terms.",
-        "web_search_unavailable" => "Tavily keyless search is unavailable. Check provider status before trying again.",
-        "web_search_invalid" => "Tavily returned an unexpected response. No links can be verified.",
+        "web_search_query" => "Pass a single nonempty query up to 400 bytes without control characters. Brave Search receives it.",
+        "web_search_limited" => "Brave Search limited this visit. Blush did not retry.",
+        "web_search_blocked" => "This search needs an interactive browser or tried to leave the allowed public Brave origin. No automatic retry.",
+        "web_search_unavailable" => "Brave Search was unavailable. Check connectivity or use web read with a known URL.",
+        "web_search_invalid" => "The browser could not identify a Brave results page. No links were opened.",
         "web_timeout" => "The web request timed out. Check connectivity or the local server.",
         "web_too_large" => "The response exceeded the capture limit. Try a smaller page or a narrower query.",
         "web_url" => "Use an HTTP or HTTPS URL up to 8192 bytes without credentials, whitespace or controls.",

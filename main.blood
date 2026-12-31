@@ -64,7 +64,7 @@ Blush  •  a shell for coding agents
   blush bash [ARG...]                       enter Bash or pass through scripts and -c
   blush --native                            choose native even with BLUSH_SHELL=bash
   blush [options] run -- PROGRAM ARG...     literal arguments
-  blush web search 'QUERY'                  send one keyless query to Tavily
+  blush web search 'QUERY'                  visit Brave Search in Blood Browser
   blush web read 'URL'                      read a page with the optional Blood Browser
   blush web shot 'URL' FILE                 save a new PNG. See web status
   blush records [each|get|where|at|match|count]   filter JSON Lines on stdin

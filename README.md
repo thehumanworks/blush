@@ -56,7 +56,7 @@ job number and exit code in the next prompt, for example `%41` and `[23]`.
 The prompt shortens on narrow screens. Job numbers can skip as other
 events enter the same log. Use `jobs` to find older receipts.
 Remember an error but lost the job number? Try [`search 'failed'`](#find-a-diagnostic-by-text).
-To look up a public source or inspect a local preview, use [`help web`](#keep-a-web-preview).
+To look up a public source or inspect a local preview, use [`help web`](#search-and-preview-the-web).
 Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
 Only run trusted programs and keep secrets out of saved commands and output.
 
@@ -1199,25 +1199,46 @@ cursor is ahead of this home. In either case, get a fresh cursor **before**
 reading `home` and `inbox`, then resume from that cursor. A home upgraded
 from an older build starts at zero with no events for earlier activity.
 
-## Keep a web preview
+## Search and preview the web
 
-On `main`, `web status` checks the local tools without making a request.
-Search needs HTTPS-enabled curl. Reading pages and taking screenshots use
-the [optional Blood Browser installer](docs/install.md#add-blood-browser).
+[Install Blood Browser](docs/install.md#add-blood-browser) for search,
+page reads and PNGs. `web status` checks the local installation offline.
+No search API key is required. At the native prompt, run one public
+query and inspect its saved results without sending it again.
 
 ```text
 web status
-web --json search 'Blood Browser command line documentation'
+web --json search 'Blood Browser command line documentation' & %leads --id docs.search
+task docs.search wait
+%leads.out | records get results | records each | records get title
+%leads.out | records at /results/0
 ```
 
-Only `web search` sends your query to [Tavily](https://docs.tavily.com/documentation/keyless).
-Keyless access is free for light use and has limits. Quote one public
-query of at most 400 bytes. Check the [terms](https://www.tavily.com/terms)
-and [privacy policy](https://www.tavily.com/privacy) before searching.
-Tavily may share query data. Blush asks for up to five links with snippets,
-uses no account credentials and never opens a result automatically.
-On `web_search_limited`, read `status` and `retry_after_seconds` on stderr.
-The delay may be absent. Blush stops after one request.
+After reconnecting, use `task docs.search out` instead of `%leads.out`.
+For example, to list only the directly linked pages, run
+
+```text
+task docs.search out | records get results | records each | records where direct true | records get url
+```
+
+That list can be empty. Blush returns up to five results in page order.
+Each result includes a title, a snippet when present and the displayed
+site label. Treat them as unverified text. A direct anchor has
+`direct: true` and a `url`. For a Brave link, `direct` is false and
+`url` is null. Use `navigation_url` for deliberate browser review.
+[Brave links can expire or open a review page](https://brave.com/blog/google-goto-anti-scraping/).
+Verify the final address and the actual page before citing it. HTTP 200
+can mean you reached only Brave. Blush never opens a result on its own.
+
+**Search now sends the query to [Brave Search](https://search.brave.com/).**
+It replaces the previous curl and Tavily path. Old jobs retain the original
+provider's result while the capture is available. Use a new key for a new
+search. Quote one argument of up to 400 bytes. Keep secrets out. Read
+[Brave’s privacy policy](https://search.brave.com/help/privacy-policy)
+and [integration notes](https://search.brave.com/help/integrations).
+Blush uses an isolated browser process restricted to Brave’s origin,
+with page scripts disabled. Challenges, rate limits and unrecognized
+pages stop the search. There’s no automatic retry or second provider.
 
 For a local site, [start the preview](#wait-for-a-readiness-signal)
 in the directory you intend to serve. While it runs, type these commands

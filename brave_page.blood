@@ -1,0 +1,46 @@
+namespace blush
+
+// Run only this projection with page scripts disabled. Leave URL validation,
+// byte limits and terminal safety to the host. A missing layout is not zero hits.
+priv const BRAVE_PAGE: str = r##"(() => {
+  const rows = [];
+  if (/^\/(captcha|challenge)(\/|$)/.test(location.pathname) ||
+      document.querySelector('form[action^="/captcha"], #captcha, #challenge-form'))
+    return {state: 'blocked', rows};
+
+  const main = document.querySelector('#mixed-main');
+  if (!main) return {state: 'unknown', rows};
+  const hidden = node => {
+    for (let el = node; el; el = el.parentElement) {
+      if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true' ||
+          /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(el.getAttribute('style') || ''))
+        return true;
+    }
+    return false;
+  };
+  const cards = main.querySelectorAll('[data-type="web"]');
+  if (!cards.length) {
+    const heading = main.querySelector('h1, h2, h3, .no-results, [data-type="no-results"]');
+    const empty = heading && !hidden(heading) && !main.querySelector('a[href]') &&
+      /^no results( found)?[.]?$/i.test(heading.textContent.trim());
+    return {state: empty ? 'empty' : 'unknown', rows};
+  }
+
+  const text = (node, limit) => node
+    ? Array.from(node.textContent.trim().slice(0, 2 * limit)).slice(0, limit).join('') : '';
+  for (let i = 0; i < cards.length && i < 32 && rows.length < 5; ++i) {
+    const card = cards[i];
+    const label = card.querySelector('a[href] .search-snippet-title');
+    const title = text(label, 256);
+    if (!title || hidden(label)) continue;
+    const anchor = label.closest('a[href]');
+    if (!card.contains(anchor)) continue;
+    const href = anchor.getAttribute('href');
+    if (!/^(https?:\/\/[^/?#]|\/go\/v1[#/].)/i.test(href) ||
+        /[\s\\\x00-\x1f\x7f]/.test(href) || href.length > 2048) continue;
+    const display = text(anchor.querySelector('.snippet-url'), 256);
+    const snippet = text(card.querySelector('.generic-snippet .content'), 512);
+    rows.push({title, href, display, snippet});
+  }
+  return {state: rows.length ? 'results' : 'unknown', rows};
+})()"##

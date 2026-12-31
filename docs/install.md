@@ -124,7 +124,8 @@ The existing 0.1.0-rc.1 tag predates this packaging option.
 
 ## Add Blood Browser
 
-In a checkout of Blush `main`, install the optional renderer separately.
+In a checkout of Blush `main`, install the companion for `web search`,
+`web read` and `web shot`.
 Keep this prefix on `PATH` when starting Blush.
 
 ```sh
@@ -146,10 +147,10 @@ Keep `blood-browser-NOTICES.txt` beside the executable.
 Blush checks first for a companion beside its own binary if the directory
 is not group or world writable, then checks absolute directories on
 `PATH`. Use trusted executables. `web status` runs local version checks.
-It does not test network connectivity or search quota. For the separate,
-keyless `web search` command, install HTTPS-enabled curl.
-See [web previews and search](../README.md#keep-a-web-preview) for how
-queries and page content are handled.
+It does not test network connectivity or search limits.
+[Search and web previews](../README.md#search-and-preview-the-web) use
+Blood Browser. Queries go to the public Brave Search page. No API key
+is required. The previous curl-only search path was retired.
 
 ## Probe a build from an agent
 

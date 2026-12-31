@@ -1,5 +1,6 @@
 """Offline web command checks. Set BLUSH_TEST_BROWSER to a verified blood-browser
 executable to include rendering against two temporary loopback origins.
+Only the explicit --search QUERY option sends a public query to Brave.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,6 +15,9 @@ import threading
 import zlib
 
 source = Path(sys.argv[1]).resolve(strict=True)
+public = len(sys.argv) == 4 and sys.argv[2] == "--search"
+if len(sys.argv) != 2 and not (public and os.environ.get("BLUSH_TEST_BROWSER")):
+    sys.exit("Usage: tests/web.py BLUSH [--search QUERY] (set BLUSH_TEST_BROWSER for search)")
 
 
 def call(*args, raw=False, code=0, error=None, data=b""):
@@ -97,7 +101,8 @@ with tempfile.TemporaryDirectory() as directory:
                BLUSH_AS="reader", BLOOD_BROWSER_NO_UPDATE_NOTIFIER="1")
     status = call("web", "status")
     assert status == json.loads(call("web", "--json", "status", raw=True))
-    assert status["provider"] == "tavily" and "curl" in status["search"]
+    assert status["provider"] == "brave" and status["client"] == "blood-browser"
+    assert status["search"] == status["browser"]
     assert "blood-browser" in status["browser"] and "0.1.14" in status["browser"]
     for args in [(), ("status", "extra"), ("read",), ("shot", "http://localhost/"),
                  ("search", "one", "two")]:
@@ -110,11 +115,13 @@ with tempfile.TemporaryDirectory() as directory:
     for bad in ["", "-", "dir/", "new\nname.png"]:
         call("web", "shot", url, bad, error="web_file")
     call("web", "read", url, error="web_browser_missing")
+    call("web", "search", "one & two", error="web_browser_missing")
     call("web", "shot", url, "preview.png", error="web_browser_missing")
     assert not (root / "preview.png").exists()
     helper = tools / "blood-browser"
     helper.symlink_to(sys.executable)
     call("web", "read", url, error="web_browser_version")
+    call("web", "search", "雪 + !", error="web_browser_version")
     helper.unlink()
     # Reject a malformed later stage before a script has any effects.
     touch = shutil.which("touch")
@@ -220,3 +227,23 @@ with tempfile.TemporaryDirectory() as directory:
     assert saved["url"] == origin + "/handoff" and saved["text"] == page["text"]
     assert site.hits.count("/handoff") == 1
     print("Web loopback rendering, PNG pixels, limits, origin policy and offline recovery passed.")
+
+    if public:
+        # One operator-chosen query. Explicit opt-in only, never automatic CI.
+        helper.symlink_to(Path(browser).resolve(strict=True))
+        request = ["--id", "public", "-c", 'web --json search "$1"', sys.argv[3]]
+        report = call(*request)
+        helper.unlink()
+        original = call("task", "public", "out", raw=True)
+        results = json.loads(original)
+        assert results["provider"] == "brave" and results["status"] == 200
+        assert results["query"] == sys.argv[3] and 1 <= len(results["results"]) <= 5
+        for rank, row in enumerate(results["results"], 1):
+            assert row["rank"] == rank and row["title"] and row["navigation_url"]
+            if row["direct"]:
+                assert row["url"] == row["navigation_url"]
+            else:
+                assert row["url"] is None and row["navigation_url"].startswith("https://search.brave.com/go/v1")
+        assert call(*request) == dict(report, duplicate=True)
+        assert call("task", "public", "out", raw=True) == original
+        print("Brave search, readable results and offline exact-key replay passed.")
