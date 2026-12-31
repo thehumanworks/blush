@@ -244,7 +244,8 @@
           "at",
           "match",
           "count",
-          "git-status"
+          "git-status",
+          "paths0"
         ],
         "hints": [],
         "variadic": false
@@ -266,7 +267,7 @@
     ],
     "arguments_with_option": [],
     "input": "JSON Lines, or NUL-delimited Git porcelain v1 for git-status",
-    "output": "JSON Lines. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes.",
+    "output": "JSON Lines except for paths0. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes. Use records get path | records paths0 to emit NUL-terminated bytes (1 MiB total).",
     "effects": [],
     "example": "records match /outcome/code 1"
   },

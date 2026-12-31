@@ -116,10 +116,23 @@ priv fn variable_word(word: WordSpan) -> bool {
     false
 }
 
+// A supervised filter sees a pipe even when the shell echoes its bytes
+// to a terminal. Check the actual destination before any earlier effect.
+priv fn check_path_output(line: CommandLine, opts: Options) needs { std.sys.Stdio } fails { Problem } {
+    if opts.json || line.background || !line.files.output.is_empty() || line.stages.is_empty() { return }
+    let last = line.stages.len() - 1
+    let stage = line.stages[last]
+    if stage.len() == 2 && stage[0] == "records" && stage[1] == "paths0" &&
+       !line.words[last][0].quoted && std.sys.Stdio.is_tty(1) {
+        fail Problem { error: "binary_terminal" }
+    }
+}
+
 // Static mode conflicts in a later command should never be discovered after
 // an earlier command has already run. Runtime paths and jobs can still change.
-priv fn check_script_mode(line: CommandLine, opts: Options, source_on_stdin: bool) fails { Problem } {
+priv fn check_script_mode(line: CommandLine, opts: Options, source_on_stdin: bool) needs { std.sys.Stdio } fails { Problem } {
     if line.stages.is_empty() { return }
+    check_path_output(line, opts)?
     if opts.ephemeral && line.background { fail Problem { error: "private_background" } }
     let head = line.words[0][0]
     if head.quoted { return }

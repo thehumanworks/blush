@@ -540,6 +540,36 @@ does not establish whether the original Git command succeeded.
 Check for `git-status` in `arguments[0].choices` from
 `./blush --json describe records` before relying on it on older builds.
 
+### Pass selected paths to a tool
+
+Use the successful **selection** job's `out.ref` from the previous example
+in place of `%42.out`. From the same repository root, ask Git for the
+current `diff` attribute of each saved path. The set of names stays fixed
+even if the checkout changes.
+
+```sh
+./blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'
+```
+
+`records paths0` accepts one JSON string or an object containing only
+`base64` per line. It decodes strict standard base64 and writes each name
+followed by a NUL byte, preserving order, duplicates and arbitrary nonzero
+bytes. An empty selection writes nothing. [Git reads the names from stdin](https://git-scm.com/docs/git-check-attr)
+and returns NUL-separated triples of path, attribute and value. Use the new
+receipt's `out.ref` for those binary bytes. Leave off `--rows`.
+
+The filter checks the entire list before writing. Empty names, embedded
+NULs and malformed values fail the stage. The output limit is 1 MiB
+including all terminators. Pipe or redirect the result to keep raw bytes
+off your terminal.
+
+For an action with side effects, check the selection job first. A live
+producer can write valid rows and then fail, and a downstream tool can
+start even on empty input. A saved failed job or redirected stdout cannot
+feed `paths0`. Choose a reader that treats paths literally and confirm
+that each path is in scope. Framing alone cannot constrain filesystem access
+or disable a tool's option or pattern handling.
+
 ### Read a small result with its receipt
 
 On `main`, add `--rows` to `--json` for a durable `run`, a single foreground

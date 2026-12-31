@@ -61,6 +61,7 @@ priv enum RecordOp {
     Where { path: Vec<RecordKey>, expected: std.json.Value },
     Count,
     GitStatus,
+    Paths0,
 }
 
 // The JSON decoder accepts lone UTF-16 surrogate escapes and replaces
@@ -96,10 +97,12 @@ priv fn record_value(bytes: [u8]) -> std.json.Value fails { Problem } {
     move value
 }
 
-priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "at", "match", "count", "git-status"]
+priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "at", "match", "count", "git-status", "paths0"]
+
+priv fn path_filter(op: str) -> bool { op == "git-status" || op == "paths0" }
 
 priv fn record_arity(op: str) -> u64 {
-    match op { "each" | "count" | "git-status" => 2, "get" | "at" => 3, "where" | "match" => 4, _ => 0 }
+    match op { "each" | "count" | "git-status" | "paths0" => 2, "get" | "at" => 3, "where" | "match" => 4, _ => 0 }
 }
 
 priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {
@@ -111,6 +114,7 @@ priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {
         "where" | "match" => .Where { path: record_path(args[1], args[2])?, expected: record_value(args[3])? },
         "count" => .Count,
         "git-status" => .GitStatus,
+        "paths0" => .Paths0,
         _ => fail Problem { error: "usage" },
     }
 }
@@ -151,7 +155,32 @@ priv fn write_record(value: std.json.Value) needs { std.sys.Stdio } fails { std.
     std.sys.Stdio.write_out_no_sigpipe("$value\n")?
 }
 
-priv fn filter_record(op: RecordOp, bytes: [u8], terminated: bool, mut split: u64)
+// Buffer the entire selection. A bad last row must never send an earlier
+// path to a consumer. A live producer's exit status is separate from EOF.
+priv fn append_path(mut paths: std.bytes.Bytes, path: [u8]) fails { Problem } {
+    if path.len == 0 || std.bytes.find_byte(path, 0, path.len, 0) != path.len {
+        fail Problem { error: "invalid_path" }
+    }
+    if path.len >= MAX_RECORD - paths.len() { fail Problem { error: "paths_too_large" } }
+    paths.push_bytes(path)
+    paths.push_byte(0)
+}
+
+priv fn path_record(mut paths: std.bytes.Bytes, row: std.json.Value) fails { Problem } {
+    if row is .Str { value } { return append_path(mut paths, value)? }
+    // The decoder preserves duplicate keys. Require the exact tagged
+    // shape so a second key can never override the intended path.
+    if row is .Object { keys, values } && keys.len() == 1 && keys.get(0) == "base64" &&
+       values.get(0) is .Str { value } {
+        let bytes = std.enc.base64_decode_vec(value, .Standard) catch {
+            std.Malformed { .. } => fail Problem { error: "invalid_path" },
+        }
+        return append_path(mut paths, bytes)?
+    }
+    fail Problem { error: "invalid_path" }
+}
+
+priv fn filter_record(op: RecordOp, bytes: [u8], terminated: bool, mut split: u64, mut paths: std.bytes.Bytes)
     needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     match op {
         .GitStatus => {
@@ -159,6 +188,7 @@ priv fn filter_record(op: RecordOp, bytes: [u8], terminated: bool, mut split: u6
                 std.sys.Stdio.write_out_no_sigpipe("$row\n")?
             }
         }
+        .Paths0 => path_record(mut paths, record_value(bytes)?)?,
         .Count => { let _ = record_value(bytes)? }
         .Copy => write_record(record_value(bytes)?)?,
         .Each => {
@@ -188,6 +218,7 @@ priv fn stream_records(op: RecordOp) -> u8 needs { std.sys.Stdio } fails { std.s
     let count: u64 = 0
     let delimiter: u8 = if op is .GitStatus { 0 } else { '\n' }
     let split = 0u64
+    let paths = std.bytes.Bytes.new()
     loop {
         // The remaining prefix was already scanned. Allow one byte beyond
         // the limit to distinguish a full-size record from an oversized one.
@@ -197,7 +228,7 @@ priv fn stream_records(op: RecordOp) -> u8 needs { std.sys.Stdio } fails { std.s
         while start < input.len() {
             let end = std.bytes.find_byte(input.view_of(), scan, input.len(), delimiter)
             if end == input.len() && !eof && end - start <= MAX_RECORD { break }
-            filter_record(op, input.view_range(start, end), end < input.len(), mut split) catch {
+            filter_record(op, input.view_range(start, end), end < input.len(), mut split, mut paths) catch {
                 Problem { error } => {
                     std.sys.Stdio.eprintln(std.json.encode(RecordError { error, line: count + 1 }))
                     return 1
@@ -213,11 +244,13 @@ priv fn stream_records(op: RecordOp) -> u8 needs { std.sys.Stdio } fails { std.s
         input.consume(start)
     }
     if op is .Count { std.sys.Stdio.write_out_no_sigpipe("$count\n")? }
+    if op is .Paths0 { std.sys.Stdio.write_out_no_sigpipe(paths.view_of())? }
     0
 }
 
 priv fn records(args: Vec<str>) -> u8 needs { std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let op = record_op(args)?
+    if op is .Paths0 && std.sys.Stdio.is_tty(1) { fail Problem { error: "binary_terminal" } }
     stream_records(op) catch {
         std.sys.IoError { kind: .BrokenPipe, .. } => 0,
         _ => ?,

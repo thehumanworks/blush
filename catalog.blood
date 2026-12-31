@@ -105,7 +105,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [ArgumentSpec { name: "operation", required: false, choices: RECORD_OPS },
                     ArgumentSpec { name: "field", required: false }, ArgumentSpec { name: "value", required: false }],
         input: "JSON Lines, or NUL-delimited Git porcelain v1 for git-status",
-        output: "JSON Lines. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes.",
+        output: "JSON Lines except for paths0. git-status emits status (two characters), path and original_path (null except for renames and copies). Each path is text or an object with base64 for non-UTF-8 bytes. Use records get path | records paths0 to emit NUL-terminated bytes (1 MiB total).",
         example: "records match /outcome/code 1" },
     CommandSpec { name: "interact", summary: "Run a program directly on your terminal without capturing it.",
         options: ["--"], arguments: [ArgumentSpec { name: "program" }, EXTRA_ARGS], input: "terminal",
@@ -222,7 +222,7 @@ priv fn argument_usage(args: Vec<ArgumentSpec>) -> str {
 
 priv fn command_usage(spec: CommandSpec) -> str {
     if spec.kind == "syntax" { return "%JOB    %JOB.out    %JOB.err    %JOB.STREAM | @PEER [NOTE]" }
-    if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | at POINTER | match POINTER JSON | count | git-status]" }
+    if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | at POINTER | match POINTER JSON | count | git-status | paths0]" }
     if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"
@@ -287,6 +287,10 @@ priv fn command_help(spec: CommandSpec) -> str {
         text.push("including spaces. Paths are relative to the repository root. Use original_path\n")
         text.push("for a rename or copy. A path is text or {\"base64\":\"...\"} for non-UTF-8 bytes.\n")
         text.push("Check the whole pipeline status before acting on rows. See help refs to share.\n")
+        text.push("\nFor saved path values, use the selection's out.ref from the repository root.\n")
+        text.push("  blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'\n")
+        text.push("paths0 validates the list before writing any bytes (1 MiB including NULs).\n")
+        text.push("A live producer can still fail. Check a saved job before any side effects.\n")
     }
     if spec.name == "records" {
         text.push("\nat selects one value and fails on a missing path. match keeps whole rows\n")

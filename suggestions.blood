@@ -418,7 +418,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             }
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
             for choice in arg.choices {
-                if name == "records" && choice == "git-status" && jobs_head(line) { continue }
+                if name == "records" && path_filter(choice) && jobs_head(line) { continue }
                 if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
             }
             for hint in arg.hints {

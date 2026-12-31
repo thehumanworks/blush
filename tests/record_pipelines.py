@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,8 @@ with tempfile.TemporaryDirectory() as directory:
     # Invalid operations must stop the whole script before its first effect.
     for bad in ["records bad", "records get", "records count extra", "records where x not-json",
                 "records each extra | cat", "records where x | cat",
-                "records git-status extra", "jobs | records git-status"]:
+                "records git-status extra", "jobs | records git-status", "records paths0 extra",
+                "jobs | records each | records paths0"]:
         script = root / "bad.blush"
         prefix = "" if bad.startswith("jobs") else "cat log | "
         script.write_text("touch ran\n" + prefix + bad + "\n")
@@ -90,6 +92,9 @@ with tempfile.TemporaryDirectory() as directory:
         for prefix in ["", "cat | "]:
             query = job["out"]["ref"] + " | " + prefix + "records git-status | records count"
             run("--json", "--rows", "--id", "unused", "-c", query, error=message)
+            query = job["out"]["ref"] + " | " + prefix + "records paths0 | touch leaked"
+            run("--json", "--id", "unused", "-c", query, error=message)
+    assert not (root / "leaked").exists()
     run("--json", "inspect", "--id", "unused", error="request_not_found")
     partial = json.loads(run("--json", "--rows", "-c", "cat | records git-status",
                              data=raw + b"R  incomplete\0", code=1))
@@ -108,5 +113,35 @@ with tempfile.TemporaryDirectory() as directory:
     capture.write_bytes(raw[:-2])
     run("--json", "-c", query, error="incomplete_stream")
     assert json.loads(run(*key)) == dict(result, duplicate=True)
+
+    # Only the producer knows whether EOF followed a successful exit.
+    failed = json.loads(run("--json", "-c", "sh -c 'cat; exit 17' | records paths0",
+                            data=b'"kept"\n', code=17))
+    assert failed["failure_stage"] == 1
+    assert run("-c", failed["out"]["ref"] + " | cat") == b"kept\0"
+    run("--json", "-c", failed["out"]["ref"] + " | records count", error="failed_source")
+    paths = json.loads(run("--json", "--rows", "-c", "cat | records paths0", data=b'"ok"\n'))
+    assert paths["out"]["rows_state"] == "invalid_json" and paths["out"]["rows"] is None
+    assert run("-c", paths["out"]["ref"] + " | cat") == b"ok\0"
+
+    # A foreground filter sees a supervisor pipe even if the shell echoes
+    # its output to a terminal. Check direct and supervised output.
+    master, slave = os.openpty()
+    try:
+        control = br'"\u001b[2J"'
+        for args, data in [(["records", "paths0"], control), (["-c", "cat | records paths0"], control),
+                           (["-c", "touch ran && 'cat' | records paths0"], control),
+                           (["script", "-"], b"touch ran\ncat | records paths0\n")]:
+            p = subprocess.run([binary, *args], cwd=root, env=env, input=data,
+                               stdout=slave, stderr=subprocess.PIPE, timeout=5)
+            assert p.returncode == 1 and b"binary_terminal" in p.stderr, p
+            assert not (root / "ran").exists()
+            assert not select.select([master], [], [], 0)[0]
+        subprocess.run([binary, "-c", "cat | records paths0 > names"], cwd=root, env=env,
+                       input=control, stdout=slave, stderr=subprocess.PIPE, timeout=5, check=True)
+        assert (root / "names").read_bytes() == b"\x1b[2J\0"
+    finally:
+        os.close(master)
+        os.close(slave)
 
 print("Build records, saved pipelines, discovery, preflight, retry and stage status passed.")

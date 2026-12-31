@@ -117,6 +117,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert values(git_rows + "where ") == ["status", "path", "original_path"]
     assert values(git_rows + "where status '\"??\"' | records get p") == ["path"]
     assert values(git_rows + "at /o") == ["/original_path"]
+    assert values(git_rows + "get path | records p") == ["paths0"]
+    assert not values("jobs | records p")
+    assert "paths0" in call("describe", "records")["output"]
     assert not values(git_rows + "get path | records get ")
     assert not values("git status | records get ")
     assert not values("'records' git-status | records get ")

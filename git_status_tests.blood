@@ -61,3 +61,35 @@ test "every undecodable single-byte name has an explicit lossless representation
         assert obj.base64 == std.enc.base64_str(bytes.view_of(), .Standard)
     }
 }
+
+priv fn path_trial(mut t: std.Tape) -> bool fails { Problem, std.sys.IoError } {
+    let expected = std.bytes.Bytes.new()
+    let rows = ""
+    for _ in 0..t.pick(12) {
+        let start = expected.len()
+        for _ in 0..1 + t.pick(60) { expected.push_byte((1 + t.pick(255)).to_u8()) }
+        rows.push(git_path_json(expected.view_range(start, expected.len()))?)
+        rows.push("\n")
+        expected.push_byte(0)
+    }
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(rows)
+        records(["records", "paths0"])? == 0 &&
+            std.bytes.eq(std.sys.Stdio.Capture.stdout_bytes(), expected.view_of())
+    }
+}
+
+test "path lists round trip nonzero bytes in order with exactly one NUL per value" {
+    verify.property(seed: 73, trials: 256) { mut t => path_trial(mut t) ?? false }
+}
+
+test "a rejected path never publishes the valid prefix" {
+    for bad in ["bad", "null", "\"\"", r#""a\u0000b""#, r#"{"base64":"YQ==","base64":"Yg=="}"#,
+                r#"{"base64":"YQ==","path":"b"}"#, r#"{"base64":"/x=="}"#, r#"{"base64":"YQA="}"#] {
+        provide { std.sys.Stdio.Capture } {
+            std.sys.Stdio.Capture.feed_text("\"first\"\n$bad\n")
+            assert records(["records", "paths0"])? == 1
+            assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+        }
+    }
+}

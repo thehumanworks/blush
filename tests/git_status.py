@@ -1,5 +1,6 @@
 """Decode a real Git worktree and hand off the saved porcelain for independent review."""
 import base64
+import errno
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,8 @@ with tempfile.TemporaryDirectory() as directory:
         row("R ", {"base64": "bmV3/w=="}, {"base64": "b2xk/g=="}),
         row("C ", "copy", {"base64": "c291cmNlgA=="}),
     ]
+    assert run("--private", "-c", "records git-status | records get path | records paths0",
+               data=data) == b"new\xff\0copy\0"
     # Intent-to-add after a staged removal can set both columns.
     data = b"DA changed\0DR dest\0src\0DC copy\0?? original\0"
     assert list(map(json.loads, run("records", "git-status", data=data).splitlines())) == [
@@ -60,7 +63,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     git("init", "-b", "main")
     old, new = "old -> name\n", 'new "雪"\\name '
-    untracked = "nested/ $(touch injected)\t[*?] | %1.out &\n"
+    untracked = "nested/雪 $(touch injected)\t[*?] | %1.out &\n"
     for name in ["conflict", "deleted", "edited", "mixed", old]:
         (repo / name).write_text(name + "\n")
     (repo / ".gitignore").write_text("ignored\n")
@@ -83,10 +86,22 @@ with tempfile.TemporaryDirectory() as directory:
     (repo / "edited").write_text("changed\n")
     (repo / "deleted").unlink()
     (repo / "nested").mkdir()
-    (repo / untracked).touch()
+    selected = ["--help", ":(exclude)*", untracked]
+    for name in selected:
+        (repo / name).touch()
+    paths = [name.encode() for name in selected]
+    try:
+        (repo / os.fsdecode(b"raw-\xff")).touch()
+    except OSError as exc:
+        if exc.errno not in (errno.EILSEQ, errno.EINVAL):
+            raise
+    else:
+        selected.append({"base64": "cmF3Lf8="})
+        paths.append(b"raw-\xff")
     (repo / "ignored").touch()
     expected = [row("A ", "added"), row("UU", "conflict"), row(" D", "deleted"),
-                row(" M", "edited"), row("MM", "mixed"), row("R ", new, old), row("??", untracked)]
+                row(" M", "edited"), row("MM", "mixed"), row("R ", new, old)]
+    expected.extend(row("??", path) for path in selected)
     raw = git(*status.split()[1:])
     assert run("--private", "-c", status) == raw
     ignored = run("--private", "-c", status + " --ignored" + decode)
@@ -126,8 +141,21 @@ with tempfile.TemporaryDirectory() as directory:
     query = source + decode + " | records where status $1 | records get path"
     request = ("--rows", "--id", "review", "-c", query, '"??"')
     review = report(*request, who="lin")
-    assert review["source"] == ref and not review["duplicate"] and review["out"]["rows"] == [untracked]
+    assert review["source"] == ref and not review["duplicate"] and review["out"]["rows"] == selected
     assert report(*request, who="lin") == dict(review, duplicate=True)
-    assert run("-c", ref) == raw and not (root / "invoked").exists() and not (repo / "injected").exists()
+    assert run("-c", query + " | records paths0", '"!!"', who="lin") == b""
+
+    # Return the saved selection to dev. Neither checkout change should affect its bytes.
+    reply = report("-c", review["out"]["ref"] + " | @dev 'Selected paths'", who="lin")
+    (repo / "--help").unlink()
+    body = report("read", reply["id"])["message"]["body"]
+    assert body["job"] == review["id"] and body["stream"] == "out"
+    export = f"%{body['job']}.{body['stream']} | records paths0"
+    assert run("-c", export) == b"".join(path + b"\0" for path in paths)
+    assert run("-c", ref) == raw and not (root / "invoked").exists()
+    decoy.unlink()
+    assert run("-c", export + " | git check-attr -z --stdin blush-test") == b"".join(
+        path + b"\0blush-test\0unspecified\0" for path in paths)
+    assert not (repo / "injected").exists()
 
 print("Git status paths, failures, byte capture, saved selection and peer retries passed.")

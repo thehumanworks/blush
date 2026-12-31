@@ -21,7 +21,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Unix adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
 | JSON Lines | [records](../records.blood) | [filter properties](../records_tests.blood), [pipeline tests](../tests/record_pipelines.py), [nested handoff](../tests/nested_records.py) |
-| Git status | [decoder](../git_status.blood) | [framing properties](../git_status_tests.blood), [worktree and peer replay](../tests/git_status.py) |
+| Git status and path lists | [decoder](../git_status.blood), [path export](../records.blood) | [framing and round trips](../git_status_tests.blood), [worktree and peer replay](../tests/git_status.py) |
 | Job queries | [admission](../jobs.blood), [input](../worker.blood) | [prompt and script](../tests/job_queries.py), [concurrent snapshots](../tests/query_races.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
@@ -284,11 +284,27 @@ shell parsing occurs.
 An unsuccessful stage prevents success of the whole live pipeline.
 For saved input, admission first checks the key and stream retention.
 It also checks the producer's outcome and stdout redirection before
-decoding a saved scan or filtering a saved decoder's stdout. An ordinary
+either path conversion or filtering a saved conversion's stdout. An ordinary
 byte copy is independent work. Blush does not trace data through
 arbitrary external commands. Always inspect the original receipt.
 This adds no stored plan fields. The filter uses the same executable
 selection as the other built-in records operations.
+
+## Exporting a path list
+
+`records paths0` accepts the projected path values. After each successful
+append the buffer contains one NUL per row, always at a name boundary.
+Every name has positive length and no NUL. Before appending, reserve one
+byte for its terminator within the 1 MiB limit. A tagged byte name has
+exactly one key, including duplicates in the count. Standard base64
+decoding checks padding and trailing bits.
+
+Only EOF after successful validation starts a write. This prevents a
+malformed late row from sending a valid prefix to a tool. It cannot
+guarantee delivery once writing starts or tell the reader that another
+process succeeded. Only the supervisor sees all stage outcomes. For
+effects, verify a completed selection first. Use a consumer that takes
+literal names and check its behavior on empty input.
 
 ## Job queries
 

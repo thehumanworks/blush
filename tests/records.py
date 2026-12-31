@@ -80,6 +80,21 @@ with tempfile.TemporaryDirectory() as directory:
     assert len(encoded) == limit + 1 and run(encoded, "count") == b"1\n"
     assert not run(b" M " + wide + b"x\0", git, error="record_too_large", line=1)
 
+    # Path values are ordered, may repeat and use exactly one NUL each.
+    assert run(b"", "paths0") == b""
+    assert run(b'"a\\nb"\n{"base64":"//4="}\n"a\\nb"', "paths0") == b"a\nb\0\xff\xfe\0a\nb\0"
+    for bad in (b'""', br'"a\u0000b"', b'null', b'1', b'["x"]', b'{}', b'{"base64":null}',
+                b'{"base64":"YQ==","x":1}', br'{"base64":"YQ==","b\u0061se64":"Yg=="}',
+                b'{"base64":""}', b'{"base64":"YQA="}', b'{"base64":"YQ"}', b'{"base64":"YR=="}',
+                b'{"base64":"_w=="}', b'{"base64":" /w=="}'):
+        assert not run(b'"first"\n' + bad, "paths0", error="invalid_path", line=2)
+    for bad, error in ((b'"open', "invalid_json"), (br'"\uD800"', "invalid_json"),
+                       (b'"\xff"', "invalid_utf8"), (b' ' + full, "record_too_large")):
+        assert not run(b'"first"\n' + bad, "paths0", error=error, line=2)
+    block = b'"' + b'x' * (limit // 2 - 1) + b'"\n'
+    assert run(block * 2, "paths0") == (block[1:-2] + b"\0") * 2
+    assert not run(block + b'"x' + block[1:], "paths0", error="paths_too_large", line=2)
+
     with subprocess.Popen([*command, git], cwd=root, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         try:

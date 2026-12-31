@@ -12,6 +12,7 @@ Blush  •  a shell for coding agents
   blush [options] run -- PROGRAM ARG...     literal arguments
   blush records [each|get|where|at|match|count]   filter JSON Lines on stdin
   blush records git-status                  decode git status --porcelain=v1 -z
+  blush records paths0                      turn JSON path values into NUL-delimited bytes
   blush interact -- PROGRAM ARG...          give a program the terminal, no capture
   blush [options] start -- PROGRAM ARG...   detached job
   blush [options] -c 'COMMAND | COMMAND &' [ARG...]
@@ -154,8 +155,9 @@ priv fn guidance(error: str) -> str {
         "script_request_id" => "A script can have several effects. Put --id on each retryable launch inside it, as in make test & %tests --id $$1.tests. See help --id.",
         "keyed_file_input" => "A file can change across retries. Pipe a saved stream into the keyed command instead.",
         "request_conflict" => "This key already identifies different work. Check inspect --id KEY before submitting anything else.",
-        "failed_source" => "The saved job failed. Inspect its outcome and err.ref before using its bytes. Git status records require a successful source.",
-        "redirected_source" => "The saved job redirected stdout. Its capture cannot describe the changed files.",
+        "failed_source" => "The saved job failed. Inspect its outcome and err.ref. Path filters require a successful source.",
+        "redirected_source" => "The saved job redirected stdout. Its capture cannot supply the path list.",
+        "binary_terminal" => "records paths0 writes binary data. Pipe it to a NUL-aware reader or redirect stdout to a file.",
         "expected_json_filter" => "jobs produces JSON. Use records each, or records at /jobs then records each for history.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
@@ -278,6 +280,7 @@ priv fn cli(move args: Vec<str>) -> u8
         }
         let line = move parsed.line
         if line.stages.is_empty() { return 0 }
+        check_path_output(line, opts)?
         if !line.words[0][0].quoted && terminal_command(line.stages[0][0]) {
             return attached(std.sys.Fs.resolve(".")?, false, opts, line.stages[0])?.status
         }

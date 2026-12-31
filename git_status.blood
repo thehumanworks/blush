@@ -1,30 +1,5 @@
 namespace blush
 
-// The planner pins internal records stages to the current executable.
-// An external program called 'records' must retain its ordinary behavior.
-priv fn has_records_filter(plan: Invocation, git_only: bool) -> bool {
-    for i in 0..plan.stages.len() {
-        let stage = plan.stages[i]
-        if stage.len() < 2 || stage[1] != "records" { continue }
-        if stage[0] != "/proc/self/exe" && !plan.local_filters.contains(i) { continue }
-        if !git_only || (stage.len() == 3 && stage[2] == "git-status") { return true }
-    }
-    false
-}
-
-// A failed scan may have produced valid-looking rows or no rows at all.
-// Check the saved job at both boundaries, before decoding raw status and
-// before filtering a previous decoder's stdout. Raw inspection stays open.
-priv fn check_git_source(plan: Invocation, producer: Job, stream: str) fails { Problem } {
-    let failed = exit_status(producer) != 0
-    let redirected = stream == "out" && !producer.plan.files.output.is_empty()
-    if !failed && !redirected { return }
-    if has_records_filter(plan, true) ||
-       (stream == "out" && has_records_filter(producer.plan, true) && has_records_filter(plan, false)) {
-        fail Problem { error: if failed { "failed_source" } else { "redirected_source" } }
-    }
-}
-
 // git status --porcelain=v1 -z without headers. Staging a deletion and
 // using add -N at the same path can also give DA, DR or DC. Reject unknown
 // codes before they could absorb the next change as an original path.

@@ -359,6 +359,13 @@ END</code></pre>
       <p>Check the entire job’s status. A malformed or unfinished change stops decoding and reports its one-based number in <code>line</code>. Earlier rows can already be on the pipe. Each change and each encoded row must fit in 1 MiB. Check <code>arguments[0].choices</code> in <code>./blush --json describe records</code> for <code>git-status</code> on older builds.</p>
       <p>A saved scan with failed or redirected stdout cannot supply a complete change list to the decoder. Ordinary byte reads remain available for diagnosis. If another job copies the bytes, check the original scan’s receipt separately.</p>
 
+      <h3 id="paths0">Pass selected paths to a tool</h3>
+      <p>Replace <code>%42.out</code> with the successful selection job’s <code>out.ref</code>. Run this at the same repository root to read the current <code>diff</code> attribute of each saved path.</p>
+      <pre><code>./blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'</code></pre>
+      <p><code>records paths0</code> accepts one string or an object containing only <code>base64</code> per JSON line. It writes each name followed by a NUL, preserving every byte, duplicate and newline. <a href="https://git-scm.com/docs/git-check-attr">Git reads the names from stdin</a>. Its output contains NUL-separated triples of path, attribute and value. Use the new <code>out.ref</code> for those bytes.</p>
+      <p>The filter checks the entire list before writing. Empty names, embedded NULs, invalid values and lists over 1 MiB including terminators fail. An empty selection writes nothing.</p>
+      <p>Before any side effects, check the saved selection and each path’s scope. A live producer can emit valid rows and then fail. A reader can start on empty input. Choose a tool that reads names literally.</p>
+
       <h3 id="rows">Read rows with a receipt</h3>
       <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code> or <code>wait</code>. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
       <p>Other states return <code>null</code> for the entire array. A failed pipeline can still print valid JSON. When <code>out.rows_state</code> is <code>failed</code>, check <code>failure_stage</code> and use <code>out.ref</code> to inspect the retained bytes.</p>

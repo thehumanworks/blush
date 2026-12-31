@@ -147,6 +147,31 @@ priv fn saved_input(home: str, job: Job, stream: str) -> str
     path
 }
 
+// The planner pins internal records stages to the current executable.
+// An external program called 'records' must retain its ordinary behavior.
+priv fn has_records_filter(plan: Invocation, paths_only: bool) -> bool {
+    for i in 0..plan.stages.len() {
+        let stage = plan.stages[i]
+        if stage.len() < 2 || stage[1] != "records" { continue }
+        if stage[0] != "/proc/self/exe" && !plan.local_filters.contains(i) { continue }
+        if !paths_only || (stage.len() == 3 && path_filter(stage[2])) { return true }
+    }
+    false
+}
+
+// A failed producer can leave a valid prefix or no bytes at all.
+// Check before interpreting paths and before filtering a failed path
+// conversion. Ordinary reads remain available for diagnosis.
+priv fn check_record_source(plan: Invocation, producer: Job, stream: str) fails { Problem } {
+    let failed = exit_status(producer) != 0
+    let redirected = stream == "out" && !producer.plan.files.output.is_empty()
+    if !failed && !redirected { return }
+    if has_records_filter(plan, true) ||
+       (stream == "out" && has_records_filter(producer.plan, true) && has_records_filter(plan, false)) {
+        fail Problem { error: if failed { "failed_source" } else { "redirected_source" } }
+    }
+}
+
 // At most 64 captures per home, each containing two bounded byte streams.
 // Keep metadata so retry keys and references outlive their payloads. Admission
 // and eviction are serialized with the live set. No more than 20 live jobs
@@ -161,7 +186,7 @@ priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, pla
     if plan.source is .Some(input) {
         let producer = load_job(mut db, home, input.job)?
         let _ = saved_input(home, producer, input.stream)?
-        check_git_source(plan, producer, input.stream)?
+        check_record_source(plan, producer, input.stream)?
         inputs.push(input.job)
     }
     let captures: Vec<u64> = []
