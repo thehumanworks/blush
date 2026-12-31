@@ -31,7 +31,8 @@ priv struct ScriptFailure {
 
 priv fn note_outcome(mut failure: ScriptFailure, result: Outcome) {
     failure.stage = failure_stage(result)
-    if result.setup_error == "directory_unavailable" { failure.hint = .Some(CWD_HINT) }
+    let hint = directory_hint(result)
+    if !hint.is_empty() { failure.hint = .Some(move hint) }
 }
 
 priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut position: u64) -> u8
@@ -66,7 +67,7 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut posit
 priv fn run_script(opts: Options, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
-    let session = Session { home: "", who: "", cwd: "", interactive: false, locals: empty_bindings() }
+    let session = Session { home: "", who: "", cwd: .None, interactive: false, locals: empty_bindings() }
     let position = 0u64
     if !opts.script_errors { return run_steps(mut session, opts, args, mut position)? }
     let code = run_steps(mut session, opts, args, mut position) catch {

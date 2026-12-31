@@ -171,6 +171,11 @@ with tempfile.TemporaryDirectory() as directory:
         issue = term.prompt()
         assert b"working directory unavailable" in issue and b"absolute" in issue, issue
         assert b"not found" not in issue
+        vanishing.mkdir()
+        term.command(b"interact touch unexpected")
+        issue = term.prompt()
+        assert b"working directory replaced" in issue and b"absolute" in issue, issue
+        assert not (vanishing / "unexpected").exists() and not (root / "moved/unexpected").exists()
         term.command(b"cd /")
         term.prompt()
         term.command(b"interact pwd")

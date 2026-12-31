@@ -1,6 +1,6 @@
 namespace blush
 
-priv fn no_state() -> Session { Session { locals: empty_bindings(), home: "", who: "reader", cwd: "/", interactive: false } }
+priv fn no_state() -> Session { Session { locals: empty_bindings(), home: "", who: "reader", cwd: .Some("/"), interactive: false } }
 
 test "completion replaces one whole word in the middle of a UTF-8 draft" {
     provide { std.sys.MemFs } {

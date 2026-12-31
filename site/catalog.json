@@ -591,7 +591,7 @@
     "schema_version": 1,
     "name": "cd",
     "kind": "builtin",
-    "summary": "Change the session directory. An empty path fails preflight with empty_directory. Use cd . to stay here.",
+    "summary": "Enter a directory for this session. An empty path fails preflight with empty_directory. Use cd . to stay here. After directory_replaced or no_working_directory, check the checkout and use an absolute path.",
     "options": [],
     "arguments": [
       {

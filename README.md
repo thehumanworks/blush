@@ -264,13 +264,22 @@ from early readers. Foreground SIGINT takes precedence. Deadlines return 124, su
 failures 127 and cancellation 130. Inspect the reason and stage kinds to tell
 these apart from a program explicitly exiting with the same code.
 
-Blush remembers the working directory by path. If another process moves the
-checkout, even `pwd` can fail to start. On `main`, check for
-`outcome.setup_error` equal to `directory_unavailable` after a launch or
-redirect failure. Blush could not use the path when it checked after the
-failure. Use an absolute `cd` if the session still needs it. Check earlier
-stages and redirected files before retrying. A redirect can truncate a file
-before the first program starts. Restoring the directory leaves the receipt intact.
+### Recover a working directory
+
+On `main`, the shell and its workers keep the directory they entered. Even
+a queued job checks its saved path before opening redirects or starting
+programs. A failed `cd` leaves the previous directory active.
+
+| Signal | What to do |
+| --- | --- |
+| `outcome.setup_error` is `directory_replaced` | A different directory occupied the saved path when Blush checked. No stage started. Check which checkout to use before choosing an absolute `cd`. |
+| `outcome.setup_error` is `directory_unavailable` | The path was unusable when Blush checked. Check the directory and its search permissions. |
+| `no_working_directory` | Blush started without a usable path. With the same absolute home and identity, use `inspect --id KEY` and `invocation --id KEY`. Begin new work with an absolute `cd` in that script or prompt. |
+
+These checks protect the working directory. Files inside it, relative paths
+through symlinks or `..`, and absolute operands can still change. Check
+prior effects before trying again. A matching key returns the original
+receipt even after the checkout is restored. Use a new key for a new run.
 
 The prompt highlights source as you type and keeps up to 100 history entries
 in memory. Long commands and output wrap to the terminal width. The cursor

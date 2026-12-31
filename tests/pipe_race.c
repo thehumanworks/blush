@@ -5,6 +5,7 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <limits.h>
+#include <stdio.h>
 #include <unistd.h>
 
 static int gate;
@@ -18,7 +19,12 @@ static ssize_t competing_write(int fd, const void *data, size_t size) {
 }
 
 static int interrupt_on_open;
+static int swap_on_open;
 static void before_open(void) {
+    if (swap_on_open) {
+        swap_on_open = 0;
+        if (rename("../api", "../moved") || rename("../new", "../api")) _exit(87);
+    }
     if (interrupt_on_open) {
         interrupt_on_open = 0;
         if (raise(SIGINT)) _exit(84);
@@ -31,7 +37,24 @@ static void before_open(void) {
 #undef write
 #undef open
 
+// The first open in this private pipeline occurs after cwd validation.
+// Replace its path at that boundary and exercise both redirects and stages.
+static int swap_checkout(void) {
+    char words[PATH_MAX + 64];
+    const char fields[] = "\0\0source\0out\0write\0cat\0cat\0-\0marker";
+    if (!getcwd(words, PATH_MAX)) return 88;
+    size_t offset = strlen(words) + 1;
+    memcpy(words + offset, fields, sizeof(fields));
+    uint64_t sizes[] = {1, 3}, totals[4];
+    int32_t codes[] = {-4096, -4096};
+    swap_on_open = 1;
+    int rc = blush_pipeline((const uint8_t *)words, offset + sizeof(fields), sizes, 2,
+                            codes, 2, totals, 4, 3000, 65536, FOREGROUND);
+    return rc != NORMAL || swap_on_open || codes[0] || codes[1];
+}
+
 static int pending_interrupt(void) {
+    if (chdir("/")) return 86;
     int32_t code = -4096;
     uint64_t totals[3];
     // SIGINT reached the prompt before the supervisor installed its
@@ -55,6 +78,7 @@ static int pending_interrupt(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "swap")) return swap_checkout();
     if (argc == 2 && !strcmp(argv[1], "interrupt")) return pending_interrupt();
     if (argc != 3) return 72;
     if (!strcmp(argv[1], "stage")) {

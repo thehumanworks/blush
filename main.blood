@@ -153,6 +153,7 @@ priv fn guidance(error: str) -> str {
         "job_name_scope" => "Declare job names in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
         "empty_job_set" => "Every candidate was excluded. Use distinct IDs or remove an exclusion.",
         "empty_directory" => "cd needs a nonempty path. Check the directory argument or use cd . to stay here.",
+        "no_working_directory" => "The current directory has no usable path. Use cd with an absolute path before launching work.",
         "invalid_exclusion" => "Each excluded job must belong to the candidate list.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
@@ -197,7 +198,7 @@ priv struct Options {
 }
 
 priv struct Session {
-    home: str, who: str, cwd: str, interactive: bool, locals: Bindings,
+    home: str, who: str, cwd: Option<str>, interactive: bool, locals: Bindings,
     suspended: bool = false, failure: ScriptFailure = ScriptFailure {},
 }
 
@@ -232,12 +233,21 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
     opts
 }
 
+// A caller can outlive its checkout. An absent name permits state reads
+// and absolute cd, never admission of a job or a fallback to PWD.
+priv fn current_directory() -> Option<str> needs { std.sys.Fs } {
+    // The pathname may also exceed system limits or contain non-UTF-8
+    // bytes. Only process launches need the name, state lookups do not.
+    let cwd = std.sys.Fs.resolve(".") catch { std.sys.IoError { .. } => return .None }
+    .Some(move cwd)
+}
+
 priv fn open_session(opts: Options, interactive: bool) -> Session
     needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
     let home = if opts.ephemeral { "" } else { state_path()? }
     if !opts.ephemeral { ensure_home(home)? }
-    Session { home, who, interactive, locals: empty_bindings(), cwd: std.sys.Fs.resolve(".")? }
+    Session { home, who, interactive, locals: empty_bindings(), cwd: current_directory() }
 }
 
 priv fn cli(move args: Vec<str>) -> u8
@@ -289,14 +299,14 @@ priv fn cli(move args: Vec<str>) -> u8
         if !parsed.following.is_empty() {
             check_modes(parsed, opts, false)?
             // The first executed non-discovery branch opens the session.
-            let session = Session { home: "", who: "", cwd: "", interactive: false, locals: empty_bindings() }
+            let session = Session { home: "", who: "", cwd: .None, interactive: false, locals: empty_bindings() }
             return execute_chain(mut session, opts, parsed)?
         }
         let line = move parsed.line
         if line.stages.is_empty() { return 0 }
         check_path_output(line, opts)?
         if !line.words[0][0].quoted && terminal_command(line.stages[0][0]) {
-            return attached(std.sys.Fs.resolve(".")?, false, opts, line.stages[0])?.status
+            return attached(current_directory(), false, opts, line.stages[0])?.status
         }
         if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
             args = line.stages[0].clone()
@@ -306,7 +316,7 @@ priv fn cli(move args: Vec<str>) -> u8
         }
     }
     if !interactive && terminal_command(args[0]) {
-        return attached(std.sys.Fs.resolve(".")?, false, opts, args)?.status
+        return attached(current_directory(), false, opts, args)?.status
     }
     if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
     if !interactive && args[0] == "script" { return run_script(opts, args)? }

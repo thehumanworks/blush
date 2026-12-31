@@ -77,5 +77,15 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-command-line-argument",
                     source, "-o", exe], check=True)
     subprocess.run([exe, "interrupt"], cwd=directory, stdin=subprocess.DEVNULL, check=True, timeout=5)
+    root = Path(directory)
+    for name in ("api", "new"):
+        package = root / name
+        package.mkdir()
+        for leaf in ("source", "marker", "out"):
+            (package / leaf).write_text(f"{name}-{leaf}\n")
+    subprocess.run([exe, "swap"], cwd=root / "api", stdin=subprocess.DEVNULL, check=True, timeout=5)
+    assert (root / "moved/out").read_text() == "api-source\napi-marker\n"
+    assert (root / "api/out").read_text() == "new-out\n"
+    print("Directory swap between validation and open kept redirects and stages together.")
     for mode in ("timeout", "cancel"):
         race(exe, mode)

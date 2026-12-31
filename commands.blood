@@ -50,9 +50,10 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     check_stages(stages)?
+    let .Some(cwd) = session.cwd else { fail Problem { error: "no_working_directory" } }
     if !opts.key.is_empty() && !files.input.is_empty() { fail Problem { error: "keyed_file_input" } }
     if !background && !jobs_snapshot && !opts.key.is_empty() && source is .None { check_keyed_input()? }
-    let plan = Invocation { stages: stages.clone(), cwd: session.cwd.clone(), source: source.clone(),
+    let plan = Invocation { stages: stages.clone(), cwd: cwd.clone(), source: source.clone(),
                             files: files.clone(), timeout_ms: opts.timeout, background, jobs_snapshot, history,
                             local_filters: local_filters.clone() }
     if opts.ephemeral {
@@ -195,11 +196,32 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
         return 0
     }
     if args[0] == "cd" && args.len() == 2 {
-        let path = if std.path.is_abs(args[1]) { args[1].clone() } else { std.path.join(session.cwd, args[1]) }
-        let cwd = std.sys.Fs.resolve(path) catch { _ => fail Problem { error: "directory_unavailable" } }
-        let stat = std.sys.Fs.stat(cwd) catch { _ => fail Problem { error: "directory_unavailable" } }
-        if !(stat.kind is .Dir) { fail Problem { error: "not_directory" } }
-        session.cwd = move cwd
+        if session.cwd is .None && !std.path.is_abs(args[1]) { fail Problem { error: "no_working_directory" } }
+        // The process directory, including a worker's inherited reference,
+        // stays bound across renames. Publish the new name only on success.
+        let cwd = std.sys.Fs.resolve(args[1]) catch { _ => fail Problem { error: "directory_unavailable" } }
+        // A configured home may pass through a cwd-relative alias such as
+        // /proc/self/cwd. Resolve it before moving this process or its workers.
+        let alias = false
+        let home = if session.home.is_empty() { "" } else {
+            // A UTF-8 alias can lead to a non-UTF-8 physical name.
+            std.sys.Fs.resolve(session.home) catch {
+                std.sys.IoError { .. } => { alias = true; session.home.clone() },
+            }
+        }
+        alias = alias || home != session.home
+        let data = std.bytes.Bytes.new()
+        let fields: Vec<str> = [args[1].clone(), cwd.clone()]
+        if alias { fields.push(session.home.clone()); fields.push(home.clone()) }
+        for field in fields {
+            data.push_str(field)
+            data.push_byte(0)
+        }
+        let status = Native.enter_directory(data.view_of())
+        if status == std.os.ENOTDIR { fail Problem { error: "not_directory" } }
+        if status != 0 { fail Problem { error: "directory_unavailable" } }
+        session.home = move home
+        session.cwd = .Some(move cwd)
         return 0
     }
     if discovery_command(args[0]) { return discover(session, opts, args)? }

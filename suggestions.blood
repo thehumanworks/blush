@@ -39,15 +39,16 @@ priv fn literal_path(path: str) -> str {
     path.clone()
 }
 
-priv fn suggest_files(mut result: Suggestions, cwd: str, prefix: str, dirs: bool)
+priv fn suggest_files(mut result: Suggestions, cwd: Option<str>, prefix: str, dirs: bool)
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let split = prefix.len()
     while split > 0 && prefix.byte(split - 1) != '/' { split -= 1 }
     let base = prefix[..split].clone()
     let leaf = prefix[split..].clone()
-    let dir = if base.is_empty() { cwd.clone() } else if std.path.is_abs(base) {
-        base.clone()
-    } else { std.path.join(cwd, base) }
+    // Relative file suggestions follow the process directory even if
+    // another checkout is now visible at the last recorded pathname.
+    if cwd is .None && !std.path.is_abs(base) { return }
+    let dir = if base.is_empty() { "." } else { base.clone() }
     let entries = std.sys.Fs.list(dir) catch {
         std.sys.IoError { kind: .NotFound, .. } => return,
         std.sys.IoError { kind: .NotDir, .. } => return,
@@ -489,6 +490,6 @@ priv fn discover_cli(opts: Options, args: Vec<str>) -> u8
     let local = args[0] == "complete" && args.len() == 3 && args[1] == "--local"
     let home = if local && !opts.ephemeral { state_path()? } else { "" }
     let who = if local && !opts.ephemeral { label(std.sys.Env.var("BLUSH_AS") ?? "local")? } else { "" }
-    let cwd = if local { std.sys.Fs.resolve(".")? } else { "" }
+    let cwd: Option<str> = if local { current_directory() } else { .None }
     discover(Session { home, who, cwd, interactive: false, locals: empty_bindings() }, opts, args)?
 }

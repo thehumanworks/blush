@@ -135,7 +135,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [ArgumentSpec { name: "variable" }, ArgumentSpec { name: "value" }],
         output: "Plain let is silent. --id returns the inspect --id receipt for this home and identity, including running jobs. --any returns a ready receipt. A failed job can be bound. Use wait %first for its status. A miss or timeout binds nothing.",
         effects: ["set local variable or job name", "reconcile jobs on lookup or selection"], example: "let mode debug" },
-    CommandSpec { name: "cd", summary: "Change the session directory. An empty path fails preflight with empty_directory. Use cd . to stay here.",
+    CommandSpec { name: "cd", summary: "Enter a directory for this session. An empty path fails preflight with empty_directory. Use cd . to stay here. After directory_replaced or no_working_directory, check the checkout and use an absolute path.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
     CommandSpec { name: "home", summary: "Show pending mail and jobs. Bookmark with --cursor, catch up with --since or sleep with --wait.",

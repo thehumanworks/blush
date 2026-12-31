@@ -27,7 +27,7 @@ test "direct pipeline preserves stage status and closes unused pipe ends" {
     provide { std.sys.Host, Native } {
         let plan = Invocation {
             stages: [["yes"], ["head", "-c", "1"]],
-            cwd: "/",
+            cwd: std.sys.Fs.resolve(".")?,
             source: .None,
             timeout_ms: 3000,
             background: false,
@@ -77,35 +77,41 @@ test "a foreground SIGINT stops recovery even when a later program fails to star
     assert failed.reason == "io_error" && failed.code == 125
 }
 
-priv fn setup_trial(mut t: std.Tape) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
-    std.sys.Fs.make_dir_all("/work")?
-    std.sys.Fs.write_atomic("/file", "data")?
-    let cwd = ["/work", "/missing", "/file"][t.pick(3)]
-    let rc = t.pick(8).to_i32()
-    let background = t.pick(2) == 0
-    let interrupted = t.pick(2) == 0
-    let codes: Vec<i32> = match rc {
-        3 => [if interrupted { 258 } else { 265 }, -std.os.ENOENT],
-        6 | 7 => [-4096, -4096],
-        _ => [0, 127],
+priv fn setup_trial(mut t: std.Tape) -> bool fails { std.json.Bad } {
+    let rc = t.pick(10).to_i32()
+    let n = 1 + t.pick(MAX_STAGES)
+    let input = t.pick(2) == 0
+    let output = t.pick(2) == 0
+    let files = Redirects {
+        input: if input { "in" } else { "" },
+        output: if output { "out" } else { "" },
+        mode: if output { "write" } else { "" },
     }
-    let result = pipeline_outcome(rc, codes, [0, 17, 13, 4], background)
-    let original = std.json.encode(result)
-    record_setup_error(mut result, cwd)
+    let codes = Vec.filled<i32>(n, -4096)
+    let attempted = rc == 3 || (rc == 9 && !input && !output)
+    if attempted { codes[0] = -std.os.ENOENT }
+    if rc == 0 { codes[0] = 127 }
+    let result = pipeline_outcome(rc, codes, Vec.filled<u64>(n + 2, 0), t.pick(2) == 0, files)
     let text = std.json.encode(result)
     let decoded = std.json.decode_bytes<Outcome>(text)?
-    let setup = rc == 6 || rc == 7 || (rc == 3 && (background || !interrupted))
-    let expected = setup && cwd != "/work"
-    if expected != text.contains("\"setup_error\"") { return false }
-    if decoded.setup_error != (if expected { "directory_unavailable" } else { "" }) { return false }
-    decoded.setup_error = ""
-    std.json.encode(decoded) == original
+    if text.contains("\"setup_error\"") != (rc == 8 || rc == 9) { return false }
+    if rc < 8 { return decoded.setup_error.is_empty() && directory_hint(decoded).is_empty() }
+    if decoded.setup_error != (if rc == 8 { "directory_replaced" } else { "directory_unavailable" }) {
+        return false
+    }
+    if failure_stage(decoded) != (if attempted { .Some(1) } else { .None }) { return false }
+    for i in 0..n {
+        let stage = decoded.stages[i]
+        if attempted && i == 0 {
+            if stage.kind != "launch_error" || stage.value != std.os.ENOENT { return false }
+        } else if stage.kind != "not_started" || stage.value != 0 { return false }
+    }
+    if rc == 8 || attempted { return decoded.reason == "launch_error" && decoded.code == 127 }
+    decoded.code == 1 && decoded.reason == (if input { "input_error" } else { "output_error" })
 }
 
-test "an unavailable directory can only annotate setup failures and preserves all native evidence" {
-    verify.property(seed: 81, trials: 256) { mut t =>
-        provide { std.sys.MemFs } { setup_trial(mut t) ?? false }
-    }
+test "directory failures never report a started stage or invent a command errno" {
+    verify.property(seed: 82, trials: 512) { mut t => setup_trial(mut t) ?? false }
 }
 
 test "supervisor failures and inconsistent records have no program stage" {

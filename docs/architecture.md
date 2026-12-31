@@ -408,18 +408,40 @@ For foreground interruption, the last stage reporting SIGINT is used when
 available. Supervisor deadlines, cancellation and file errors have no
 responsible stage. These coordinates never change stored jobs or retry keys.
 
-The spawn adapter can return the same errno for a failed directory change
-and a missing executable. After a launch or redirection failure, the runner
-checks traversal of the saved directory with `stat` on its `.` entry. If the
-suffix exceeds the system path limit, it checks the path itself for existence
-and type. For a missing directory, permission error, file in place of a
-directory or symlink loop, the outcome adds `setup_error` with value
-`directory_unavailable`. This records an observation
-after failure. The path can change between the two operations. The reason,
-status and stage errno remain authoritative. The runner never falls back to a
-different directory. Reads and matching retries use the saved observation.
-The path stays out of the hint. Direct terminal launches check on failure
-too, without writing a job.
+The process holds the working directory. Blood records its absolute name
+for display, request identity and the child's PWD. On `cd` the adapter opens
+the requested directory, checks the resolved name against that descriptor
+and changes directory with `fchdir`. Only success updates the session.
+A detached worker inherits that reference before it acknowledges the job.
+This relies on a single command loop per shell process. Concurrent pipelines
+have their own supervisor processes.
+
+Before a new launch the adapter compares the device and inode of the
+working directory to the saved name. If the name leads to another directory,
+the outcome records `directory_replaced` with no stage started. A failed
+lookup records `directory_unavailable` and preserves the launch errno or
+redirect status. Direct terminal launches check the same binding. Reads
+and matching retries use the recorded result. A job's saved path cannot
+certify the contents or source revision of that checkout.
+
+Relative redirects and stage launches use the process directory, even if
+the path changes immediately after the comparison. The [race fixture](../tests/pipe_race.c)
+swaps checkouts before the first open and checks both stages and redirects.
+An absolute operand, a symlink or a parent traversal can still refer to
+something else. The shell gives no snapshot guarantee for directory entries.
+
+If the caller lost its directory or its path cannot be represented,
+[the session](../main.blood) can have no pathname. Home access and absolute
+`cd` still work. Job admission, terminal launch and relative `cd` require a
+usable path. The caller's PWD is never used as a substitute. Before a
+directory change, Blush resolves the session home. For an alias such as
+`/proc/self/cwd/state`, children inherit the resolved `BLUSH_HOME` to
+keep the shell and its workers in one store. A stable alias can also
+name a directory with a non-UTF-8 physical path. The adapter verifies
+the home identity across the change. If the check or environment update
+fails, it restores the old directory. If restoration is impossible the
+shell exits 125 to avoid switching stores. Use a stable, trusted home
+outside checkouts that move or get deleted.
 
 On Linux, `O_PATH` can pin a directory without search permission. An
 absolute output path would bypass that directory descriptor. For absolute

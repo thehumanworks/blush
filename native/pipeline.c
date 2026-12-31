@@ -30,7 +30,9 @@
 #define spawn_command posix_spawnp
 #endif
 
-enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED, INPUT_ERROR, OUTPUT_ERROR };
+enum { NORMAL, DEADLINE, CANCELLED, LAUNCH, IO_ERROR, INTERRUPTED, INPUT_ERROR, OUTPUT_ERROR,
+       DIRECTORY_REPLACED, DIRECTORY_UNAVAILABLE };
+enum { WRONG_DIRECTORY = -4097, NO_DIRECTORY = -4098 };
 enum { ECHO_OUTPUT = 1, INHERIT_STDIN = 2, FOREGROUND = 4, INLINE_INPUT = 8, MAX_STAGES = 32 };
 static volatile sig_atomic_t interrupted;
 static void interrupt(int signal_number) { interrupted = signal_number; }
@@ -449,7 +451,56 @@ static char *word(const uint8_t **p, const uint8_t *end) {
     return (char *)start;
 }
 
-static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
+static int same_directory(const struct stat *a, const struct stat *b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+// Each shell owns its process cwd. A new worker inherits the same reference
+// before acknowledging a submission. Pin the requested target before
+// accepting its resolved name. Absolute home aliases can depend on cwd.
+int32_t blush_enter(const uint8_t *words, size_t len) {
+    if (!words || !len || len > PTRDIFF_MAX) return EINVAL;
+    const uint8_t *end = words + len;
+    char *path = word(&words, end), *name = word(&words, end);
+    if (!path || !*path || !name || *name != '/') return EINVAL;
+    char *prior = NULL, *home = NULL;
+    if (words != end) {
+        prior = word(&words, end);
+        home = word(&words, end);
+        if (!prior || *prior != '/' || !home || *home != '/' || words != end) return EINVAL;
+    }
+    int fd = open(path, DIRECTORY_ACCESS | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return errno;
+    struct stat actual, named, store;
+    int rc = 0, previous = -1;
+    if (fstat(fd, &actual) || stat(name, &named)) rc = errno;
+    else if (!same_directory(&actual, &named)) rc = ENOENT;
+    else if (home && stat(prior, &store)) rc = errno;
+    // Rollback is best effort. An unsearchable old cwd must still let
+    // the shell enter a known good absolute directory.
+    if (!rc && home) previous = open(".", DIRECTORY_ACCESS | O_DIRECTORY | O_CLOEXEC);
+    if (!rc && fchdir(fd)) rc = errno;
+    else if (!rc && home) {
+        if (stat(home, &named) || !same_directory(&store, &named)) rc = ENOENT;
+        else if (strcmp(prior, home) && setenv("BLUSH_HOME", home, 1)) rc = errno;
+        // Never return to a shell that would open a different job store.
+        if (rc && (previous < 0 || fchdir(previous))) _exit(125);
+    }
+    drop(&previous);
+    drop(&fd);
+    return rc;
+}
+
+// The saved absolute name is evidence, never a way to re-enter a checkout.
+// Once checked, all relative redirects and spawns use the inherited cwd.
+static int check_directory(const char *cwd) {
+    struct stat actual, named;
+    if (stat(cwd, &named) || stat(".", &actual)) return errno;
+    if (!S_ISDIR(named.st_mode)) return ENOTDIR;
+    return same_directory(&actual, &named) ? 0 : WRONG_DIRECTORY;
+}
+
+static int launch(pid_t *pid, pid_t group, char **argv,
                   int input, int output, int error, char **env, int terminal) {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
@@ -480,7 +531,7 @@ static int launch(pid_t *pid, pid_t group, char **argv, const char *cwd,
     if (!rc) rc = posix_spawnattr_setpgroup(&attr, group);
     if (!rc) rc = posix_spawnattr_setsigdefault(&attr, &defaults);
     if (!rc) rc = posix_spawnattr_setsigmask(&attr, &mask);
-    if (!rc) rc = posix_spawn_file_actions_addchdir_np(&actions, cwd);
+    if (!rc) rc = posix_spawn_file_actions_addchdir_np(&actions, ".");
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, input, 0);
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, output, 1);
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, error, 2);
@@ -532,7 +583,9 @@ static int32_t foreground(const char *cwd, char **argv, char **env) {
         if (sigaction(signals[installed], &act, &prior[installed])) goto restore_signals;
     }
     if (argv) {
-        int rc = launch(&pid, 0, argv, cwd, 0, 1, 2, env, 1);
+        int rc = check_directory(cwd);
+        if (rc) { result = rc == WRONG_DIRECTORY ? WRONG_DIRECTORY : NO_DIRECTORY; goto restore_terminal; }
+        rc = launch(&pid, 0, argv, 0, 1, 2, env, 1);
         // exec can fail after the spawn action has transferred the terminal.
         if (rc) { result = -rc; goto restore_terminal; }
 #ifdef __APPLE__
@@ -574,7 +627,8 @@ int32_t blush_fg(void) {
 }
 
 // Packed fields: absolute cwd followed by exactly argc NUL-terminated words.
-// Result is exit, 256+signal, 512+stop signal, -errno, or -4096 on internal error.
+// Result is exit, 256+signal, 512+stop signal, -errno, a directory sentinel,
+// or -4096 on internal error.
 int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc) {
     if (blush_stopped()) return -EBUSY;
     if (!words || !len || len > PTRDIFF_MAX || !argc || argc > 65536) return -4096;
@@ -686,8 +740,17 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     // could turn it into an ordinary error eligible for a recovery branch.
     if ((flags & FOREGROUND) && blush_interrupted()) interrupted = SIGINT;
     if (interrupted) { reason = INTERRUPTED; goto cleanup; }
+    int check = check_directory(cwd);
+    if (check == WRONG_DIRECTORY) { reason = DIRECTORY_REPLACED; goto cleanup; }
+    if (check) {
+        // Preserve the original launch errno unless redirect setup failed
+        // before a stage could be attempted.
+        if (!*in && !*out) codes[0] = -check;
+        reason = DIRECTORY_UNAVAILABLE;
+        goto cleanup;
+    }
     if (*in || *out) {
-        base = open(cwd, DIRECTORY_ACCESS | O_DIRECTORY | O_CLOEXEC);
+        base = open(".", DIRECTORY_ACCESS | O_DIRECTORY | O_CLOEXEC);
         if (base < 0) { reason = *in ? INPUT_ERROR : OUTPUT_ERROR; goto cleanup; }
     }
     struct stat file;
@@ -748,7 +811,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         int next[2] = {-1,-1};
         int last = i + 1 == count;
         if (pipe2(pipes[i+1], O_CLOEXEC) || (!last && pipe2(next, O_CLOEXEC))) goto cleanup;
-        int rc = launch(&pids[i], pids[0], argv[i], cwd, input,
+        int rc = launch(&pids[i], pids[0], argv[i], input,
                         last ? pipes[0][1] : next[1], pipes[i+1][1], env, 0);
         drop(&pipes[i+1][1]);
         drop(&input);
@@ -911,7 +974,8 @@ cleanup:
     // If Ctrl-C arrived during a failing open or spawn, the prompt must
     // still stop the command chain. Never mask an I/O or cleanup failure.
     if ((flags & FOREGROUND) && interrupted &&
-        (reason == INPUT_ERROR || reason == OUTPUT_ERROR || reason == LAUNCH))
+        (reason == INPUT_ERROR || reason == OUTPUT_ERROR || reason == LAUNCH ||
+         reason == DIRECTORY_REPLACED || reason == DIRECTORY_UNAVAILABLE))
         return INTERRUPTED;
     return reason;
 }

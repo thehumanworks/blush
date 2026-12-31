@@ -270,7 +270,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("parse", "invocation --id $1", "--id")["line"]["job_refs"] == []
     assert call("parse", "invocation $1 key", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert not values("let --id %pick ", local=True) and not home.exists()
-    assert "empty_directory" in call("describe", "cd")["summary"]
+    cd = call("describe", "cd")["summary"]
+    assert all(name in cd for name in ("empty_directory", "directory_replaced", "no_working_directory"))
     assert call("complete", "cd ")["expected"] == "directory"
     assert call("parse", 'cd "$1"', "", code=1)["diagnostic"] == dict(
         error="empty_directory", start=3, end=7, incomplete=False)

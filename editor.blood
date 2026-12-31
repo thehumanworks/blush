@@ -333,7 +333,7 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
 
 priv fn edit_line(session: Session, history: Vec<str>, status: u8, mut notices: ChangeReader) -> Option<str>
     needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
-    let cwd = session.cwd
+    let cwd = session.cwd ?? "[directory unavailable]"
     let home = std.sys.Env.var("HOME") ?? ""
     let path = if !home.is_empty() && cwd == home {
         "~"

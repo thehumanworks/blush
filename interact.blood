@@ -7,8 +7,8 @@ priv fn terminal_command(name: str) -> bool { name == "interact" || name == "fg"
 @derive(Copy)
 priv struct TerminalExit { status: u8, suspended: bool = false }
 
-priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> TerminalExit
-    needs { Native, std.sys.Stdio, std.sys.Fs } fails { Problem } {
+priv fn attached(directory: Option<str>, prompt: bool, opts: Options, args: Vec<str>) -> TerminalExit
+    needs { Native, std.sys.Stdio } fails { Problem } {
     if opts.json || opts.timeout != 0 || !opts.key.is_empty() { fail Problem { error: "terminal_options" } }
     let result: i32 = 0
     if args[0] == "fg" {
@@ -19,6 +19,7 @@ priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> Termi
         if args.len() <= start || args[start].is_empty() || args.len() - start > MAX_STAGE_WORDS {
             fail Problem { error: "usage" }
         }
+        let .Some(cwd) = directory else { fail Problem { error: "no_working_directory" } }
         let data = std.bytes.Bytes.new()
         data.push_str(cwd)
         data.push_byte(0)
@@ -33,9 +34,13 @@ priv fn attached(cwd: str, prompt: bool, opts: Options, args: Vec<str>) -> Termi
     if result == -16 { fail Problem { error: "interactive_job_stopped" } }
     if result == -10 { fail Problem { error: "no_stopped_job" } }
     if result == -4096 { fail Problem { error: "terminal_io_error" } }
+    if result == -4097 || result == -4098 {
+        let hint = if result == -4097 { REPLACED_HINT } else { CWD_HINT }
+        std.sys.Stdio.eprintln("blush: $hint")
+        return TerminalExit { status: 127 }
+    }
     if result < 0 {
-        let cause = if args[0] != "fg" && unavailable_cwd(cwd) { CWD_HINT }
-            else if result == -std.os.ENOENT { "command or interpreter not found" }
+        let cause = if result == -std.os.ENOENT { "command or interpreter not found" }
             else if result == -std.os.EACCES { "permission denied" }
             else { "launch failed" }
         std.sys.Stdio.eprintln("blush: $cause (errno ${-result})")

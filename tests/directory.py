@@ -1,5 +1,7 @@
-"""A saved working directory can disappear between script steps."""
+"""A saved working directory can disappear or be replaced before launch."""
+from contextlib import ExitStack
 import errno
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -18,12 +20,12 @@ def run(*args, script=None, code=0):
     return p
 
 
-def diagnostic(text):
-    assert "working directory unavailable" in text and "absolute" in text, text
+def diagnostic(text, problem="unavailable"):
+    assert f"working directory {problem}" in text and "absolute" in text, text
     assert "not found" not in text and "secret" not in text and str(root) not in text, text
 
 
-def failure(script, reason, status, value=0, private=False):
+def failure(script, reason, status, value=0, private=False, problem="unavailable", stages=1):
     flags = ["--private"] if private else []
     p = run("--json", "--script-errors", *flags, "script", "-", target,
             script=script, code=status)
@@ -31,16 +33,19 @@ def failure(script, reason, status, value=0, private=False):
     result = report if private else report["outcome"]
     stage = 1 if value else None
     assert result["reason"] == reason and result["code"] == status, result
-    assert result["setup_error"] == "directory_unavailable", result
-    assert result["stages"] == [dict(kind="launch_error" if value else "not_started", value=value)]
+    assert result["setup_error"] == f"directory_{problem}", result
+    expected = [dict(kind="not_started", value=0)] * stages
+    if value:
+        expected[0] = dict(kind="launch_error", value=value)
+    assert result["stages"] == expected, result
     issue = json.loads(p.stderr)
-    diagnostic(issue.pop("hint"))
+    diagnostic(issue.pop("hint"), problem)
     assert issue == dict(error="script_failed", line=len(script.splitlines()), branch=1,
                          job=report.get("id"), stage=stage, code=status), issue
     if not private:
         assert report["failure_stage"] == stage
         saved = run("output", report["id"], "err").stdout
-        diagnostic(saved)
+        diagnostic(saved, problem)
         assert result["stderr_bytes"] == len(saved.encode())
     return report
 
@@ -70,12 +75,36 @@ with tempfile.TemporaryDirectory() as directory:
     api.unlink()
     moved.rename(api)
 
-    pipeline = run("--json", "script", "-", target, script=rename + "pwd | touch $1\n", code=127)
-    report = json.loads(pipeline.stdout.splitlines()[-1])
-    assert report["failure_stage"] == 1 and not target.exists()
-    assert report["outcome"]["setup_error"] == "directory_unavailable"
-    assert report["outcome"]["stages"] == [dict(kind="launch_error", value=errno.ENOENT),
-                                           dict(kind="not_started", value=0)]
+    # A redirect must not touch either checkout or an absolute output.
+    other = root / "other-secret"
+    other.mkdir()
+    target.write_text("original")
+    link = "cd api-secret\nsh -c 'mv ../api-secret ../moved && ln -s other-secret ../api-secret'\n"
+    for output in ("copy-secret", "$1"):
+        failure(link + f"printf changed > {output}\n", "launch_error", 127,
+                private=True, problem="replaced")
+        assert target.read_text() == "original" and not home.exists()
+        assert not (other / "copy-secret").exists() and not (moved / "copy-secret").exists()
+        api.unlink()
+        moved.rename(api)
+    target.unlink()
+
+    swap = "cd api-secret\nsh -c 'mv ../api-secret ../moved && mkdir ../api-secret'\n"
+    failure(swap + "touch first | touch second\n", "launch_error", 127, problem="replaced", stages=2)
+    assert not any(api.iterdir()) and not any(moved.iterdir())
+    api.rmdir()
+    moved.rename(api)
+
+    # Explicitly selecting the new checkout by absolute path permits work there.
+    recovered = run("--private", "script", "-", api, script=swap + "touch wrong || cd $1\ntouch right\n")
+    diagnostic(recovered.stderr, "replaced")
+    assert list(api.iterdir()) == [api / "right"] and not any(moved.iterdir())
+    (api / "right").unlink()
+    api.rmdir()
+    moved.rename(api)
+
+    failure(rename + "pwd | touch $1\n", "launch_error", 127, errno.ENOENT, stages=2)
+    assert not target.exists()
     moved.rename(api)
 
     target.write_text("original")
@@ -85,10 +114,18 @@ with tempfile.TemporaryDirectory() as directory:
     api.unlink()
     moved.rename(api)
 
-    # An absolute output bypasses the redirected directory descriptor.
-    # Check search permission before creating or truncating anything.
     if os.geteuid() != 0:
         try:
+            # A failed cd leaves the previous checkout available to the recovery branch.
+            api.chmod(0o600)
+            denied = run("--json", "--private", "script", "-", script="cd api-secret\n", code=1)
+            assert json.loads(denied.stderr)["error"] == "directory_unavailable"
+            recovered = run("--private", "script", "-", script="cd other-secret\ncd ../api-secret || pwd\n")
+            assert recovered.stdout == f"{other}\n"
+            api.chmod(0o700)
+
+            # An absolute output bypasses the redirected directory descriptor.
+            # Check search permission before creating or truncating anything.
             deny = "cd api-secret\nchmod 000 .\n"
             failure(deny + "printf changed > $1\n", "output_error", 1)
             assert target.read_text() == "original"
@@ -137,6 +174,24 @@ with tempfile.TemporaryDirectory() as directory:
             diagnostic(gone.stderr)
             (parent / "renamed").rmdir()
 
+    # Hold all slots until the worker has accepted the original checkout.
+    launch = "cd api-secret\ntouch started & %task --id swapped\n"
+    with ExitStack() as slots:
+        for n in range(4):
+            slot = slots.enter_context((home / f".slot-{n}.lock").open("a"))
+            fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        queued = json.loads(run("--json", "script", "-", script=launch).stdout)
+        assert queued["phase"] == "Queued"
+        api.rename(moved)
+        api.mkdir()
+    failed = failure(f"wait {queued['id']}\n", "launch_error", 127, problem="replaced")
+    assert not any(api.iterdir()) and not any(moved.iterdir())
+    api.rmdir()
+    moved.rename(api)
+    retry = run("--json", "script", "-", script=launch + "wait %task\n", code=127)
+    duplicate, waited = map(json.loads, retry.stdout.splitlines())
+    assert duplicate == dict(failed, duplicate=True) and waited == failed and not (api / "started").exists()
+
     # Restoring the path must not rerun a previously failed request.
     launch = "touch $1 & %task --id absent\nwait %task\n"
     target.unlink()
@@ -150,7 +205,7 @@ with tempfile.TemporaryDirectory() as directory:
     past = run("--json", "--script-errors", "script", "-",
                script=f"pwd\nwait {failed['id']}\n", code=127)
     assert json.loads(past.stdout.splitlines()[-1]) == failed
-    assert "when checked after failure" in json.loads(past.stderr)["hint"]
+    assert "unavailable when checked" in json.loads(past.stderr)["hint"]
 
     # A successful request stays successful even if its directory is gone on retry.
     launch = "printf once >> $1 & %task --id saved\nwait %task\n"
