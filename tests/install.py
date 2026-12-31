@@ -70,6 +70,32 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     result = json.loads(run("blush", "--json", "--rows", "-c", "jobs | records each | records get id"))
     assert result["out"]["rows"] == [job]
 
+    # The cursor proves the installed shell is running. Hold cat on stdin
+    # until the installer replaces that shell's executable with a new inode.
+    command = "sh -c 'echo x >> launches; echo 42' | records count"
+    script = root / "upgrade.blush"
+    script.write_text(f"home --cursor\ncat\n{command} & %after --id after-update\nwait %after\n")
+    with subprocess.Popen([target, "--json", "--script-errors", "script", script], cwd=root, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as shell:
+        try:
+            assert select.select([shell.stdout], [], [], 5)[0] and shell.poll() is None
+            before = target.stat()
+            run(*install, "--replace", binary)
+            assert not os.path.samestat(before, target.stat())
+            out, err = shell.communicate(b"go\n", timeout=10)
+        finally:
+            if shell.poll() is None:
+                shell.kill()
+    assert shell.returncode == 0 and not err, (shell.returncode, out, err)
+    cursor, gate, launched, done = map(json.loads, out.splitlines())
+    assert "cursor" in cursor and run(target, "output", str(gate["id"])) == b"go\n"
+    assert not launched["duplicate"] and launched["id"] == done["id"]
+    assert done == json.loads(run(target, "--json", "inspect", "--id", "after-update"))
+    assert run(target, "output", str(done["id"])) == b"1\n"
+    repeated = json.loads(run(target, "--json", "--id", "after-update", "-c", command + " &"))
+    assert repeated == dict(done, duplicate=True)
+    assert (root / "launches").read_bytes() == b"x\n"
+
     receipt = target.parent / ".blush.sha256"
     lock = target.parent / ".blush-install.lock"
     good = receipt.read_bytes()

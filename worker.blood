@@ -162,7 +162,10 @@ priv fn await_slot(home: str, id: u64, background: bool) -> (Job, Option<std.sys
 
 priv fn start_worker(id: u64) needs { std.sys.Process, Native } fails { std.sys.IoError } {
     Native.reap()
-    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    // On Linux a replaced executable has no usable pathname. Let the
+    // kernel reopen the running image just as it does for built-in filters.
+    let executable = if std.os.linux() { "/proc/self/exe" } else { std.sys.Process.self_path()? }
+    let cmd = std.sys.command(executable)
     cmd.args = ["__worker", "$id"]
     cmd.timeout_ns = 5_000_000_000
     let opts = std.sys.SpawnOptions.piped()

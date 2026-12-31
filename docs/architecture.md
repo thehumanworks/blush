@@ -37,6 +37,14 @@ executable path at launch, so moving the installation between retries
 leaves the same request identity. A quoted external command retains its
 own argv.
 
+On Linux both workers and filters execute [`/proc/self/exe`](https://man7.org/linux/man-pages/man5/proc_pid_exe.5.html)
+directly. This keeps an open shell on its running image across an atomic
+replacement. [Reading the link as text](https://github.com/anomalyco/blood/blob/v0.0.28/std/sys/fs/os.blood#L1115-L1135)
+can return a name ending in ` (deleted)` after replacement. Resolving that
+name can fail after a request key has already been admitted. On macOS
+Blood resolves the executable path at launch. A replacement at that
+path can supply the worker and filters. Keep their protocols compatible.
+
 The [Darwin adapter](../native/macos.h) starts attached programs suspended,
 transfers the terminal and resumes the child. It supplies a jobs snapshot
 over a bounded socket pair before spawning any filter. A short write

@@ -32,6 +32,20 @@ revision and run `./scripts/install --replace`. To remove the executable
 and its checksum receipt, run `./scripts/install --remove`. Saved jobs and
 mail stay in the home you used.
 
+Open a new shell to use the new build. On current Linux builds an open
+session keeps launching workers and filters from its running executable.
+On macOS those launches can use the replacement at the installed path.
+Use features supported by both builds until you reopen the shell.
+
+Linux builds through `686fb7e` can fail to launch a background job from
+an open session after replacement. If a keyed launch reports `io_error`,
+inspect it in the same home and identity with a current reader. Use
+`blush --json inspect --id KEY` when `blush --json describe inspect`
+lists `--id` in its options. On older readers such as rc.1, use
+`blush --json inspect JOB` with the numeric ID if available. Reusing a
+cancelled key returns the original receipt. Check for effects before
+choosing a fresh key.
+
 ## Move a tested Mac build to another machine
 
 On a trusted Apple Silicon checkout with Python 3.11 or newer, run

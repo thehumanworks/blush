@@ -273,8 +273,23 @@ print("built")
     script_job = call("script", "-", "after upgrade", source=b"./python -c 'import sys; print(sys.argv[1])' $1\n")
     assert script_job["outcome"]["code"] == 0
 
-    # Exercise a real rollback using the managed prefix.
-    install("--replace", old)
+    # Keep the candidate waiting on stdin until the prefix points to a
+    # different build. Admit the request only after rollback. The Linux
+    # baseline 787c3c0 predates records, so running its worker would fail.
+    late = "./python -c 'print(42)' | records count &"
+    with subprocess.Popen([target, "--json", "--script-errors", "script", "-"], cwd=root, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as live:
+        try:
+            install("--replace", old)
+            source = f"{late} %late --id after-rollback\nwait %late\n".encode()
+            out, err = live.communicate(source, timeout=10)
+        finally:
+            if live.poll() is None:
+                live.kill()
+    assert live.returncode == 0 and not err, (live.returncode, out, err)
+    launched, finished = map(json.loads, out.splitlines())
+    assert not launched["duplicate"] and launched["id"] == finished["id"]
+    assert base64.b64decode(call("output", finished["id"])["base64"]) == b"1\n"
     assert call("--version")["version"] == old_version
     assert call("inspect", job)["outcome"]["code"] == 17
     assert call("read", "diagnostic", who="reader")["message"]["body"] == preview
@@ -282,6 +297,7 @@ print("built")
     assert base64.b64decode(page["base64"]) == b"after upgrade\n"
     install("--replace", new)
     assert call("--version")["version"] == version
+    assert call("--id", "after-rollback", "-c", late) == dict(finished, duplicate=True)
     assert call("inspect", "--id", "release-test") == result
     assert call(*forward) == dict(id="diagnostic", duplicate=True)
     install("--remove")

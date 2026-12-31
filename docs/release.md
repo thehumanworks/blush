@@ -196,6 +196,17 @@ delivery, prompt and real compiler handoff again.
 
 ## Upgrade rehearsal
 
+On both platforms [the installer check](../tests/install.py) holds an
+installed shell open across replacement, then submits a new keyed
+background pipeline through that shell. Verify its exact output, the job
+ID on a fresh retry and a single line in the effects file. Run this with
+the build and again with the extracted package.
+
+The [rollback test](../tests/upgrade.py) starts a candidate script, replaces
+the prefix with the older build, then submits the script through stdin.
+The older client reads the new pipeline's output. After reinstalling
+the candidate, the same key must recover the completed job.
+
 On Apple Silicon, run `./scripts/build-macos --with-upgrade --check`
 from a trusted clone with history. The Mac CI job uses
 `--with-upgrade --package NEW_DIR` to check the same archive. The build
