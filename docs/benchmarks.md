@@ -29,6 +29,42 @@ threshold is used to compare different hosts. The standalone `bench`
 script reports a null toolchain when Blood is absent and a null filesystem
 on macOS. History memory measurements use KiB on both platforms.
 
+## Reading source in the terminal
+
+The [optional source viewer](../README.md#read-highlighted-source) uses
+Blush’s existing terminal attachment. To reproduce [the comparison](https://github.com/thehumanworks/blush/issues/62),
+use Python 3.11 or newer, `ps`, `less`, a native Blush executable and a
+checkout of [Blood v0.0.28](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211).
+With the matching compiler on PATH, build the viewer from the Blood
+checkout, then run the probe from the Blush checkout.
+
+```sh
+blood build bbat.main -o /path/to/bbat
+python3 scripts/bench-viewer ./blush /path/to/bbat > viewer.json
+```
+
+Each case runs under `blush interact --` on a fresh controlling terminal.
+The probe compares `cat` and `bbat -p`, then `less -R` with and without
+highlighting. All four read the same 1,146,917-byte Blood file. After two
+warmups, eight rounds alternate case order. Each pair of raw nanosecond
+values measures time from before fork to the first source marker and
+to process exit. Direct views drain the entire file. Paged views resize
+from 80 to 40 columns, search for the last line and quit. Compare cases
+within each pair of viewers. Terminal emulator rendering is excluded.
+
+During the second warmup, `ps` samples the foreground process’s resident
+memory in KiB when the first marker arrives. This single sample excludes
+the test driver and any separate pager child. The JSON also reports the
+uncompressed executable sizes. No time or memory threshold gates a build.
+
+The probe checks Blood and Bash text after removing color, disabled
+color, control character display, wrapping, a UTF-8 character across
+64 KiB, early pager exit, terminal restoration and absence of saved
+viewer jobs. Separately it compares ordinary `cat` input, saved bytes,
+JSON, pipes, redirects, retry identity and alternate command lookup.
+Highlighting is for display. Keep agent data paths independent of the
+viewer, terminal settings and pager configuration.
+
 ## Reading Git status
 
 Run `python3 scripts/bench-git-status ./blush` to compare private

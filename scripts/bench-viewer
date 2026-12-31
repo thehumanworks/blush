@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Measure optional source viewing on a real terminal using two prebuilt binaries."""
+import argparse
+import base64
+import errno
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import signal
+from statistics import median
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+
+def expired(*_):
+    raise TimeoutError("viewer did not exit")
+
+
+def attached(command, pager=False, search=False, sample_memory=False, **extra):
+    master, slave = os.openpty()
+    termios.tcsetwinsize(slave, (18, 80))
+    settings = termios.tcgetattr(slave)
+    start = time.perf_counter_ns()
+    pid = os.fork()
+    if not pid:
+        os.close(master)
+        os.login_tty(slave)
+        os.chdir(root)
+        try:
+            os.execve(shell, [shell, "interact", "--", *command], dict(env, **extra))
+        finally:
+            os._exit(127)
+    os.close(slave)
+    signal.alarm(15)
+    output = bytearray()
+    first = rss = None
+    # A missing pager can fall back to printing the file. Wait for a redraw
+    # at the new width, then require a marker absent from the search input.
+    actions = [(b"VIEWSTART", b"q")] if pager else []
+    if search:
+        actions = [(b"VIEWSTART", None), (b"VIEWSTART", b"/TARGETWORD\n"), (b"FOUNDMARK", b"q")]
+    try:
+        while True:
+            try:
+                data = os.read(master, 65536)
+            except OSError as e:
+                if e.errno == errno.EIO:
+                    break
+                raise
+            if not data:
+                break
+            output.extend(data)
+            if first is None and b"VIEWSTART" in output:
+                first = time.perf_counter_ns()
+                if sample_memory:
+                    # Sample only the foreground leader, before consuming
+                    # the rest of its output. Keep ps out of measured runs.
+                    leader = os.tcgetpgrp(master)
+                    assert leader > 0 and leader != pid
+                    raw = subprocess.check_output(["ps", "-ww", "-p", str(leader), "-o", "rss=", "-o", "comm="],
+                                                  stdin=subprocess.DEVNULL, text=True, timeout=3)
+                    kb, program = raw.split(None, 1)
+                    assert Path(program.strip()).name == Path(command[0]).name, raw
+                    rss = int(kb)
+            if actions and actions[0][0] in output:
+                _, action = actions.pop(0)
+                if action is None:
+                    termios.tcsetwinsize(master, (12, 40))
+                    output.clear()
+                else:
+                    os.write(master, action)
+        _, status = os.waitpid(pid, 0)
+        pid = 0
+        end = time.perf_counter_ns()
+        assert os.waitstatus_to_exitcode(status) == 0 and first and not actions, (command, status, actions, output[-300:])
+        assert termios.tcgetattr(master) == settings and not (root / "state").exists()
+        return output, [first - start, end - start], rss
+    finally:
+        signal.alarm(0)
+        os.close(master)
+        if pid:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+
+
+def check_captures():
+    def run(*args, data=b""):
+        return subprocess.check_output([shell, *args], env=env, input=data, cwd=root, timeout=10)
+
+    payload = b"\0\xff\t\x1b[31mno final newline"
+    (root / "binary").write_bytes(payload)
+    raw = (root / "small.blood").read_bytes() + payload
+    assert run("--private", "run", "--", "cat", "-", "binary", data=raw[:-len(payload)]) == raw
+    command = ["--json", "--id", "raw", "-c", "cat small.blood binary | cat"]
+    a, b = (json.loads(run(*command)) for _ in range(2))
+    assert a["id"] == b["id"] and not a["duplicate"] and b["duplicate"]
+    assert run("-c", a["out"]["ref"]) == raw
+    page = json.loads(run("--json", "output", str(a["id"])))
+    assert base64.b64decode(page["base64"], validate=True) == raw
+    run("-c", "cat small.blood binary > saved")
+    assert (root / "saved").read_bytes() == raw
+    other = root / "cat"
+    other.write_text("#!/bin/sh\nprintf '%s' \"$1\"\nexit 17\n")
+    other.chmod(0o700)
+    path = str(root) + os.pathsep + env["PATH"]
+    p = subprocess.run([shell, "--private", "-c", "cat --flag"], env=dict(env, PATH=path), cwd=root,
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+    assert p.returncode == 17 and p.stdout == b"--flag"
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+if not __debug__:
+    parser.error("this probe requires Python assertions, run without -O")
+parser.add_argument("blush", type=Path)
+parser.add_argument("bbat", type=Path)
+args = parser.parse_args()
+shell, viewer = (str(p.resolve(strict=True)) for p in (args.blush, args.bbat))
+signal.signal(signal.SIGALRM, expired)
+sgr = re.compile(rb"\033\[[0-9;:]*m")
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp).resolve()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), BLUSH_HOME=str(root / "state"),
+               TERM="xterm-256color", LESSHISTFILE="-", LESSCHARSET="utf-8",
+               LC_ALL="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8")
+    plain = [viewer, "-p", "--paging=never"]
+    snippets = {
+        "small.blood": '// VIEWSTART café\nlet raw = r#"$raw"#\nlet label = "$raw"\n// unfinished\nlet x = "',
+        "small.sh": "# VIEWSTART 雪\ncat <<'END'\n$x\nEND\necho \"$(date)\"\n# comment\nx='",
+    }
+    for name, source in snippets.items():
+        (root / name).write_text(source)
+        command = plain + (["-l", "bash"] if name.endswith(".sh") else []) + ["--", name]
+        control, _, _ = attached(["cat", name])
+        shown, _, _ = attached(command)
+        assert sgr.search(shown) and sgr.sub(b"", shown) == control
+        assert attached(command, NO_COLOR="1")[0] == control
+        assert attached(command, TERM="dumb")[0] == control
+
+    source = b"// VIEWSTART " + b"X" * 34
+    (root / "wide.blood").write_bytes(source + b"\n")
+    wrapped, _, _ = attached(plain + ["--wrap=character", "--terminal-width", "16", "wide.blood"])
+    rows = sgr.sub(b"", wrapped).splitlines()
+    assert b"".join(rows) == source and max(map(len, rows)) == 16
+    (root / "controls.blood").write_bytes(b"// VIEWSTART\tname\x0cend\x1b[31mColor\x1b[0m\n")
+    shown, _, _ = attached(plain + ["-A", "controls.blood"])
+    assert "␌end␛[31mColor␛[0m" in sgr.sub(b"", shown).decode()
+
+    # Split one UTF-8 scalar across 64 KiB in both a file and a pipe.
+    split = b"// " + b"a" * (65535 - 3) + "雪\n".encode()
+    (root / "split.blood").write_bytes(split)
+    render = plain + ["--color=always", "--wrap=never", "-l", "blood"]
+    file = subprocess.check_output([*render, "split.blood"], env=env, cwd=root, timeout=5)
+    pipe = subprocess.check_output([*render, "-"], env=env, cwd=root, input=split, timeout=5)
+    assert file == pipe and sgr.sub(b"", pipe) == split
+
+    cases = {
+        "cat": ["cat"],
+        "bbat": plain + ["--"],
+        "less": ["less", "-R"],
+        "bbat-less": [viewer, "-p", "--paging=always", "--pager", "less -R", "--"],
+    }
+    sample = b"// VIEWSTART\n" + b"let user = 42           // comment\n" * 32768 + b"// TARGETWORD FOUNDMARK\n"
+    (root / "large.blood").write_bytes(sample)
+    results = {name: [] for name in cases}
+    memory = {}
+    for i in range(10):
+        for name in reversed(cases) if i % 2 else cases:
+            paged = name.endswith("less")
+            output, readings, rss = attached(cases[name] + ["large.blood"], pager=paged,
+                                             search=paged and i != 0, sample_memory=i == 1)
+            if i == 1:
+                memory[name] = rss
+            if paged and i == 0:
+                assert b"FOUNDMARK" not in output
+                # less emits SGR resets even without color. Require a real
+                # foreground color on the first source comment.
+                color = re.search(rb"\033\[[0-9;]*38;5;[0-9]+m// VIEWSTART", output)
+                assert bool(color) == (name == "bbat-less"), output[:250]
+            if not paged:
+                assert bool(sgr.search(output)) == (name == "bbat")
+                assert sgr.sub(b"", output) == sample.replace(b"\n", b"\r\n")
+            if i >= 2:
+                results[name].append(readings)
+            del output
+    check_captures()
+    print("Blood and Bash color, wrapping, paging, raw captures and retries passed.", file=sys.stderr)
+    for name, samples in results.items():
+        first, full = zip(*samples)
+        print(name, "median ms to first line / exit", round(median(first) / 1e6, 3),
+              round(median(full) / 1e6, 3), "first view RSS KiB", memory[name], file=sys.stderr)
+    print(json.dumps(dict(system=platform.platform(), arch=platform.machine(), bytes=len(sample),
+                          viewer_bytes=os.stat(viewer).st_size, shell_bytes=os.stat(shell).st_size,
+                          fields=["first_ns", "exit_ns"], leader_rss_kib=memory, samples=results)))

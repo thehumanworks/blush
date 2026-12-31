@@ -33,6 +33,24 @@ jobs:
           mkdir "$RUNNER_TEMP/screen test"
           tar -xzf "$RUNNER_TEMP"/blush-dist/*.tar.gz -C "$RUNNER_TEMP/screen test" --strip-components=1
           python3 tests/wrapping.py "$RUNNER_TEMP/screen test/blush"
+      - name: Check the optional source viewer when its probe or setup changes
+        if: github.event_name != 'workflow_dispatch'
+        timeout-minutes: 5
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git diff --quiet "$BEFORE" HEAD -- scripts/bench-viewer scripts/fetch-blood-macos .github/workflows/check.yml; then
+            exit 0
+          fi
+          revision=c3b7430d145ebedb7248e0b92a86780d14c8c211
+          source_dir="$RUNNER_TEMP/viewer-source"
+          git init -q "$source_dir"
+          git -C "$source_dir" fetch --depth=1 https://github.com/anomalyco/blood.git "$revision"
+          git -C "$source_dir" checkout --detach "$revision"
+          ./scripts/fetch-blood-macos "$RUNNER_TEMP/viewer-compiler"
+          (cd "$source_dir" && "$RUNNER_TEMP/viewer-compiler/blood" build bbat.main -o "$RUNNER_TEMP/bbat")
+          less --version
+          python3 scripts/bench-viewer "$RUNNER_TEMP/screen test/blush" "$RUNNER_TEMP/bbat"
       - name: Compare pinned builds when the paired benchmark changes
         if: github.event_name == 'push'
         timeout-minutes: 10

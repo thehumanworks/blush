@@ -37,13 +37,7 @@ build_dir=$(cd "$build_dir" && pwd -P)
 export TMPDIR="$build_dir"
 export MACOSX_DEPLOYMENT_TARGET=15.0
 toolchain="$build_dir/blood"
-mkdir "$toolchain"
-(
-    cd "$toolchain"
-    curl -fLsS --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz
-    echo '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  blood.tar.gz' | shasum -a 256 -c -
-    tar -xzf blood.tar.gz
-)
+./scripts/fetch-blood-macos "$toolchain"
 original_path=$PATH
 export PATH="$toolchain:$PATH"
 binary="$build_dir/blush"

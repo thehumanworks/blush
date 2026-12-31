@@ -211,6 +211,22 @@ Programs that ignore hangup can survive. A second attachment requires the
 first to finish. This mode requires all three terminal descriptors. It does
 not accept `--json`, `--timeout-ms`, `--id`, pipelines or background execution.
 
+### Read highlighted source
+
+With [Blood’s optional bbat](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bbat)
+on PATH, give it the terminal to highlight a Blood file or page through
+a shell script. Press `/` to search in `less` and `q` to quit.
+
+```sh
+./blush interact -- bbat -p --paging=never -- main.blood
+./blush interact -- bbat -p -l bash --paging=always --pager 'less -R' -- scripts/build-macos
+```
+
+Use `-A` to make control characters visible, or set `NO_COLOR=1` to
+disable automatic color. Blush leaves `cat` and `less` on your PATH alone.
+For agent input, use `cat` and its saved output. A viewer can insert style
+codes, expand tabs or change line breaks. See the [viewer comparison](docs/benchmarks.md#reading-source-in-the-terminal).
+
 ## A shell you can script
 
 | Invocation | Behavior |

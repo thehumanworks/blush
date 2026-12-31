@@ -216,7 +216,8 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>With Blood’s optional <a href="https://github.com/anomalyco/blood/tree/v0.0.28/apps/bbat">bbat</a> on your PATH, display a Blood file directly or page through a shell script with Bash highlighting in <code>less</code>. Press <kbd>q</kbd> to leave the pager.</p>
       <pre><code>./blush interact -- bbat -p --paging=never -- main.blood
 ./blush interact -- bbat -p -l bash --paging=always --pager 'less -R' -- scripts/build-macos</code></pre>
-      <p>Use <code>cat</code> for raw bytes in pipelines and saved output. These viewers run separately from the shell and are optional.</p>
+      <p>In <code>less</code>, press <kbd>/</kbd> to search. Add <code>-A</code> to <code>bbat</code> to make control characters visible. Set <code>NO_COLOR=1</code> to disable automatic color.</p>
+      <p>Use <code>cat</code> for raw bytes in pipelines and saved output. A viewer can add style codes or change line breaks. Blush leaves command lookup unchanged. See the <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md#reading-source-in-the-terminal">viewer comparison</a>.</p>
     </section>
 
     <section id="jobs">
