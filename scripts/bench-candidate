@@ -6,6 +6,7 @@ case "$binary" in /*) ;; *) binary=$PWD/$binary ;; esac
 cd "$(dirname "$0")/.."
 "$binary" --version
 uname -smr
+python3 scripts/bench-launch "$binary"
 python3 scripts/bench "$binary" >/dev/null
 python3 scripts/bench "$binary" --redraw-only --samples 500 --warmup 20 >/dev/null
 python3 scripts/bench-rows "$binary"

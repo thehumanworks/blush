@@ -29,6 +29,42 @@ threshold is used to compare different hosts. The standalone `bench`
 script reports a null toolchain when Blood is absent and a null filesystem
 on macOS. History memory measurements use KiB on both platforms.
 
+## Starting a short command
+
+From a checkout with Python 3.11 and Clang, run
+`python3 scripts/bench-launch ./blush > launch.json`. Use
+`--state-dir DIR` to put the disposable homes on a specific filesystem.
+The working directory, tiny compiled child and effect log stay in a
+separate temporary directory. Both native archive checks run this probe.
+
+Each round shuffles ten cases with a fixed seed. The default is two
+warmup rounds followed by 20 measured rounds. The startup case reads
+the version. Cursor reads compare a fresh store with a reused empty
+store. The first durable job runs once in each of two new homes, one
+initialized beforehand by an untimed cursor read.
+
+For repeated work each case runs the same child four times per round.
+The control launches it directly. The other cases compare one Blush
+invocation per operation with a single script in both private and
+durable modes. Each durable case has its own growing history. Outside
+the timer the probe checks the launch count, status and byte counts,
+then reopens durable jobs and checks each saved output. Private commands
+must leave no home.
+
+The child reads the shared monotonic clock after writing stdout and
+before appending a timestamp to the effect log. The final interval
+includes that append, process exit, supervision and collecting the
+result. A script's interval between markers includes finishing one
+command and starting the next. To isolate filesystem work, compare the
+same command with a separate system call trace. Timings alone cannot
+assign that interval to a particular system call.
+
+Stdout retains the raw intervals in nanoseconds for each round. Stderr
+reports nearest-rank p50 and p95 across round means in milliseconds.
+For scripts, elapsed time is divided by the number of commands. The
+first and last marker intervals are per script. The p95 of round means
+does not measure the slowest individual launches.
+
 ## Generic x86-64 Linux packages
 
 For 0.1.0-rc.2-dev, a local comparison alternated 100 short-lived

@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Measure the same tiny effect directly, in a fresh shell and in a script."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import random
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def now():
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+
+def expired(_signal, _frame):
+    raise TimeoutError("launch probe exceeded 15 seconds")
+
+
+def invoke(command, env):
+    # A subprocess timeout can introduce polling sleeps at process exit.
+    signal.alarm(15)
+    try:
+        start = now()
+        data = subprocess.check_output(command, env=env, cwd=root, stdin=subprocess.DEVNULL)
+        return data, start, now()
+    finally:
+        signal.alarm(0)
+
+
+def cli(env, *words):
+    return invoke([binary, "--json", *words], env)[0]
+
+
+def require(ok, case):
+    if not ok:
+        raise RuntimeError(f"{case} produced an unexpected result")
+
+
+def probe(case, index):
+    single = case.endswith(("fresh", "empty"))
+    home = state / (f"{case}-{index}" if single else case)
+    env = dict(os.environ, HOME=str(root), XDG_STATE_HOME=str(root / "xdg"),
+               BLUSH_HOME=str(home), BLUSH_AS="probe")
+    effects.write_bytes(b"")
+    if case == "startup":
+        data, start, end = invoke([binary, "--json", "--version"], env)
+        require(json.loads(data)["version"] == version and not home.exists(), case)
+        return {"elapsed": [end - start]}
+    if case.startswith("cursor"):
+        data, start, end = invoke([binary, "--json", "home", "--cursor"], env)
+        require(json.loads(data) == {"cursor": 0} and home.exists(), case)
+        return {"elapsed": [end - start]}
+
+    if case == "durable-empty":
+        require(json.loads(cli(env, "home", "--cursor")) == {"cursor": 0}, case)
+
+    private = case.startswith("private")
+    script = case.endswith("script")
+    count = 1 if single else args.batch
+    command = [binary, "--json"]
+    if case == "direct":
+        command = ["./tick"]
+    else:
+        if private:
+            command.append("--private")
+        command.extend(["script", "batch.blush"] if script else ["run", "--", "./tick"])
+    runs = [invoke(command, env) for _ in range(1 if script else count)]
+    stamps = [item[0] for item in struct.iter_unpack("=Q", effects.read_bytes())]
+    require(len(stamps) == count and stamps == sorted(stamps), case)
+    for i, (_, start, end) in enumerate(runs):
+        require(start <= stamps[i] <= end and (not script or stamps[-1] <= end), case)
+    if case == "direct":
+        require(all(data == b"7\n" for data, _, _ in runs), case)
+    else:
+        reports = [json.loads(line) for data, _, _ in runs for line in data.splitlines()]
+        require(len(reports) == count, case)
+        for row in reports:
+            outcome = row if private else row["outcome"]
+            require(outcome["reason"] == "finished" and outcome["code"] == 0 and
+                    outcome["stdout_bytes"] == 2 and outcome["stderr_bytes"] == 0, case)
+        if private:
+            require(not home.exists(), case)
+        else:
+            # Reopen after the timed process has exited. Check both the
+            # ordered job receipts and every retained output byte.
+            jobs = json.loads(cli(env, "jobs"))[:count]
+            ids = [row["id"] for row in reports]
+            require([job["id"] for job in jobs] == ids[::-1] and len(set(ids)) == count, case)
+            require(all(job["phase"] == "Done" and job["code"] == 0 and
+                        job["reason"] == "finished" for job in jobs), case)
+            for row in reports:
+                require(not row["duplicate"] and row["phase"] == "Done", case)
+                output = invoke([binary, "output", str(row["id"])], env)[0]
+                require(output == b"7\n", case)
+    result = {"elapsed": [end - start for _, start, end in runs]}
+    if script:
+        result["to_first"] = [stamps[0] - runs[0][1]]
+        result["between"] = [b - a for a, b in zip(stamps, stamps[1:])]
+        result["after_last"] = [runs[0][2] - stamps[-1]]
+    else:
+        result["to_marker"] = [stamp - start for stamp, (_, start, _) in zip(stamps, runs)]
+        result["after_marker"] = [end - stamp for stamp, (_, _, end) in zip(stamps, runs)]
+    return result
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", nargs="?", default="./blush")
+parser.add_argument("--samples", type=int, default=20)
+parser.add_argument("--batch", type=int, default=4)
+parser.add_argument("--state-dir", type=Path, help="parent for disposable Blush homes")
+args = parser.parse_args()
+if args.samples < 1 or not 2 <= args.batch <= 16:
+    parser.error("use positive samples and 2 to 16 operations per batch")
+binary = Path(args.binary).resolve(strict=True)
+signal.signal(signal.SIGALRM, expired)
+cases = ["startup", "cursor-fresh", "cursor-warm", "direct", "private-loop",
+         "private-script", "durable-fresh", "durable-empty", "durable-loop", "durable-script"]
+measurements = {case: [] for case in cases}
+rng = random.Random(55)
+with tempfile.TemporaryDirectory(prefix="blush launch ") as directory, \
+     tempfile.TemporaryDirectory(dir=args.state_dir) as homes:
+    root = Path(directory).resolve()
+    state = Path(homes).resolve()
+    effects = root / "effects"
+    (root / "batch.blush").write_text("./tick\n" * args.batch)
+    source = Path(__file__).resolve().parents[1] / "tests/bench_child.c"
+    subprocess.run(["clang", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-Wno-unused-command-line-argument", source, "-o", root / "tick"], check=True)
+    version = json.loads(cli(dict(os.environ, HOME=directory, BLUSH_HOME=str(root / "info")), "--version"))["version"]
+    fs = ["stat", "-f", "-c", "%T", state] if sys.platform == "linux" else [root / "tick", state]
+    meta = dict(version=version, system=platform.system(), arch=platform.machine(), batch=args.batch,
+                samples=args.samples, unit="ns", warmups=2, seed=55,
+                filesystem=subprocess.check_output(fs, text=True).strip())
+    for index in range(args.samples + 2):
+        rng.shuffle(cases)
+        for case in cases:
+            sample = probe(case, index)
+            if index >= 2:
+                measurements[case].append(sample)
+    for case, samples in measurements.items():
+        summary = {}
+        for key in samples[0]:
+            divisor = args.batch if key == "elapsed" and case.endswith("script") else len(samples[0][key])
+            values = sorted(sum(s[key]) / divisor for s in samples)
+            summary[key] = [round(values[math.ceil(len(values) * p) - 1] / 1e6, 3) for p in (.50, .95)]
+        print(case, "batch means p50/p95 ms", json.dumps(summary), file=sys.stderr)
+    print(json.dumps(dict(meta=meta, measurements=measurements), separators=(",", ":")))
