@@ -244,15 +244,17 @@ priv fn complete_edit(mut edit: Editor, session: Session, color: bool) -> str ne
 }
 
 priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str>, status: u8, color: bool, ansi: bool, mut notices: ChangeReader) -> Option<str>
-    needs { std.sys.Tty, std.sys.Stdio, std.sys.Fs, Native } fails { std.sys.IoError } {
+    needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
     let edit = Editor {}
     let input = std.bytes.Bytes.new()
     let previous = PromptFrame {}
+    let tmux = ansi && std.sys.Env.var("TMUX") is .Some(_) && std.sys.Env.var("TMUX_PANE") is .Some(_)
     let action = EditAction.Editing
     loop {
         let size = std.sys.Tty.winsize(fd)?
         let cols = if size.cols == 0 { 80u64 } else { size.cols.to_u64() }
         let rows = if size.rows == 0 { 24u64 } else { size.rows.to_u64() }
+        if tmux { reflow_tmux(mut previous, cols) }
         let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous)
         std.sys.Stdio.write_out(screen)?
         match action {
@@ -304,7 +306,9 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                 let notice = if lost { "notifications unavailable · run home" }
                              else { refresh_notices(mut notices, session) }
                 if !notice.is_empty() {
-                    let clear = erase_prompt(mut previous, ansi, if current.cols == 0 { 80u64 } else { current.cols.to_u64() })
+                    let width = if current.cols == 0 { 80u64 } else { current.cols.to_u64() }
+                    if tmux { reflow_tmux(mut previous, width) }
+                    let clear = erase_prompt(mut previous, ansi, width)
                     let badge = if color { "$RED•$RESET" } else { "•" }
                     std.sys.Stdio.write_out("$clear$badge $notice\r\n")?
                     break

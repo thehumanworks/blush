@@ -138,6 +138,30 @@ with tempfile.TemporaryDirectory(prefix="blush-wrapping-") as root:
         tmux("send-keys", "C-u")
         expect(width=12)
         resize(16)
+
+        tmux("send-keys", "-l", "echo b")
+        submit("echo b", "out", "b\n")
+        # Here the glyph already starts its own row. tmux reflows a
+        # 12-cell row beginning with 雪 into two rows when shrinking.
+        tmux("send-keys", "-l", "0123456789012雪abcdefghij")
+        expect_screen(transcript + ["❯ 0123456789012", "雪abcdefghij"], (12, len(transcript) + 1))
+        resize(12)
+        expect_screen(transcript + ["❯ 0123456789", "012雪abcdefg", "hij"], (3, len(transcript) + 2))
+        tmux("send-keys", "C-u")
+        expect(width=12)
+        resize(16)
+
+        # The cursor is immediately before a wide glyph that tmux
+        # temporarily pushes to a new row while reflowing the old draft.
+        tmux("send-keys", "-l", "雪" * 7)
+        tmux("send-keys", "-N", "4", "Left")
+        expect_screen(transcript + ["❯ " + "雪" * 7], (8, len(transcript)))
+        resize(12)
+        expect_screen(transcript + ["❯ " + "雪" * 5, "雪雪"], (8, len(transcript)))
+        tmux("send-keys", "C-a", "C-k")
+        expect(width=12)
+        resize(16)
+
         tmux("send-keys", "-l", start + tail)
         tmux("send-keys", "-N", str(len(tail)), "Left")
         expect(start + tail, len(start))

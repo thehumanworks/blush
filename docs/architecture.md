@@ -50,6 +50,12 @@ terminal auto-wrap at each prompt without modifying program output.
 The [narrow terminal test](../tests/wrapping.py) checks rendered rows, cursor
 position and scrollback separately from the captured bytes.
 
+When tmux changes width it counts the padding cells of wide glyphs again
+during reflow. Blush accounts for those cells only when locating the old
+frame in a tmux pane. The new draft always uses normal display widths.
+If a terminal has already moved rows into scrollback before reporting a
+resize, the editor can only repaint the rows still on screen.
+
 ## Terminal ownership
 
 `interact.blood` selects an explicit foreground-only path. On Linux the

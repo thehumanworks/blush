@@ -157,3 +157,14 @@ test "a dumb terminal can append rows without repeating the whole draft" {
     let left = redraw(edit, "/long/path", 0, false, false, 8, 4, .Editing, mut frame)
     assert left == "\rgh\x08"
 }
+
+test "tmux reflow counts padding only on resize and up to the cursor" {
+    let frame = PromptFrame {}
+    let edit = Editor { text: "a雪b雪c", cursor: 4 }
+    let _ = redraw(edit, "雪", 0, false, true, 16, 8, .Editing, mut frame)
+    reflow_tmux(mut frame, 16)
+    assert frame.col == 8 && frame.widths[0] == 12
+    reflow_tmux(mut frame, 12)
+    assert frame.col == 10 && frame.widths[0] == 16
+    assert erase_prompt(mut frame, true, 12).starts_with("\r\x1b[K")
+}
