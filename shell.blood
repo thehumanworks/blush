@@ -59,7 +59,8 @@ priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> 
             .Job => {
                 return builtin(mut session, opts, ["inspect", first[0].clone()])?
             }
-            .Saved if !opts.ephemeral => {
+            .Saved => {
+                if opts.ephemeral { fail Problem { error: "private_job_only" } }
                 let addr = first[0]
                 let id = number(addr[1..addr.len() - 4])?
                 let stream = addr[addr.len() - 3..].clone()

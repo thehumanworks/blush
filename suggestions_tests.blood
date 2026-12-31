@@ -31,6 +31,22 @@ test "quoted words never turn into special shell operations on Tab" {
     }
 }
 
+test "reported stream references round trip through completion and the parser without a home" {
+    provide { std.sys.MemFs } {
+        for id in [1u64, 42, std.u64.MAX] {
+            let prefix = "%$id."
+            let result = suggest(no_state(), prefix, prefix.len(), false)?
+            assert result.items.len() == STREAMS.len()
+            for i in 0..STREAMS.len() {
+                let value = result.items[i].value
+                assert value == stream_ref(id, STREAMS[i])
+                let parsed = inspect_line(value)
+                assert parsed.diagnostic is .None && parsed.line.words[0][0].kind == .Saved
+            }
+        }
+    }
+}
+
 test "a filename suggestion cannot add stages, job references or arguments" {
     verify.property(seed: 17, trials: 256) { mut t =>
         let alphabet: Vec<str> = [" ", "a", "雪", "é", "🪻", "'","|", "&", "#", "\\", "(", "$$", "*", "@lin", "%1.err"]

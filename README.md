@@ -71,16 +71,24 @@ A program can ask for the same information. These calls work offline and
 never run the command under inspection.
 
 ```sh
+./blush --json --help
+./blush --json describe refs
 ./blush --json describe output
+./blush --json complete '%41.'
 ./blush --json complete 'output %1 '
 ./blush --json complete --local 'inspect %'
 ```
 
-`describe` without a name returns the versioned catalog. By default,
-`complete` consults only that catalog and the parser. `--local` also allows
+On `main`, `--json` by itself or with `--help` returns a short overview.
+`describe` without a name returns the versioned catalog. `help refs`
+explains the syntax behind a job report's `out` and `err` fields.
+By default, `complete` consults only the catalog and parser. For example,
+`%41.` offers `%41.out` and `%41.err` even before you create a home. `--local` also allows
 directory listings, recent jobs, live jobs and pending message IDs. Tab uses
-local context, with no saved-state lookups in private mode. Directory reads
-happen on explicit completion. The candidate list is capped at 24 entries.
+local context, with no saved-state lookups in private mode. For an exact
+`%41.` prefix, local completion checks that job's retained files even
+when the job has scrolled off the recent list. Directory reads happen
+on explicit completion. The candidate list is capped at 24 entries.
 Use `more` to detect omitted choices. Apply an item's `value` directly to
 the indicated half-open UTF-8 byte range. Filenames are already quoted for
 Blush. The first Git subcommands are a static example, and undescribed
@@ -306,6 +314,51 @@ Keep the cursor specific to the home and identity. Only the most recent
 cursor is ahead of this home. In either case, get a fresh cursor **before**
 reading `home` and `inbox`, then resume from that cursor. A home upgraded
 from an older build starts at zero with no events for earlier activity.
+
+## Follow a job report
+
+On `main`, start with the JSON result of a durable command, `inspect ID`
+or `wait ID`. Here's how an agent can share a filtered error without
+guessing IDs. Run this Python example from a checkout with a fresh
+`BLUSH_HOME`. It expects a failing build and sends an excerpt to `lin`.
+
+```python
+import json, subprocess
+
+def blush(*args, status=0):
+    result = subprocess.run(["./blush", "--json", *args], capture_output=True)
+    assert result.returncode == status, result.stderr
+    return json.loads(result.stdout)
+
+build = blush("-c", "printf src | sh -c 'cat >&2; exit 17' | cat", status=17)
+for step, result in zip(build["pipeline"], build["outcome"]["stages"], strict=True):
+    if result["kind"] != "exit" or result["value"] != 0:
+        print(step["stage"], step["program"], result)
+
+if build["err"]["state"] == "eof":
+    excerpt = blush("-c", build["err"]["ref"] + " | tail -n 10")
+    assert excerpt["source"] == build["err"]["ref"]
+    blush("-c", excerpt["out"]["ref"] + " | @lin 'Review this failure'")
+```
+
+The first report identifies `sh` as stage 2. The filter creates a second
+job. The message points to that job's stdout, and its `source` leads
+back to the first job's stderr. Inspecting or sharing a saved reference
+doesn't rerun either command. Only insert Blush-generated references into
+shell source. Pass arbitrary data as arguments.
+
+- `out.ref` and `err.ref` are ready to use with `-c`. Their `state` describes
+  retention when Blush made the report. `eof` means the saved stream is
+  complete, even when empty. Check `outcome.stdout_bytes` and
+  `outcome.stderr_bytes` for sizes. `stdout_redirected` records a requested
+  file redirect. An earlier launch failure can leave the file untouched.
+- `pipeline` gives the one-based stage number and program label in the
+  order of `outcome.stages`. `program` remains the first label. Labels use
+  at most 96 bytes of the executable name plus an optional ellipsis.
+  Arguments, redirect paths and output bytes stay out of the report.
+- `source` is the input reference or `null`. `outcome` can be `null` while
+  a job is running or when the outcome is unknown. Private runs return
+  only the outcome. `jobs` remains a compact array of summaries.
 
 ## Jobs and saved bytes
 

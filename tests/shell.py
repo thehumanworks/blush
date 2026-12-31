@@ -224,6 +224,7 @@ sys.exit(17)
         assert data == (bytes(range(256)) * 257)[offset % 256:offset % 256 + expect]
         assert record["state"] == ("eof" if offset + expect == size else "more")
     big = run("run", "--", "head", "-c", 9 << 20, "/dev/zero")
+    assert big["out"]["state"] == "gap" and big["err"]["state"] == "eof"
     cap = 8 << 20
     last, data = page(big["id"], cap - 8)
     assert last["state"] == "gap" and data == bytes(8) and last["total"] == 9 << 20
@@ -241,6 +242,7 @@ def supervision():
         for _ in range(4):
             jobs.append(run("start", "--", "sleep", "8")["id"])
         wait_for(lambda: all(run("inspect", job)["phase"] == "Running" for job in jobs))
+        assert run("inspect", jobs[0])["out"]["state"] == "live"
         # No launch reservation has been granted. Losing the submitter is
         # safely distinguishable from losing a supervisor after reservation.
         pending = subprocess.Popen(
@@ -259,6 +261,7 @@ def supervision():
         assert run("inspect", queued)["phase"] == "Queued"
         assert run("cancel", queued)["phase"] == "Cancelled"
         assert run("wait", queued, code=130)["outcome"] is None
+        assert run("inspect", queued)["err"]["state"] == "unavailable"
         assert page(queued)[0]["state"] == "unavailable"
         for _ in range(16):
             jobs.append(run("start", "--", "touch", marker)["id"])
@@ -292,6 +295,7 @@ def supervision():
                    for e in page_data["events"]), page_data
     lost = run("wait", job, code=125)
     assert lost["phase"] == "Unknown" and lost["outcome"] is None
+    assert lost["out"]["state"] == lost["err"]["state"] == "unknown"
     assert page(job)[0]["state"] == "unknown"
     again = run(*args)
     assert again["duplicate"] and again["id"] == job and again["phase"] == "Unknown"
@@ -308,6 +312,8 @@ def retention():
     # The oldest capture is needed as stdin for the next admission.
     for _ in range(62):
         run("run", "--", "true")
+    streams = run("complete", "--local", f"%{first}.")["items"]
+    assert [s["value"] for s in streams] == [f"%{first}.out", f"%{first}.err"]
     derived = ("--id", "derived", "-c", f"%{first}.out | cat")
     assert run(*derived, raw=True).stdout == b"first"
     assert page(second)[0]["state"] == "expired" and not suffix.exists()
@@ -316,6 +322,8 @@ def retention():
     assert run("-c", f"%{second}.out | @bob new", code=1)["error"] == "expired"
     run("run", "--", "true")
     assert page(first)[0]["state"] == "expired"
+    assert run("inspect", first)["out"] == {"ref": f"%{first}.out", "state": "expired"}
+    assert not run("complete", "--local", f"%{first}.")["items"]
     assert run(*derived)["duplicate"]
     assert run("-c", f"%{first}.out | cat", code=1)["error"] == "expired"
     assert run("--id", "first", "run", "--", "printf", "first")["duplicate"]

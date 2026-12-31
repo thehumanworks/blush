@@ -49,7 +49,7 @@ priv fn summary(job: Job) -> JobSummary {
         .Some(result) => .Some(result.reason.clone()),
         .None => .None,
     }
-    let program = job_program(job.plan)
+    let program = stage_program(job.plan.stages[0])
     JobSummary { id: job.id, owner: job.owner.clone(), program, phase: job.phase, code, reason }
 }
 
@@ -59,7 +59,11 @@ priv fn load_job(mut db: kv.KvDb, home: str, id: u64) -> Job
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let .Some(bytes) = db.get("job/$id")? else { fail Problem { error: "job_not_found" } }
     let job = std.json.decode_bytes<Job>(bytes) catch { _ => fail kv.Error.Corrupt }
-    if job.id != id || job.plan.stages.is_empty() || job.plan.stages[0].is_empty() { fail kv.Error.Corrupt }
+    if job.id != id || job.plan.stages.is_empty() || job.plan.stages.len() > MAX_STAGES { fail kv.Error.Corrupt }
+    for stage in job.plan.stages {
+        if stage.is_empty() || stage[0].is_empty() { fail kv.Error.Corrupt }
+    }
+    if job.plan.source is .Some(saved) && !STREAMS.contains(saved.stream) { fail kv.Error.Corrupt }
     if job.outcome is .Some(old) && setup_failed(old.reason) && old.stderr_bytes == 0 {
         let result = old.clone()
         capture_launch_error(job_dir(home, id), job.plan, mut result)?

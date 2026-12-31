@@ -20,8 +20,12 @@ priv fn stream_total(job: Job, stream: str) -> Option<u64> {
     if stream == "out" { .Some(result.stdout_bytes) } else { .Some(result.stderr_bytes) }
 }
 
+priv const STREAMS: Vec<str> = ["out", "err"]
+
+priv fn stream_ref(id: u64, stream: str) -> str { "%$id.$stream" }
+
 priv fn check_stream(stream: str) fails { Problem } {
-    if stream != "out" && stream != "err" { fail Problem { error: "invalid_stream" } }
+    if !STREAMS.contains(stream) { fail Problem { error: "invalid_stream" } }
 }
 
 priv fn stream_path(home: str, id: u64, stream: str) -> str fails { Problem } {

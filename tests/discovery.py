@@ -31,6 +31,20 @@ with tempfile.TemporaryDirectory() as directory:
                PATH=directory + ":" + os.environ["PATH"])
     (root / "git").write_text("#!/bin/sh\ntouch invoked\n")
     (root / "git").chmod(0o755)
+    intro = call()
+    assert intro == call("--help") and intro["version"] == call("--version")["version"]
+    assert "plaintext" in intro["storage"] and "--private" in intro["options"]
+    assert intro["commands"] == [s["name"] for s in call("describe") if s["kind"] != "external"]
+    assert call("describe", "refs") == call("help", "%41.err") == call("help", "@lin")
+    assert values("help ref") == ["refs"] and "refs" not in values("ref")
+    problem = call("-c", "%41.err | tail | @lin", code=1)
+    assert problem["error"] == "invalid_reference" and "out.ref" in problem["hint"]
+    assert call("--private", "-c", "%1.out | cat", code=1)["error"] == "private_job_only"
+    assert "err.ref" in call("describe", "inspect")["output"]
+    assert "launch_error" in call("describe", "stderr")["summary"]
+    assert values("%41.") == ["%41.out", "%41.err"]
+    assert values("%41.o") == values("%0041.o") == ["%41.out"]
+    assert not values("%") and not values("%1.s") and not values(f"%{2**64}.")
     for name in ["git", "output", "reply"]:
         spec = call("describe", name)
         assert spec == call("help", name)
@@ -76,7 +90,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert values("inspect %", local=True) == [f"%{job}"]
     assert values(f"%{job}.e", local=True) == [f"%{job}.err"]
     assert values(f"\\%{job}.e", local=True) == []
-    assert values(f"%{job}.e") == []
+    assert values(f"%{job}.e") == [f"%{job}.err"]
     call("send", "reader", "review", "null")
     assert values("reply re", local=True) == ["review"]
     assert not values("reply re") and call("home")["pending"] == ["review"]

@@ -16,6 +16,7 @@ Blush  •  a shell for coding agents
   blush [options] -c 'COMMAND | COMMAND &' [ARG...]
   blush --version                           show the installed version
   blush help [NAME] | describe [NAME]       discover arguments, examples and effects
+  blush help refs                           read, filter and share saved streams
   blush complete [--local] LINE             ask for the same suggestions as Tab
   blush parse LINE [ARG...]                 inspect syntax without execution
   blush script FILE [ARG...]                one command per line
@@ -34,7 +35,8 @@ Options before the command
   --timeout-ms N    stop the pipeline after N milliseconds
   --private         foreground only, keep no record
 
-In the prompt, %41 inspects job 41. Read %41.err or pipe it to tail or @lin.
+%41 inspects job 41. Use out.ref (%41.out) for stdout and err.ref (%41.err)
+for stderr in the prompt or with -c. Pipe either to a command or directly to @lin.
 BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.
 Jobs save arguments and output in plaintext by default.
 """
@@ -117,8 +119,17 @@ priv fn mail(home: str, who: str, args: Vec<str>) -> str
     dispatch(mut store.db, who, args)?
 }
 
+@derive(std.Json)
+priv struct Guidance { error: str, hint: str }
+
 priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(std.json.encode(problem))
+    let hint = match problem.error {
+        "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
+        "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
+        _ => "",
+    }
+    if hint.is_empty() { std.sys.Stdio.eprintln(std.json.encode(problem)) }
+    else { std.sys.Stdio.eprintln(std.json.encode(Guidance { error: problem.error.clone(), hint })) }
     1
 }
 
@@ -171,9 +182,13 @@ priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let opts = options(mut args)?
-    let interactive = args.is_empty() && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    let interactive = args.is_empty() && !opts.json && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
     if !interactive && (args.is_empty() || args[0] == "--help") {
-        std.sys.Stdio.write_out(render(HELP, true, opts.json))?
+        if opts.json {
+            emit(std.json.encode(overview()), true)?
+            return 0
+        }
+        std.sys.Stdio.write_out(render(HELP, true, false))?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {

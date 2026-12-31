@@ -14,6 +14,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Linux adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood) |
+| Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
 | Retention and byte windows | [output](../output.blood) | [retention and cursor tests](../tests/shell.py) |
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Linux adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
@@ -166,6 +167,17 @@ Run `nix develop -c ./scripts/check` for the full check. During development,
 the job model. For a behavior change, add a counterexample or regression at
 the smallest boundary that exhibits it, then exercise the real shell. Use a
 temporary private home for manual tests.
+
+## Job reports
+
+`reports.blood` derives a view from the saved plan, outcome and current
+capture lengths. Program labels are bounded and ordered exactly like the
+stage outcomes. References use an unsigned job ID and a known stream.
+A report can describe its input without copying command arguments or
+reading output bytes. Availability can change between calls. Keep it out
+of request equality and persisted records. A metadata read failure yields
+`unknown` on that stream so it cannot hide a completed command's status.
+Actual byte reads still check retention. Older jobs use the same view.
 
 ## Command discovery
 

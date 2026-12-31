@@ -76,6 +76,13 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
         result.more = page.more
         return
     }
+    // An exact reference may outlive the recent-jobs index. Probe just
+    // that record, even if thousands of other jobs have since finished.
+    if result.expected == "reference" && prefix.contains(".") {
+        let .Some((id, key)) = stream_prefix(prefix) else { return }
+        if store.db.contains("job/$id")? { suggest_streams(mut result, key, id, session.home)? }
+        return
+    }
     let ids = indexed_ids(store.db, "recent/", 16)?
     for id in indexed_ids(store.db, "live/", 20)? { if !ids.contains(id) { ids.push(id) } }
     for id in ids {
@@ -85,14 +92,29 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
             if value.starts_with(prefix) { offer(mut result, value, "job", "inspect or control") }
         } else {
             if tag.starts_with(prefix) { offer(mut result, tag, "job", "inspect") }
-            for stream in ["out", "err"] {
-                let value = "$tag.$stream"
-                if value.starts_with(prefix) && std.sys.Fs.exists(stream_path(session.home, id, stream)?)? {
-                    offer(mut result, value, "stream", if stream == "out" { "stdout" } else { "stderr" })
-                }
-            }
+            suggest_streams(mut result, prefix, id, session.home)?
         }
         if result.more { break }
+    }
+}
+
+// A caller who already has a job number can discover the grammar without
+// opening a home. Only --local enumerates saved jobs and checks retention.
+priv fn stream_prefix(prefix: str) -> Option<(u64, str)> {
+    let end = 1u64
+    while end < prefix.len() && std.text.is_ascii_digit(prefix.byte(end)) { end += 1 }
+    if end == 1 || end == prefix.len() || prefix.byte(end) != '.' { return .None }
+    let id = number(prefix[1..end]) catch { Problem { .. } => return .None }
+    .Some((id, "%$id${prefix[end..]}"))
+}
+
+priv fn suggest_streams(mut result: Suggestions, prefix: str, id: u64, home: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    for stream in STREAMS {
+        let value = stream_ref(id, stream)
+        if value.starts_with(prefix) && (home.is_empty() || std.sys.Fs.exists(stream_path(home, id, stream)?)?) {
+            offer(mut result, value, "stream", if stream == "out" { "stdout" } else { "stderr" })
+        }
     }
 }
 
@@ -185,6 +207,10 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         if prefix.starts_with("%") && slot.stage == 0 {
             result.expected = "reference"
             if local { suggest_records(mut result, session, prefix)? }
+            else if stream_prefix(prefix) is .Some(pair) {
+                let (id, key) = pair
+                suggest_streams(mut result, key, id, "")?
+            }
         } else if prefix.contains("/") && local {
             suggest_files(mut result, session.cwd, prefix, false)?
         } else {
@@ -211,6 +237,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         let arg = spec.arguments[std.num.min(index, last)]
         result.expected = arg.name.clone()
         if arg.name == "name" {
+            if REFERENCES.name.starts_with(prefix) {
+                offer(mut result, REFERENCES.name, REFERENCES.kind, REFERENCES.summary)
+            }
             for item in COMMANDS {
                 if item.name.starts_with(prefix) { offer(mut result, item.name, item.kind, item.summary) }
             }

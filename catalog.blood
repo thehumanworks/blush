@@ -24,6 +24,35 @@ priv struct CommandSpec {
 }
 
 priv const JOB_ARG: ArgumentSpec = ArgumentSpec { name: "job" }
+priv const REFERENCES: CommandSpec = CommandSpec {
+    name: "refs", kind: "syntax",
+    summary: "Inspect %41 or read its stdout with %41.out and stderr with %41.err. Pipe a complete stream to a command or directly to @peer with an optional quoted note.",
+    input: "a saved reference in the prompt or a -c line",
+    output: "A bare stream reads bytes or a JSON window. A filter creates a new job. Share its out.ref in a second command. A direct send returns a message receipt.",
+    effects: ["read capture", "execute filter or send reference when piped"],
+    example: "%41.err | @lin 'Check this failure'",
+}
+
+// Keep first contact small. The full catalog is available via describe without a name.
+// The command list is derived from the parser catalog.
+@derive(std.Json)
+priv struct Overview {
+    schema_version: u64 = 1, name: str = "blush", version: str = VERSION,
+    usage: str = "blush [OPTIONS] COMMAND [ARG...]",
+    options: Vec<str> = ["--json", "--id KEY", "--timeout-ms N", "--private"],
+    storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
+    identity: str = "BLUSH_AS selects the local mailbox.",
+    discovery: str = "Use describe NAME for arguments and effects, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
+    commands: Vec<str> = [],
+}
+
+priv fn overview() -> Overview {
+    let result = Overview {}
+    for spec in COMMANDS {
+        if spec.kind != "external" { result.commands.push(spec.name.clone()) }
+    }
+    result
+}
 priv const MESSAGE_ARG: ArgumentSpec = ArgumentSpec { name: "message" }
 priv const NAME_ARG: ArgumentSpec = ArgumentSpec { name: "name", required: false }
 priv const EXTRA_ARGS: ArgumentSpec = ArgumentSpec { name: "arg", required: false, variadic: true }
@@ -35,23 +64,23 @@ priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
 // a redraw needs neither allocation nor a probe of the filesystem or PATH.
 priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "run", kind: "cli", summary: "Run a program with literal arguments.",
-        arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON result",
+        arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON job report with out.ref and err.ref, private runs return only the outcome",
         effects: ["execute program", "save job unless private"], example: "blush run -- printf hello" },
     CommandSpec { name: "start", kind: "cli", summary: "Start a detached job with closed input.",
-        arguments: LAUNCH_ARGS, output: "job receipt", effects: ["execute program", "save job"],
+        arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
-    CommandSpec { name: "-c", kind: "cli", summary: "Run one line with the prompt grammar.",
+    CommandSpec { name: "-c", kind: "cli", summary: "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
     CommandSpec { name: "script", kind: "cli", summary: "Parse a file, then run each line until a failure.",
-        arguments: [ArgumentSpec { name: "file" }, EXTRA_ARGS], input: "UTF-8 file", output: "command results",
+        arguments: [ArgumentSpec { name: "file" }, EXTRA_ARGS], input: "UTF-8 file", output: "command results, JSON Lines with --json",
         effects: ["read file", "execute lines"], example: "blush script checks.blush" },
     CommandSpec { name: "parse", kind: "cli", summary: "Inspect syntax without executing the line.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], output: "syntax, diagnostics and cursor position",
         example: "blush parse 'echo hi | wc'" },
 
     CommandSpec { name: "grant", kind: "cli", summary: "Serve a read-only snapshot of one saved byte range until expiry.",
-        arguments: [JOB_ARG, ArgumentSpec { name: "stream", choices: ["out", "err"] },
+        arguments: [JOB_ARG, ArgumentSpec { name: "stream", choices: STREAMS },
                     ArgumentSpec { name: "offset" }, ArgumentSpec { name: "length" }, ArgumentSpec { name: "ttl_ms" }],
         input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
         effects: ["reconcile jobs", "read capture", "serve selected bytes", "audit on stderr"], example: "blush grant %41 err 0 128 60000" },
@@ -75,18 +104,19 @@ priv const COMMANDS: Vec<CommandSpec> = [
                     ArgumentSpec { name: "cursor", required: false }, ArgumentSpec { name: "timeout_ms", required: false }],
         output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs.",
-        output: "job summaries", effects: ["reconcile jobs"], example: "jobs" },
-    CommandSpec { name: "inspect", summary: "Show the current state of a job.",
-        arguments: [JOB_ARG], output: "job report", effects: ["reconcile jobs"], example: "inspect %41" },
+        output: "array of job summaries, use inspect ID for pipeline and stream details", effects: ["reconcile jobs"], example: "jobs" },
+    CommandSpec { name: "inspect", summary: "Pair pipeline programs with outcome.stages in order. Use stderr ID STAGE for one program. Follow source to the saved input.",
+        arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Use refs with -c or at the prompt.",
+        effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
     CommandSpec { name: "wait", summary: "Wait for a job and return its exit status.",
         arguments: [JOB_ARG], output: "job report", effects: ["reconcile jobs"], example: "wait %41" },
     CommandSpec { name: "cancel", summary: "Request cancellation of a job.",
         arguments: [JOB_ARG], output: "job report", effects: ["cancel job"], example: "cancel %41" },
-    CommandSpec { name: "stderr", summary: "Read the last 16 KiB of one program's stderr. Stage numbers start at 1.",
+    CommandSpec { name: "stderr", summary: "Read the last 16 KiB of one program's stderr. Stages start at 1. For launch_error use the job's err.ref instead.",
         arguments: [JOB_ARG, ArgumentSpec { name: "stage" }], output: "raw bytes or a JSON excerpt with offset and total",
         effects: ["reconcile jobs", "read capture"], example: "stderr %41 2" },
-    CommandSpec { name: "output", summary: "Read a byte window. Use tail for the last bytes. Defaults are out, offset 0 and limit 4096.",
-        arguments: [JOB_ARG, ArgumentSpec { name: "stream", required: false, choices: ["out", "err"] },
+    CommandSpec { name: "output", summary: "Read a byte window. Defaults are out, offset 0 and limit 4096. Use tail for the last bytes. Pipe complete streams with %41.out or %41.err.",
+        arguments: [JOB_ARG, ArgumentSpec { name: "stream", required: false, choices: STREAMS },
                     ArgumentSpec { name: "offset", required: false, hints: ["tail"] }, ArgumentSpec { name: "limit", required: false }],
         output: "raw bytes or JSON window with base64 data", effects: ["reconcile jobs", "read capture"],
         example: "output %41 err 0 4096" },
@@ -105,7 +135,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "ack", summary: "Acknowledge a message without replying.",
         arguments: [MESSAGE_ARG], output: "message receipt", effects: ["acknowledge mail"], example: "ack review" },
 
-    CommandSpec { name: "help", summary: "Show an overview or help for one command.",
+    CommandSpec { name: "help", summary: "Show command help. Use help refs for saved streams and handoffs.",
         arguments: [NAME_ARG], output: "help text or JSON descriptions", example: "help output" },
     CommandSpec { name: "describe", summary: "Describe one command or list the catalog.",
         arguments: [NAME_ARG], output: "versioned command descriptions", example: "describe git" },
@@ -132,6 +162,7 @@ priv fn is_builtin(name: str) -> bool {
 }
 
 priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
+    if name == "refs" || word_kind(name) != .Literal { return REFERENCES }
     for spec in COMMANDS {
         if spec.name == name { return spec.clone() }
     }
@@ -139,6 +170,7 @@ priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
 }
 
 priv fn command_usage(spec: CommandSpec) -> str {
+    if spec.kind == "syntax" { return "%JOB    %JOB.out    %JOB.err    %JOB.STREAM | @PEER [NOTE]" }
     if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | count]" }
     if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     let text = spec.name.clone()

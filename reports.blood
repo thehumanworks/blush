@@ -1,0 +1,45 @@
+namespace blush
+
+// References are addresses. Retention can change after the report is sent.
+// Keep observations out of the stored job and its retry identity.
+@derive(std.Json)
+priv struct StreamReport { ref: str, state: str }
+
+@derive(std.Json)
+priv struct Program { stage: u64, program: str }
+
+@derive(std.Json)
+priv struct Report {
+    id: u64, owner: str, program: str, phase: Phase, outcome: Option<Outcome>, duplicate: bool,
+    out: StreamReport, err: StreamReport, stdout_redirected: bool,
+    source: Option<str>, pipeline: Vec<Program>,
+}
+
+priv fn report_stream(dir: str, job: Job, stream: str) -> StreamReport needs { std.sys.Fs } {
+    let result = StreamReport { ref: stream_ref(job.id, stream), state: "unknown" }
+    // A failed stat must not replace a committed job result with an error.
+    let info = capture_info("$dir/$stream", job, stream) catch { std.sys.IoError { .. } => return result }
+    result.state = move info.state
+    result
+}
+
+priv fn emit_report(home: str, job: Job, duplicate: bool, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let tty = !json && std.sys.Stdio.is_tty(1)
+    let pipeline: Vec<Program> = []
+    for stage in job.plan.stages {
+        let program = stage_program(stage)
+        if tty { program = std.text.escape_term_hazards(program) }
+        pipeline.push(Program { stage: pipeline.len() + 1, program })
+    }
+    let source: Option<str> = .None
+    if job.plan.source is .Some(saved) { source = .Some(stream_ref(saved.job, saved.stream)) }
+    let dir = job_dir(home, job.id)
+    let report = Report {
+        id: job.id, owner: job.owner.clone(), program: pipeline[0].program.clone(), phase: job.phase,
+        outcome: job.outcome.clone(), duplicate, source, pipeline,
+        out: report_stream(dir, job, "out"), err: report_stream(dir, job, "err"),
+        stdout_redirected: !job.plan.files.output.is_empty(),
+    }
+    emit(std.json.encode(report), json)?
+}

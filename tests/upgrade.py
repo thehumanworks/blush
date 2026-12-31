@@ -124,6 +124,8 @@ print("built")
     finally:
         (root / "finish").touch()
     result = call("wait", job, code=17)
+    assert result["err"] == {"ref": f"%{job}.err", "state": "eof"}
+    assert [s["stage"] for s in result["pipeline"]] == list(range(1, len(errors) + 1))
     verify(job, request, result["outcome"], target, old)
     for binary in [target, old]:
         assert call("read", "after", binary=binary)["message"]["body"] == {"status": "watching"}
