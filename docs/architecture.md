@@ -13,6 +13,8 @@ lets a second shell inspect, read or send a result without launching it again.
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Interactive Bash and attached agents | [session](../session.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
+| Checkouts and independent homes | [cells](../cells.blood), [commands](../cell_commands.blood), [Git](../cell_git.blood), [team](../team.blood) | [parallel edits and receipt provenance](../tests/cells.py), [live playbook](../playbooks/cells.md) |
+| Guest execution | [common preflight](../isolation/checkout.py), [namespaces](../box/launch.py), [microVM](../vm/launch.py) | [real namespace drill](../box/check.py), [KVM drill](../vm/check.py) |
 | Peer presence and wakeups | [peers](../peers.blood), [await](../await.blood), [wait set](../job_wait.blood) | [selection property](../job_wait_tests.blood), [process tests](../tests/wait_any.py), [concurrent readers](../scripts/bench-peers) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
@@ -108,6 +110,32 @@ reach the nonblocking open before the identity check rejects it.
 vnodes and current journal and capture files. Re-arm after a directory
 change before reading again. In both backends the durable cursor and
 byte counts decide what is visible. No wakeup alone authorizes delivery.
+
+## Cell and team boundaries
+
+An independent checkout owns its own store. Joining it resolves the
+private home and registers the process under both its local and team
+label. The two registrations check their original device and inode on
+exec. A name and an instance identify a cell in one trusted team.
+Neither the instance nor presence authenticates a process.
+
+Cell creation reserves a name and then a base. No path acquires those
+locks in reverse order. The Git fetch uses an absolute local path,
+`--depth=1`, no tags, no submodule recursion and no `FETCH_HEAD`.
+The saved base and the writable checkout have separate object stores.
+Only the final rename makes a cell visible. Re-entry never calls
+checkout. [Review](cells.md#review-without-merging) builds a temporary
+index and checks the entire patch against the original commit. This
+guards against partial output and missing objects. It assumes a
+stationary work tree during review.
+
+For a team delivery, first check the team receipt, then read one
+complete local stage, then publish the copied bytes to the team. Each
+operation releases its store lock before the next one starts. A racing
+sender may win between the two team observations. The final insert
+rechecks identity inside the same transaction as ordinary mail. Once
+sent, reads and acknowledgements never follow a job number into another
+store. An attachment from outside a cell retains the older wire format.
 
 ## Notifications
 
@@ -616,10 +644,13 @@ uninterruptible sleep can extend elapsed time.
 explores three finite models. Tests require an exhaustive verdict and compare
 each reachable decision with production code.
 
-- The mailbox model covers seven states and 56 transitions. It replays each
+- The mailbox model covers 25 states and 275 transitions. It replays each
   transition against the dispatcher and KV engine on a memory filesystem.
   Rejected actions and duplicate receipts must leave the write sequence
   unchanged, including invalid Unicode in a send or reply.
+  An ordinary send and three cell origins share the same message ID
+  and bytes. Both the early receipt check and the insert must distinguish
+  a different cell or a new instance of the same one.
   Removing the pending check must allow two replies to win.
 - The job model covers 137 states and 1,396 transitions for one key, two
   callers, two workers, lost responses, conflicts, cancellation and recovery.
@@ -629,7 +660,9 @@ each reachable decision with production code.
 - The change reader model covers 13 states and 22 transitions for a visible
   publication, unrelated wakes and a deadline. The live output variant adds
   an explicit registration step and covers 17 states and 30 transitions.
-  Both exercise the production decision and require the counterexample
+  The filtered mail variant permits a publication without an updated
+  hint and requires a bounded recheck after a hidden write.
+  The original two variants exercise the production decision and require the counterexample
   `Check → Publish → Arm` when registration is delayed. They assume a
   functioning watch. [Workspace](../tests/change_wait.py) and [output](../tests/output_wait.py)
   fixtures exercise watch loss, independent readers, lock contention,

@@ -5,18 +5,32 @@ namespace blush
 @derive(Copy, Eq, Hash, Show)
 priv enum Delivery { Absent, Pending, Acknowledged }
 
+// Hold sender, recipient, job, stage, bytes and commit constant. A
+// second cell (or a new instance of the same cell) is a distinct origin.
+@derive(Copy, Eq, Hash, Show)
+priv enum MailOrigin { Plain, FirstCell, OtherCell, Recreated }
+
+priv fn stage_origin(origin: MailOrigin) -> Option<StageSource> {
+    if origin == .Plain { return .None }
+    .Some(StageSource { job: 1, stage: 1, base: "base",
+                        cell: if origin == .OtherCell { "right" } else { "left" },
+                        instance: if origin == .Recreated { "2" } else { "1" } })
+}
+
 @derive(Copy, Eq, Hash, Show)
 priv struct MailState {
     request: Delivery = .Absent,
+    origin: MailOrigin = .Plain,
     first: Delivery = .Absent,
     second: Delivery = .Absent,
 }
 
 @derive(Copy, Eq, Show)
-priv enum MailAction { Send, Ack, ReplyA, ReplyB, AckA, AckB, InvalidSend, InvalidReply }
+priv enum MailAction { Send { origin: MailOrigin }, Ack, ReplyA, ReplyB, AckA, AckB, InvalidSend, InvalidReply }
 
 priv fn mail_actions() -> Vec<MailAction> {
-    [.Send, .Ack, .ReplyA, .ReplyB, .AckA, .AckB, .InvalidSend, .InvalidReply]
+    [.Send { origin: .Plain }, .Send { origin: .FirstCell }, .Send { origin: .OtherCell },
+     .Send { origin: .Recreated }, .Ack, .ReplyA, .ReplyB, .AckA, .AckB, .InvalidSend, .InvalidReply]
 }
 
 @derive(Copy)
@@ -26,7 +40,10 @@ priv fn advance(model: MailModel, before: MailState, action: MailAction) -> Mail
     let next = before
     let can_reply = before.request == .Pending || (model.ignore_ack && before.request == .Acknowledged)
     match action {
-        .Send if before.request == .Absent => next.request = .Pending,
+        .Send { origin } if before.request == .Absent => {
+            next.request = .Pending
+            next.origin = origin
+        }
         .Ack if before.request == .Pending => next.request = .Acknowledged,
         .ReplyA if can_reply && before.first == .Absent => {
             next.request = .Acknowledged
@@ -76,11 +93,34 @@ priv fn observe(mut db: kv.KvDb, id: str) -> Delivery needs { std.sys.Fs } fails
 
 priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.Fs } fails { kv.Error } {
     let who = match action {
-        .Send | .InvalidSend | .AckA | .AckB => "sender",
+        .Send { .. } | .InvalidSend | .AckA | .AckB => "sender",
         _ => "reader",
     }
+    let body = std.json.encode(StageError { id: 1, stage: 1, offset: 0, total: 0, truncated: false })
+    if action is .Send { origin } && stage_origin(origin) is .Some(source) {
+        // The initial receipt check and a racing publisher's final
+        // insert must agree, including after acknowledgement.
+        let prior: Option<bool> = try {
+            .Some(prior_stage(mut db, who, "reader", "request", source)?)
+        } catch {
+            Problem { error: "id_conflict" } => .None,
+            Problem { .. } => return "unexpected_failure",
+            _ => ?,
+        }
+        let value = std.json.decode<std.json.Value>(body) catch { _ => fail kv.Error.Corrupt }
+        let receipt = post(mut db, who, "reader", "request", value, .None, "/", .Some(move source)) catch {
+            Problem { error } => {
+                if prior is .Some(_) { return "wrong_conflict" }
+                return error
+            }
+            _ => ?,
+        }
+        let .Some(duplicate) = prior else { return "wrong_prior" }
+        if duplicate != receipt.duplicate { return "wrong_duplicate" }
+        return if duplicate { "duplicate" } else { "accepted" }
+    }
     let args: Vec<str> = match action {
-        .Send => ["send", "reader", "request", "null"],
+        .Send { .. } => ["send", "reader", "request", body],
         .InvalidSend => ["send", "reader", "request", r#"{"\uD800":1}"#],
         .InvalidReply => ["reply", "request", "a", r#"["\udfff"]"#],
         .Ack => ["ack", "request"],
@@ -95,7 +135,7 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
     }
     let receipt = std.json.decode<Receipt>(output) catch { _ => fail kv.Error.Corrupt }
     let expected_id = match action {
-        .Send | .InvalidSend | .Ack => "request",
+        .Send { .. } | .InvalidSend | .Ack => "request",
         .ReplyA | .InvalidReply | .AckA => "a",
         .ReplyB | .AckB => "b",
     }
@@ -106,6 +146,7 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
 priv fn expected_result(s: MailState, action: MailAction) -> str {
     if advance(MailModel {}, s, action) != s { return "accepted" }
     match action {
+        .Send { origin } if origin != s.origin => "id_conflict",
         .AckA if s.first == .Absent => "not_in_inbox",
         .AckB if s.second == .Absent => "not_in_inbox",
         .Ack | .ReplyA | .ReplyB | .InvalidReply if s.request == .Absent => "not_in_inbox",
@@ -119,9 +160,9 @@ priv fn expected_result(s: MailState, action: MailAction) -> str {
 test "every mailbox transition agrees with the exhaustive delivery model" {
     let model = MailModel {}
     let graph = verify.spec<MailModel, MailState, MailAction>(model).explore(.{ name: "mail" })
-    // Unsent, open, acknowledged without reply, and each winner before/after ack.
-    assert graph.states_len() == 7
-    assert graph.generated_edges() == 56
+    // Unsent, then six delivery/reply states for each of four origins.
+    assert graph.states_len() == 25
+    assert graph.generated_edges() == 275
     for i in 0..graph.states_len() {
         let id: verify.StateId = std.arena.Ordinal.of(i)
         let path = graph.trace(id)
@@ -135,12 +176,17 @@ test "every mailbox transition agrees with the exhaustive delivery model" {
                 let actual = apply_mail(mut db, action)?
                 assert actual == expected_result(before, action)
                 if actual != "accepted" { assert db.stats().next_seq == seq }
+                let expected = advance(model, before, action)
+                if lookup(mut db, "request")? is .Some(stored) {
+                    assert stored.message.stage_stderr == stage_origin(expected.origin)
+                }
                 let state = MailState {
+                    origin: expected.origin,
                     request: observe(mut db, "request")?,
                     first: observe(mut db, "a")?,
                     second: observe(mut db, "b")?,
                 }
-                assert state == advance(model, before, action)
+                assert state == expected
             }
         }
     }

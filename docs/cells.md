@@ -1,0 +1,186 @@
+# Work on the same project in parallel
+
+A cell has a name, an independent checkout and its own Blush home. Two
+agents can edit the same file, both call their task `verify`, and both
+receive job 1. The checkout, receipts and saved streams stay with each
+cell. Use `b team` to exchange selected results.
+
+Start with a development build on x86-64 Linux or Apple Silicon. Open
+Blush in a **trusted Git checkout**. Keep `BLUSH_HOME` outside that
+checkout. These examples use the Bash prompt on `main`.
+
+## Try two terminals
+
+In the first terminal, create two cells from the current commit. Use an
+unused pair of names.
+
+```bash
+b cell new build
+b cell new review
+b cell enter build
+```
+
+The prompt now shows `@build cell/build`. Create a task that deliberately
+fails. Its stdout and stderr are different.
+
+```bash
+b task verify -- bash -c 'echo build-only; echo "expected 8, got 6" >&2; exit 17'
+b task verify wait
+b task verify err
+b team send-stderr @review case.1 task:verify 1
+```
+
+In a second Blush terminal with the same parent home, enter the other
+checkout. The mail may already be there. It survives the sender's exit.
+
+```bash
+b cell enter review
+b team peers
+b team await 30000 mail:case.1
+b team read case.1
+b team read case.1 stderr | cat
+b team reply case.1 reviewed.1 '{"confirmed":true}'
+```
+
+Back in the build terminal, read the reply. If the terminal disconnected,
+start Blush again and run `b cell enter build` first.
+
+```bash
+b team await 30000 mail:reviewed.1
+b team read reviewed.1
+b team ack reviewed.1
+b task verify out
+exit
+```
+
+The last output is still `build-only`. Only a complete retained stderr
+stage was copied, subject to the [message size limit](../README.md#send-just-one-stages-stderr).
+The attachment carries the cell name, its instance identifier, starting
+commit, job number and stage number. A repeat of the same delivery returns
+a duplicate receipt. Another cell using the same message ID conflicts,
+even if it ran an identical job with the same local number. The starting
+commit identifies the base. It does not describe later working-tree edits.
+
+## Bring an agent
+
+```bash
+b cell enter build -- codex
+```
+
+An explicit program takes the terminal directly. It inherits an absolute
+`BLUSH` path, `BLUSH_AS`, `BLUSH_CELL`, `BLUSH_CELL_ROOT`, its own
+`BLUSH_HOME` and the shared `BLUSH_TEAM_HOME`. It can run
+`"$BLUSH" --json tasks` and `"$BLUSH" --json team inbox` from any directory.
+A command tool with a PTY can run `"$BLUSH"` to open the interactive
+shell and send subsequent input there. Keep that tool session open while
+its workers are needed. Some sandboxes terminate all remaining processes
+when a tool call ends. Inspect cancelled and unknown receipts before
+deciding on new work.
+
+- Use `b task`, `b await`, `b peers` and `b inbox` for the current home.
+  A missing local key never searches another home.
+- Use `b team peers`, `b team inbox`, `b team send`, `b team send-stderr`,
+  `b team await`, `b team read`, `b team reply` and `b team ack` for the
+  shared mailbox. Outside a cell these use the current home. A team
+  wait accepts mail sources. A team stage delivery selects one of the
+  sender's own local jobs.
+- A cell has its own four execution slots and 20 live job limit. Total
+  concurrency grows with the number of cells. Schedule it against real
+  memory, CPU and disk limits. No global process coordinates admissions.
+- Exiting a session drops in-memory Bash variables and functions. Re-entry
+  reopens the checkout and durable home. It never resets files, restarts
+  a command, resurrects a terminal or starts a model.
+
+For a real two-client exercise, run
+`./scripts/playbooks cells --binary ./blush`. This [opt-in check](../playbooks/)
+uses paid Codex sessions. Both edit a release manifest. The referee checks
+their receipts and applies the two patches in a disposable third checkout.
+
+## Choose what can reach the machine
+
+| Entry | Writable files | Processes and tools | Networking |
+| --- | --- | --- | --- |
+| `b cell enter NAME` | Independent checkout, ordinary host access | Trusted host session with existing tools and credentials | Host |
+| `b cell box NAME -- PROGRAM` | Checkout and temporary guest files | Linux namespaces, shared kernel, selected tools | Shared with host by default |
+| `b cell vm NAME -- PROGRAM` | Checkout and temporary guest files | KVM microVM, separate Linux kernel, selected tools | Outbound QEMU user networking by default |
+
+Normal cells separate accidental edits and local job numbers. They run
+as your user. Other trusted processes with the same access can inspect
+the files, join any label or read the parent home. Labels are routing
+information. They grant no security rights.
+
+The two optional Linux launchers require a trusted host PATH. Follow the
+[namespace](namespaces.md) or [microVM](microvm.md) build instructions.
+Use `--offline` after the name to isolate a guest from the host network.
+Open networking can reach host services and transmit anything in the
+checkout. Neither backend sets an overall disk quota. A missing or
+unsupported backend fails without running the program on the host.
+
+Keep the agent on the host when it needs its usual login and team
+mail. Send a specific program into the cell. For a durable receipt, run
+this from a host Blush session after installing the optional launcher.
+
+```bash
+b task isolated.1 -- "$BLUSH" cell box build --offline -- bash -ec 'git status --short; make test'
+b task isolated.1 wait
+b task isolated.1 err
+```
+
+Here `isolated.1` belongs to the submitting host home. Closing a guest
+ends guest processes and discards its home. Changes written to the
+checkout remain. Treat guest files, including Git config and hooks, as
+untrusted before using host tools in that directory.
+
+## Review without merging
+
+```bash
+b cell list
+b --json cell show build
+b cell diff build > "$HOME/build.patch"
+git apply --check "$HOME/build.patch"
+```
+
+Use a fresh output filename. Bash opens a redirect before invoking the
+command. Check its exit status. Run the final check in the intended
+destination. A clean check means the patch applies there. Read the
+contents before deciding whether to apply it. Blush never applies a patch
+to the source.
+
+- `cell new` rejects ordinary uncommitted and untracked changes. Ignored
+  files stay out. `--head` deliberately uses the committed tree only,
+  including from a detached HEAD. Neither mode copies project-local Git
+  configuration, links the source's object store, or initializes submodules.
+  Committed secrets and large files are part of that tree.
+- Names are unique within the parent home, including across repositories.
+  A collision fails. Use `cell list` and `cell show NAME` to check the source
+  and base before re-entry. A new cell starts on a detached copy of the
+  base with no remote. Commit history in the source is not copied.
+- `show` reports changed paths and untracked paths separately, using Git's
+  quoted path format. `diff` compares the files on disk against the pinned
+  base. It includes committed or staged additions still tracked in the
+  index. Stage a new file with Git in a trusted cell to include it. Untracked
+  files, ignored additions and submodule contents stay out. Neither command
+  exports history or uncommitted versions held only in the index.
+- Review uses host-owned Git configuration and base objects. It rebuilds
+  a temporary index from the cell's tracked entries. Conflicts,
+  skip-worktree entries including sparse checkouts, or Git access warnings
+  block review. Stop writers before exporting. An in-progress edit can move
+  between reads. Review shows Git-visible differences. Inspect untrusted
+  files separately before using them.
+  Blush checks the whole patch against the base before emitting it.
+  A pipe receives exact bytes. Terminal previews escape control characters.
+
+## Storage and recovery
+
+The parent home keeps a private `cells-v1` directory. One shallow base per
+commit supports review even if the source moves. Each cell has an independent
+Git object store, a checkout, a `state` directory and a `cell.json` record.
+One atomic directory rename publishes a completed cell. An interrupted
+creation can leave a hidden `.building-*` directory. Such directories are
+counted as staging in `cell list` and are never joined or reused.
+Before manual cleanup, stop writers, check the paths and back up any
+work worth keeping. There is no automatic removal of cells or base objects.
+
+Git commands on the source assume you trust that repository, including
+its local configuration. See [Git's security guidance](https://git-scm.com/docs/git#_security)
+and the [Blush verification notes](architecture.md#evidence-and-boundaries).

@@ -1,0 +1,67 @@
+namespace blush
+
+// Keep team deduplication and the evidence snapshot independent. Never
+// wait on one home while holding a lock in the other. A concurrent winner
+// is checked again by post in the same batch that would insert the mail.
+priv fn send_team_stage(team: str, session: Session, cell: Option<Cell>, args: Vec<str>) -> Receipt
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    if args.len() != 5 { fail Problem { error: "team_usage" } }
+    let to = peer_label(args[1])?
+    let id = label(args[2])?
+    let stage = stage_number(args[4])?
+    let number = if args[3].starts_with("task:") {
+        inspect_request(session.home, session.who, label(args[3][5..].clone())?)?.id
+    } else { job_number(args[3])? }
+    let origin = StageSource { job: number, stage }
+    if cell is .Some(member) {
+        origin.cell = member.name.clone()
+        origin.base = member.base.clone()
+        origin.instance = member.instance.clone()
+    }
+    {
+        let shared = connect_store(team)?
+        defer release_store(move shared)
+        if prior_stage(mut shared.db, session.who, to, id, origin)? {
+            return Receipt { id, duplicate: true }
+        }
+    }
+    let body = {
+        let local = connect_store(session.home)?
+        defer release_store(move local)
+        let job = reconcile(mut local.db, session.home, number)?
+        if job.owner != session.who { fail Problem { error: "job_not_found" } }
+        stage_payload(session.home, job, stage)?
+    }
+    let shared = connect_store(team)?
+    defer release_store(move shared)
+    post(mut shared.db, session.who, to, id, body, .None, team, .Some(move origin))?
+}
+
+// Only named mail operations cross this boundary. There is no fallback
+// from a missing local key to a different job with the same name or ID.
+priv fn team_command(opts: Options, move args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    if opts.ephemeral { fail Problem { error: "private_job_only" } }
+    if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+    let _ = args.try_remove(0)
+    if args.is_empty() { args.push("inbox") }
+    let session = open_session(opts, false)?
+    let team = team_home()?
+    ensure_home(team)?
+    if args[0] == "await" { return await_command(opts, args, team)? }
+    if args[0] == "send-stderr" {
+        let cell: Option<Cell> = if team == std.sys.Fs.resolve(session.home)? { .None }
+            else { .Some(load_cell(team, std.sys.Env.var("BLUSH_CELL") ?? "")?) }
+        emit(std.json.encode(send_team_stage(team, session, cell, args)?), opts.json)?
+        return 0
+    }
+    session.home = move team
+    match args[0] {
+        "peers" if args.len() == 1 => show_peers(session, opts.json)?,
+        "inbox" | "read" => show_mail(session, opts.json, args, true)?,
+        "send" | "reply" | "ack" => emit(mail(session.home, session.who, args)?, opts.json)?,
+        _ => fail Problem { error: "team_usage" },
+    }
+    0
+}

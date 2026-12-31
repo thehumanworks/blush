@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b090b">
   <title>Blush Docs · A shell for coding agents</title>
-  <meta name="description" content="Install Blush, run detached jobs, read saved output and hand off failures between coding agents. Includes shell syntax, JSON examples and a searchable command reference.">
+  <meta name="description" content="Run coding agents in independent Git checkouts, resume named tasks and exchange verified results inside Blush. Includes a Bash terminal, JSON examples and a searchable command reference.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Blush · A shell for coding agents">
   <meta property="og:description" content="Run a build, inspect saved output and hand off failures between sessions. Get started with Blush on Linux and Apple Silicon.">
@@ -71,7 +71,7 @@
   <div class="intro">
     <h1>Blush</h1>
     <p class="tagline">A shell for coding agents.</p>
-    <p>Start a build, close the terminal, then inspect the result or hand it off to another agent. Written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+    <p>Give each agent a checkout. Work in parallel, pass results between terminals and pick up where you left off. Written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
     <div class="actions">
       <a href="#quickstart">Quickstart <svg><use href="#arrow"/></svg></a>
       <a href="catalog.json" type="application/json"><svg><use href="#json"/></svg> JSON catalog</a>
@@ -108,6 +108,9 @@
       <svg viewBox="0 0 24 24"><path d="M9 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h2M15 3h2q2 0 2 2v4q0 3 3 3-3 0-3 3v4q0 2-2 2h-2"/></svg>JSON records
     </a>
     <p>For agents</p>
+    <a href="#cells">
+      <svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="19" r="2.5"/><path d="M6 8v8m12-7c0 5-12 1-12 7"/></svg>Parallel cells
+    </a>
     <a href="#agents">
       <svg viewBox="0 0 24 24"><path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/></svg>Discovery &amp; skills
     </a>
@@ -132,10 +135,9 @@
   <div class="guide">
     <section id="quickstart" tabindex="-1">
       <h2>Quickstart</h2>
-      <p>Start in your usual shell. To try the <a href="#releases">reviewed rc.6 revision</a>, clone it into a new directory. If you already have a checkout, enter it and skip to the build for your platform.</p>
-      <pre data-label="Reviewed source · both platforms"><code>git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc6 &amp;&amp;
-cd blush-rc6 &amp;&amp;
-git checkout --detach 2a3d410564499d4d9d25297fa660f8df5aa5b690</code></pre>
+      <p>Start in your usual shell. This guide follows <code>main</code>. Clone the project, then build for your platform. The older <a href="#releases">rc.6 candidate</a> predates the Bash prompt and cells.</p>
+      <pre data-label="Development source · both platforms"><code>git clone https://github.com/thehumanworks/blush.git &amp;&amp;
+cd blush</code></pre>
       <div id="platforms">
         <div id="linux">
           <h4>Linux</h4>
@@ -148,7 +150,7 @@ git checkout --detach 2a3d410564499d4d9d25297fa660f8df5aa5b690</code></pre>
 ./blush --version</code></pre>
         </div>
       </div>
-      <p>For a pinned Linux build, a persistent install or a portable archive, see <a href="#installation">Installation</a>.</p>
+      <p>Run <code>./blush join dev</code> to enter the Bash prompt. <code>b</code> shows your jobs and inbox. Try <a href="#cells">two independent agents</a> or follow the command-line example below from your usual shell. For a persistent install or a portable archive, see <a href="#installation">Installation</a>.</p>
 
       <h3 id="first-job">Start a job</h3>
       <p>Use a fresh temporary directory for the job store. The first job in this empty home gets ID <code>1</code>. A detached job receives EOF on stdin and keeps running after the submitting process exits.</p>
@@ -207,7 +209,7 @@ export PATH="$profile/bin:$PATH"</code></pre>
 
     <section id="shell">
       <h2>Interactive shell</h2>
-      <p>On <a href="https://github.com/thehumanworks/blush#live-inside-blush">main</a>, open <code>./blush join ada</code> or just <code>./blush</code>. Bash runs your commands. Type <code>b</code> for a summary, <code>b help</code> for discovery or <code>b task</code> to give work a durable name. The pinned rc.6 quickstart opens the <a href="#native">native editor</a> instead.</p>
+      <p>On <a href="https://github.com/thehumanworks/blush#live-inside-blush">main</a>, open <code>./blush join ada</code> or just <code>./blush</code>. Bash runs your commands. Type <code>b</code> for a summary, <code>b help</code> for discovery or <code>b task</code> to give work a durable name. The earlier rc.6 build opens the <a href="#native">native editor</a> instead.</p>
       <pre data-label="Inside Blush · main"><code>checks=(one two)
 for check in "${checks[@]}"; do
     b task "demo.$check" -- printf '%s\n' "$check"
@@ -436,6 +438,35 @@ END</code></pre>
       <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code> or <code>wait</code>. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
       <p>Other states return <code>null</code> for the entire array. A failed pipeline can still print valid JSON. When <code>out.rows_state</code> is <code>failed</code>, check <code>failure_stage</code> and use <code>out.ref</code> to inspect the retained bytes.</p>
       <p>Wait on a live job, read the destination file for redirected output, or use <code>out.ref</code> for a result that’s too large or invalid.</p>
+    </section>
+
+    <section id="cells">
+      <h2>Parallel cells</h2>
+      <p>Two agents can edit the same file and both call their task <code>verify</code>. Each cell keeps its own checkout, task keys and output. Start Blush in a trusted Git project. Use a clean tree or add <code>--head</code> to use only committed content.</p>
+      <pre data-label="First Blush terminal"><code>b cell new build
+b cell new review
+b cell enter build</code></pre>
+      <p>At the <code>@build</code> prompt, run a check that deliberately exits 17. Send just the first stage’s stderr to the other cell.</p>
+      <pre data-label="Inside build"><code>b task verify -- bash -c 'echo private; echo mismatch &gt;&amp;2; exit 17'
+b task verify wait
+b team send-stderr @review case.1 task:verify 1</code></pre>
+      <p>Open Blush in a second terminal with the same parent home. A message sent before you join is still there.</p>
+      <pre data-label="Second Blush terminal"><code>b cell enter review</code></pre>
+      <pre data-label="Inside review"><code>b team peers
+b team await 30000 mail:case.1
+b team read case.1
+b team reply case.1 confirmed.1 '{"confirmed":true}'</code></pre>
+      <p>Back in the first cell, use <code>b team read confirmed.1</code> and <code>b team ack confirmed.1</code>. Check <code>b task verify out</code> for the original stdout. You can leave and re-enter either cell by name.</p>
+      <h3 id="run-in-cell">Start an installed agent</h3>
+      <pre data-label="From your usual shell"><code>./blush cell enter build -- codex</code></pre>
+      <p>The client inherits <code>BLUSH</code>, <code>BLUSH_AS</code>, the cell home and the team home. It can call <code>"$BLUSH" --json team inbox</code> from any directory. Use <code>b cell show build</code> and <code>b cell diff build</code> to review changes. Stage new files first. Exported patches are checked against the base. Your source stays untouched.</p>
+      <h3 id="cell-boundaries">Choose the execution boundary</h3>
+      <p>Ordinary cells run with the same host access as your user. For commands that need separate process and filesystem views, x86-64 Linux has two optional launchers. Both have <strong>open networking by default</strong>. Add <code>--offline</code> after the cell name to disconnect the guest from the host network.</p>
+      <dl>
+        <dt>cell box</dt><dd><a href="https://github.com/thehumanworks/blush/blob/main/docs/namespaces.md">Linux namespaces</a> share the host kernel and start a fresh process tree per command.</dd>
+        <dt>cell vm</dt><dd>A <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">KVM microVM</a> boots its own Linux kernel. Run a tool or open an interactive Blush session inside.</dd>
+      </dl>
+      <p>Read the <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md">workflow and trust boundaries</a> before running a guest. To exercise two agents on a disposable release manifest, use the <a href="https://github.com/thehumanworks/blush/tree/main/playbooks">live Codex playbooks</a>.</p>
     </section>
 
     <section id="agents">

@@ -1,0 +1,148 @@
+namespace blush
+
+priv struct GitView { work: str, index: str }
+
+// Always invoke Git with literal argv. In particular, an inherited
+// GIT_DIR or GIT_WORK_TREE must not turn a checkout in a new cell into
+// a checkout in the source tree. Do not copy host filters or hooks.
+priv fn git_command(cwd: str, move args: Vec<str>, view: Option<GitView>) -> std.sys.Command
+    needs { std.sys.Env } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = cwd.clone()
+    cmd.args = ["--no-pager", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                "-c", "core.logAllRefUpdates=false", "-c", "gc.auto=0", "-c", "core.quotePath=true",
+                "-c", "core.safecrlf=false"]
+    for word in move args { cmd.args.push(move word) }
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let env: Vec<str> = ["PATH=$path", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+               "GIT_ATTR_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0",
+               "GIT_ALLOW_PROTOCOL=file", "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"]
+    if view is .Some(active) {
+        // The cell owns its index and work files. Its config and hooks
+        // do not participate in review, even after a guest rewrites them.
+        env.push("GIT_DIR=$cwd")
+        env.push("GIT_WORK_TREE=${active.work}")
+        env.push("GIT_INDEX_FILE=${active.index}")
+    }
+    cmd.env = .Some(move env)
+    cmd
+}
+
+priv fn cell_git(cwd: str, move args: Vec<str>, view: Option<GitView> = .None, file: str = "") -> str
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let cmd = git_command(cwd, move args, view)
+    if !file.is_empty() { cmd.stdout = .File { path: file.clone() } }
+    let output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Problem { error: "cell_git_unavailable" },
+        _ => ?,
+    }
+    if output.status != (std.sys.Exit.Code { code: 0 }) { fail Problem { error: "cell_git_failed" } }
+    // Git can return success and a deletion patch when a directory is
+    // inaccessible. Never publish a review with suppressed diagnostics.
+    if !output.stderr.is_empty() && (view is .Some(_) || output.stderr.contains("unable to access") ||
+                                   output.stderr.contains("could not open directory")) {
+        fail Problem { error: "cell_review_incomplete" }
+    }
+    move output.stdout
+}
+
+priv fn git_line(move line: str) -> str fails { Problem } {
+    if line.len() < 2 || !line.ends_with("\n") { fail Problem { error: "cell_git_failed" } }
+    line[..line.len() - 1].clone()
+}
+
+// Only full, lower-case Git object names become path components.
+priv fn valid_base(base: str) -> bool {
+    if base.len() != 40 && base.len() != 64 { return false }
+    for i in 0..base.len() {
+        let c = base.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn cell_commit(dir: str, reference: str) -> str
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let base = git_line(cell_git(dir, ["rev-parse", "--verify", "$reference^{commit}"])?)?
+    if !valid_base(base) { fail Problem { error: "cell_git_failed" } }
+    base
+}
+
+// A diff against an index that hides tracked files can look clean after
+// a real edit. Require ordinary cached entries (H). Git quotes newlines
+// in paths in this format. Never reset anyone's index flags to proceed.
+priv fn check_index(dir: str, view: Option<GitView> = .None) needs { std.sys.Env, std.sys.Process }
+    fails { std.sys.IoError, Problem } {
+    // A rebuilt review index ignores assume-unchanged. A source status
+    // would respect it. Refuse skip-worktree in either case, including
+    // sparse checkouts where absent files are intentional.
+    let mode = if view is .Some(_) { "-t" } else { "-v" }
+    let entries = cell_git(dir, ["ls-files", mode], view)?
+    for i in 0..entries.len() {
+        if (i == 0 || entries.byte(i - 1) == '\n') && entries.byte(i) != 'H' {
+            fail Problem { error: "cell_index_incomplete" }
+        }
+    }
+}
+
+priv fn check_source(source: str, head_only: bool) needs { std.sys.Env, std.sys.Process }
+    fails { std.sys.IoError, Problem } {
+    if head_only { return }
+    check_index(source)?
+    let status = cell_git(source, ["status", "--porcelain=v1", "--untracked-files=normal",
+                                   "--ignore-submodules=none"])?
+    if !status.is_empty() { fail Problem { error: "cell_dirty" } }
+}
+
+// Fetch into a fresh repository. No remote, alternates, source paths
+// in FETCH_HEAD, hard links, linked worktrees or inherited hooks.
+priv fn snapshot(dir: str, source: str, base: str, bare: bool)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    let format = if base.len() == 64 { "sha256" } else { "sha1" }
+    let init: Vec<str> = ["init", "-q", "--template=", "--initial-branch=base", "--object-format=$format"]
+    if bare { init.push("--bare") }
+    let _ = cell_git(dir, move init)?
+    let dest = if bare { "refs/heads/base" } else { "refs/blush/base" }
+    let _ = cell_git(dir, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+                           "--no-write-fetch-head", "--depth=1", "--", source.clone(), "HEAD:$dest"])?
+    if cell_commit(dir, dest)? != base { fail Problem { error: "cell_source_changed" } }
+    if !bare { let _ = cell_git(dir, ["checkout", "-q", "--detach", base.clone()])? }
+}
+
+// Rebuild the index from Git's quoted stage entries. This drops stat
+// caches and assume-unchanged flags. Git reads actual
+// files when converting text, without consulting guest objects, hooks
+// or config. Nothing is written to the checkout during review.
+priv fn review_index(base_dir: str, view: GitView)
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let original = GitView { work: view.work.clone(), index: "${view.work}/.git/index" }
+    check_index(base_dir, .Some(original.clone()))?
+    let entries = cell_git(base_dir, ["ls-files", "--stage"], .Some(move original))?
+    let cmd = git_command(base_dir, ["update-index", "--index-info"], .Some(view.clone()))
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    child.write_all(entries) catch {
+        err => { child.abort(); fail err }
+    }
+    child.close_stdin()
+    let output = child.close()?
+    if output.status != (std.sys.Exit.Code { code: 0 }) || !output.stderr.is_empty() {
+        fail Problem { error: "cell_index_incomplete" }
+    }
+    if !cell_git(base_dir, ["ls-files", "--unmerged"], .Some(view.clone()))?.is_empty() {
+        fail Problem { error: "cell_index_incomplete" }
+    }
+}
+
+priv fn review_patch(base_dir: str, view: GitView, base: str, file: str) -> str
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv",
+                          "--ignore-submodules=all", "--no-renames", "--no-relative"]
+    if file.is_empty() { args.push("--name-status") } else {
+        args.push("--binary")
+        args.push("--full-index")
+    }
+    args.push(base.clone())
+    args.push("--")
+    cell_git(base_dir, move args, .Some(view.clone()), file)?
+}

@@ -29,6 +29,7 @@
 #define DIRECTORY_ACCESS O_PATH
 #define wait_readable ppoll
 #define spawn_command posix_spawnp
+static int blush_pipe(int fds[2]) { return pipe2(fds, O_CLOEXEC); }
 #endif
 
 #include "launch.h"
@@ -781,7 +782,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     } else if (*source) input = open_regular(AT_FDCWD, source, O_RDONLY, &file);
     else if (flags & INHERIT_STDIN) input = fcntl(0, F_DUPFD_CLOEXEC, 3);
     else input = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    if (input < 0 || (!*out && pipe2(pipes[0], O_CLOEXEC))) goto cleanup;
+    if (input < 0 || (!*out && blush_pipe(pipes[0]))) goto cleanup;
     if ((flags & FOREGROUND) && TEMP_FAILURE_RETRY(tcgetpgrp(0)) == getpgrp()) {
         stdin_flags = TEMP_FAILURE_RETRY(fcntl(0, F_GETFL));
         if (stdin_flags == -1 || TEMP_FAILURE_RETRY(tcgetattr(0, &tty_modes))) goto cleanup;
@@ -815,7 +816,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         if (stop) { reason = stop; goto cleanup; }
         int next[2] = {-1,-1};
         int last = i + 1 == count;
-        if (pipe2(pipes[i+1], O_CLOEXEC) || (!last && pipe2(next, O_CLOEXEC))) goto cleanup;
+        if (blush_pipe(pipes[i+1]) || (!last && blush_pipe(next))) goto cleanup;
         int rc = launch(&pids[i], pids[0], argv[i], input,
                         last ? pipes[0][1] : next[1], pipes[i+1][1], env, 0);
         drop(&pipes[i+1][1]);

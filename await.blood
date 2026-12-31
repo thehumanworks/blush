@@ -61,7 +61,7 @@ priv struct Wake {
     job: Option<u64> = .None, phase: Option<Phase> = .None, code: Option<u8> = .None,
 }
 
-priv fn await_command(opts: Options, args: Vec<str>) -> u8
+priv fn await_command(opts: Options, args: Vec<str>, team: str = "") -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if opts.ephemeral { fail Problem { error: "private_job_only" } }
@@ -70,9 +70,13 @@ priv fn await_command(opts: Options, args: Vec<str>) -> u8
     let timeout = number(args[1])?
     let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
     let targets: Vec<Target> = []
-    for i in 2..args.len() { targets.push(target_of(who, args[i])?) }
+    for i in 2..args.len() {
+        let target = target_of(who, args[i])?
+        if !team.is_empty() && !(target is .Mail { .. }) { fail Problem { error: "team_usage" } }
+        targets.push(move target)
+    }
     if targets.is_empty() { targets.push(target_of(who, "mail")?) }
-    let home = state_path()?
+    let home = if team.is_empty() { state_path()? } else { team.clone() }
     ensure_home(home)?
     let selected = wait_targets(home, targets, .Some(timeout)) catch {
         Problem { error: "wait_timeout" } => {

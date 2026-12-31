@@ -72,6 +72,29 @@ priv fn stage_document(move page: StageError, buf: std.bytes.Bytes) -> str {
     std.json.encode(page)
 }
 
+priv fn prior_stage(mut db: kv.KvDb, who: str, to: str, id: str, source: StageSource) -> bool
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let .Some(previous) = lookup(mut db, id)? else { return false }
+    let msg = previous.message
+    if msg.sender != who || msg.to != to || msg.stage_stderr != .Some(source.clone()) || msg.reply_to is .Some(_) {
+        fail Problem { error: "id_conflict" }
+    }
+    true
+}
+
+priv fn stage_payload(home: str, job: Job, stage: u64) -> std.json.Value
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let buf = std.bytes.Bytes.new()
+    let page = stage_error(home, job, stage, mut buf)?
+    // A forced stop can leave unread bytes in the pipes, even if the
+    // retained suffix happens to cover every byte the runner counted.
+    if !(job.outcome is .Some(outcome) && outcome.reason == "finished") {
+        fail Problem { error: "stage_incomplete" }
+    }
+    if page.truncated { fail Problem { error: "stage_truncated" } }
+    payload(stage_document(move page, buf))?
+}
+
 // The caller holds the home lock through lookup, bounded read and commit.
 // Once delivered, a retry depends only on immutable message identity.
 priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Receipt
@@ -80,24 +103,10 @@ priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Rec
     let to = peer_label(args[1])?
     let id = label(args[2])?
     let source = StageSource { job: job_number(args[3])?, stage: stage_number(args[4])? }
-    if lookup(mut db, id)? is .Some(previous) {
-        let msg = previous.message
-        if msg.sender != who || msg.to != to || msg.stage_stderr != .Some(source) || msg.reply_to is .Some(_) {
-            fail Problem { error: "id_conflict" }
-        }
-        return Receipt { id, duplicate: true }
-    }
+    if prior_stage(mut db, who, to, id, source)? { return Receipt { id, duplicate: true } }
     let job = reconcile(mut db, home, source.job)?
-    let buf = std.bytes.Bytes.new()
-    let page = stage_error(home, job, source.stage, mut buf)?
-    // A forced stop can leave unread bytes in the pipes, even if the
-    // retained suffix happens to cover every byte the runner counted.
-    if !(job.outcome is .Some(outcome) && outcome.reason == "finished") {
-        fail Problem { error: "stage_incomplete" }
-    }
-    if page.truncated { fail Problem { error: "stage_truncated" } }
-    let body = payload(stage_document(move page, buf))?
-    post(mut db, who, to, id, body, .None, home, .Some(source))?
+    let body = stage_payload(home, job, source.stage)?
+    post(mut db, who, to, id, body, .None, home, .Some(move source))?
 }
 
 // Only a read can select the failure. Mail identity always contains the

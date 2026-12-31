@@ -10,6 +10,11 @@ Blush  •  a shell for coding agents
 
   blush                                     interactive Bash with Blush commands via b
   blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
+  blush cell new NAME [--head]              start an independent checkout from HEAD
+  blush cell list | show NAME | diff NAME   find cells and review their changes
+  blush cell enter NAME [-- PROGRAM ARG...] rejoin files and durable jobs
+  blush team peers|inbox|await|read|send|send-stderr|reply|ack   coordinate across cells
+  blush cell box|vm NAME [--offline] -- PROGRAM ARG...   run with optional Linux isolation
   blush peers                               show active labels in this home
   blush await MS [mail|mail:ID|task:KEY|job:ID]...   wait for the first ready source
   blush bash [ARG...]                       pass a script or -c program to Bash
@@ -166,6 +171,18 @@ priv fn guidance(error: str) -> str {
         "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
         "await_usage" => "Use await TIMEOUT_MS [mail|mail:ID|task:KEY|job:ID]... with up to 20 sources. For example, await 30000 mail task:build.",
         "no_attachment" => "This message has no attached stderr. Use read ID for the message body.",
+        "cell_usage" => "Try cell new NAME [--head], list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
+        "team_usage" => "Use team peers, team inbox, team await MS [mail|mail:ID], team read ID, team send, team send-stderr, team reply or team ack. Jobs stay local.",
+        "invalid_cell_name" => "Choose a label other than . or .. that does not begin with a dash.",
+        "cell_dirty" => "The source has local changes. Commit them first or use cell new NAME --head for committed content only.",
+        "cell_index_incomplete" => "Git may be hiding changes. Check git ls-files -v for skip-worktree, assume-unchanged or unmerged entries. Use --head to create from committed files only.",
+        "cell_review_incomplete" => "Git reported a warning. Check permissions and restore a complete working tree before reviewing changes.",
+        "cell_exists" => "Use cell enter NAME to rejoin, or choose a fresh name. The original cell is unchanged.",
+        "cell_not_found" => "Use cell list to find a checkout in this team.",
+        "cell_home_in_project" => "Keep BLUSH_HOME outside the source repository.",
+        "cell_source_changed" => "The source HEAD changed during setup. Inspect it before creating a cell.",
+        "cell_git_failed" => "Check the source commit and Git installation. Review needs the private base and cell index.",
+        "cell_git_unavailable" => "Install Git on PATH to create and review checkouts.",
         "invalid_label" => "Use 1 to 96 ASCII letters, digits, dots, underscores or hyphens. A peer address may start with @.",
         "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
         "job_name_scope" => "Declare job names in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
@@ -272,8 +289,23 @@ priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let opts = options(mut args)?
+    if !args.is_empty() && args[0] == "cell" { return cell_command(opts, move args)? }
+    if !args.is_empty() && args[0] == "team" { return team_command(opts, move args)? }
     if !args.is_empty() && args[0] == "await" { return await_command(opts, args)? }
     if args.len() == 1 && args[0] == "__commands" { return session_commands()? }
+    if args.len() == 1 && !opts.ephemeral {
+        if args[0] == "__cells" || args[0] == "__team_peers" {
+            let team = team_home()?
+            ensure_home(team)?
+            if args[0] == "__cells" {
+                for cell in cell_list(team)?.cells { std.sys.Stdio.write_out_no_sigpipe("${cell.name}\n")? }
+            } else {
+                for name in live_peers(team)? { std.sys.Stdio.write_out_no_sigpipe("$name\n")? }
+            }
+            return 0
+        }
+        if args[0] == "__keys" { return session_keys(open_session(opts, false)?)? }
+    }
     if !args.is_empty() && (args[0] == "peers" || args[0] == "__peers") {
         if args.len() != 1 { fail Problem { error: "usage" } }
         if opts.ephemeral { fail Problem { error: "private_job_only" } }

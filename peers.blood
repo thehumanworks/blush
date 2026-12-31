@@ -5,18 +5,12 @@ namespace blush
 // Hex keeps distinct case-sensitive labels distinct on folding volumes.
 priv fn peer_dir(home: str) -> str { std.path.join(home, "peers-v1") }
 
-priv fn register_peer(home: str, who: str) needs { std.sys.Fs, std.sys.Env, Native }
+priv fn register_peer(home: str, who: str, team: bool = false) needs { std.sys.Fs, Native }
     fails { std.sys.IoError, Problem } {
     let dir = peer_dir(home)
     ensure_home(dir)?
-    if std.sys.Env.var("_BLUSH_SESSION_FD") is .Some(_) {
-        let prior = std.sys.Env.var("BLUSH_AS") ?? ""
-        let root = std.sys.Env.var("BLUSH_HOME") ?? ""
-        if valid_label(prior) && std.path.is_abs(root) {
-            let _ = Native.presence("${peer_dir(root)}/${std.enc.hex_str(prior)}\x00", -1)
-        }
-    }
-    if Native.presence("$dir/${std.enc.hex_str(who)}\x00", 1) != 1 {
+    let slot: i32 = if team { 2 } else { 1 }
+    if Native.presence("$dir/${std.enc.hex_str(who)}\x00", slot) != 1 {
         fail Problem { error: "presence_unavailable" }
     }
 }

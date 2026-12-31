@@ -53,6 +53,28 @@ priv fn list_tasks(session: Session, after: str, json: bool)
     std.sys.Stdio.write_out_no_sigpipe(text)?
 }
 
+// Completion must not supervise a job or repair a receipt while editing.
+// Keys are already validated labels in the owner's sorted index.
+priv fn session_keys(session: Session) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { kv.Error, std.sys.IoError } {
+    let text = ""
+    {
+        let store = connect_store(session.home)?
+        defer release_store(move store)
+        let prefix = request_path(session.who, "")
+        let _ = store.db.scan_prefix_each_while(prefix) { key, _ =>
+            let path = std.text.from_utf8_slice(key) ?? ""
+            if path.starts_with(prefix) && valid_label(path[prefix.len()..]) {
+                text.push(path[prefix.len()..])
+                text.push("\n")
+            }
+            text.len() < 16384
+        }?
+    }
+    std.sys.Stdio.write_out_no_sigpipe(text)?
+    0
+}
+
 priv const TASK_ACTIONS: Vec<str> = ["--", "wait", "out", "err", "cancel"]
 
 // Only an explicit separator grants admission. Every other action resolves

@@ -1,6 +1,101 @@
 [
   {
     "schema_version": 1,
+    "name": "cell",
+    "kind": "cli",
+    "summary": "Start a separate checkout at committed HEAD. The source must be clean unless you choose --head. Rejoin by name. Host sessions share your machine and network. Optional Linux box and vm commands expose the checkout with a fresh process table. They allow networking by default and never fall back to host execution.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "action",
+        "required": true,
+        "choices": [
+          "new",
+          "list",
+          "show",
+          "diff",
+          "enter",
+          "box",
+          "vm"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "Use --json for new, list and show. Diff writes a binary Git patch against the saved base. Stage additions first. Enter and guest commands pass through the program status.",
+    "effects": [
+      "read project",
+      "create checkout",
+      "start session",
+      "run program"
+    ],
+    "example": "blush cell new tests",
+    "forms": [
+      "cell new NAME [--head]",
+      "cell list",
+      "cell show NAME",
+      "cell diff NAME",
+      "cell enter NAME [-- PROGRAM ARG...]",
+      "cell box NAME [--offline] -- PROGRAM ARG...",
+      "cell vm NAME [--offline] [-- PROGRAM ARG...]"
+    ]
+  },
+  {
+    "schema_version": 1,
+    "name": "team",
+    "kind": "cli",
+    "summary": "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Inside a cell, send-stderr copies one of your local stages with its cell, base, job and stage. Keys and jobs stay local.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "action",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "Uses the ordinary mail and presence interfaces in the team home. With no action, list the pending inbox.",
+    "effects": [
+      "read team presence",
+      "read mail",
+      "read capture",
+      "send mail",
+      "acknowledge mail"
+    ],
+    "example": "blush team send-stderr @review failure task:test.1 1",
+    "forms": [
+      "team peers",
+      "team inbox",
+      "team await TIMEOUT_MS [mail|mail:ID]...",
+      "team read ID [stderr]",
+      "team send PEER ID JSON",
+      "team send-stderr PEER ID JOB STAGE",
+      "team send-stderr PEER ID task:KEY STAGE",
+      "team reply PARENT ID JSON",
+      "team ack ID"
+    ]
+  },
+  {
+    "schema_version": 1,
     "name": "await",
     "kind": "cli",
     "summary": "Wait for mail or completion of an existing task or job. mail selects the oldest pending message. mail:ID also matches acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",

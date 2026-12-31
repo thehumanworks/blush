@@ -1,0 +1,197 @@
+"""Two agents edit the same files independently, then exchange checked evidence."""
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+
+
+def run(*args, cwd=None, code=0, env=None, data=None):
+    p = subprocess.run(args, cwd=cwd or project, env=env or environment, input=data or b"",
+                       capture_output=True, timeout=20)
+    assert p.returncode == code, (args, p.returncode, p.stdout[:200], p.stderr[:200])
+    return p.stdout
+
+
+def git(*args, cwd=None, data=None):
+    return run("git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+               *args, cwd=cwd, data=data)
+
+
+def blush(*args, cell=None, error=None, code=0, cwd=None, who=None):
+    prefix = [binary, "cell", "enter", cell, "--"] if cell else []
+    env = dict(environment, BLUSH_AS=who or "owner")
+    if who and cell:
+        prefix.extend([binary, "join", who, "--"])
+    p = subprocess.run([*prefix, binary, "--json", *map(str, args)], cwd=cwd or project, env=env,
+                       input=b"", capture_output=True, timeout=20)
+    if error:
+        assert p.returncode == 1 and not p.stdout and json.loads(p.stderr)["error"] == error, p
+        return
+    assert p.returncode == code and not p.stderr, p
+    return json.loads(p.stdout)
+
+
+def submit(name):
+    # Same program, task key, job number and paths in both cells.
+    return blush("task", "check", "--", "bash", "-c", """
+        echo "$BLUSH_CELL" >> line.txt
+        echo "private-$BLUSH_CELL"
+        printf 'failed-%s\\000\\377' "$BLUSH_CELL" >&2
+        exit 17
+    """, cell=name)
+
+
+with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
+    root = Path(directory).resolve()
+    project, home = root / "repo $(false)", root / "state dir"
+    project.mkdir()
+    environment = dict(HOME=str(root), PATH=os.environ["PATH"], BLUSH_HOME=str(home),
+                       GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    git("init", "-q")
+    (project / ".gitattributes").write_text("* text=auto eol=lf\n")
+    (project / "line.txt").write_text("base\n")
+    (project / "a file").write_text("original\n")
+    (project / "sub").mkdir()
+    (project / "sub/old").write_text("remove me\n")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    git("commit", "-qm", "second", "--allow-empty")
+    git("checkout", "--detach", "-q")
+    head = git("rev-parse", "HEAD").decode().strip()
+
+    for bad in ("", "a/b", "..", ".", "-x", "@../out"):
+        blush("cell", "new", bad, error="invalid_cell_name" if bad in ("..", ".", "-x") else "invalid_label")
+    (project / "private").write_text("uncommitted")
+    blush("cell", "new", "clean", error="cell_dirty")
+    deliberate = blush("cell", "new", "clean", "--head")
+    assert deliberate["head_only"] and not (Path(deliberate["work"]) / "private").exists()
+    (project / "private").unlink()
+    git("update-index", "--assume-unchanged", "a file")
+    blush("cell", "new", "hidden", error="cell_index_incomplete")
+    git("update-index", "--no-assume-unchanged", "a file")
+
+    # A kill during setup must release the name. Hold the real base lock
+    # to stop the creator after it has taken the per-name reservation.
+    parent = home / "cells-v1"
+    with (parent / f".base-{head}.lock").open("ab") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        with subprocess.Popen([binary, "cell", "new", "same"], cwd=project, env=environment) as pending:
+            try:
+                lock = parent / ("." + b"same".hex() + ".lock")
+                deadline = time.monotonic() + 8
+                while pending.poll() is None and time.monotonic() < deadline:
+                    if lock.exists():
+                        with lock.open("rb") as reservation:
+                            try:
+                                fcntl.flock(reservation, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                break
+                    time.sleep(.005)
+                else:
+                    raise AssertionError("cell reservation not observed")
+            finally:
+                if pending.poll() is None:
+                    pending.kill()
+    blush("cell", "show", "same", error="cell_not_found")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        def create(name):
+            return subprocess.run([binary, "--json", "cell", "new", name],
+                                  cwd=project / "sub", env=environment, capture_output=True, timeout=20)
+        race = list(pool.map(create, ("same", "same")))
+        assert sorted(p.returncode for p in race) == [0, 1], race
+        assert json.loads(next(p.stderr for p in race if p.returncode))["error"] == "cell_exists"
+        members = ("Lin", "lin")
+        cells = {name: json.loads(p.stdout) for name, p in zip(members, pool.map(create, members))}
+        assert len({c["instance"] for c in cells.values()}) == 2
+        for c in cells.values():
+            work = Path(c["work"])
+            assert c["source"] == str(project) and c["base"] == head
+            assert git("rev-list", "--count", "HEAD", cwd=work) == b"1\n"
+            assert not git("remote", cwd=work)
+            assert not (work / ".git/objects/info/alternates").exists()
+            assert all(p.stat().st_nlink == 1 for p in work.rglob("*") if p.is_file())
+        jobs = list(pool.map(submit, members))
+        assert [job["id"] for job in jobs] == [1, 1]
+        for name in members:
+            assert blush("task", "check", "wait", cell=name, code=17)["failure_stage"] == 1
+            assert submit(name)["duplicate"]
+            assert run(binary, "cell", "enter", name, "--", binary, "task", "check", "out") == f"private-{name}\n".encode()
+        assert not blush("jobs") and not git("status", "--porcelain")
+        send = ("team", "send-stderr", "@lin", "failure", "task:check", 1)
+        replies = list(pool.map(lambda _: blush(*send, cell="Lin"), range(2)))
+        assert sum(not r["duplicate"] for r in replies) == 1
+    assert blush("await", 0, "mail:failure", cell="lin", code=124)["state"] == "timeout"
+    assert blush("team", "await", 0, "mail:failure", cell="lin")["pending"]
+    origin = blush("team", "read", "failure", cell="lin")["message"]["stage_stderr"]
+    assert origin == dict(job=1, stage=1, cell="Lin", base=head, instance=cells["Lin"]["instance"])
+    # Even adopting the same sender label cannot convert a different
+    # cell's job 1 into a replay of this message.
+    blush("team", "send-stderr", "@lin", "failure", 1, 1, cell="lin", who="Lin", error="id_conflict")
+    blush("team", "send-stderr", "@lin", "other", 1, 1, cell="lin", who="Lin", error="job_not_found")
+    blush("team", "await", 0, "job:1", cell="lin", error="team_usage")
+    blush("team", "reply", "failure", "confirmed", "true", cell="lin")
+    assert not blush("team", "read", "failure", cell="lin")["pending"]
+    assert blush(*send, cell="Lin")["duplicate"]
+    assert run(binary, "cell", "enter", "lin", "--", binary, "team", "read", "failure", "stderr") == b"failed-Lin\0\xff"
+    assert blush("team", "read", "confirmed", cell="Lin")["message"]["reply_to"] == "failure"
+    host = blush("task", "check", "--", "sh", "-c", "echo host >&2")["id"]
+    blush("task", "check", "wait")
+    blush("team", "send-stderr", "@lin", "hosted", host, 1, who="other", error="job_not_found")
+    blush("team", "send-stderr", "@lin", "hosted", "task:check", 1)
+    assert blush("team", "read", "hosted", cell="lin")["message"]["stage_stderr"] == dict(job=host, stage=1)
+
+    work = Path(cells["Lin"]["work"])
+    (work / "new.bin").write_bytes(bytes(range(256)))
+    git("add", "line.txt", "new.bin", cwd=work)
+    git("commit", "-qm", "mine", cwd=work)
+    (work / "add me").write_text("addition\n")
+    git("add", "add me", cwd=work)
+    git("update-index", "--skip-worktree", "line.txt", cwd=work)
+    git("update-index", "--assume-unchanged", "a file", cwd=work)
+    (work / "line.txt").write_text("base\nLin later\n")
+    (work / "a file").write_text("after\n")
+    # A sparse tree may intentionally leave a tracked file off disk.
+    # Neither it nor a permission failure may turn into a deletion.
+    line = work / "line.txt"
+    line.unlink()
+    blush("cell", "show", "Lin", error="cell_index_incomplete")
+    assert not run(binary, "cell", "diff", "Lin", code=1)
+    line.write_text("base\nLin later\n")
+    git("update-index", "--no-skip-worktree", "line.txt", cwd=work)
+    if os.geteuid():
+        (work / "sub").chmod(0)
+        try:
+            assert not run(binary, "cell", "diff", "Lin", code=1)
+        finally:
+            (work / "sub").chmod(0o755)
+    (work / "sub/old").unlink()
+    (work / "note").write_text("not for sharing")
+    # The cell's own config and hooks are irrelevant to host review.
+    git("config", "core.fsmonitor", "touch ran", cwd=work)
+    git("config", "diff.external", "false", cwd=work)
+    before = (work / ".git/index").read_bytes()
+    moved = project.rename(root / "moved")
+    project = root
+    report = blush("cell", "show", "Lin")
+    assert report["untracked"] == ["note"] and len(report["changed"]) == 5, report
+    patch = run(binary, "cell", "diff", "Lin")
+    assert not (work / "ran").exists() and (work / ".git/index").read_bytes() == before
+    assert b"not for sharing" not in patch and b"GIT binary patch" in patch
+    git("apply", "--check", "-", cwd=moved, data=patch)
+    assert not git("status", "--porcelain", cwd=moved)
+    assert run(binary, "cell", "enter", "lin", "--", "cat", "line.txt") == b"base\nlin\n"
+    assert run(binary, "cell", "enter", "Lin", "--", "cat", "line.txt") == b"base\nLin later\n"
+    assert [c["name"] for c in blush("cell", "list")["cells"]] == ["Lin", "clean", "lin", "same"]
+    for backend in ("box", "vm"):
+        run(binary, "cell", backend, "Lin", "--", "/bin/sh", "-c", "touch ran",
+            env=dict(environment, PATH=str(root)), code=127)
+        assert not (work / "ran").exists() and not (root / "ran").exists()
+print("Independent checkouts, interrupted creation, private tasks, scoped handoff and reviewed patches passed.")

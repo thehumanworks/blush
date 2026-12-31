@@ -59,7 +59,7 @@ clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCE
 # Collect every independent failure from the same native build.
 status=0
 python3 tests/pipe_race.py || status=1
-for suite in install skills native_process terminal bash_session interact handoff inputs request_lookup invocation directory stranded records nested_records tails grants \
+for suite in install skills native_process terminal bash_session cells interact handoff inputs request_lookup invocation directory stranded records nested_records tails grants \
     record_pipelines git_status changes change_wait output_wait wait_any named_jobs keyed_launches tasks recover_names queue_wait select_jobs stage_output stage_handoff job_reports job_history \
     job_queries history_queries rows query_races discovery bindings redirection conditionals \
     script_errors script_stdin notices release shell; do
@@ -85,6 +85,13 @@ if [ "$upgrade" = yes ]; then
     git archive --format=tar -o "$build_dir/base.tar" "$baseline"
     mkdir "$build_dir/base"
     tar -xf "$build_dir/base.tar" -C "$build_dir/base"
+    # The macOS 27 SDK declares pipe2. Give the baseline's private
+    # implementation a distinct C name on those SDKs too. Change only
+    # the scratch copy. Keep its flags, implementation and data format.
+    if grep -Eq 'pipe2[[:space:]]*\(' "$(xcrun --show-sdk-path)/usr/include/sys/unistd.h"; then
+        sed -i '' 's/pipe2(/blush_legacy_pipe2(/g' "$build_dir/base/native/macos.h" \
+            "$build_dir/base/native/pipeline.c"
+    fi
     (cd "$build_dir/base" && ./scripts/with-source blood --frozen build -o "$build_dir/previous")
 fi
 

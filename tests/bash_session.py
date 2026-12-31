@@ -237,4 +237,29 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
     assert child.returncode == 23 and not child.stderr, child
     assert json.loads(child.stdout) == ["west", str(home), str(binary), "x y", "$(touch ran)", "", "stdin"]
     assert not (root / "ran").exists()
+    # Two live terminals in separate checkouts share only team presence
+    # and the evidence their agents deliberately copy.
+    tree = root / "project"
+    tree.mkdir()
+    for args in (["git", "init", "-q"],
+                 ["git", "-c", "user.name=Fixture", "-c", "user.email=a@example.invalid",
+                  "commit", "--allow-empty", "-qm", "base"],
+                 [binary, "cell", "new", "builder"], [binary, "cell", "new", "checker"]):
+        subprocess.run(args, env=environment, cwd=tree, check=True, stdout=subprocess.DEVNULL, timeout=10)
+    with session("cell", "enter", "builder") as left, session("cell", "enter", "checker") as right:
+        assert b"@builder cell/builder" in left.until()
+        assert b"@checker cell/checker" in right.until()
+        assert b"@checker" not in left.command("b peers")
+        assert b"@checker" in left.command("b team peers")
+        assert b"checker" in left.command("b cell show chec\t")
+        assert b"queued" in left.command("b task first -- bash -c 'echo cell-test >&2; exit 17'")
+        assert b"exit 17" in left.command("b task fir\twait")
+        assert b"sample" in left.command("b team send-stderr @check\tsample task:first 1")
+        index = right.command("b team inbox")
+        assert b"cell @builder job 1" in index and b"blush team read sample stderr" in index, index
+        assert b"cell-test" in right.command("b team read sample")
+        assert b"sample" in right.command("b team ack sample")
+        left.finish(0)
+        assert b"@builder" not in right.command("b team peers")
+        right.finish(0)
 print("Bash differential corpus, interactive state, completion, history, task recovery and named agents passed.")

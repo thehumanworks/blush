@@ -31,14 +31,20 @@ priv fn diagnostic_text(bytes: [u8]) -> str {
     text
 }
 
-priv fn mail_index(page: Inbox, native: bool) -> str {
+priv fn origin_text(origin: StageSource, team: bool) -> str {
+    if origin.cell.is_empty() && team { return "team job ${origin.job}" }
+    if origin.cell.is_empty() { return "%${origin.job}" }
+    "cell @${std.text.escape_term_hazards(origin.cell)} job ${origin.job}"
+}
+
+priv fn mail_index(page: Inbox, native: bool, team: bool) -> str {
     let text = ""
-    let command = if native { "read" } else { "blush read" }
+    let command = if team { "blush team read" } else if native { "read" } else { "blush read" }
     for message in page.messages {
         let id = std.text.escape_term_hazards(message.id)
         text.push("  @${std.text.escape_term_hazards(message.sender)}  $id")
         if message.stage_stderr is .Some(source) {
-            text.push("  stderr  %${source.job}  stage ${source.stage}  ·  $command $id stderr")
+            text.push("  stderr  ${origin_text(source, team)}  stage ${source.stage}  ·  $command $id stderr")
         } else {
             let body = std.json.encode(message.body)
             if body.len() > 160 { text.push("  ·  $command $id") }
@@ -50,7 +56,7 @@ priv fn mail_index(page: Inbox, native: bool) -> str {
     text
 }
 
-priv fn show_mail(session: Session, json: bool, args: Vec<str>)
+priv fn show_mail(session: Session, json: bool, args: Vec<str>, team: bool = false)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, std.sys.IoError, Problem } {
     let tty = !json && std.sys.Stdio.is_tty(1)
     if args[0] == "inbox" {
@@ -63,7 +69,7 @@ priv fn show_mail(session: Session, json: bool, args: Vec<str>)
         if tty {
             for message in page.messages {
                 if message.stage_stderr is .Some(_) {
-                    return std.sys.Stdio.write_out_no_sigpipe(mail_index(page, session.interactive))?
+                    return std.sys.Stdio.write_out_no_sigpipe(mail_index(page, session.interactive, team))?
                 }
             }
         }
@@ -84,7 +90,8 @@ priv fn show_mail(session: Session, json: bool, args: Vec<str>)
     if args.len() == 2 {
         let state = if letter.pending { "pending" } else { "acknowledged" }
         let header = "@${letter.message.sender} → @${letter.message.to}  ${letter.message.id}"
-        std.sys.Stdio.write_out_no_sigpipe("  ${std.text.escape_term_hazards(header)}  ·  $state  ·  %${page.id} stage ${page.stage}  ·  ${page.total} bytes\n")?
+        let .Some(source) = letter.message.stage_stderr else { fail kv.Error.Corrupt }
+        std.sys.Stdio.write_out_no_sigpipe("  ${std.text.escape_term_hazards(header)}  ·  $state  ·  ${origin_text(source, team)} stage ${page.stage}  ·  ${page.total} bytes\n")?
     }
     std.sys.Stdio.write_out_no_sigpipe(diagnostic_text(bytes))?
 }

@@ -23,6 +23,12 @@ __blush_prompt() {
             "$HOME"/*) __blush_path="~${__blush_path#"$HOME"}" ;;
         esac
     fi
+    if [[ -n ${BLUSH_CELL_ROOT-} && -n ${BLUSH_CELL-} ]]; then
+        case $PWD in
+            "$BLUSH_CELL_ROOT") __blush_path="cell/$BLUSH_CELL" ;;
+            "$BLUSH_CELL_ROOT"/*) __blush_path="cell/$BLUSH_CELL${PWD#"$BLUSH_CELL_ROOT"}" ;;
+        esac
+    fi
     __blush_path=${__blush_path//[[:cntrl:]]/?}
     __blush_who=${BLUSH_AS:-local}
     __blush_who=${__blush_who//[!a-zA-Z0-9_.-]/?}
@@ -35,20 +41,36 @@ __blush_prompt() {
     fi
 }
 __blush_complete() {
-    local cur=${COMP_WORDS[COMP_CWORD]} word
+    local cur=${COMP_WORDS[COMP_CWORD]} word mode= choices= n=$COMP_CWORD
+    local cmd=${COMP_WORDS[1]} op=${COMP_WORDS[2]}
     COMPREPLY=()
-    if (( COMP_CWORD == 1 )); then
-        while IFS= read -r word; do
-            if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
-        done < <("$BLUSH" __commands)
-    elif [[ ( $COMP_CWORD == 2 || ( $COMP_CWORD == 3 && ${COMP_WORDS[2]} == @ ) ) &&
-            ( ${COMP_WORDS[1]} == send || ${COMP_WORDS[1]} == send-stderr ) ]]; then
+    if (( n == 1 )); then
+        mode=__commands
+    elif [[ $cmd == cell ]]; then
+        if (( n == 2 )); then choices='new list show diff enter box vm'
+        elif (( n == 3 )) && [[ $op != new && $op != list ]]; then mode=__cells
+        elif (( n == 4 )) && [[ $op == new ]]; then choices=--head
+        elif (( n == 4 )) && [[ $op == vm || $op == box ]]; then choices='--offline --'
+        fi
+    elif [[ $cmd == task ]]; then
+        if (( n == 2 )); then mode=__keys
+        elif (( n == 3 )); then choices='-- wait out err cancel'
+        fi
+    elif [[ $cmd == team && $n == 2 ]]; then
+        choices='peers inbox await read send send-stderr reply ack'
+    else
+        if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${COMP_WORDS[3]}; ((n--))
+        else mode=__peers
+        fi
+        [[ ( $n == 2 || ( $n == 3 && $op == @ ) ) && ( $cmd == send || $cmd == send-stderr ) ]] || return 0
+    fi
+    if [[ -n $mode ]]; then
         while IFS= read -r word; do
             if [[ $cur == @* ]]; then word=@$word; fi
             if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
-        done < <("$BLUSH" __peers)
-    elif [[ ${COMP_WORDS[1]} == task && $COMP_CWORD == 3 ]]; then
-        for word in -- wait out err cancel; do
+        done < <("$BLUSH" "$mode")
+    else
+        for word in $choices; do
             if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
         done
     fi
@@ -56,10 +78,14 @@ __blush_complete() {
 builtin complete -o default -F __blush_complete b blush 2>/dev/null || :
 PROMPT_COMMAND=__blush_prompt
 PS2='  … '
-printf '%s\n' 'Blush  ·  b task NAME -- PROGRAM  ·  b tasks  ·  b peers  ·  b inbox  ·  b help' >&2
+if [[ -n ${BLUSH_CELL-} ]]; then
+    printf '%s\n' 'Blush  ·  b task NAME -- PROGRAM  ·  b team peers  ·  b team inbox  ·  b help cell' >&2
+else
+    printf '%s\n' 'Blush  ·  b task NAME -- PROGRAM  ·  b tasks  ·  b peers  ·  b cell list  ·  b help' >&2
+fi
 "##
 
-priv fn session_words(args: Vec<str>, binary: str, home: str, who: str, raw: Option<u64>) -> std.bytes.Bytes
+priv fn session_words(args: Vec<str>, binary: str, home: str, who: str, raw: Option<u64>, prefix: u64) -> std.bytes.Bytes
     needs { std.sys.Env } fails { Problem } {
     if args.is_empty() || args[0].is_empty() || args.len() > MAX_STAGE_WORDS {
         fail Problem { error: "invalid_command" }
@@ -74,8 +100,8 @@ priv fn session_words(args: Vec<str>, binary: str, home: str, who: str, raw: Opt
     for i in 0..args.len() {
         // Program arguments can be filenames that are not UTF-8. Fetch
         // their OS spelling instead of the parser's display strings.
-        if raw is .Some(start) {
-            let .Some(bytes) = std.os.arg_bytes(start + i) else { fail Problem { error: "invalid_command" } }
+        if raw is .Some(start) && i >= prefix {
+            let .Some(bytes) = std.os.arg_bytes(start + i - prefix) else { fail Problem { error: "invalid_command" } }
             data.push_bytes(bytes.view_of())
         } else { data.push_str(args[i]) }
         data.push_byte(0)
@@ -85,17 +111,25 @@ priv fn session_words(args: Vec<str>, binary: str, home: str, who: str, raw: Opt
 
 // Explicit Bash scripts are passed through as argv. The default prompt
 // and join pin the home before any subsequent cd in the child.
-priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None) -> u8
+priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
+                      cell: CellEntry = CellEntry {}, prefix: u64 = 0) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, Native }
     fails { Problem, std.sys.IoError } {
     let home = ""
     if !who.is_empty() {
-        let path = state_path()?
+        let path = if cell.team.is_empty() { state_path()? } else { cell_home(cell.team, who) }
         ensure_home(path)?
         home = std.sys.Fs.resolve(path)?
     }
-    let data = session_words(args, std.sys.Process.self_path()?, home, who, raw)?
-    if !who.is_empty() { register_peer(home, who)? }
+    let data = session_words(args, std.sys.Process.self_path()?, home, who, raw, prefix)?
+    if !who.is_empty() {
+        let team = if cell.team.is_empty() { active_team(home) } else { cell.team.clone() }
+        register_peer(home, who)?
+        if !team.is_empty() { register_peer(team, who, true)? }
+    }
+    if !cell.team.is_empty() && Native.enter_cell("${cell.work}\x00${cell.team}\x00$who\x00") != 0 {
+        fail Problem { error: "cell_invalid" }
+    }
     let startup = if raw is .None { BASH_STARTUP } else { "" }
     let status = Native.replace(data.view_of(), args.len(), startup)
     if status == std.os.ENOENT {

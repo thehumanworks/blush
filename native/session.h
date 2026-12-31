@@ -1,8 +1,14 @@
 // F_GETLK omits the calling process. If a shell replaces itself with
 // "blush peers", recognize that process's own descriptor. A forked
 // child, a closed FD and a reused FD must all fall through to F_GETLK.
-static int presence_descriptor(int fd, const struct stat *entry) {
-    const char *value = getenv("_BLUSH_SESSION_FD");
+static int presence_token(char *buf, size_t cap, int fd, const struct stat *st) {
+    int n = snprintf(buf, cap, "%ld:%d:%llu:%llu", (long)getpid(), fd,
+                     (unsigned long long)st->st_dev, (unsigned long long)st->st_ino);
+    return n > 0 && (size_t)n < cap;
+}
+
+static int presence_descriptor(int fd, const struct stat *entry, const char *key) {
+    const char *value = getenv(key);
     if (!value) return -1;
     char prefix[48];
     int size = snprintf(prefix, sizeof prefix, "%ld:", (long)getpid());
@@ -11,9 +17,11 @@ static int presence_descriptor(int fd, const struct stat *entry) {
     char *end;
     long held = strtol(value + size, &end, 10);
     struct stat st;
-    if (*end || held < 10 || held > INT_MAX || held == fd ||
-        fstat((int)held, &st) || st.st_dev != entry->st_dev || st.st_ino != entry->st_ino)
-        return -1;
+    char token[96];
+    if (*end != ':' || held < 10 || held > INT_MAX || held == fd ||
+        fstat((int)held, &st) || !S_ISREG(st.st_mode) ||
+        !presence_token(token, sizeof token, (int)held, &st) || strcmp(token, value) ||
+        (entry && (st.st_dev != entry->st_dev || st.st_ino != entry->st_ino))) return -1;
     return (int)held;
 }
 
@@ -24,13 +32,17 @@ static int presence_descriptor(int fd, const struct stat *entry) {
 int32_t blush_presence(const uint8_t *path, size_t len, int32_t join) {
     if (!path || len < 2 || path[len - 1] || memchr(path, 0, len - 1)) return -1;
     struct stat st;
-    if (join < 0) {
-        // An exec into another join changes the same process's label.
-        // A fork into a nested session must leave the parent registered.
-        if (lstat((const char *)path, &st) || !S_ISREG(st.st_mode)) return 0;
-        int previous = presence_descriptor(-1, &st);
-        if (previous >= 0) close(previous);
-        return 0;
+    const char *key = join == 2 ? "_BLUSH_TEAM_FD" : "_BLUSH_SESSION_FD";
+    if (join == 1) {
+        // The user can change home and label before an exec into a new
+        // join. Retire both previous locks by verified identity. A fork
+        // cannot unregister its parent.
+        const char *slots[] = { "_BLUSH_SESSION_FD", "_BLUSH_TEAM_FD" };
+        for (int i = 0; i < 2; ++i) {
+            int previous = presence_descriptor(-1, NULL, slots[i]);
+            if (previous >= 0) close(previous);
+            unsetenv(slots[i]);
+        }
     }
     int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (join ? O_RDONLY | O_CREAT : O_RDWR);
     int fd = TEMP_FAILURE_RETRY(open((const char *)path, flags, 0600));
@@ -49,15 +61,33 @@ int32_t blush_presence(const uint8_t *path, size_t len, int32_t join) {
     struct flock lock = {.l_type = join ? F_RDLCK : F_WRLCK, .l_whence = SEEK_SET};
     if (TEMP_FAILURE_RETRY(fcntl(fd, join ? F_SETLK : F_GETLK, &lock))) goto done;
     if (join) {
-        char value[64];
-        int n = snprintf(value, sizeof value, "%ld:%d", (long)getpid(), fd);
-        if (n < 0 || (size_t)n >= sizeof value || setenv("_BLUSH_SESSION_FD", value, 1)) goto done;
+        char value[96];
+        if (!presence_token(value, sizeof value, fd, &st) || setenv(key, value, 1)) goto done;
         return 1;  // The session now holds this FD through exec.
     }
-    active = lock.l_type == F_RDLCK || presence_descriptor(fd, &st) >= 0;
+    active = lock.l_type == F_RDLCK || presence_descriptor(fd, &st, "_BLUSH_SESSION_FD") >= 0 ||
+             presence_descriptor(fd, &st, "_BLUSH_TEAM_FD") >= 0;
 done:
     close(fd);
     return active;
+}
+
+// A host session retains its tools and credentials. Do not let an
+// inherited Git worktree selection redirect ordinary Git writes back
+// into the project the caller just left.
+int32_t blush_cell(const uint8_t *words, size_t len) {
+    if (!words || !len || len > PTRDIFF_MAX) return EINVAL;
+    const uint8_t *end = words + len;
+    char *work = word(&words, end), *team = word(&words, end), *label = word(&words, end);
+    if (!work || *work != '/' || !team || *team != '/' || !label || !*label || words != end) return EINVAL;
+    const char *keys[] = { "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX",
+                           "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH",
+                           "GIT_SHALLOW_FILE", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT" };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) unsetenv(keys[i]);
+    if (chdir(work) || setenv("PWD", work, 1) || setenv("BLUSH_CELL", label, 1) ||
+        setenv("BLUSH_CELL_ROOT", work, 1) ||
+        setenv("BLUSH_TEAM_HOME", team, 1)) return errno;
+    return 0;
 }
 
 // Hand the controlling terminal directly to the session program. No
@@ -66,7 +96,7 @@ done:
 // contains no project paths, mailbox data or caller-supplied shell code.
 static int session_source(const uint8_t *init, size_t size) {
     int fds[2];
-    if (!init || !size || size > 4096 || pipe2(fds, O_CLOEXEC)) return -1;
+    if (!init || !size || size > 4096 || blush_pipe(fds)) return -1;
     // Only the read end crosses exec. Have Bash close it as the first
     // command after opening /dev/fd/N. Don't occupy a standard stream.
     int source = fcntl(fds[0], F_DUPFD, 10);

@@ -31,8 +31,10 @@ static int wait_readable(struct pollfd *fds, size_t count,
     return ready;
 }
 
-static int pipe2(int fds[2], int flags) {
-    if (flags != O_CLOEXEC || pipe(fds)) return -1;
+// Keep the macOS 15 implementation independent of newer SDKs which
+// also declare pipe2. Both ends must be closed on exec.
+static int blush_pipe(int fds[2]) {
+    if (pipe(fds)) return -1;
     if (!fcntl(fds[0], F_SETFD, FD_CLOEXEC) && !fcntl(fds[1], F_SETFD, FD_CLOEXEC)) return 0;
     close(fds[0]);
     close(fds[1]);

@@ -2,8 +2,13 @@ namespace blush
 
 // Keep the origin outside the caller-controlled body. Ordinary send cannot
 // claim the identity of a stage delivery by copying its preview JSON.
-@derive(std.Json, Eq, Copy)
-priv struct StageSource { job: u64, stage: u64 }
+@derive(std.Json, Eq)
+priv struct StageSource {
+    job: u64, stage: u64,
+    @std.Json(omit_empty) cell: str = "",
+    @std.Json(omit_empty) base: str = "",
+    @std.Json(omit_empty) instance: str = "",
+}
 
 // The immutable record is also the deduplication receipt. Only the recipient's
 // pending index is removed on acknowledgement. All writes use one stable batch.
@@ -73,7 +78,7 @@ priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Valu
         .None => .None,
     }
     let message = Message { id: id.clone(), sender: sender.clone(), to: to.clone(),
-                            reply_to, body: body.clone(), stage_stderr }
+                            reply_to, body: body.clone(), stage_stderr: stage_stderr.clone() }
     // Check the receipt before the parent. After a successful reply the parent
     // has left the inbox, but repeating that same reply must still succeed.
     if lookup(mut db, id)? is .Some(previous) {

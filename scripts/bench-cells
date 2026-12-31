@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Measure independent checkouts, entry and file changes at one committed base."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import resource
+import secrets
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def call(*args, timeout=90):
+    start = time.perf_counter_ns()
+    out = subprocess.run([binary, *args], cwd=source, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, check=True, timeout=timeout).stdout
+    return time.perf_counter_ns() - start, out
+
+
+def allocated(directory):
+    return sum(p.lstat().st_blocks for p in directory.rglob("*")) * 512
+
+
+def create(name):
+    elapsed, out = call("--json", "cell", "new", name, "--head")
+    cell = json.loads(out)
+    if cell["base"] != base or cell["name"] != name:
+        raise RuntimeError("base changed during measurement")
+    return elapsed, Path(cell["work"])
+
+
+def enter(item):
+    name, (_, path) = item
+    if (path / marker).exists():
+        raise RuntimeError("unexpected marker")
+    elapsed, _ = call("cell", opts.backend, name, "--", "sh", "-ec",
+                      'set -C; printf "%s" "$1" > "$2"', "bench", name, marker)
+    if (path / marker).read_bytes() != name.encode() or (source / marker).exists():
+        raise RuntimeError("write went to the wrong checkout")
+    return elapsed
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--source", type=Path, default=Path.cwd())
+parser.add_argument("--sessions", type=int, default=10)
+parser.add_argument("--parallel", type=int, default=2)
+parser.add_argument("--backend", choices=["enter", "box", "vm"], default="enter")
+opts = parser.parse_args()
+if opts.sessions < 2 or opts.parallel < 1:
+    parser.error("use at least two sessions and one worker")
+binary = opts.binary.resolve(strict=True)
+source = opts.source.resolve(strict=True)
+marker = ".probe-" + secrets.token_hex(12)
+with tempfile.TemporaryDirectory(prefix="blush-bench-") as tmp:
+    env = dict(os.environ, BLUSH_HOME=tmp, BLUSH_AS="bench")
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source).decode().strip()
+    names = [f"worker-{i}" for i in range(opts.sessions)]
+    with ThreadPoolExecutor(max_workers=opts.parallel) as pool:
+        first = create(names[0])
+        started = time.perf_counter_ns()
+        members = [first, *pool.map(create, names[1:])]
+        warm_wall = time.perf_counter_ns() - started
+        started = time.perf_counter_ns()
+        samples = list(pool.map(enter, zip(names, members)))
+        enter_wall = time.perf_counter_ns() - started
+    rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    sizes = [allocated(work.parent) for _, work in members]
+    print(json.dumps(dict(version=json.loads(call("--json", "--version")[1])["version"],
+                          binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+                          platform=platform.platform(), commit=base, sessions=opts.sessions,
+                          parallel=opts.parallel, backend=opts.backend, first_ns=first[0],
+                          warm_ns=[elapsed for elapsed, _ in members[1:]], warm_wall_ns=warm_wall,
+                          enter_ns=samples, enter_wall_ns=enter_wall,
+                          largest_child_rss_kib=rss // 1024 if sys.platform == "darwin" else rss,
+                          median_cell_bytes=statistics.median(sizes), total_bytes=allocated(Path(tmp)))))

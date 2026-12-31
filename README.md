@@ -1,8 +1,9 @@
 # Blush
 
 A shell for coding agents. Bring your Bash programs, run checks in parallel,
-then disconnect and come back to the same work by name. A second agent
-can inspect the evidence and reply from its own terminal.
+then disconnect and come back to the same work by name. Give agents
+independent checkouts, exchange just one failing stage and review the
+result as a patch.
 
 ```text
 @dev ~/work ❯ b task tests.1 -- make test
@@ -11,7 +12,7 @@ can inspect the evidence and reply from its own terminal.
 @dev ~/work ❯ b task tests.1 wait
   %41  exit 2  @dev  make
 @dev ~/work [2] ❯ b task tests.1 err | tail -n 10
-@dev ~/work ❯ b -c '%41.err | @lin "Can you reproduce this failure?"'
+@dev ~/work ❯ b team send-stderr @lin failure.1 task:tests.1 1
 ```
 
 This guide tracks `main` (0.1.0-rc.7-dev), built in [Blood](https://github.com/anomalyco/blood)
@@ -39,7 +40,8 @@ From a [development build](#take-it-for-a-spin), run `./blush` or
 `./blush join ada`. Bash owns the terminal. Variables, functions, arrays,
 here-documents and job control work across prompts. Type `b` for home,
 `b tasks` for saved work and `b help` for commands. Tab completes Blush
-command names after `b`. No project startup file is required.
+command names, task keys, cells and peer labels after `b`. No project
+startup file is required.
 
 ```bash
 checks=(unit integration)
@@ -96,6 +98,31 @@ and `./blush script`. This is the editor with live mail notices, saved
 streams like `%41.err` and automatic job receipts for external pipelines.
 Examples below that use bare Blush commands at a prompt refer to this
 editor. The two languages never retry each other's failing commands.
+
+## Give each agent its own checkout
+
+On `main`, open Blush in a trusted Git project. A cell starts at a
+committed revision with its own files, history, job slots and task keys.
+The first pair of commands creates two independent copies. The next two
+show how to enter one yourself or start an installed agent in the other.
+
+```bash
+b cell new build
+b cell new review
+b cell enter build
+# In another Blush terminal with the same parent home
+b cell enter review -- codex
+```
+
+Inside a cell, `b team peers` discovers other sessions and `b team inbox`
+receives shared messages. Use `b cell show build` and `b cell diff build`
+to review changes against the saved base. The [two-terminal walkthrough](docs/cells.md)
+covers re-entry, checked patches and explicit handoff.
+
+Ordinary cells run on the host with your user access. On x86-64 Linux
+the optional [namespace launcher](docs/namespaces.md) and [KVM microVM](docs/microvm.md)
+give a command a separate process tree and writable checkout. Networking
+is open by default. `--offline` opts out. Both require a separate installation.
 
 ## Start a task and return by name
 

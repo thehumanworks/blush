@@ -53,7 +53,9 @@ class Terminal:
         return self.prompt()
 
     def interrupt_wait(self, home, *, busy=False):
-        self.until(disable)
+        # Darwin can block in tcsetattr until the PTY master drains the
+        # final CRLF, which is a separate write after the escape sequence.
+        self.until(disable + b"\r\n")
         # The paste marker precedes terminal restoration. Ctrl-C in raw
         # mode is a byte, not a signal. Normally the second watch proves
         # the wait is armed. A held store lock prevents registration.
@@ -102,7 +104,7 @@ def interrupt_reservation(tty, home, env):
             slot = slots.enter_context((home / f".slot-{n}.lock").open("a"))
             fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
         os.write(tty.fd, b"touch unexpected\r")
-        tty.until(disable)
+        tty.until(disable + b"\r\n")
         deadline = time.monotonic() + 4
         # The running prompt owns its own watch. Wait for the queue's second one.
         while not armed(tty.pid, home, readers=2):
