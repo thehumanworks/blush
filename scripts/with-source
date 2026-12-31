@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run a compiler command against the working package, including unstaged edits.
+# Blood rejects unrelated symlinks such as Nix's default ./result.
+set -eu
+cd "$(dirname "$0")/.."
+dir=$(realpath "$(mktemp -d)")
+trap 'rm -rf "$dir"' EXIT
+export TMPDIR="$dir"
+mkdir "$dir/source"
+# Mirror flake.nix's source set. Never follow symlinks into another tree.
+cp -RP package.lock native "$dir/source/"
+find . \( -path ./.git -o -path ./.blood -o -path ./native -o -samefile "$dir" \) -prune -o \
+    ! -type d -name '*.blood' -exec cp --parents -RP -t "$dir/source/" -- {} +
+cd "$dir/source"
+# A scratch directory may itself sit inside a checkout. Keep the package
+# cache outside the source boundary even in that case.
+git init -q
+if [ -n "${BLUSH_BLOOD_DEPS:-}" ]; then
+    export BLOOD_OFFLINE=1 BLOOD_PKG_CACHE="$dir/pkgs"
+    cp -r "$BLUSH_BLOOD_DEPS" "$BLOOD_PKG_CACHE"
+    chmod -R u+w "$BLOOD_PKG_CACHE"
+else
+    blood pkg fetch
+fi
+"$@"

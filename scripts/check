@@ -1,14 +1,15 @@
 #!/bin/sh
-set -eux
+set -eu
 
 cd "$(dirname "$0")/.."
-build_dir=$(mktemp -d)
+build_dir=$(realpath "$(mktemp -d)")
 trap 'rm -rf "$build_dir"' EXIT
 
-blood pkg fetch
-blood --frozen check
-clang -std=c11 -Wall -Wextra -Werror -Wno-unused-command-line-argument -fsyntax-only native/pipeline.c
-blood --frozen lint
-blood --frozen test --engine native
-blood --frozen build -o "$build_dir/blush"
+./scripts/with-source sh -eux -c '
+    blood --frozen check
+    clang -std=c11 -Wall -Wextra -Werror -Wno-unused-command-line-argument -fsyntax-only native/pipeline.c
+    blood --frozen lint
+    blood --frozen test --engine native
+    blood --frozen build -o "$1"
+' check "$build_dir/blush"
 "$build_dir/blush" --private script scripts/integration.blush "$build_dir/blush"

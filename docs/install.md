@@ -7,7 +7,10 @@ you trust. You can run it alongside your usual shell.
 ## Install from GitHub
 
 Give Blush its own Nix profile so upgrades and rollbacks affect only Blush.
-Run these commands in your usual shell, from any directory.
+Run these commands in your usual shell, from any directory. They track
+development on `main`. To stay on the public prerelease instead, replace
+the flake reference with `github:thehumanworks/blush/v0.1.0-rc.1#blush`.
+Upgrading a profile pinned to this tag keeps that tag.
 
 ```sh
 profile="$HOME/.local/state/nix/profiles/blush"
@@ -62,10 +65,10 @@ Reinstall with the same state directory to resume.
 To run a recorded revision directly from GitHub, set `rev` to its full commit
 ID and run `nix run "github:thehumanworks/blush/$rev#blush" -- --version`.
 For a local build, check out that commit in a trusted clone and run these
-commands at the repository root. Keep the output link under `.blood` because
-Blood rejects symlinks among source files. If you previously built with the
-default output link, move that `result` symlink outside the source tree before
-running Blood directly.
+commands at the repository root. Blood rejects unrelated symlinks
+among source files when run directly. On `main`, the development helper
+`scripts/with-source` and `scripts/check` let you keep a default `result`
+link. A nested link also works on the prerelease.
 
 ```sh
 mkdir -p .blood
@@ -87,8 +90,7 @@ the checkout. It requires `/bin/sh` and GNU coreutils. Keep the build profile
 below so the loader and libraries used by the copied binary stay available.
 
 ```sh
-nix develop -c blood pkg fetch
-nix develop --profile "$HOME/.blush-build" -c blood --frozen build -o ./blush
+nix develop --profile "$HOME/.blush-build" -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
 ./scripts/install
 "$HOME/.local/bin/blush" --version
 ```
@@ -99,7 +101,7 @@ include the build environment's output directory. To choose a different
 absolute prefix, run `./scripts/install --prefix "$HOME/tools" ./blush`.
 Pass the same `--prefix DIR` to each later operation.
 
-To upgrade, update the checkout, repeat the two build commands and run
+To upgrade, update the checkout, repeat the build command and run
 `./scripts/install --replace`. To uninstall, run `./scripts/install --remove`.
 This removes only `bin/blush` and its checksum receipt, `bin/.blush.sha256`,
 under the prefix. Both operations refuse symlinks, missing receipts and
