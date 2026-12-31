@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from pathlib import Path
 
@@ -50,6 +51,19 @@ class Terminal:
         os.write(self.fd, line + b"\r")
         self.until(disable)
         return self.prompt()
+
+    def interrupt_wait(self, home, *, busy=False):
+        self.until(disable)
+        # The paste marker precedes terminal restoration. Ctrl-C in raw
+        # mode is a byte, not a signal. Normally the second watch proves
+        # the wait is armed. A held store lock prevents registration.
+        deadline = time.monotonic() + 4
+        while not (termios.tcgetattr(self.fd)[3] & termios.ISIG if busy
+                   else armed(self.pid, Path(home), readers=2)):
+            assert time.monotonic() < deadline, ("wait not ready", self.pending[-500:])
+            time.sleep(.002)
+        os.write(self.fd, b"\x03")
+        self.prompt()
 
     def close(self, clean):
         try:
@@ -218,10 +232,7 @@ with tempfile.TemporaryDirectory() as home:
         assert not (Path(home) / "stale").exists()
         cursor = json.loads(subprocess.check_output([binary, "--json", "home", "--cursor"], env=env, timeout=5))
         os.write(tty.fd, f"home --wait {cursor['cursor']} 10000 && touch stale || touch stale\r".encode())
-        tty.until(disable)
-        time.sleep(.06)
-        os.write(tty.fd, b"\x03")
-        tty.prompt()
+        tty.interrupt_wait(home)
         assert not (Path(home) / "stale").exists()
         # The last stage handles Ctrl-C as exit 1. SIGINT in the first stage
         # must still prevent an unexpected recovery command.
@@ -252,10 +263,7 @@ with tempfile.TemporaryDirectory() as home:
         assert b"duplicate_job_name" in tty.command(b"let --any %next 0 %nap")
         active = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
         os.write(tty.fd, f"output --wait 10000 {active['id']} err 0 && touch stale\r".encode())
-        tty.until(disable)
-        time.sleep(.06)
-        os.write(tty.fd, b"\x03")
-        tty.prompt()
+        tty.interrupt_wait(home)
         assert not (Path(home) / "stale").exists()
         with (Path(home) / ".mail-v1.lock").open("rb") as lock:
             for wait, busy in (("wait %nap", False), (f"wait --any 10000 %{active['id']}", False), ("wait %nap", True)):
@@ -264,18 +272,12 @@ with tempfile.TemporaryDirectory() as home:
                 if busy:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                 os.write(tty.fd, f"{wait} && touch stale || touch stale\r".encode())
-                tty.until(disable)
-                time.sleep(.06)
-                os.write(tty.fd, b"\x03")
-                tty.prompt()
+                tty.interrupt_wait(home, busy=busy)
                 assert not (Path(home) / "stale").exists()
         jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
         assert jobs[0]["phase"] == "Running"
         os.write(tty.fd, b"let --any %later 10000 %nap %check --except %next\r")
-        tty.until(disable)
-        time.sleep(.06)
-        os.write(tty.fd, b"\x03")
-        tty.prompt()
+        tty.interrupt_wait(home)
         assert b"unknown_job_name" in tty.command(b"inspect %later")
         assert b"Earlier jobs" in tty.command(b"jobs --history")
         tty.command(b"cancel %nap")
