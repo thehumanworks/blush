@@ -78,12 +78,17 @@ priv fn acknowledge_background(mut session: Session, opts: Options, job: Job, bi
     0
 }
 
+// Waiting on a detached worker is a caller choice, never part of the saved plan.
+@derive(Copy, Eq)
+priv enum LaunchMode { Foreground, Detached, WaitTask }
+
 priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>,
-                   files: Redirects, background: bool, jobs_snapshot: bool = false,
+                   files: Redirects, mode: LaunchMode, jobs_snapshot: bool = false,
                    history: Option<HistoryRequest> = .None, local_filters: Vec<u64> = [],
                    binding: Option<JobBinding> = .None) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
+    let background = mode != .Foreground
     check_stages(stages)?
     let .Some(cwd) = session.cwd else { fail Problem { error: "no_working_directory" } }
     if !opts.key.is_empty() && !files.input.is_empty() { fail Problem { error: "keyed_file_input" } }
@@ -103,26 +108,33 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
     }
     let (job, dispatch) = admit_job(mut session, opts, plan)?
     if session.interactive && !background { session.receipt = .Some(job.id) }
-    let .Some(pending) = move dispatch else {
-        if background { return acknowledge_background(mut session, opts, job, binding, true)? }
+    let duplicate = dispatch is .None
+    if move dispatch is .Some(pending) {
+        let Dispatch { guard, snapshot, ready } = move pending
+        defer std.sys.Fs.Lock.release(move guard)
+        if move ready is .Some(locks) {
+            let Reservation { lease, slot } = move locks
+            defer std.sys.Fs.Lock.release(move lease)
+            defer std.sys.Fs.Lock.release(move slot)
+            job = run_reserved(session.home, job, !opts.json, snapshot)?
+        } else if background {
+            dispatch_worker(session.home, job.id)?
+        } else if job.phase == .Queued {
+            job = supervise(session.home, job.id, !opts.json, false, snapshot)?
+        }
+    }
+    // The worker owns its lease. Drop dispatch before waiting so that a
+    // queued worker that disappears can be reconciled by this very caller.
+    if mode is .WaitTask {
+        return wait_task(mut session, opts, opts.key, move job, duplicate)?
+    }
+    if background { return acknowledge_background(mut session, opts, job, binding, duplicate)? }
+    if duplicate {
         if !terminal(job.phase) {
             job = await_jobs(session.home, [job.id], .None, request_path(session.who, opts.key))?
         }
         emit_report(session.home, job, true, opts)?
         return exit_status(job)
-    }
-    let Dispatch { guard, snapshot, ready } = move pending
-    defer std.sys.Fs.Lock.release(move guard)
-    if move ready is .Some(locks) {
-        let Reservation { lease, slot } = move locks
-        defer std.sys.Fs.Lock.release(move lease)
-        defer std.sys.Fs.Lock.release(move slot)
-        job = run_reserved(session.home, job, !opts.json, snapshot)?
-    } else if background {
-        dispatch_worker(session.home, job.id)?
-        return acknowledge_background(mut session, opts, job, binding, false)?
-    } else if job.phase == .Queued {
-        job = supervise(session.home, job.id, !opts.json, false, snapshot)?
     }
     if opts.json {
         emit_report(session.home, job, false, opts)?

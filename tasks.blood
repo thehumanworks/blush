@@ -83,11 +83,18 @@ priv fn session_keys(session: Session) -> u8
     0
 }
 
-priv const TASK_ACTIONS: Vec<str> = ["--", "wait", "out", "err", "cancel"]
+priv const TASK_ACTIONS: Vec<str> = ["--", "--wait", "wait", "out", "err", "cancel"]
+
+priv fn task_with_wait(args: Vec<str>) -> bool { args.len() >= 3 && args[2] == "--wait" }
+
+priv fn task_program(args: Vec<str>) -> u64 {
+    let at = if task_with_wait(args) { 4u64 } else { 3u64 }
+    if args.len() > at && args[at - 1] == "--" { at } else { 0 }
+}
 
 priv fn check_task_mode(args: Vec<str>, opts: Options) fails { Problem } {
     if opts.ephemeral { fail Problem { error: "private_job_only" } }
-    if !opts.key.is_empty() || (opts.timeout > 0 && (args[0] != "task" || args.len() < 4 || args[2] != "--")) {
+    if !opts.key.is_empty() || (opts.timeout > 0 && (args[0] != "task" || task_program(args) == 0)) {
         fail Problem { error: "task_usage" }
     }
 }
@@ -100,10 +107,25 @@ priv fn check_task_args(args: Vec<str>) fails { Problem } {
     }
     if args.len() < 2 { fail Problem { error: "task_usage" } }
     let _ = label(args[1])?
-    if args.len() >= 4 && args[2] == "--" { return check_program(args, 3)? }
-    if args.len() > 3 || (args.len() == 3 && (args[2] == "--" || !TASK_ACTIONS.contains(args[2]))) {
+    if args.len() == 2 { return }
+    let at = task_program(args)
+    if at != 0 { return check_program(args, at)? }
+    if args.len() != 3 || args[2] == "--" || task_with_wait(args) || !TASK_ACTIONS.contains(args[2]) {
         fail Problem { error: "task_usage" }
     }
+}
+
+priv fn wait_task(mut session: Session, opts: Options, key: str, move job: Job, duplicate: bool)
+    -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    if !terminal(job.phase) {
+        if opts.script_errors { session.failure.job = .Some(job.id) }
+        job = await_jobs(session.home, [job.id], .None, request_path(session.who, key))?
+    }
+    if !opts.json && std.sys.Stdio.is_tty(1) {
+        std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color(), duplicate))?
+    } else { emit_report(session.home, job, duplicate, opts)? }
+    waited_status(mut session, opts, job)
 }
 
 // Only an explicit separator grants admission. Every other action resolves
@@ -117,25 +139,19 @@ priv fn tasks(mut session: Session, opts: Options, move args: Vec<str>) -> u8
         list_tasks(session, after, opts.json)?
         return 0
     }
-    if args.len() >= 4 && args[2] == "--" {
+    let at = task_program(args)
+    if at != 0 {
+        let mode: LaunchMode = if task_with_wait(args) { .WaitTask } else { .Detached }
         let launch = opts.clone()
         launch.key = args[1].clone()
-        for _ in 0..3 { let _ = args.try_remove(0) }
-        return launch_job(mut session, launch, [move args], .None, Redirects {}, true)?
+        for _ in 0..at { let _ = args.try_remove(0) }
+        return launch_job(mut session, launch, [move args], .None, Redirects {}, mode)?
     }
     let key = args[1]
     let action = if args.len() == 3 { args[2].clone() } else { "" }
     let job = inspect_request(session.home, session.who, key, action == "cancel")?
-    if action == "out" || action == "err" {
-        read_saved(session, opts, job, action)?
-        return 0
-    }
-    if action == "wait" && !terminal(job.phase) {
-        if opts.script_errors { session.failure.job = .Some(job.id) }
-        job = await_jobs(session.home, [job.id], .None, request_path(session.who, key))?
-    }
-    if action == "wait" && !opts.json && std.sys.Stdio.is_tty(1) {
-        std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
-    } else { emit_report(session.home, job, false, opts)? }
-    if action == "wait" { waited_status(mut session, opts, job) } else { 0 }
+    if action == "wait" { return wait_task(mut session, opts, key, move job, false)? }
+    if action == "out" || action == "err" { read_saved(session, opts, job, action)? }
+    else { emit_report(session.home, job, false, opts)? }
+    0
 }

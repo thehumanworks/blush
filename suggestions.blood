@@ -527,9 +527,17 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             else { suggest_team(mut result, session, args[1], prefix, local)? }
             return result
         }
-        if name == "task" && slot.argument > 2 && line.stages[slot.stage][2] != "--" {
-            result.expected = "end of command"
-            return result
+        if name == "task" && slot.argument > 2 {
+            let args = line.stages[slot.stage]
+            if task_with_wait(args) && slot.argument == 3 {
+                result.expected = "separator"
+                if "--".starts_with(prefix) { offer(mut result, "--", "choice", "start of program") }
+                return result
+            }
+            if args[2] != "--" && !task_with_wait(args) {
+                result.expected = "end of command"
+                return result
+            }
         }
         if name == "records" && slot.argument == 2 {
             let pointer = pointer_op(line.stages[slot.stage][1])
@@ -544,7 +552,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         }
         result.expected = arg.name.clone()
         if name == "task" && slot.argument == 2 && line.bridge is .Some(flags) && flags.rows {
-            if "wait".starts_with(prefix) { offer(mut result, "wait", "choice", "action") }
+            for action in ["--wait", "wait"] {
+                if action.starts_with(prefix) { offer(mut result, action, "choice", "action") }
+            }
             return result
         }
         // Replacing the whole token would strip quoting and could turn
@@ -599,8 +609,12 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             if REQUEST_ID.name.starts_with(prefix) {
                 offer(mut result, REQUEST_ID.name, REQUEST_ID.kind, "retry or recover a request")
             }
-            if (name == "help" || name == "describe") && MAIL_TOPIC.name.starts_with(prefix) {
-                offer(mut result, MAIL_TOPIC.name, MAIL_TOPIC.kind, MAIL_TOPIC.summary)
+            if name == "help" || name == "describe" {
+                for topic in [MAIL_TOPIC, TOOLS_TOPIC] {
+                    if topic.name.starts_with(prefix) {
+                        offer(mut result, topic.name, topic.kind, topic.summary)
+                    }
+                }
             }
             if REFERENCES.name.starts_with(prefix) {
                 offer(mut result, REFERENCES.name, REFERENCES.kind, REFERENCES.summary)

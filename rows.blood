@@ -11,7 +11,7 @@ priv fn rows_command(args: Vec<str>) -> bool {
         "-c" => args.len() >= 2,
         "run" => args.len() >= 3 && args[1] == "--",
         "inspect" => args.len() == 2 || (args.len() == 3 && args[1] == "--id"),
-        "task" => args.len() == 2 || (args.len() == 3 && args[2] == "wait"),
+        "task" => args.len() == 2 || (args.len() == 3 && args[2] == "wait") || task_with_wait(args),
         "wait" => args.len() == 2 || (args.len() >= 4 && args[1] == "--any"),
         _ => false,
     }

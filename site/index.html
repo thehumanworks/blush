@@ -277,6 +277,14 @@ b task demo.two wait
 b task demo.two out | tr a-z A-Z</code></pre>
       <p>Leave with <code>exit</code>. Join as <code>ada</code> again in the same home and run <code>b task demo.two out</code> to recover the result. To repeat the work after an edit, choose a new key. Ordinary Bash commands and Bash background jobs stay outside Blush’s job store.</p>
       <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. Its Bash tools inherit <code>b</code>. Tools that drop functions can call <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush bash -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
+      <h3 id="agent-tools">Run a check from an agent tool</h3>
+      <p>After <code>./blush join lin -- codex</code>, point the agent at <code>"$BLUSH" --help</code>. Some tools end every descendant when the call returns. In the agent’s Bash tool, keep the call open for the result.</p>
+      <pre data-label="Agent’s Bash tool"><code>"$BLUSH" --json task diff.1 --wait -- git diff --check</code></pre>
+      <p>The task receives EOF and runs under the same key as a detached launch. When the wait finishes, one receipt tells you the result and whether the request was a duplicate. For a clean diff, look for <code>Done</code>, reason <code>finished</code> and an exit stage with value 0.</p>
+      <p>Lost the reply? In a fresh tool call with the same home and name, inspect the request. Use the second line only if it’s still active.</p>
+      <pre data-label="Agent’s Bash tool"><code>"$BLUSH" --json inspect --id diff.1
+"$BLUSH" --json task diff.1 wait</code></pre>
+      <p>A recorded plan alone doesn’t prove the command ran. A successful lookup only means Blush found the job. If the outcome is <code>Unknown</code>, check for effects before retrying. Read <code>"$BLUSH" help tools</code> for direct arguments and recovery.</p>
       <h3 id="batch">Resume parallel checks</h3>
       <p>In a Git checkout, enter <code>bash</code> to write the plan below. Run up to four independent commands at a time. Each accepted item gets a durable job number.</p>
       <pre data-label="Managed Bash"><code>cat &gt; checks.json &lt;&lt;'EOF'
@@ -551,7 +559,7 @@ END</code></pre>
       <p>Before any side effects, check the saved selection and each path’s scope. A live producer can emit valid rows and then fail. A reader can start on empty input. Choose a tool that reads names literally.</p>
 
       <h3 id="rows">Read rows with a receipt</h3>
-      <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code> or <code>wait</code>. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
+      <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code>, <code>wait</code> or a task lookup or wait. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
       <p>Other states return <code>null</code> for the entire array. A failed pipeline can still print valid JSON. When <code>out.rows_state</code> is <code>failed</code>, check <code>failure_stage</code> and use <code>out.ref</code> to inspect the retained bytes.</p>
       <p>Wait on a live job, read the destination file for redirected output, or use <code>out.ref</code> for a result that’s too large or invalid.</p>
     </section>

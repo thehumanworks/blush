@@ -109,6 +109,12 @@ env BLUSH_PROBE=$label ./probe
         ("blush --id --timeout-ms $1 -- touch ran", "run", "dynamic_command"),
         ("b --private run $1 true", "--", "dynamic_command"),
         ("b --timeout-ms 50 task key -- $1", "true", "dynamic_command"),
+        ("task key $1 -- true", "--wait", "dynamic_command"),
+        ("task key --wait $1 true", "--", "dynamic_command"),
+        ("task key --wait -- $1", "true", "dynamic_command"),
+        ("b --timeout-ms 500 task key $1 -- true", "--wait", "dynamic_command"),
+        ("b --timeout-ms 500 task key --wait $1 true", "--", "dynamic_command"),
+        ("b --timeout-ms 500 task key --wait -- $1", "true", "dynamic_command"),
         ("records where id $1", "not-json", "invalid_json"),
     ]:
         issue = json.loads(run("--json", "parse", bad, value, code=1))["diagnostic"]

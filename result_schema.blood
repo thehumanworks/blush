@@ -34,6 +34,7 @@ Pass a reference as one argument, for example b --json %41.err in Bash.
 An empty stream at eof has zero bytes. A gap or expired capture cannot
 prove the absence of errors. A null outcome has no recorded program status.
 A cancellation before launch still makes wait exit 130.
+An Unknown job may still have effects. See help tools for recovery.
 If outcome.reason is launch_error, inspect err.ref for Blush's diagnostic.
 A finished program can itself exit 127. Check reason before assigning blame.
 

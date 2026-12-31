@@ -413,6 +413,15 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
                 Problem { error } => return bad_word(error, words[operand]),
             }
         }
+        if spec.name == "task" && count >= 2 {
+            if task_with_wait(args) && args.len() > 3 && args[3] != "--" {
+                let partial = words[3].end == end && "--".starts_with(args[3])
+                return .Some(ParseDiagnostic { error: "task_usage", start: words[3].start, end: words[3].end, incomplete: partial })
+            }
+            if (task_with_wait(args) && args.len() < 5) || (args[2] == "--" && args.len() == 3) {
+                return .Some(ParseDiagnostic { error: "task_usage", start: end, end, incomplete: true })
+            }
+        }
         if spec.name == "home" && count > 0 && args.len() < home_arity(args[1]) {
             return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
         }

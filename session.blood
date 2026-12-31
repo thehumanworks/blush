@@ -66,7 +66,8 @@ __blush_complete() {
   elif [[ $cmd == task ]]; then
     if (( n == 2 )); then mode=__keys
     elif (( n == 3 )); then
-      if [[ $rows ]]; then choices=wait; else choices='-- wait out err cancel'; fi
+      if [[ $rows ]]; then choices='--wait wait'; else choices='-- --wait wait out err cancel'; fi
+    elif (( n == 4 )) && [[ ${COMP_WORDS[first+2]} == --wait ]]; then choices=--
     fi
   elif [[ $cmd == stderr ]]; then
     case $op:$n in
@@ -228,7 +229,7 @@ priv fn session_command(opts: Options, move args: Vec<str>, tty: bool) -> u8
 }
 
 priv fn session_commands(topics: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let result = if topics { "--id\nmail\nrefs\nresult\n" } else { "" }
+    let result = if topics { "--id\ncommands\nmail\nrefs\nresult\ntools\n" } else { "" }
     for spec in COMMANDS {
         if topics { result.push("${spec.name}\n") }
         else if spec.kind == "cli" || spec.kind == "builtin" || spec.kind == "filter" {

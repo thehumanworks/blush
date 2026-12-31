@@ -337,6 +337,9 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b'"stream":"err"' in sh.command(f"b --json {ref}.e\t")
         assert b"Read a job receipt" in sh.command("b help res\t")
         assert b"b team inbox" in sh.command("b help mai\t")
+        assert b"Keep a check in one tool call" in sh.command("b help too\t")
+        joined = sh.command("b --json --rows task check --w\t\tsh -c 'echo ok-$ACTUAL; exit 17'")
+        assert b'"duplicate":true' in joined and b'"rows_state":"failed"' in joined, joined
         assert b'"failure_stage":1' in sh.command(f"b --json {ref}")
         empty = sh.command("b stderr task:check failure")
         assert f"{ref} stage 1 stderr  ·  complete  ·  0 bytes\r\n".encode() in empty, empty

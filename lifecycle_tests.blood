@@ -73,6 +73,7 @@ priv fn lose_admission(background: bool, interrupted: bool, nested: bool = false
     }
     let lost = !background && !interrupted
     assert again.id == id && again.phase == (if lost { .Unknown } else { .Cancelled })
+    assert again.outcome is .None
     let page = change_page(mut store.db, "dev", 0)?
     assert page.events.len() == (if lost { 3u64 } else { 2u64 })
     assert page.events[0].kind == "queued"
@@ -289,6 +290,15 @@ priv fn replay_decision(s: JobState, action: JobAction) needs { std.test.Asserts
     if terminal(s.phase) { assert actual is .None }
     if actual is .Some(.Running) { assert s.attempt == .Free }
     if s.attempt != .Free { assert actual != .Some(.Queued) }
+    // Only the worker can report cancellation after reservation. Losing
+    // the lease cannot rule out a launch, even while cancelling.
+    if actual is .Some(.Cancelled) {
+        assert (event == .Stopped) == (s.attempt != .Free)
+    }
+    if event == .Lost && !terminal(s.phase) {
+        if s.attempt == .Free { assert actual == .Some(.Cancelled) }
+        else { assert actual == .Some(.Unknown) }
+    }
 }
 
 test "every reachable job decision agrees with the single-attempt contract" {
@@ -299,18 +309,21 @@ test "every reachable job decision agrees with the single-attempt contract" {
     assert states == 137
     assert edges == 1396
     let reach = verify.ReachTracker.new()
-    for name in ["done", "cancelled", "lost before launch", "lost after launch", "worker A", "worker B"] {
+    for name in ["done", "cancelled before reservation", "cancelled after launch",
+                 "lost before launch", "lost after launch", "worker A", "worker B"] {
         reach.expect(.Sometimes, name)
     }
     for i in 0..states {
         let assert .Some(s) = result.space.get_cloned(i)
         let _ = reach.sometimes("done", s.phase == .Done && s.launches == 1)
-        let _ = reach.sometimes("cancelled", s.phase == .Cancelled)
+        let _ = reach.sometimes("cancelled before reservation", s.phase == .Cancelled && s.attempt == .Free)
+        let _ = reach.sometimes("cancelled after launch", s.phase == .Cancelled && s.launches == 1)
         let _ = reach.sometimes("lost before launch", s.phase == .Unknown && s.launches == 0)
         let _ = reach.sometimes("lost after launch", s.phase == .Unknown && s.launches == 1)
         let _ = reach.sometimes("worker A", s.attempt == .ReservedA)
         let _ = reach.sometimes("worker B", s.attempt == .ReservedB)
         assert terminal(s.phase) == (s.phase is .Done | .Cancelled | .Unknown)
+        if s.attempt == .Free { assert s.launches == 0 && (s.phase is .Queued | .Cancelled) }
         // The nested guard must ignore queued supervisors and finished
         // work, even if a dispatch or lease descriptor is still present.
         assert reserved_phase(s.phase) == (s.attempt != .Free && !terminal(s.phase))

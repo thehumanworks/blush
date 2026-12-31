@@ -7,20 +7,19 @@ mail. Each agent owns its reasoning, credentials and retry decisions.
 
 ## Priorities
 
-1. **Recover work started inside agent tools.** In [the first trial](https://github.com/thehumanworks/blush/issues/136#issuecomment-8267951281)
-   six fresh agents found Blush through `"$BLUSH"` and all six lost
-   the background check before an observed start. A tool call may
-   end the whole process tree. [#140](https://github.com/thehumanworks/blush/issues/140)
-   tests how agents discover foreground checks and what they can
-   prove if the tool disappears. Keep recovery of a completed check
-   separate from an honest report of missing evidence.
-2. **Rehearse the next source build.** Verify one immutable revision on
+1. **Rehearse the next source build.** Verify one immutable revision on
    both supported systems with [the release gates](release.md#release-gates)
    and [#51](https://github.com/thehumanworks/blush/issues/51). The
    [upgrade drill](../tests/upgrade.py) now carries a pending compiler
    diagnostic through replacement and rollback from [rc.6](https://github.com/thehumanworks/blush/issues/137).
    [#20](https://github.com/thehumanworks/blush/issues/20) still needs
    an upgrade between two published versions.
+2. **Keep checking first use.** On [three public C projects](https://github.com/thehumanworks/blush/issues/140#issuecomment-8268354440),
+   six fresh agents recovered the exact compiler error with
+   [one call](../README.md#run-a-check-from-an-agent-tool). Six more
+   reported the missing evidence when the whole tool stopped. Compare
+   that with [the initial failures](https://github.com/thehumanworks/blush/issues/136#issuecomment-8267951281)
+   before changing discovery or the default task behavior.
 3. **Defer script discovery** in
    [#90](https://github.com/thehumanworks/blush/issues/90). For a
    known path you can already [review a script and run the checked bytes](../README.md#run-a-reviewed-script).

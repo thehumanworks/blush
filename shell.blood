@@ -178,7 +178,8 @@ priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine,
             _ => fail Problem { error: "invalid_reference" },
         }
     }
-    launch_job(mut session, launch_options(opts, line), stages, source, line.files, line.background, snapshot, history, local_filters, line.job_binding)?
+    let mode: LaunchMode = if line.background { .Detached } else { .Foreground }
+    launch_job(mut session, launch_options(opts, line), stages, source, line.files, mode, snapshot, history, local_filters, line.job_binding)?
 }
 
 priv fn repl(mut session: Session, opts: Options) -> u8

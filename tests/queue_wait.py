@@ -17,7 +17,7 @@ binary = Path(sys.argv[1]).resolve(strict=True)
 
 
 @contextmanager
-def queued(limited=False):
+def queued(limited=False, task=False):
     with tempfile.TemporaryDirectory() as directory, ExitStack() as slots:
         home = Path(directory)
         env = dict(os.environ, HOME=directory, BLUSH_HOME=directory, BLUSH_AS="builder")
@@ -32,7 +32,8 @@ def queued(limited=False):
         for n in range(4):
             slot = slots.enter_context((home / f".slot-{n}.lock").open("a"))
             fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        request = [binary, "--json", "--id", "pending", "run", "--", "touch", "started"]
+        launch = ["task", "pending", "--wait"] if task else ["--id", "pending", "run"]
+        request = [binary, "--json", *launch, "--", "touch", "started"]
         with subprocess.Popen(request, **options, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               preexec_fn=limit if limited else None) as worker:
             try:
@@ -59,6 +60,30 @@ def queued(limited=False):
                 if worker.poll() is None:
                     worker.kill()
 
+
+with queued(task=True) as (waiter, home, call, job, release):
+    # A queued worker can disappear without writing a change. Its own
+    # waiter needs dispatch free to detect this after the lease drops.
+    run = home / f"run-{job}"
+    with (home / ".mail-v1.lock").open("rb") as store, (run / ".dispatch.lock").open("rb") as guard:
+        fcntl.flock(store, fcntl.LOCK_EX)
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert waiter.poll() is None
+    stopped = call("task", "pending", "cancel")
+    assert finish(waiter, 130) == stopped
+    assert stopped["phase"] == "Cancelled" and stopped["outcome"] is None
+    assert call("task", "pending", "--", "touch", "started") == dict(stopped, duplicate=True)
+    # Leave the slots occupied until the detached worker has left.
+    with (run / ".lease.lock").open("rb") as lease:
+        end = time.monotonic() + 4
+        while True:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                assert time.monotonic() < end
+                time.sleep(.01)
+    assert not (home / "started").exists()
 
 with queued() as (worker, home, call, job, release):
     # Releasing file locks is silent on the store watch.

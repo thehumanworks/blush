@@ -77,6 +77,16 @@ priv const MAIL_TOPIC: CommandSpec = CommandSpec {
     example: r#"reply review + '{"ok":true}'"#,
 }
 
+priv const TOOL_CHECK: str = r#""$BLUSH" --json task build.1 --wait -- make"#
+priv const TOOLS_TOPIC: CommandSpec = CommandSpec {
+    name: "tools", kind: "topic",
+    summary: "Keep a check in one tool call. A tool can stop background tasks at return.",
+    input: "Use the absolute BLUSH executable from join. A task receives EOF. Keep BLUSH_HOME and BLUSH_AS across calls.",
+    forms: ["--json task KEY --wait -- PROGRAM [ARG...]", "--json inspect --id KEY", "task KEY err", "--json invocation --id KEY"],
+    output: "Check phase and outcome in the saved job. A null outcome gives no program status. Inspecting a job can succeed even if the check failed.",
+    example: TOOL_CHECK,
+}
+
 // Keep first contact small. The full catalog is available via describe without a name.
 // The command list is derived from the parser catalog.
 @derive(std.Json)
@@ -87,7 +97,7 @@ priv struct Overview {
     options: Vec<str> = ["--json", "--rows", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox and request keys. Use inspect --id KEY to find a job without submitting it.",
-    discovery: str = "Use help commands for native spellings, help mail to answer messages, skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output and complete LINE for suggestions. Check syntax with blush parse LINE from another shell or b parse LINE at the default native prompt.",
+    discovery: str = "Use help tools for short-lived calls, help commands for native spellings, help mail to answer messages, skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output and complete LINE for suggestions. Check syntax with blush parse LINE from another shell or b parse LINE at the default native prompt.",
     commands: Vec<str> = [],
 }
 
@@ -134,7 +144,7 @@ priv fn command_index() -> str {
   help send-stderr        share one failed stage      skills $TRIAGE
   help await              follow output or mail       skills $FOLLOW
   help cell               work in separate checkouts  skills $CELLS
-  help refs     help mail     help result     help --id
+  help refs     help mail     help result     help --id     help tools
 
 Use help NAME for syntax or describe NAME for JSON. In Bash use b help NAME.\n
 """)
@@ -228,13 +238,13 @@ priv const COMMANDS: Vec<CommandSpec> = [
         effects: ["bind batch to identity and directory", "submit once per key", "reconcile jobs", "stop on request"],
         example: "batch ci.1 --jobs 3 checks.json" },
     CommandSpec { name: "task", result: TASK_RESULT,
-        summary: "Start once with task KEY -- PROGRAM [ARG...]. Recover the original run with task KEY in the same home and identity. A changed launch conflicts. A matching key can return an old result after edits. Measure working files separately if you need to compare them later.",
+        summary: "In a tool use task KEY --wait -- PROGRAM to wait for one result. Use task KEY -- PROGRAM alone to detach. Recover it with task KEY in the same home and identity. A changed launch conflicts. A matching key can return an old result after edits. Measure working files separately if you need to compare them later.",
         arguments: [ArgumentSpec { name: "key" }, ArgumentSpec { name: "action", required: false, choices: TASK_ACTIONS }, EXTRA_ARGS],
         input: "Literal program arguments after --. The detached command receives EOF.",
-        forms: ["task KEY -- PROGRAM [ARG...]", "task KEY [wait|out|err|cancel]"],
-        output: "Job report or launch receipt. wait returns the job status. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows only with task KEY or task KEY wait. $ROW_OUTPUT",
+        forms: ["task KEY --wait -- PROGRAM [ARG...]", "task KEY -- PROGRAM [ARG...]", "task KEY [wait|out|err|cancel]"],
+        output: "--wait and wait return the job status. A launch without --wait returns the receipt immediately. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows with task KEY or either waiting form. $ROW_OUTPUT",
         effects: ["execute program only after --", "save job", "reconcile jobs", "read capture", "cancel job"],
-        example: "task build.1 -- make test" },
+        example: "task build.1 --wait -- make" },
     CommandSpec { name: "tasks",
         summary: "List my keyed jobs in byte order. Pass the last key as an exclusive lower bound for the next page. Includes requests made with --id.",
         arguments: [ArgumentSpec { name: "after", required: false }],
@@ -390,6 +400,7 @@ priv fn local_stage(name: str) -> bool { name == "records" || name == "web" }
 priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
     if name == "--id" { return REQUEST_ID }
     if name == MAIL_TOPIC.name { return MAIL_TOPIC }
+    if name == TOOLS_TOPIC.name { return TOOLS_TOPIC }
     if name == "refs" || word_kind(name) != .Literal || named_job(name) { return REFERENCES }
     for spec in COMMANDS {
         if spec.name == name { return spec.clone() }
@@ -441,6 +452,40 @@ priv fn command_usage(spec: CommandSpec) -> str {
 }
 
 priv fn command_help(spec: CommandSpec) -> str {
+    if spec.name == TOOLS_TOPIC.name {
+        return """
+${spec.summary}
+Run in a shell tool after join. Pick a key for this check.
+
+  ${spec.example}
+
+The caller waits on a background task. This gives one receipt. A duplicate
+returns the original task's result. Direct callers use the absolute BLUSH
+path as argv[0] and pass ["--json","task","build.1","--wait","--","make"].
+A task receives EOF. Arguments and output are saved in plaintext.
+
+After a lost response use the same BLUSH_HOME and BLUSH_AS in a fresh call.
+  "$$BLUSH" --json inspect --id build.1
+  "$$BLUSH" task build.1 wait     # if still active
+  "$$BLUSH" task build.1 err      # original stderr
+
+For one program, look for Done, outcome.reason finished and an exit stage.
+Read its value. An inspect status of 0 only means the lookup worked.
+Cancelled with no outcome stopped before reservation. Other cancellations
+can leave effects. Unknown means supervision was lost. A child may still act.
+Losing the tool mid-check can interrupt foreground work too. See help result.
+
+Check invocation --id build.1 privately to see the saved plan.
+It does not prove the program started.
+Stop on a conflict. A lookup miss can race a submission. Only an exact
+retry of an admitted request returns the original job without relaunching.
+An old pass can survive edits. Choose a new key only for new work.
+
+For parallel checks use --json batch NAME PLAN in one call where workers
+can run. Inspect with batch NAME alone, then inspect each numeric job ID.
+Batch keys are separate. Repeating the plan can start pending checks.\n
+"""
+    }
     if spec.name == MAIL_TOPIC.name {
         return """
 ${spec.summary}
@@ -469,6 +514,10 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
     if spec.kind == "builtin" && spec.name != "let" && spec.name != "exit" && spec.name != "cd" && spec.name != "fg" {
         text.push("  Bash     b ${spec.example}\n")
     }
+    if spec.name == "run" || spec.name == "join" || spec.name == "task" || spec.name == "--id" {
+        text.push("\nIn a tool, launch and wait in the same call. See help tools.\n")
+        text.push("  ${TOOLS_TOPIC.example}\n")
+    }
     if spec.name == "task" {
         text.push("\nRecover without relaunching. Use task KEY wait, then task KEY out or err.\n")
         text.push("Check invocation --id KEY for the original argv. Keep private details local.\n")
@@ -481,7 +530,7 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("Use a new key for new work. For a frozen combined tree, see help cell.\n")
     }
     if spec.name == "bash" || spec.name == "join" || spec.name == "task" {
-        text.push("\nUse task KEY -- PROGRAM in native Blush, b task KEY -- PROGRAM in Bash.\n")
+        text.push("\nTo detach in a terminal use task KEY -- PROGRAM in native Blush, b task KEY -- PROGRAM in Bash.\n")
         text.push("If functions are filtered, use \"$$BLUSH\" tasks. Direct argv callers use the\n")
         text.push("absolute value of BLUSH as argv[0]. Rejoin the same home and name to recover work.\n")
         text.push("Ordinary Bash input is unrecorded. Use task KEY -- bash -c 'COMMAND' for a saved job.\n")

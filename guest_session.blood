@@ -68,8 +68,9 @@ priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
     let call = CliCall { argv: move argv }
     match name {
         "run" | "start" | "task" => {
-            let at = if name == "task" { 3u64 } else { 2u64 }
-            if n <= at || rest[at - 1] != "--" { fail Problem { error: "usage" } }
+            let at = if name == "task" { task_program(rest) } else { 2u64 }
+            if at == 0 || n <= at || rest[at - 1] != "--" { fail Problem { error: "usage" } }
+            if name == "task" && variable_word(words[before + 2]) { fail Problem { error: "dynamic_command" } }
             if variable_word(words[before + at - 1]) || variable_word(words[before + at]) {
                 fail Problem { error: "dynamic_command" }
             }

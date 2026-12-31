@@ -1,7 +1,7 @@
 # Blush handover
 
 Start with a [diagnostic handoff](#start-a-fresh-session) you can run
-from one shell. Then try [the same job from a tool call](https://github.com/thehumanworks/blush/issues/140).
+from one shell. Then try [a check from an agent tool](../README.md#run-a-check-from-an-agent-tool).
 Some runners stop background work as soon as a command returns. The
 [roadmap](roadmap.md#priorities) links the evidence and release checks.
 

@@ -65,7 +65,8 @@ Type `codex` to open the agent in this terminal. The prompt changes from
 Blush skips recording and prompt history for that invocation. Run
 `interact PROGRAM` to give any other app the same treatment.
 
-An agent can leave without losing a detached task. Rejoin the same home and
+A detached task can outlive a terminal. In a short-lived agent tool,
+[wait in the same call](#run-a-check-from-an-agent-tool). Rejoin the same home and
 identity and run [`home --resume`](#come-back-to-a-workspace) to find it again. A job number is scoped to the home. The prompt can
 notify you about new mail and completed background work while you type.
 
@@ -213,6 +214,42 @@ streams like `%41.err` and automatic job receipts for external pipelines.
 Examples below that use bare Blush commands at a prompt refer to this
 editor. The two languages never retry each other's failing commands.
 
+### Run a check from an agent tool
+
+Start the agent with `./blush join lin -- codex`. One useful line for a
+project's agent instructions is **Blush is available here. Discover it
+with `"$BLUSH" --help`.** The agent's tools need access to the executable
+and the same writable home. In one of its Bash calls, try
+
+```bash
+"$BLUSH" --json task diff.1 --wait -- git diff --check
+```
+
+Keep the call open. Some tools end the whole process tree when a call
+returns. Blush gives the task EOF even if the tool holds stdin open.
+A direct process client can use the value of `BLUSH` as the executable
+with the argument array `["--json","task","diff.1","--wait","--","git","diff","--check"]`.
+
+When the wait completes you get **one receipt** and the same status as
+`task diff.1 wait`. The receipt says `duplicate: true` if this launch
+found the original request. A clean diff here needs `phase: "Done"`,
+`outcome.reason: "finished"` and an exit stage with value 0. A saved
+invocation shows the plan. It cannot prove the program started.
+
+If you lose the response, check the same home and identity in a new call.
+The first line looks up the request. Run the second if it is still active.
+
+```bash
+"$BLUSH" --json inspect --id diff.1
+"$BLUSH" --json task diff.1 wait
+```
+
+Read `"$BLUSH" task diff.1 out` for whitespace problems and
+`"$BLUSH" task diff.1 err` for diagnostics. A lookup can race a
+submission. If the outcome is `Unknown`, investigate before doing more
+work. An interrupted child may still have effects. See
+`"$BLUSH" help tools` for cancellation and retry rules.
+
 ## Give each agent its own checkout
 
 Open native Blush in a trusted Git project. A cell starts at a
@@ -277,9 +314,12 @@ name if it has the same `BLUSH_HOME` and `BLUSH_AS`.
 ./blush task check.1 out | grep ready
 ```
 
-Only the form with `-- PROGRAM` starts work. It takes literal arguments,
-inherits the exported environment and closes stdin. A retry with the same
-arguments, working directory and timeout returns the original receipt.
+Only forms with `-- PROGRAM` start work. The command above returns early.
+Use [`task check.1 --wait -- printf 'ready\n'`](#run-a-check-from-an-agent-tool)
+to wait in the same call. Both forms take literal arguments, inherit the
+exported environment and close stdin. The key identifies the same task
+either way. A retry with the same arguments, working directory and timeout
+returns the original job.
 A changed request conflicts. Use a **new key** to run again after an edit.
 Never put secrets in keys, arguments or captured bytes.
 
@@ -1132,7 +1172,8 @@ or disable a tool's option or pattern handling.
 ### Read a small result with its receipt
 
 On `main`, add `--rows` to `--json` for a durable `run`, a single foreground
-`-c` pipeline, `inspect`, `wait`, `task KEY` or `task KEY wait`. For example, get the IDs of recent jobs
+`-c` pipeline, `inspect`, `wait`, `task KEY`, `task KEY wait` or
+`task KEY --wait -- PROGRAM`. For example, get the IDs of recent jobs
 that exited with code 1.
 
 ```sh

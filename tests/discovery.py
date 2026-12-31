@@ -50,6 +50,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert mail == call("--private", "-c", "help mail") == call("help", "mail")
     assert mail["kind"] == "topic" and "mail" not in intro["commands"]
     assert values("help ma") == values("describe ma") == ["mail"]
+    tools = call("describe", "tools")
+    assert tools == call("--private", "-c", "help tools")
+    assert tools["kind"] == "topic" and tools["example"] in call("--help", plain=True).decode()
+    assert values("help too") == values("describe too") == ["tools"]
     assert not values("ma") and not values("b ma")
     for entry in catalog:
         if entry["kind"] == "cli":
@@ -166,7 +170,21 @@ with tempfile.TemporaryDirectory() as directory:
         assert {"cell", "team", "task", "tasks"} <= set(values(prefix))
         assert values(prefix + "task test ") == call("describe", "task")["arguments"][1]["choices"]
         assert not values(prefix + "task ", local=True)
-    assert values("b --json --rows task test ") == values("b --json --rows task test w") == ["wait"]
+    assert values("b --json --rows task test ") == ["--wait", "wait"]
+    assert values("b --json --rows task test w") == ["wait"]
+    for prefix in ("task test ", "b --json --rows task test "):
+        assert values(prefix + "--w") == ["--wait"]
+        assert values(prefix + "--wait ") == values(prefix + "--wait -") == ["--"]
+        assert call("parse", prefix + "--wait -- printf 42")["diagnostic"] is None
+    for prefix in ("", "b --json --rows "):
+        issue = call("parse", prefix + "task test --wait --", code=1)["diagnostic"]
+        assert issue["error"] == "task_usage" and issue["incomplete"]
+    bad = "task test --wait echo wrong"
+    error = call("parse", bad, code=1)["diagnostic"]
+    assert bad[error["start"]:error["end"]] == "echo"
+    assert call("complete", "--local", bad + " ", code=1)["error"] == "no_completion"
+    command = "b --json --rows --timeout-ms 1000 task check --wait -- printf 42"
+    assert call("parse", command)["diagnostic"] is None
     assert "--help" in values("b --json ") and "--help" not in values("b --json --rows ")
     for prefix in ("b --h", "blush --json --he", "true && b --json --hel"):
         edit = call("complete", prefix)

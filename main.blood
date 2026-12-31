@@ -38,9 +38,14 @@ Try help commands for names, describe NAME for JSON or b --help for options.\n
 priv const HELP: str = """
 Blush  •  a shell for coding agents
 
-  Native Blush     task build -- make   ·   task build wait   ·   task build err
-  Managed Bash     b task build -- make   ·   b task build wait   ·   b task build err
-  Direct argv      use the absolute value of BLUSH as the executable, followed by tasks
+  In a shell tool after join, start once and wait in the same call.
+  Blush records the task and output. Tool exit can kill background work.
+
+    $TOOL_CHECK
+
+  Lost response    "$$BLUSH" --json inspect --id build.1
+  Diagnostics      "$$BLUSH" task build.1 err
+  Rejoin with the same name and home. See help tools before retrying.
 
   blush                                     native prompt with live jobs and mail
   blush help commands                       short list of native spellings and guides
@@ -72,7 +77,8 @@ Blush  •  a shell for coding agents
   blush records paths0                      turn JSON path values into NUL-delimited bytes
   blush interact -- PROGRAM ARG...          give a program the terminal, no capture
   blush [options] start -- PROGRAM ARG...   detached job
-  blush task KEY -- PROGRAM ARG...          start once or recover the same job
+  blush task KEY --wait -- PROGRAM ARG...   start or rejoin and wait in one call
+  blush task KEY -- PROGRAM ARG...          return early for background work
   blush task KEY [wait|out|err|cancel]      use its name across sessions
   blush tasks [AFTER]                       list my named work, ordered by key
   blush [options] -c 'COMMAND | COMMAND &' [ARG...]  native Blush syntax
@@ -118,7 +124,7 @@ Blush  •  a shell for coding agents
 Options before the command
   --json            return records instead of echoing command output
   --rows            with --json, include up to 16 KiB of complete JSON Lines as out.rows
-                    for run, one foreground -c pipeline, inspect, wait, task KEY or task KEY wait
+                    for run, one foreground -c pipeline, inspect, wait, task KEY, task KEY wait or task KEY --wait -- PROGRAM
   --script-errors   with --json script or scripts run, report the stopping line and stage on stderr
   --id KEY          retry a request without launching it twice
   --timeout-ms N    stop the pipeline after N milliseconds
@@ -131,7 +137,7 @@ the rightmost failure wins, except upstream SIGPIPE. For Bash syntax enter bash.
 Use b --private run -- PROGRAM for a single unrecorded foreground program.
 Quote a program name like 'task' to run the executable on PATH.
 Set BLUSH_SHELL=bash for Bash on entry. Use exit to leave the current shell.
-In Bash, try b task tests -- make test, b task tests wait and b task tests err.
+In a regular terminal, task tests -- make test returns early. Add b in Bash.
 Joined Bash tools inherit b. If functions are filtered, use "$$BLUSH" tasks.
 Ordinary Bash commands are unrecorded. Use b --json run -- PROGRAM for a receipt.
 In the native editor or with -c, %41 inspects job 41. Pipe out.ref (%41.out)
@@ -263,7 +269,7 @@ priv fn guidance(error: str) -> str {
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
-        "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Use task KEY [wait|out|err|cancel] or tasks. In Bash use b task KEY -- PROGRAM or \"$$BLUSH\" tasks.",
+        "task_usage" => "Use task KEY --wait -- PROGRAM to start and wait, task KEY -- PROGRAM to detach, or task KEY [wait|out|err|cancel] to recover. In Bash use b task KEY -- PROGRAM or \"$$BLUSH\" tasks.",
         "await_usage" => "Use await TIMEOUT_MS with up to 20 sources. Try await 30000 team:review task:build:err:0 job:7 or see help await.",
         "no_attachment" => "No matching attachment. Read the message first. Use out or err for a stream, stderr for a stage.",
         "invalid_mail_topic" => "Use + alone or +topic with up to 53 ASCII letters, digits, dots, underscores or hyphens after +.",
@@ -338,7 +344,7 @@ priv fn guidance(error: str) -> str {
         "stage_not_started" => "This stage never started. For a launch error, inspect the job and read err.ref for the shell diagnostic. This combined log may include other programs' stderr.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
-        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect, wait, task KEY or task KEY wait. For saved JSON Lines from %41.out use blush --json --rows inspect 41.",
+        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect, wait, task KEY, task KEY wait or task KEY --wait -- PROGRAM. For saved JSON Lines from %41.out use blush --json --rows inspect 41.",
         _ => "",
     }
 }
@@ -580,10 +586,10 @@ priv fn cli(move args: Vec<str>) -> u8
             0
         }
         "run" | "start" if args.len() >= 3 && args[1] == "--" => {
-            let background = args[0] == "start"
+            let mode: LaunchMode = if args[0] == "start" { .Detached } else { .Foreground }
             let _ = args.try_remove(0)
             let _ = args.try_remove(0)
-            launch_job(mut session, opts, [move args], .None, Redirects {}, background)?
+            launch_job(mut session, opts, [move args], .None, Redirects {}, mode)?
         }
         _ => builtin(mut session, opts, args)?,
     }

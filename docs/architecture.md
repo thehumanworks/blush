@@ -326,7 +326,11 @@ path has no access to output capture or the job store.
    supervisor starts in its own OS session and acknowledges over a pipe only
    after taking a separate lease. A foreground caller supervises directly.
    Waiting for a slot, spawning, streaming and writing to a terminal all happen
-   outside the store lock.
+   outside the store lock. [`task KEY --wait`](../tasks.blood) takes
+   the same background path as a detached task. The caller releases
+   dispatch before waiting so a lost queued worker can be reconciled.
+   Changing the caller's wait preference cannot change the stored plan.
+   A joined duplicate keeps the duplicate flag in its final report.
 4. Only the worker that commits `Queued → Running` may launch the pipeline.
    It holds a slot and the job lease through the final durable state change.
    The adapter passes each argv directly to `posix_spawnp`, sets the working

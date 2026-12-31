@@ -403,7 +403,7 @@
     "schema_version": 1,
     "name": "task",
     "kind": "builtin",
-    "summary": "Start once with task KEY -- PROGRAM [ARG...]. Recover the original run with task KEY in the same home and identity. A changed launch conflicts. A matching key can return an old result after edits. Measure working files separately if you need to compare them later.",
+    "summary": "In a tool use task KEY --wait -- PROGRAM to wait for one result. Use task KEY -- PROGRAM alone to detach. Recover it with task KEY in the same home and identity. A changed launch conflicts. A matching key can return an old result after edits. Measure working files separately if you need to compare them later.",
     "options": [],
     "arguments": [
       {
@@ -418,6 +418,7 @@
         "required": false,
         "choices": [
           "--",
+          "--wait",
           "wait",
           "out",
           "err",
@@ -436,7 +437,7 @@
     ],
     "arguments_with_option": [],
     "input": "Literal program arguments after --. The detached command receives EOF.",
-    "output": "Job report or launch receipt. wait returns the job status. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows only with task KEY or task KEY wait. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "output": "--wait and wait return the job status. A launch without --wait returns the receipt immediately. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows with task KEY or either waiting form. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "result": {
       "version": 1,
       "describe": [
@@ -456,8 +457,9 @@
       "read capture",
       "cancel job"
     ],
-    "example": "task build.1 -- make test",
+    "example": "task build.1 --wait -- make",
     "forms": [
+      "task KEY --wait -- PROGRAM [ARG...]",
       "task KEY -- PROGRAM [ARG...]",
       "task KEY [wait|out|err|cancel]"
     ]
