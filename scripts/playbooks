@@ -831,6 +831,81 @@ with open("responses", "rb") as incoming:
     return dict(job=number, effects=1, health_bytes=len(served), offset=match["offset"], code=130)
 
 
+def preview():
+    source = root / "site"
+    source.mkdir()
+    git(source, "init", "-q", "--template=")
+    git(source, "commit", "--allow-empty", "-qm", "base")
+    names = ("rose", "berry")
+    team = {who: call("referee", "cell", "new", who, cwd=source) for who in names}
+    work = {who: Path(team[who]["work"]) for who in names}
+    markers = {who: secrets.token_hex(12) for who in names}
+    server = """from http.server import HTTPServer, SimpleHTTPRequestHandler
+import os
+os.chdir("public")
+with HTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as site:
+    print(site.server_port, flush=True)
+    site.serve_forever()
+"""
+    probe = """import http.client, json, re, sys
+for port in sys.argv[1:]:
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=3)
+    conn.request("GET", "/")
+    res = conn.getresponse()
+    body = res.read().decode()
+    title = re.search(r"<title>(.*?)</title>", body)[1]
+    print(json.dumps(dict(url=f"http://127.0.0.1:{port}/", status=res.status, title=title, body=body)))
+    conn.close()
+"""
+    ports, pages, proofs = {}, {}, {}
+    with ExitStack() as setup:
+        setup.callback(cleanup_cells)
+        for who in names:
+            (work[who] / "marker").write_text(markers[who])
+            public = work[who] / "public"
+            public.mkdir()
+            body = f"<title>{markers[who]}</title><p>{secrets.token_hex(16)}</p>"
+            (public / "index.html").write_text(body)
+            job = call(who, "--timeout-ms", 30000, "task", "preview", "--", sys.executable, "-c", server, cell=who)
+            window = call(who, "output", "--wait", 5000, job["id"], "out", cell=who)
+            line = base64.b64decode(window["base64"], validate=True)
+            require(window["state"] == "live" and re.fullmatch(rb"[1-9][0-9]{0,4}\n", line)
+                    and int(line) < 65536, "expected a live preview port")
+            ports[who] = port = int(line)
+            url = f"http://127.0.0.1:{port}/"
+            pages[who] = dict(url=url, status=200, title=markers[who], body=body)
+            proofs[who] = dict(url=url, sha256=hashlib.sha256(body.encode()).hexdigest())
+        for who in names:
+            order = secrets.SystemRandom().sample(names, 2)
+            call(who, "task", "pages", "--", sys.executable, "-c", probe, *(ports[n] for n in order), cell=who)
+            call(who, "task", "pages", "wait", cell=who)
+            data = base64.b64decode(call(who, "task", "pages", "out", cell=who)["base64"], validate=True)
+            require([json.loads(row) for row in data.splitlines()] == [pages[n] for n in order],
+                    "unexpected preview responses")
+
+    # Only the captures retain the private bytes used in the digests.
+    cursors = {}
+    for who in names:
+        require(call(who, "task", "preview", cell=who)["phase"] == "Cancelled", "preview still running")
+        (work[who] / "public" / "index.html").unlink()
+        (work[who] / "public").rmdir()
+        cursors[who] = call(who, "home", "--cursor", cell=who)
+    agents(*[(who, "preview") for who in names], cells=team)
+    for who, peer in (names, names[::-1]):
+        letter = call(peer, "read", who + ".page")
+        msg = letter["message"]
+        require(not letter["pending"] and msg["sender"] == who and msg["to"] == peer
+                and msg["body"] == proofs[who], "wrong preview evidence or acknowledgement")
+        saved = bounded(work[peer] / "peer.json", 2048)
+        pending = json.loads(saved, object_pairs_hook=unique_fields)
+        require(pending == dict(letter, pending=True) and pending["pending"] is True,
+                "missing pending peer proof")
+        same_files(work[peer], {"peer.json": saved, "marker": markers[peer].encode()}, git=True)
+        require(call(who, "home", "--cursor", cell=who) == cursors[who], "unexpected local work")
+    require(call("referee", "home", "--cursor")["cursor"] == 4, "unexpected team effects")
+    return dict(cells=2, responses=4, proofs=2, acknowledged=2)
+
+
 def rejoin():
     who = "dev"
     cwd = root / who
@@ -910,7 +985,7 @@ def terminate(signum, frame):
 
 BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit, "offer": offer,
         "resume": resume, "packages": packages, "surface": surface, "repair": repair, "service": service,
-        "rejoin": rejoin}
+        "rejoin": rejoin, "preview": preview}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

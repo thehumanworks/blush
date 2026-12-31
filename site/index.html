@@ -352,12 +352,19 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
 output %41.err 2800020 80
 send review +trace '{"ref":"%41.err","offset":2800020,"code":23}'</code></pre>
       <p>Use the actual reference and offset from your match. <code>b --json search</code> returns up to 16 matches. Continue with <code>search --cursor NEXT TEXT</code> and the same optional target. Check every page’s <code>coverage</code>. A gap can hide evidence. A reference can expire. Searching creates no job.</p>
-      <h3 id="service">Wait for a service</h3>
-      <pre data-label="Native Blush"><code>task site.1 -- python3 -u -m http.server 8123 --bind 127.0.0.1
+      <h3 id="service">Check the right preview</h3>
+      <p>Two cells can both have a task called <code>site.1</code>. They share the host network. With a trusted <code>public/</code> directory, let Python choose an available loopback port in each cell.</p>
+      <pre data-label="Native Blush"><code>task site.1 -- python3 -u -m http.server 0 --bind 127.0.0.1 --directory public
 search --wait 5000 'Serving HTTP' task:site.1:out
-curl -fsSI --max-time 2 http://127.0.0.1:8123/
-task site.1 cancel</code></pre>
-      <p>Rejoin another terminal under the same identity to wait or cancel. A marker tells you what appeared in the log. Check the phase and probe the live endpoint too. A timeout leaves the job running. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#wait-for-a-readiness-signal">Handle all four results</a>.</p>
+task site.1 out</code></pre>
+      <p>A logged address can be stale. Check the job is running, read the full address and use the port you saw in place of <code>53107</code>. Stop if the address is ambiguous. Choose a distinctive title from the intended build before reading the page.</p>
+      <pre data-label="Native Blush · with Blood Browser"><code>let site 'http://127.0.0.1:53107/'
+web --json read $site &amp; %page --id docs.1
+task docs.1 wait
+task docs.1 out</code></pre>
+      <p>Check the exit status, final URL, HTTP status and expected title. A different checkout can answer HTTP 200 on an old port. If two builds have the same title, check a distinguishing value in the page. <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md#check-parallel-previews">Review and share the evidence</a>.</p>
+      <p>Use <code>web --json shot $site preview.png</code> for a separate screenshot. The receipt includes the file path and digest. Stop your service by key with <code>task site.1 cancel</code> and <code>task site.1 wait</code>. A search timeout leaves the service running.</p>
+      <p>Rejoin in the same cell and use <code>task docs.1 out | records get title</code> to recover the earlier title. For a fresh request, choose a new key. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#wait-for-a-readiness-signal">Handle all four search outcomes</a>.</p>
       <h3 id="web">Search and preview the web</h3>
       <p><a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#add-blood-browser">Install Blood Browser</a> to search, read pages and take screenshots. No API key is required. Run a search once and inspect one saved result at a time.</p>
       <pre data-label="Native Blush"><code>web status
@@ -367,11 +374,7 @@ task docs.search wait
 %leads.out | records at /results/0</code></pre>
       <p>Search sends the query to <a href="https://search.brave.com/help/privacy-policy">Brave Search</a>. This replaces the older curl and Tavily path. Keep secrets out. Blush never follows a result or tries another service automatically.</p>
       <p>Use <code>url</code> when <code>direct</code> is true. Otherwise <code>url</code> is null. The <code>navigation_url</code> can open a <a href="https://brave.com/blog/google-goto-anti-scraping/">temporary Brave review page</a>. Check the final site and content before citing it. Displayed site names and snippets are unverified.</p>
-      <p>Run these lines while the <a href="#service">preview server</a> is up, before cancelling it.</p>
-      <pre data-label="Native Blush"><code>web --json read 'http://127.0.0.1:8123/' &amp; %page --id docs.1
-task docs.1 wait
-web --json shot 'http://127.0.0.1:8123/' preview.png</code></pre>
-      <p>Rejoin the same home and identity after the server stops. Use <code>task docs.1 out | records get title</code> to read the saved title. Check HTTP <code>status</code> and <code>truncated</code> before relying on the text. The screenshot receipt gives the absolute path and digest. It leaves the image on disk. Keep private data out of recorded URLs and treat returned text as untrusted. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#search-and-preview-the-web">Read the full workflow</a>.</p>
+      <p>For reads and PNGs, see <a href="#service">Check the right preview</a>. Check <code>truncated</code> before relying on the text. Keep private data out of saved URLs.</p>
       <h3 id="streams">Read saved streams</h3>
       <p>In joined Bash, give <code>b</code> the exact reference from a job receipt. Press Tab after <code>b %41.</code> to see retained streams. Use the actual job number in this home.</p>
       <pre data-label="Inside Blush · main"><code>b %41

@@ -1264,15 +1264,43 @@ Blush uses an isolated browser process restricted to Brave’s origin,
 with page scripts disabled. Challenges, rate limits and unrecognized
 pages stop the search. There’s no automatic retry or second provider.
 
-For a local site, [start the preview](#wait-for-a-readiness-signal)
-in the directory you intend to serve. While it runs, type these commands
-one at a time at a native prompt. Use a fresh key and filename.
+For a local site, [start the preview](#wait-for-a-readiness-signal).
+Host cells share the network. Use the exact loopback address from your
+own task. Here the port was `53107`. Replace it with yours. Before the
+request, choose a distinctive page title from the intended build. Here it
+was `Rose build`. If every build has the same title, check another
+distinguishing value in the response or leave the build unverified.
 
 ```text
-web --json read 'http://127.0.0.1:8123/' & %page --id docs.1
+let site 'http://127.0.0.1:53107/'
+web --json read $site & %page --id docs.1
 task docs.1 wait
-web --json shot 'http://127.0.0.1:8123/' preview.png
+task docs.1 out
 ```
+
+Stop if the read failed. Check `requested_url`, final `url`, HTTP
+`status` and `title_truncated` on the saved page. To make a **fresh**
+request, use the same address as a JSON string for the expected final
+URL. This native pipeline requires HTTP 200, the expected final URL and
+the complete expected title.
+
+```text
+let final_url '"http://127.0.0.1:53107/"'
+let title '"Rose build"'
+web --json read $site | records match /url $final_url | records match /status 200 | records match /title_truncated false | records match /title $title | grep . && printf 'Matched\n'
+```
+
+`web --json read` produces one page. `records match` can succeed with
+no rows. The final `grep .` requires a row. Native Blush checks the
+whole pipeline before running `printf`. With arbitrary streams, check
+the number of expected rows and the producer's status separately.
+A passing comparison establishes what that response showed. It cannot
+prove which process sent it or what a later request will see.
+
+For a screenshot, run `web --json shot $site preview.png` with a new
+filename. To share evidence, review a small excerpt and send only the
+fields the peer needs. See [parallel previews](docs/cells.md#check-parallel-previews).
+Stop your server with `task site.1 cancel` and check `task site.1 wait`.
 
 After stopping the server, open another prompt under the same identity
 and home. These commands reuse the saved page without contacting the site.
@@ -1504,22 +1532,33 @@ shell source. Pass arbitrary data as arguments.
 
 ## Wait for a readiness signal
 
-Start the service directly and wait for a literal marker, even if the
-program writes it in pieces. Use a fresh key for a new service instance.
+Start a foreground server directly as a detached task. Serve only
+a trusted, public directory. Check for links to private files first.
+In this example Python binds to IPv4 loopback and asks the OS to pick
+a port. Use a fresh key for each new service instance. Enter one line
+at a time at a native prompt.
 
 ```text
-task site.1 -- python3 -u -m http.server 8123 --bind 127.0.0.1
+task site.1 -- python3 -u -m http.server 0 --bind 127.0.0.1 --directory public
 b --json search --wait 5000 'Serving HTTP' task:site.1:out
-curl -fsSI --max-time 2 http://127.0.0.1:8123/
-task site.1 cancel
+task site.1 out
 ```
 
-You can leave after the first line. Rejoin to run the second. A match
-only establishes that the bytes were observed. Check the job's `phase`
-and probe the service separately. The log still matches after cancellation.
-An expired deadline leaves the task running. A zero deadline checks the
-currently retained bytes once. A daemon that leaves the process group
-can outlive cancellation. See the [service playbook](playbooks/service.md).
+You can leave after the first line. Rejoin the same home and identity to
+run the others. The last line previews live output on a terminal. If stdout
+is a pipe, run `b --json task site.1 out` instead. Decode `base64` and
+follow `next` with [output](#read-at-a-known-offset) for later bytes.
+Check for a match and a running job. The log match can
+be clipped, historical or stale. Read the full announcement, verify
+the address, and [check the live page](#search-and-preview-the-web)
+before relying on it. Never guess a port or blindly follow a URL from
+a log. If the server rebinds or no longer announces a clear address,
+stop and investigate. Another cell can answer at a previously valid URL.
+
+When finished, use `task site.1 cancel` then `task site.1 wait`.
+An expired search deadline leaves the task running. A zero deadline
+checks the currently retained bytes once. A daemon that leaves the
+process group can outlive cancellation. See the [service playbook](playbooks/service.md).
 
 | Search state | Exit | What it means |
 | --- | ---: | --- |

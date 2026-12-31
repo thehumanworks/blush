@@ -23,6 +23,7 @@ the tasks uses no model.
 ./scripts/playbooks repair --binary ./blush --feedback
 ./scripts/playbooks service --binary ./blush --feedback
 ./scripts/playbooks rejoin --binary ./blush --feedback
+./scripts/playbooks preview --binary ./blush --feedback
 ./scripts/playbooks all --binary ./blush --timeout 240
 ```
 
@@ -47,6 +48,7 @@ untrusted text. It has no vote in the verdict.
 | `repair` | [A developer](repair.md) fixes an undercharge. [A fresh agent](trace.md) finds the original failure after the check passes. | Two foreground checks, first exit 23 then success, a corrected rule, the failed job number and code, and just its stage 1 stderr pending for review. |
 | `service` | [A developer](service.md) starts a preview server, waits for readiness, checks its health and stops it. | One direct task, a live search match, one exact response to a separate request and a cancelled receipt for the same job. |
 | `rejoin` | [A returning developer](rejoin.md) finds a late audit failure and the monitor for the affected shard. | One reply with the original job, exit code, diagnostic, matching task key and exact byte position for future stderr. Both monitors remain live. |
+| `preview` | [Two reviewers](preview.md) recover saved GETs in separate cells. Both sites returned HTTP 200. | Each sends only the URL and body digest for the page with its checkout’s title. Both save and acknowledge the peer’s proof. |
 
 ## Boundaries
 
@@ -58,14 +60,15 @@ Codex and its provider have their own logging and data handling. Use a
 trusted installation and a machine suitable for running agents. The
 workspace sandbox limits writes and can read other accessible files.
 
-The handoff, cells, fit, offer, surface, repair, service and rejoin
+The handoff, cells, fit, offer, surface, repair, service, rejoin and preview
 prompts request a persistent interactive terminal.
 The verdict checks their effects. [Separate PTY tests](../tests/bash_session.py)
-drive the editor, completion and team exchange directly. The cells, fit, offer and
-resume playbooks require Git. The cells playbook uses two trusted host
-sessions. The roles named `linux`
-and `macos` work on artifacts in one local fixture. Both clients see the
-team directory as writable. The runner checks the results after they exit.
+drive the editor, completion and team exchange directly. The cells, fit,
+offer, resume and preview playbooks require Git. The cells and preview
+playbooks use two trusted host sessions. Both clients see the team
+directory as writable. The runner checks the results after they exit.
+In cells, the roles named `linux` and `macos` work on artifacts in one
+local fixture.
 
 In resume, the sampler has already exited when the first reader saves a
 bookmark. The new reader sees the remaining bytes, team delivery and task
@@ -107,10 +110,18 @@ report different shards on stderr. Their UTF-8 prefixes make character
 counts unreliable. The runner verifies both are still running before
 cleanup cancels them.
 
+In preview, the referee starts two Python HTTP servers on separate
+OS-assigned loopback ports. Each serves only a temporary public directory.
+Each cell's `pages` task fetches both sites in random order. The referee
+checks the actual responses, stops both servers and removes the pages
+before the agents join. The agents review saved evidence offline. The
+digests cover fresh random page content absent from the marker files.
+This tests recovery and handoff. The addresses are historical.
+
 Some command tools reap detached descendants at the end of a call.
-Use a persistent PTY for the interactive playbooks. Except in service and rejoin, a
-cancelled receipt is a failed run. Changing the key to try again would
-hide that failure.
+Use a persistent PTY for the interactive playbooks. Except in service,
+rejoin and preview, a cancelled receipt is a failed run. Changing the
+key to try again would hide that failure.
 
 ## Extend a playbook
 

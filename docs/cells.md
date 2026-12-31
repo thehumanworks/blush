@@ -343,6 +343,30 @@ to the source.
   Blush checks the whole patch against the base before emitting it.
   A pipe receives exact bytes. Terminal previews escape control characters.
 
+## Check parallel previews
+
+Each host cell has its own checkout and task keys. Both can use
+`site.1`. The host network is shared. A second server can fail to bind
+while the first still answers HTTP 200. A stopped server's address
+can also start serving a different checkout.
+
+1. In each native prompt, [start the server](../README.md#wait-for-a-readiness-signal)
+   with a dynamic loopback port. Review the full address from its own task.
+2. [Check a fresh response](../README.md#search-and-preview-the-web)
+   against a build-specific value known from your checkout. If you have
+   only a generic title, a log line or a successful connection, say so.
+3. Review the exact evidence you want to disclose. For example, from
+   `rose` use `team send berry rose.page '{"title":"Rose build","status":200}'`.
+   In `berry`, use `team read rose.page` and then `team ack rose.page`
+   when handled. Keep private page contents and credentials out of mail.
+4. Rejoin your own cell to stop the service by key. Never stop an unknown
+   listener just because you expected to use its port.
+
+`./scripts/playbooks preview --binary ./blush` exercises two independent
+reviewers. The referee runs both servers, records both real responses
+in each cell and stops the servers. The agents then identify their own
+pages, exchange small proofs and check each other's work offline.
+
 ## Storage and recovery
 
 The parent home keeps a private `cells-v1` directory. One shallow base per
