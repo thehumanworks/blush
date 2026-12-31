@@ -233,6 +233,20 @@ adds an event to the workspace feed.
 
 The runner keeps at most one pending echo chunk per stream. A slow terminal
 can apply backpressure to that stream. Other jobs have separate supervisors.
+On Linux the supervisor can reopen a pipe with independent nonblocking
+flags. On macOS a duplicate shares those flags with the caller. Another
+writer can also take all the free space after a successful readiness check.
+
+The [Darwin pipe writer](../native/pipe_writer.h) starts only when a pipe
+has bytes to echo. There is at most one writer per output stream. The
+supervisor lends it the existing 32 KiB buffer and waits for an acknowledgement
+alongside the other descriptors. The supervisor cannot reuse the buffer
+or report success before that acknowledgement. On failure or cancellation
+it cancels and joins the writer before closing the pipe. Bytes already
+written to a destination remain there. The [race test](../tests/pipe_race.py)
+lets a second process fill the destination immediately before the write
+and checks cancellation, capture, cleanup and the caller's original flags.
+
 The deadline starts at native execution, excluding queue time. Cancellation
 and deadlines are cooperative checks around process launches and polling.
 A blocked filesystem operation, kernel scheduling or a process in

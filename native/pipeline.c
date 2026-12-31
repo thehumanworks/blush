@@ -20,6 +20,7 @@
 #include <unistd.h>
 #ifdef __APPLE__
 #include "macos.h"
+#include "pipe_writer.h"
 #else
 #include <linux/magic.h>
 #include <sys/inotify.h>
@@ -285,6 +286,9 @@ struct stream {
     size_t offset, pending;
     char data[32768];
     char *tail;
+#ifdef __APPLE__
+    struct pipe_writer writer;
+#endif
 };
 
 enum { TAIL_LIMIT = 65536, STAGE_TAIL_LIMIT = 16384 };
@@ -407,20 +411,16 @@ static int echo_fd(int fd, enum echo_kind *kind) {
 }
 
 static int flush_echo(struct stream *s) {
-    const char *p = s->data + s->offset;
-    // On Darwin a pipe cannot be reopened independently. Limit writes
-    // after POLLOUT to an atomic chunk without changing shared flags.
-    size_t chunk = s->pending;
+#ifdef __APPLE__
     if (s->kind == ECHO_PIPE) {
-        // stdout and stderr may share the same pipe. The other stream
-        // might already have consumed the capacity observed by poll.
-        struct pollfd writable = {s->echo, POLLOUT, 0};
-        int ready = poll(&writable, 1, 0);
-        if (!ready || (ready < 0 && errno == EINTR)) return 0;
-        if (ready < 0 || !(writable.revents & POLLOUT)) return -1;
-        if (chunk > PIPE_BUF) chunk = PIPE_BUF;
+        if (finish_pipe_write(&s->writer)) return -1;
+        s->pending = 0;
+        return 0;
     }
-    ssize_t n = s->kind == ECHO_SOCKET ? send(s->echo, p, chunk, MSG_DONTWAIT) : write(s->echo, p, chunk);
+#endif
+    const char *p = s->data + s->offset;
+    ssize_t n = s->kind == ECHO_SOCKET ? send(s->echo, p, s->pending, MSG_DONTWAIT)
+                                       : write(s->echo, p, s->pending);
     if (n < 0 && (errno == EINTR || errno == EAGAIN)) return 0;
     if (n <= 0) return -1;
     s->offset += n;
@@ -760,6 +760,10 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         for (int i = 0; i < 2; ++i) {
             struct stream *s = &streams[i];
             fds[i] = (struct pollfd){s->pending ? s->echo : -1, POLLOUT, 0};
+#ifdef __APPLE__
+            if (s->pending && s->kind == ECHO_PIPE)
+                fds[i] = (struct pollfd){s->writer.channel[0], POLLIN, 0};
+#endif
         }
         for (size_t i = 0; i <= count; ++i)
             fds[i+2] = (struct pollfd){streams[i != 0].pending ? -1 : pipes[i][0], POLLIN, 0};
@@ -775,7 +779,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         for (int i = 0; i < 2; ++i) {
             struct stream *s = &streams[i];
             if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) goto cleanup;
-            if (fds[i].revents & POLLOUT) {
+            if (fds[i].revents & fds[i].events) {
                 size_t before = s->offset;
                 if (flush_echo(s)) goto cleanup;
                 if (in_prompt && s->offset > before && isatty(s->echo))
@@ -811,6 +815,10 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
             if (s->echo >= 0) {
                 s->offset = 0;
                 s->pending = n;
+#ifdef __APPLE__
+                if (s->kind == ECHO_PIPE && submit_pipe_write(&s->writer, s->echo, s->data, s->pending))
+                    goto cleanup;
+#endif
                 if (s->kind == ECHO_DIRECT && flush_echo(s)) goto cleanup;
                 if (src) { next_error = src % count; break; }
             }
@@ -836,6 +844,9 @@ cleanup:
     // and redirected bytes remain exact.
     if (partial_line >= 0) (void)!write(partial_line, "\n", 1);
     for (int i = 0; i < 2; ++i) {
+#ifdef __APPLE__
+        stop_pipe_writer(&streams[i].writer);
+#endif
         drop(&streams[i].echo);
         if (streams[i].tail) {
             uint64_t excess = total[i] - limit;
