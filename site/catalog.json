@@ -321,8 +321,10 @@
     "schema_version": 1,
     "name": "let",
     "kind": "builtin",
-    "summary": "Bind one literal value for later commands in this prompt or script.",
-    "options": [],
+    "summary": "Bind one literal value. With --any, name the first ready job in argument order. Append --except JOB... to skip previously selected IDs. Use 1 to 20 IDs per list. Only in this script or prompt.",
+    "options": [
+      "--any"
+    ],
     "arguments": [
       {
         "name": "variable",
@@ -339,11 +341,34 @@
         "variadic": false
       }
     ],
-    "arguments_with_option": [],
+    "arguments_with_option": [
+      {
+        "name": "%name",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "timeout_ms",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
     "input": "none",
-    "output": "none",
+    "output": "Plain let is silent. With --any a receipt means selection succeeded, even for a failed job. Use wait %first to return its status. A timeout exits 1 with wait_timeout and binds nothing.",
     "effects": [
-      "set local variable"
+      "set local variable or job name",
+      "reconcile selected jobs with --any"
     ],
     "example": "let mode debug"
   },

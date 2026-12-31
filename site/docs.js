@@ -176,7 +176,8 @@ function usage(entry) {
   const name = entry.kind === 'cli' ? 'blush ' + entry.name : entry.name;
   const base = (name + ' ' + signature(entry.arguments)).trim();
   if (entry.arguments_with_option.length) {
-    return base + '\n' + name + ' ' + entry.options.join('|') + ' ' + signature(entry.arguments_with_option);
+    const suffix = entry.name === 'let' ? ' [--except JOB...]' : '';
+    return base + '\n' + name + ' ' + entry.options.join('|') + ' ' + signature(entry.arguments_with_option) + suffix;
   }
   if (entry.options.length) return name + ' [' + entry.options.join('|') + '] ' + signature(entry.arguments);
   return base;

@@ -284,6 +284,21 @@ END</code></pre>
       <p>Names belong to one script or prompt. Declare each once before use. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores. Save the numeric <code>id</code> to resume in a new shell. Use <a href="#request-key">request keys</a> when retrying a launch. Rerunning a script can repeat its effects.</p>
       <p>Check support with <code>./blush --json parse 'true &amp; %probe'</code>. Look for <code>line.job_binding.name</code>. The parser checks syntax without starting the job.</p>
 
+      <h3 id="select-result">Keep the first result</h3>
+      <p>Use <code>let --any</code> to name whichever job is ready. Its ID stays fixed even if another job finishes on the next line. Use <code>--except</code> to skip that ID when selecting again.</p>
+      <pre><code>./blush --json --script-errors script - &lt;&lt;'END'
+printf 'unit ok\n' &amp; %unit
+sh -c 'echo "lint failed" &gt;&amp;2; exit 17' &amp; %lint
+let --any %first 5000 %unit %lint
+%first.err
+let --any %second 5000 %unit %lint --except %first
+%second.err
+wait %unit
+wait %lint
+END</code></pre>
+      <p>Expect exit 17. A selection succeeds when it has a receipt, even for a failed job. The script reads both stderr windows before the final <code>wait</code> returns the failing status. A timeout leaves the name unbound.</p>
+      <p>The timeout in milliseconds covers the entire list of up to 20 jobs. The first ready argument wins ties. Exclude up to 20 IDs, all drawn from the candidate list. Keep declarations on their own lines. Check <code>./blush --json describe let</code> for the <code>--any</code> option.</p>
+
       <h3 id="stdin">Send a script over stdin</h3>
       <p>Use <code>script FILE</code> or pass UTF-8 source to <code>script -</code> and close the writer. Blush checks the entire script, up to 1 MiB, before running any line. With stdin source, children receive EOF unless given another input.</p>
       <p>Before sending source to an unfamiliar version, check <code>./blush --json describe script</code> for <code>"-"</code> in <code>arguments[0].hints</code>. Older versions treat the dash as a filename. Use <code>./-</code> to select that file explicitly.</p>

@@ -139,11 +139,11 @@ Slot counts apply to supervised jobs. Orphaned children are outside that guarant
 zero-based argument indexes in the first stage. Static inspection can
 describe a single line without knowing the surrounding session.
 [Name checking](../job_names.blood) visits every branch before execution.
-Only a standalone background launch can declare a name. A direct
-handoff creates mail and cannot declare one.
+Only standalone background launches and `let --any` can declare names.
+A direct handoff creates mail and cannot declare one.
 
 The script compiler uses declarations without IDs. A separate runtime
-table gets an entry after the worker takes the lease and acknowledges
+table gets a launch entry after the worker takes the lease and acknowledges
 dispatch. Each source name can be bound once. A failed launch of the
 program itself can still leave a valid receipt with diagnostics.
 Resolution replaces only the parser's marked operands with numeric
@@ -154,6 +154,24 @@ For a handoff, preflight allows space for the largest numeric ID.
 receipts to the same parsed script and check the resulting arguments.
 [Process tests](../tests/named_jobs.py) use two identities and the same
 name, inspect saved bytes, send stage diagnostics and cancel a job.
+
+### Keeping one selected result
+
+Plain `let` binds text during compilation. `let --any` stays in the
+execution plan. It resolves names, subtracts exclusions, then uses the
+same observer as `wait --any`. Preflight rejects an empty set when the
+operands already establish that. Different names can denote the same ID,
+so runtime checks membership and subtracts again after resolution. Only
+the remaining IDs are looked up. Selection preserves their order.
+
+The declaration takes the ID directly from the returned job. It reports
+success even for a failed job so later lines can inspect that failure.
+No result means no new binding. Both sides of a conditional reject
+declarations. No hidden cursor or global list of consumed IDs is needed.
+The [generated test](../select_jobs_tests.blood) compares subtraction
+with an independent ordered list over numeric receipts. The
+[process test](../tests/select_jobs.py) changes readiness between
+selection and use, then checks the exact bytes delivered to a peer.
 
 ### Recovering a keyed request
 

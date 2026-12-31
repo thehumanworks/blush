@@ -75,7 +75,8 @@ priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
     if args.is_empty() { return true }
     if words[0].quoted { return false }
     match args[0] {
-        "records" | "let" | "home" => args.len() == 1,
+        "records" | "home" => args.len() == 1,
+        "let" => args.len() == 1 || (args.len() == 2 && args[1] == "--any"),
         "interact" => args.len() == 1 || (args.len() == 2 && args[1] == "--"),
         _ => false,
     }
@@ -92,7 +93,7 @@ priv fn script_lines(text: str, move scope: Bindings, mut position: u64) -> Vec<
         if !parsed.line.stages.is_empty() && !parsed.line.words[0][0].quoted {
             let first = parsed.line.stages[0]
             if first[0] == "exit" { fail Problem { error: "prompt_only" } }
-            if first[0] == "let" {
+            if first[0] == "let" && parsed.line.job_binding is .None {
                 bind(mut scope, first)?
                 continue
             }

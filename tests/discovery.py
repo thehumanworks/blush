@@ -53,6 +53,24 @@ with tempfile.TemporaryDirectory() as directory:
     assert uses["words"][0][3]["kind"] == "Job"
     assert call("parse", "%tests.err | cat")["line"]["words"][0][0]["kind"] == "Saved"
     assert call("parse", "'%tests.err'")["line"]["words"][0][0]["kind"] == "Literal"
+    assert values("let --a") == call("describe", "let")["options"] == ["--any"]
+    assert call("complete", "let --any ")["expected"] == "%name"
+    assert call("complete", "let --any %pick ")["expected"] == "timeout_ms"
+    assert call("complete", "let --any %pick 10 ")["expected"] == "job"
+    assert values("let --any %pick 10 %x %y --ex") == ["--except"]
+    assert not values("let --any %pick 10 %x --ex")
+    assert not values("let --any %pick 10 42 %042 --except ")
+    assert values("let --any %pick 10 %x %y --except ") == ["%x", "%y"]
+    assert not values("let --any %pick 10 %x %y --except %y ")
+    assert not values("let --any %pick 10 1 %x --except 2 ")
+    assert values("let --any %pick 10 1 2 %x --except 3 3 ") == ["%1", "%2"]
+    assert call("complete", "let --any %pick 10 %x --except " + "%y " * 20)["expected"] == "end of command"
+    selection = call("parse", "let --any %pick 0 %x %y --except %previous")["line"]
+    assert selection["job_binding"]["name"] == "pick" and not selection["background"]
+    assert selection["job_refs"] == [dict(argument=i, name=n) for i, n in [(4, "x"), (5, "y"), (7, "previous")]]
+    line = "let --any %pick 0 1 2 --except 333 1"
+    bad = call("parse", line, code=1)["diagnostic"]
+    assert bad["error"] == "invalid_exclusion" and line[bad["start"]:bad["end"]] == "333"
     assert values("help ref") == ["refs"] and "refs" not in values("ref")
     problem = call("-c", "%41.err | tail | @lin", code=1)
     assert problem["error"] == "invalid_reference" and "out.ref" in problem["hint"]

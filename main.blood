@@ -23,6 +23,7 @@ Blush  •  a shell for coding agents
   blush script FILE [ARG...]                preflight a file or use - for stdin
     make test & %tests                      name a job in a script or prompt
     wait %tests                             use %tests.err to read its stderr
+    let --any %first 2000 %tests %lint      name the first ready job
   blush jobs | inspect ID | wait ID | cancel ID
   blush wait --any TIMEOUT_MS ID...         first ready job in caller order
   blush inspect --id KEY                    recover my job without submitting it
@@ -142,7 +143,9 @@ priv fn guidance(error: str) -> str {
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
         "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
-        "job_name_scope" => "Use & %name in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
+        "job_name_scope" => "Declare job names in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
+        "empty_job_set" => "Every candidate was excluded. Use distinct IDs or remove an exclusion.",
+        "invalid_exclusion" => "Each excluded job must belong to the candidate list.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
@@ -281,6 +284,9 @@ priv fn cli(move args: Vec<str>) -> u8
     }
     if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
     if !interactive && args[0] == "script" { return run_script(opts, args)? }
+    if !interactive && args.len() > 1 && args[0] == "let" && args[1] == "--any" {
+        fail Problem { error: "job_name_scope" }
+    }
     let session = open_session(opts, interactive)?
     if interactive { return repl(mut session, opts)? }
     match args[0] {

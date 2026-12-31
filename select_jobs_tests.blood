@@ -1,0 +1,99 @@
+namespace blush
+
+// Three fixed IDs, two names. Besides the fixed IDs, two fresh values
+// suffice to cover every possible equality between the unknown receipts.
+// For each pair of nonempty subsets, preflight must accept exactly when
+// some assignment makes the exclusions a proper subset of the candidates.
+priv fn assignment_exists(included: u64, excluded: u64) -> bool {
+    let bits = [1u64, 2, 4, 8, 16]
+    for a in bits {
+        for b in bits {
+            let left = included & 7
+            let right = excluded & 7
+            if included & 8 != 0 { left = left | a }
+            if included & 16 != 0 { left = left | b }
+            if excluded & 8 != 0 { right = right | a }
+            if excluded & 16 != 0 { right = right | b }
+            if (left & right) == right && left != right { return true }
+        }
+    }
+    false
+}
+
+test "preflight rejects impossible exclusions without rejecting any feasible assignment" {
+    let bits = [1u64, 2, 4, 8, 16]
+    let tokens = ["1", "%2", "3", "%a", "%b"]
+    for included in 1..32u64 {
+        for excluded in 1..32u64 {
+            let source = "let --any %winner 10"
+            for i in 0..bits.len() {
+                if included & bits[i] != 0 { source.push(" ${tokens[i]}") }
+            }
+            source.push(" --except")
+            for i in 0..bits.len() {
+                if excluded & bits[i] != 0 { source.push(" ${tokens[i]}") }
+            }
+            let accepted = inspect_line(source).diagnostic is .None
+            assert accepted == assignment_exists(included, excluded)
+            if !accepted { continue }
+            // Every suggested exclusion must leave a feasible selection.
+            provide { std.sys.MemFs } {
+                let prefix = "$source "
+                let offers = suggest(no_state(), prefix, prefix.len(), false)?
+                for item in offers.items {
+                    assert inspect_line("$prefix${item.value}").diagnostic is .None
+                }
+            }
+        }
+    }
+}
+
+// Give each argument a fresh name even when several denote one receipt.
+// The expected order comes from the original numeric list. Neither the
+// alias spelling nor the order of exclusions can choose a different job.
+priv fn selection_trial(mut t: std.Tape) -> bool fails { Problem } {
+    let scope = empty_bindings()
+    let input: Vec<u64> = []
+    let skipped: Vec<u64> = []
+    let pool = [1u64, 27, 531, 984, std.u64.MAX]
+    let source = "let --any %next 500"
+    let n = 1 + t.pick(MAX_LIVE_JOBS)
+    for i in 0..n {
+        let id = pool[t.pick(pool.len())]
+        input.push(id)
+        bind_job(mut scope, "job$i", .Some(id))?
+        source.push(" %job$i")
+    }
+    let count = t.pick(1 + MAX_LIVE_JOBS)
+    if count > 0 { source.push(" --except") }
+    for i in 0..count {
+        let id = input[t.pick(n)]
+        skipped.push(id)
+        bind_job(mut scope, "seen$i", .Some(id))?
+        source.push(" %seen$i")
+    }
+    let expected: Vec<u64> = []
+    for id in input {
+        if !skipped.contains(id) && !expected.contains(id) { expected.push(id) }
+    }
+    let parsed = parse_bound(source, mut scope) catch {
+        // Even before IDs resolve, excluding from a singleton cannot win.
+        Problem { error } => return error == "empty_job_set" && n == 1 && count > 0 && expected.is_empty(),
+    }
+    let args = resolve_jobs(scope, parsed.line)?
+    let operand = 0u64
+    let choice = job_selection(args, mut operand) catch {
+        Problem { error } => return error == "empty_job_set" && expected.is_empty(),
+    }
+    let remaining = choice.remaining
+    if choice.can_exclude != (expected.len() > 1) { return false }
+    if remaining.len() != expected.len() || expected.is_empty() { return false }
+    for i in 0..expected.len() {
+        if remaining[i] != (.Id { id: expected[i] }) { return false }
+    }
+    true
+}
+
+test "selecting again subtracts every spelling of the prior receipt and preserves caller order" {
+    verify.property(seed: 69, trials: 256) { mut t => selection_trial(mut t) ?? false }
+}

@@ -102,9 +102,11 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "terminal", effects: ["execute program", "transfer terminal control"], example: "interact vi README.md" },
     CommandSpec { name: "fg", summary: "Resume the program stopped in this prompt.",
         input: "terminal", output: "terminal", effects: ["resume program"], example: "fg" },
-    CommandSpec { name: "let", summary: "Bind one literal value for later commands in this prompt or script.",
-        arguments: [ArgumentSpec { name: "variable" }, ArgumentSpec { name: "value" }], output: "none",
-        effects: ["set local variable"], example: "let mode debug" },
+    CommandSpec { name: "let", summary: "Bind one literal value. With --any, name the first ready job in argument order. Append --except JOB... to skip previously selected IDs. Use 1 to 20 IDs per list. Only in this script or prompt.",
+        options: ["--any"], arguments_with_option: [ArgumentSpec { name: "%name" }, ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "job", variadic: true }],
+        arguments: [ArgumentSpec { name: "variable" }, ArgumentSpec { name: "value" }],
+        output: "Plain let is silent. With --any a receipt means selection succeeded, even for a failed job. Use wait %first to return its status. A timeout exits 1 with wait_timeout and binds nothing.",
+        effects: ["set local variable or job name", "reconcile selected jobs with --any"], example: "let mode debug" },
     CommandSpec { name: "cd", summary: "Change the session directory.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
@@ -213,7 +215,8 @@ priv fn command_usage(spec: CommandSpec) -> str {
     if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"
-        return "$plain\n${spec.name} ${spec.options[0]}${argument_usage(spec.arguments_with_option)}"
+        let suffix = if spec.name == "let" { " [--except JOB...]" } else { "" }
+        return "$plain\n${spec.name} ${spec.options[0]}${argument_usage(spec.arguments_with_option)}$suffix"
     }
     let text = spec.name.clone()
     for flag in spec.options { text.push(" [$flag]") }
@@ -228,9 +231,18 @@ priv fn command_help(spec: CommandSpec) -> str {
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
     if spec.name == "refs" || spec.name == "script" {
-        text.push("\n  make test & %tests\n  make lint & %lint\n  wait --any 30000 %tests %lint\n")
+        text.push("\n  make test & %tests\n  make lint & %lint\n  let --any %first 30000 %tests %lint\n  wait %first\n")
+        text.push("Selection can bind a failed job. Use wait to propagate its exit code. See help let.\n")
         text.push("Keep the numeric id from each receipt for later sessions. A name lives\n")
         text.push("only in this script or prompt. It cannot prevent a second launch on rerun.\n")
+    }
+    if spec.name == "let" || spec.name == "wait" {
+        text.push("\nIn a script or prompt, keep the exact result even if another job finishes.\n")
+        text.push("  let --any %first 2000 %tests %lint\n")
+        text.push("  let --any %second 2000 %tests %lint --except %first\n")
+        text.push("  wait %first\n")
+        text.push("Keep each declaration on its own line. Selection succeeds for a failed job.\n")
+        text.push("Read %first.err for evidence. Use wait to check the exit status.\n")
     }
     if spec.name == "jobs" {
         text.push("\n  jobs | records each | records where code 1 | records get id\n")

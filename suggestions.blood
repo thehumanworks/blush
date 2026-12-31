@@ -181,6 +181,42 @@ priv fn suggest_target(mut result: Suggestions, session: Session, text: str, lin
     if local && std.text.escape_term_hazards(prefix) == prefix { suggest_files(mut result, session.cwd, prefix, false)? }
 }
 
+// Only candidates can be excluded. A previously selected job can have
+// another local name. Never expand a variable to discover its value.
+priv fn visible_candidates(session: Session, line: CommandLine, stop: u64, local: bool) -> Vec<Candidate> {
+    let args = line.stages[0].clone()
+    if args.len() > stop { let _ = args.try_remove(stop) }
+    for i in 4..stop {
+        if variable_word(line.words[0][i]) { return [] }
+        if local && named_job(args[i]) && session.locals.jobs.get_view(args[i][1..]) is .Some(.Some(id)) {
+            args[i] = "%$id"
+        }
+    }
+    let operand = 0u64
+    let choice = job_selection(args, mut operand) catch { Problem { .. } => return [] }
+    if !choice.can_exclude { return [] }
+    move choice.remaining
+}
+
+priv fn suggest_exclusions(mut result: Suggestions, session: Session, candidates: Vec<Candidate>,
+                           prefix: str, local: bool) {
+    for key in candidates {
+        let tag = match key {
+            .Name { name } => "%$name",
+            .Id { id } => if prefix.is_empty() || prefix.starts_with("%") { "%$id" } else { "$id" },
+        }
+        if tag.starts_with(prefix) { offer(mut result, tag, "job", "candidate") }
+    }
+    if !local { return }
+    for name in session.locals.jobs.keys_view() {
+        if session.locals.jobs.get_view(name) is .Some(.Some(id)) && candidates.contains(.Id { id }) {
+            let tag = "%$name"
+            if tag.starts_with(prefix) { offer(mut result, tag, "job", "candidate") }
+        }
+        if result.more { break }
+    }
+}
+
 priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Suggestions
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if cursor > text.len() || !text.is_char_boundary(cursor) { fail Problem { error: "invalid_cursor" } }
@@ -275,7 +311,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                     let action = match flag {
                         "--history" => "page through older jobs",
                         "--id" => "find my request without submitting it",
-                        "--any" => "wait for any selected job",
+                        "--any" => if name == "let" { "name the first ready job" } else { "wait for any selected job" },
                         _ => "wait for output",
                     }
                     offer(mut result, flag, "option", action)
@@ -301,6 +337,23 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         // Replacing the whole token would strip quoting and could turn
         // a literal into an instruction to wait for or cancel a named job.
         if quoted_operand && (arg.name == "job" || arg.name == "before") { return result }
+        if name == "let" && alternate && slot.stage == 0 && slot.argument > 4 {
+            let after = 4u64
+            for i in 4..slot.argument {
+                if line.stages[slot.stage][i] == "--except" { after = i + 1 }
+            }
+            let full = slot.argument - after >= MAX_LIVE_JOBS
+            let candidates = visible_candidates(session, line, slot.argument, local)
+            if after == 4 && !candidates.is_empty() && "--except".starts_with(prefix) {
+                offer(mut result, "--except", "option", "skip previously selected jobs")
+                if full || prefix.starts_with("-") { result.expected = "option"; return result }
+            }
+            if full || (after > 4 && candidates.is_empty()) { result.expected = "end of command"; return result }
+            if after > 4 {
+                suggest_exclusions(mut result, session, candidates, prefix, local)
+                return result
+            }
+        }
         if arg.name == "name" {
             if REFERENCES.name.starts_with(prefix) {
                 offer(mut result, REFERENCES.name, REFERENCES.kind, REFERENCES.summary)

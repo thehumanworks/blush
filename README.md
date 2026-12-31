@@ -777,7 +777,7 @@ gets a numeric reference. A script stops on an unhandled failure.
 
 - Use a literal name of 1 to 96 ASCII letters, digits or underscores.
   Start with a letter or underscore. Names are case-sensitive. Declare
-  each once, on a standalone background line, before use.
+  each once before use, on a standalone background or `let --any` line.
 - Blush recognizes bare names in job arguments and at the beginning
   of a pipeline. The format in `printf %s hello` stays literal. Quote
   a program name like `'%build'` to invoke an executable with that name.
@@ -790,6 +790,43 @@ gets a numeric reference. A script stops on an unhandled failure.
 - For separate `-c` calls, record the numeric ID or use a request key.
   Replaying the script can launch the programs again. Naming a job
   does not extend output retention or make a script safe to retry.
+
+## Keep the first result in a script
+
+Use `let --any` when the next line needs the exact job you just observed.
+Another check may finish before you read its output. A second poll could
+pick a different job.
+
+```sh
+./blush --json --script-errors script - <<'END'
+printf 'unit ok\n' & %unit
+sh -c 'echo "lint failed" >&2; exit 17' & %lint
+let --any %first 5000 %unit %lint
+%first.err
+let --any %second 5000 %unit %lint --except %first
+%second.err
+wait %unit
+wait %lint
+END
+```
+
+**Selection succeeds when a terminal receipt is available.** A failed,
+cancelled or uncertain job can be selected. Check the report's `phase`
+and `outcome` before acting on its output. The example reads both stderr
+windows, then deliberately exits 17 on the last line. `wait` returns the
+job's actual status. A script stops on an unhandled failure.
+
+Keep each declaration on its own line. The destination must be a new
+literal job name. With several results ready, the first eligible argument
+wins. Use up to 20 candidates and optionally up to 20 exclusions after
+`--except`. Exclusions compare IDs, so a second spelling of the same job
+cannot win again. To select a third result, repeat the original list with
+`--except %first %second`. Each call has its own millisecond budget.
+
+An exclusion outside the list gives `invalid_exclusion`. Removing every
+candidate gives `empty_job_set`. A timeout, interruption or failed lookup
+leaves the destination unbound. Another reader can still select any of
+the jobs. Probe `./blush --json describe let` for `--any` on older builds.
 
 ## Wait for any selected job
 

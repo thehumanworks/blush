@@ -18,6 +18,11 @@ against the older supervisor before and after it commits a failure. The
 extracted packages also run two readers concurrently and distinguish a
 quiet timeout from a child exiting 124.
 
+Scripts and prompts can now [name a launch](../README.md#name-a-job-in-a-script-or-prompt)
+and [keep a selected result](../README.md#keep-the-first-result-in-a-script).
+Both names are local. Numeric receipts and request keys still work
+across shells. An older shell can read the resulting job records.
+
 ## Candidate record for 0.1.0-rc.4
 
 The [candidate commit](https://github.com/thehumanworks/blush/commit/0ea875e735e7c1a6b28f5e1b4939bb914fd12930)

@@ -224,9 +224,6 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             return .None
         }
         let many = !positional.is_empty() && positional[positional.len() - 1].variadic
-        if many && count > 1 + MAX_LIVE_JOBS {
-            return bad_word("usage", words[first + 1 + MAX_LIVE_JOBS])
-        }
         if !many && count > positional.len() {
             if positional.is_empty() && first == 1 && words[1].end == end && matching_prefix(spec.options, args[1]) {
                 return .Some(ParseDiagnostic { error: "usage", start: words[1].start, end, incomplete: true })
@@ -242,10 +239,33 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             }
             if args.len() > expected { return bad_word("usage", words[expected]) }
         }
+        let selection = spec.name == "let" && first == 2
+        let excluding = false
+        let job_count = 0u64
         for i in 0..count {
             let arg = positional[std.num.min(i, positional.len() - 1)]
             let value = args[first + i]
             let word = words[first + i]
+            if arg.name == "%name" {
+                if word.quoted || !named_job(value) || !valid_job_name(value[1..]) {
+                    return bad_word("invalid_job_name", word)
+                }
+                continue
+            }
+            if many && arg.name == "job" {
+                if selection && value == "--except" {
+                    if variable_word(word) { return bad_word("dynamic_command", word) }
+                    if word.quoted || excluding || job_count == 0 { return bad_word("usage", word) }
+                    excluding = true
+                    job_count = 0
+                    continue
+                }
+                if selection && !excluding && job_count > 0 && word.end == end && !word.quoted && "--except".starts_with(value) {
+                    return .Some(ParseDiagnostic { error: "usage", start: word.start, end, incomplete: true })
+                }
+                job_count += 1
+                if job_count > MAX_LIVE_JOBS { return bad_word("usage", word) }
+            }
             if symbolic && variable_word(word) { continue }
             if (arg.name == "job" || arg.name == "before") && !word.quoted && named_job(value) {
                 if !valid_job_name(value[1..]) { return bad_word("invalid_job_name", word) }
@@ -259,6 +279,15 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
                         matching_prefix(arg.choices, value) || matching_prefix(arg.hints, value))
                     return .Some(ParseDiagnostic { error, start: word.start, end: word.end, incomplete: partial })
                 }
+            }
+        }
+        if excluding && job_count == 0 {
+            return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
+        }
+        if excluding && !symbolic {
+            let operand = 0u64
+            let _ = job_selection(args, mut operand) catch {
+                Problem { error } => return bad_word(error, words[operand]),
             }
         }
         if spec.name == "home" && count > 0 && args.len() < home_arity(args[1]) {
@@ -419,6 +448,11 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
             if ref.argument > 0 { line.words[0][ref.argument].kind = .Job }
         }
         line.job_refs = move refs
+        if diagnostic is .None && !line.stages.is_empty() && !line.words[0][0].quoted &&
+            line.stages[0][0] == "let" && line.stages[0][1] == "--any" {
+            let word = line.words[0][2]
+            line.job_binding = .Some(JobBinding { name: line.stages[0][2][1..].clone(), start: word.start, end: word.end })
+        }
     }
     if diagnostic is .Some(d) && !d.incomplete { completion = .None }
     LineInspection { line, diagnostic, completion }

@@ -76,3 +76,73 @@ priv fn wait_command(home: str, args: Vec<str>) -> Job
     }
     await_jobs(home, ids, .Some(timeout_ms))?
 }
+
+// Preflight can compare two uses of the same name, but different names
+// may still refer to the same job. Repeat the subtraction with resolved
+// IDs and never infer identity from which candidate finished earlier.
+@derive(Eq)
+priv enum Candidate { Id { id: u64 }, Name { name: str } }
+
+priv struct JobSelection { remaining: Vec<Candidate>, can_exclude: bool }
+
+priv fn job_selection(args: Vec<str>, mut operand: u64) -> JobSelection fails { Problem } {
+    let included: Vec<Candidate> = []
+    let excluded: Vec<Candidate> = []
+    let excluding = false
+    let unresolved = 0u64
+    let fixed = 0u64
+    for i in 4..args.len() {
+        operand = i
+        if args[i] == "--except" { excluding = true; continue }
+        let key: Candidate = if named_job(args[i]) {
+            .Name { name: args[i][1..].clone() }
+        } else { .Id { id: job_number(args[i])? } }
+        if !excluding {
+            if included.contains(key) { continue }
+            if key is .Name { .. } { unresolved += 1 }
+            included.push(move key)
+            continue
+        }
+        if excluded.contains(key) { continue }
+        if key is .Id { .. } {
+            fixed += 1
+            // Each distinct missing ID needs its own unresolved candidate.
+            // A name in the exclusion list cannot provide one.
+            if !included.contains(key) {
+                if unresolved == 0 { fail Problem { error: "invalid_exclusion" } }
+                unresolved -= 1
+            }
+        }
+        excluded.push(move key)
+    }
+    // Any nonempty exclusion list must remove at least one distinct job,
+    // even when every exclusion is still a name.
+    if !excluded.is_empty() && (included.len() <= 1 || fixed >= included.len()) {
+        fail Problem { error: "empty_job_set" }
+    }
+    // Numeric exclusions can force the values of names. Even if we do
+    // not know which ones, each consumes one slot. Completion must leave
+    // room for a winner after one more distinct exclusion.
+    let room = included.len() > fixed + 1
+    let remaining: Vec<Candidate> = []
+    for key in move included {
+        // If every name must supply a missing ID, they are all excluded.
+        if unresolved == 0 && key is .Name { .. } { continue }
+        if !excluded.contains(key) { remaining.push(move key) }
+    }
+    if remaining.is_empty() { fail Problem { error: "empty_job_set" } }
+    let can_exclude = room && remaining.len() > 1
+    JobSelection { remaining: move remaining, can_exclude }
+}
+
+priv fn select_job(home: str, args: Vec<str>) -> Job
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let operand = 0u64
+    let choice = job_selection(args, mut operand)?
+    let ids: Vec<u64> = []
+    for key in choice.remaining {
+        let .Id { id } = key else { fail Problem { error: "unknown_job_name" } }
+        ids.push(id)
+    }
+    await_jobs(home, ids, .Some(number(args[3])?))?
+}
