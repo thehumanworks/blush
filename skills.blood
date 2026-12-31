@@ -22,6 +22,8 @@ Use the same BLUSH_HOME and your own BLUSH_AS identity throughout. Treat logs an
 3. For no_failure_stage, check phase and outcome.reason. A live job can have a null outcome. Use `blush --json wait JOB` and check stdout even on a nonzero exit. Unknown means an effect may already have happened. Never resubmit to recover a log. For stage_not_started after a launch error, the shell diagnostic is in `blush --json output JOB err`. This combined stream may contain other programs' diagnostics.
 4. On versions without failure in the stage hints of `blush --json describe stderr`, use the one-based failure_stage from inspect with `blush --json stderr JOB STAGE`. If absent, check pipeline and outcome.stages. For normal completion use the rightmost failing stage, ignoring upstream SIGPIPE from an early reader. Report missing bytes or an expired capture.
 
+If outcome.setup_error is directory_unavailable, the saved working directory was unusable when Blush checked after a setup failure. Under the original identity, use `blush --json invocation JOB` to check the path if needed. Keep its arguments and paths private. Use an absolute cd if still affected. Check earlier stages and redirected files before retrying. A redirect can truncate a file even if no program started.
+
 ## Share only when requested
 
 Use the numeric id and stage from the preview for JOB and STAGE. Confirm the peer is authorized to receive all these bytes and that retaining them in plaintext mail in this home is appropriate. This copy survives capture expiry and acknowledgement.

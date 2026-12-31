@@ -29,6 +29,11 @@ priv struct ScriptFailure {
     hint: Option<str> = .None,
 }
 
+priv fn note_outcome(mut failure: ScriptFailure, result: Outcome) {
+    failure.stage = failure_stage(result)
+    if result.setup_error == "directory_unavailable" { failure.hint = .Some(CWD_HINT) }
+}
+
 priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut position: u64) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {

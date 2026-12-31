@@ -722,6 +722,13 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     if (*out) {
         int stop = stop_reason(root, started, timeout_ms);
         if (stop) { reason = stop; goto cleanup; }
+        // O_PATH can pin a directory without search permission. Absolute
+        // outputs skip dirfd lookup, so check traversal before creation or
+        // truncation. Relative opens already require it.
+        if (*out == '/' && fstatat(base, ".", &file, 0)) {
+            reason = OUTPUT_ERROR;
+            goto cleanup;
+        }
         int append = !strcmp(mode, "append");
         // The last stage writes directly to the file. There is no stdout
         // reader to poll, and the job's normal stdout capture stays empty.

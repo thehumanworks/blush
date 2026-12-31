@@ -65,6 +65,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert b"%tests --id $1.tests" in raw and b"let --id %tests $1.tests" in raw
         else:
             assert b"stderr --id KEY failure" in raw and b"stderr JOB failure" in raw
+            assert b"directory_unavailable" in raw and b"invocation JOB" in raw
         assert raw == doc["markdown"].encode() == run("--private", "-c", "skills $1", name)
         assert raw.endswith(b"\n") and b"\x1b" not in raw and b"Project content" not in raw
         # The portable file uses YAML plain names and JSON-quoted descriptions.

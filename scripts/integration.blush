@@ -10,6 +10,7 @@ python3 tests/skills.py $shell
 python3 tests/inputs.py $shell
 python3 tests/request_lookup.py $shell
 python3 tests/invocation.py $shell
+python3 tests/directory.py $shell
 python3 tests/install.py $shell
 python3 tests/changes.py $shell
 python3 tests/change_wait.py $shell

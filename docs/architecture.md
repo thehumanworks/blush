@@ -408,6 +408,25 @@ For foreground interruption, the last stage reporting SIGINT is used when
 available. Supervisor deadlines, cancellation and file errors have no
 responsible stage. These coordinates never change stored jobs or retry keys.
 
+The spawn adapter can return the same errno for a failed directory change
+and a missing executable. After a launch or redirection failure, the runner
+checks traversal of the saved directory with `stat` on its `.` entry. If the
+suffix exceeds the system path limit, it checks the path itself for existence
+and type. For a missing directory, permission error, file in place of a
+directory or symlink loop, the outcome adds `setup_error` with value
+`directory_unavailable`. This records an observation
+after failure. The path can change between the two operations. The reason,
+status and stage errno remain authoritative. The runner never falls back to a
+different directory. Reads and matching retries use the saved observation.
+The path stays out of the hint. Direct terminal launches check on failure
+too, without writing a job.
+
+On Linux, `O_PATH` can pin a directory without search permission. An
+absolute output path would bypass that directory descriptor. For absolute
+outputs the adapter checks traversal of the pinned directory before opening
+the target. Relative opens already require traversal. A subsequent directory
+change or spawn failure can still leave a created or truncated file.
+
 The [job report](../reports.blood) computes `failure_stage` from that
 same rule at read time. Only a completed job with one status per planned
 stage can yield a number. This keeps prior receipts readable without a

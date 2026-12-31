@@ -62,7 +62,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
         else if setup_failed(result.reason) {
             std.sys.Stdio.eprintln(launch_message(plan, result))
         }
-        if opts.script_errors { session.failure.stage = failure_stage(result) }
+        if opts.script_errors { note_outcome(mut session.failure, result) }
         return result.code
     }
     let (job, dispatch) = admit_job(mut session, opts, plan)?
@@ -101,7 +101,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
             std.sys.Stdio.eprintln("%${job.id}  ${result.reason}")
         }
     }
-    if opts.script_errors && job.outcome is .Some(outcome) { session.failure.stage = failure_stage(outcome) }
+    if opts.script_errors && job.outcome is .Some(outcome) { note_outcome(mut session.failure, outcome) }
     exit_status(job)
 }
 
@@ -240,7 +240,7 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             emit_report(home, job, false, opts)?
             if opts.script_errors {
                 session.failure.job = .Some(job.id)
-                if job.outcome is .Some(outcome) { session.failure.stage = failure_stage(outcome) }
+                if job.outcome is .Some(outcome) { note_outcome(mut session.failure, outcome) }
             }
             return exit_status(job)
         }

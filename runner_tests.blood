@@ -77,6 +77,37 @@ test "a foreground SIGINT stops recovery even when a later program fails to star
     assert failed.reason == "io_error" && failed.code == 125
 }
 
+priv fn setup_trial(mut t: std.Tape) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    std.sys.Fs.make_dir_all("/work")?
+    std.sys.Fs.write_atomic("/file", "data")?
+    let cwd = ["/work", "/missing", "/file"][t.pick(3)]
+    let rc = t.pick(8).to_i32()
+    let background = t.pick(2) == 0
+    let interrupted = t.pick(2) == 0
+    let codes: Vec<i32> = match rc {
+        3 => [if interrupted { 258 } else { 265 }, -std.os.ENOENT],
+        6 | 7 => [-4096, -4096],
+        _ => [0, 127],
+    }
+    let result = pipeline_outcome(rc, codes, [0, 17, 13, 4], background)
+    let original = std.json.encode(result)
+    record_setup_error(mut result, cwd)
+    let text = std.json.encode(result)
+    let decoded = std.json.decode_bytes<Outcome>(text)?
+    let setup = rc == 6 || rc == 7 || (rc == 3 && (background || !interrupted))
+    let expected = setup && cwd != "/work"
+    if expected != text.contains("\"setup_error\"") { return false }
+    if decoded.setup_error != (if expected { "directory_unavailable" } else { "" }) { return false }
+    decoded.setup_error = ""
+    std.json.encode(decoded) == original
+}
+
+test "an unavailable directory can only annotate setup failures and preserves all native evidence" {
+    verify.property(seed: 81, trials: 256) { mut t =>
+        provide { std.sys.MemFs } { setup_trial(mut t) ?? false }
+    }
+}
+
 test "supervisor failures and inconsistent records have no program stage" {
     assert attributed_stage("timeout", 124, [124, 265]) is .None
     assert attributed_stage("cancelled", 130, [258]) is .None

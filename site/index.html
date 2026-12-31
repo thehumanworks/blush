@@ -286,6 +286,7 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>Double quotes allow substitution. Single quotes keep the dollar literal. <code>let name $1</code> binds a value for subsequent lines in this script or prompt. Blush does not expand environment variables implicitly, glob paths or support command substitution or semicolon separators.</p>
 
       <p>Pass a nonempty path to <code>cd "$1"</code>. An empty value stops the whole script before any effects, even in a skipped branch. Use <code>cd .</code> to stay here. A missing nonempty directory fails at execution, so <code>cd project || pwd</code> can handle it.</p>
+      <p>Blush remembers a directory by path. If a checkout moves, even <code>pwd</code> can fail to start. When <code>outcome.setup_error</code> is <code>directory_unavailable</code>, Blush found the path unusable after a launch or redirect failed. Use an absolute <code>cd</code> if the session still needs it. Check earlier stages and redirected files before trying again. A matching request key still returns the original receipt.</p>
 
       <h3 id="named-jobs">Name parallel jobs</h3>
       <p>In a Git checkout, start both checks before waiting for either. Use a literal name after <code>&amp;</code>. Each wait returns the original job’s report. The last line reads a window of saved stdout.</p>

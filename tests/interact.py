@@ -152,6 +152,24 @@ with tempfile.TemporaryDirectory() as directory:
         assert term.finish() == 130
     assert not home.exists()
 
+    with Terminal() as term:
+        term.prompt()
+        vanishing = root / "vanishing"
+        vanishing.mkdir()
+        term.command(b"cd vanishing")
+        term.prompt()
+        vanishing.rename(root / "moved")
+        term.command(b"interact pwd")
+        issue = term.prompt()
+        assert b"working directory unavailable" in issue and b"absolute" in issue, issue
+        assert b"not found" not in issue
+        term.command(b"cd /")
+        term.prompt()
+        term.command(b"interact pwd")
+        assert b"/\r\n" in term.prompt()
+        term.send(b"\x04")
+        assert term.finish() == 0
+
     probe = b"interact python3 probe.py --fixture"
     with Terminal() as term:
         term.prompt()
