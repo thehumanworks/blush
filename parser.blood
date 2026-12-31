@@ -181,11 +181,17 @@ priv fn bad_word(error: str, word: WordSpan) -> Option<ParseDiagnostic> {
     .Some(ParseDiagnostic { error: error.clone(), start: word.start, end: word.end, incomplete: false })
 }
 
+// Joining an empty relative path would silently reuse the previous cwd.
+priv fn check_directory_arg(value: str) fails { Problem } {
+    if value.is_empty() { fail Problem { error: "empty_directory" } }
+}
+
 // Validate syntax and values without reading state, resolving a program or
 // consulting the filesystem. Existence and ownership are runtime decisions.
 priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
     match arg.name {
         "variable" => check_name(value)?,
+        "directory" => check_directory_arg(value)?,
         "job" | "before" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,
         "stage" if !arg.hints.contains(value) => { let _ = stage_number(value)? }

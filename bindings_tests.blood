@@ -13,6 +13,21 @@ test "binding replaces data in place and never rescans shell syntax" {
     }
 }
 
+test "cd rejects only empty expanded paths before filesystem lookup" {
+    verify.property(seed: 80, trials: 256) { mut t =>
+        let parts = [" ", ".", "..", "/", "雪", "a b", "\n", "$$1", "%job", "||", ">"]
+        let value = ""
+        for _ in 0..t.pick(6) { value.push(parts[t.pick(parts.len())]) }
+        let scope = arguments(["-c", "", value.clone()])
+        let parsed = inspect_bound("cd \"$$1\"", mut scope)
+        if value.is_empty() {
+            parsed.diagnostic == .Some(ParseDiagnostic { error: "empty_directory", start: 3, end: 7, incomplete: false })
+        } else {
+            parsed.diagnostic is .None && parsed.line.stages == [["cd", value.clone()]]
+        }
+    }
+}
+
 test "local reassignment replaces the old bytes and preserves earlier script arguments" {
     let scope = empty_bindings()
     bind(mut scope, ["let", "name", "value"])?

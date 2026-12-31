@@ -270,6 +270,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("parse", "invocation --id $1", "--id")["line"]["job_refs"] == []
     assert call("parse", "invocation $1 key", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert not values("let --id %pick ", local=True) and not home.exists()
+    assert "empty_directory" in call("describe", "cd")["summary"]
+    assert call("complete", "cd ")["expected"] == "directory"
+    assert call("parse", 'cd "$1"', "", code=1)["diagnostic"] == dict(
+        error="empty_directory", start=3, end=7, incomplete=False)
     assert call("parse", "inspect --id $1", "--id")["diagnostic"] is None
     assert call("parse", "inspect $1 3", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert call("parse", "inspect --id $1", "a/b", code=1)["diagnostic"]["error"] == "invalid_label"
@@ -286,6 +290,7 @@ with tempfile.TemporaryDirectory() as directory:
                     "inspect --id", "inspect --id a b", "true || inspect --id bad/key",
                     "invocation --id", "invocation 1 extra", "true || invocation --id bad/key",
                     "invocation 1 | cat", "invocation %unknown", "invocation 1 > leak",
+                    "cd ''", 'true || cd ""', 'let dir ""\ncd $dir',
                     "help records bad", "describe records count extra", "false && help git paths0",
                     "true || describe records wh", "cat | records --help",
                     "wait --any", "wait --any 0", "wait --any -1 2", "wait --any 0 1 2 %bad",

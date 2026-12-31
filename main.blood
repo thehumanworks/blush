@@ -152,6 +152,7 @@ priv fn guidance(error: str) -> str {
         "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
         "job_name_scope" => "Declare job names in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
         "empty_job_set" => "Every candidate was excluded. Use distinct IDs or remove an exclusion.",
+        "empty_directory" => "cd needs a nonempty path. Check the directory argument or use cd . to stay here.",
         "invalid_exclusion" => "Each excluded job must belong to the candidate list.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
@@ -312,6 +313,9 @@ priv fn cli(move args: Vec<str>) -> u8
     if !interactive && job_declaration(args) {
         fail Problem { error: "job_name_scope" }
     }
+    // A direct argv bypasses parser preflight. Reject an empty directory
+    // before session setup can create a home or mask the argument error.
+    if !interactive && args[0] == "cd" && args.len() == 2 { check_directory_arg(args[1])? }
     let session = open_session(opts, interactive)?
     if interactive { return repl(mut session, opts)? }
     match args[0] {

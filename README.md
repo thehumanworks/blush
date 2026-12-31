@@ -246,6 +246,10 @@ quotes and backslash escapes. Quote wildcard characters to pass them literally.
 Blush rejects unsupported syntax such as globbing, command
 substitution and `;`. Scripts can contain blank lines and whole-line
 `#` comments and are limited to 1 MiB. `cd PATH` changes the current session.
+An empty path, including an empty expansion in `cd "$1"`, fails preflight
+with `empty_directory` before any line runs. This includes skipped branches.
+Use `cd .` to stay here. A nonempty path is checked when the command runs,
+so `cd project || pwd` can still handle a missing directory.
 Builtins can run between conditions. The `jobs` builtin can also feed
 `records` filters. Use `run --` to bypass parsing and builtin names.
 

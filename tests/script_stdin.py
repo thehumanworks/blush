@@ -71,6 +71,24 @@ with tempfile.TemporaryDirectory() as directory:
         bad = run("script", "-", data=b"touch ran\n" + suffix, code=1)
         assert not bad.stdout and b"terminal_required" in bad.stderr
     assert not home.exists() and not (root / "ran").exists()
+    # An omitted package argument must never leave the next write in
+    # the previous package. Check both sides of the failed cd for effects.
+    package = root / "api"
+    package.mkdir()
+    for arg in (b'cd "$1"', b'cd $local', b'true || cd ""', b'cd $1 || touch ran'):
+        text = b'cd api\ntouch early\nlet local $1\n' + arg + b'\nprintf completed > summary.txt\n'
+        bad = run(*flags, "script", "-", "", data=text, code=1)
+        issue = json.loads(bad.stderr)
+        assert not bad.stdout and issue["error"] == "empty_directory" and issue["line"] == 4
+        assert issue["branch"] is issue["job"] is issue["stage"] is None and "cd ." in issue["hint"]
+        assert not home.exists() and not list(package.iterdir())
+    for args in [("cd", ""), ("--private", "cd", ""), ("-c", 'cd "" && touch ran')]:
+        bad = run(*args, code=1)
+        assert not bad.stdout and json.loads(bad.stderr)["error"] == "empty_directory"
+    assert not home.exists() and not (root / "ran").exists()
+    (root / " ").mkdir()
+    run("--private", "script", "-", " ", "", data=b'cd $1\ncd .\nprintf "<%s>" $2 > result\n')
+    assert (root / " " / "result").read_bytes() == b"<>"
     exact = b"printf yes\n#".ljust(limit, b"x")
     assert run("--private", "script", "-", data=exact).stdout == b"yes"
 
