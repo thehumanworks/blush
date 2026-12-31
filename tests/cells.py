@@ -217,8 +217,8 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
             assert submit(name)["duplicate"]
             assert run(binary, "cell", "enter", name, "--", binary, "task", "check", "out") == f"private-{name}\n".encode()
         assert not blush("jobs") and not git("status", "--porcelain")
-        send = ("team", "send-stderr", "@lin", "failure", "task:check", 1)
-        replies = list(pool.map(lambda _: blush(*send, cell="Lin"), range(2)))
+        send = ("team", "send-stderr", "@lin", "failure", "task:check", "failure")
+        replies = list(pool.map(lambda args: blush(*args, cell="Lin"), [send, (*send[:4], 1, 1)]))
         assert sum(not r["duplicate"] for r in replies) == 1
     assert blush("await", 0, "mail:failure", cell="lin", code=124)["state"] == "timeout"
     assert blush("team", "await", 0, "mail:failure", cell="lin")["pending"]
@@ -227,7 +227,7 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
     # Even adopting the same sender label cannot convert a different
     # cell's job 1 into a replay of this message.
     blush("team", "send-stderr", "@lin", "failure", 1, 1, cell="lin", who="Lin", error="id_conflict")
-    blush("team", "send-stderr", "@lin", "other", 1, 1, cell="lin", who="Lin", error="job_not_found")
+    blush("team", "send-stderr", "@lin", "other", 1, "failure", cell="lin", who="Lin", error="job_not_found")
     blush("team", "await", 0, "job:1", cell="lin", error="team_usage")
     blush("team", "reply", "failure", "confirmed", "true", cell="lin")
     assert not blush("team", "read", "failure", cell="lin")["pending"]

@@ -194,9 +194,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert values("stderr %build f") == values("stderr --id --id f") == ["failure"]
     assert values("stderr --i") == ["--id"] and not values("stderr --id ", local=True)
     assert diagnostic["arguments"][1]["hints"] == ["failure"]
-    assert not call("describe", "send-stderr")["arguments"][-1]["hints"]
-    assert not values("send-stderr lin report %build ")
-    assert call("parse", "send-stderr lin report %build failure", code=1)["diagnostic"]["error"] == "invalid_number"
+    assert call("describe", "send-stderr")["arguments"][-2:] == diagnostic["arguments"]
+    assert values("send-stderr lin report %build ") == values("send-stderr lin report task:build f") == ["failure"]
+    assert call("parse", "send-stderr lin report %build failure")["line"]["job_refs"] == [dict(argument=3, name="build")]
+    assert b"task:KEY STAGE|failure" in call("help", "team", plain=True)
     assert call("parse", "stderr $1 key failure", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert call("parse", "stderr --id $1 failure", "--id")["line"]["job_refs"] == []
     assert call("parse", "stderr %build failure")["line"]["job_refs"] == [dict(argument=1, name="build")]

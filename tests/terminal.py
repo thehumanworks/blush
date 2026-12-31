@@ -199,6 +199,7 @@ with tempfile.TemporaryDirectory() as home:
         for line in [b"stderr %bro\tfai\t", b"stderr --i\tdemo.fail failure"]:
             seen = tty.command(line)
             assert b"target\r\n" in seen and b"unrelated" not in seen, seen
+        assert b"trace" in tty.command(b"send-stderr peer trace %bro\tfai\t")
         assert b"abc\r\n" in tty.command(b"echo ac\x1b[Db")
         assert b"hi\r\n" in tty.command("echo hi🩸\x7f".encode())
         # Tab and Enter may arrive in one OS read. Completion must use the

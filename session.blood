@@ -3,6 +3,8 @@ namespace blush
 // This program is the same for every checkout. The prompt reads variables
 // as data, including the path. Never splice values into Bash source. Keep
 // editing, job control and shell state in a single interactive interpreter.
+// Keep this under the session_source limit in native/session.h. Bash
+// splits @peer and task:KEY at word breaks when completing send-stderr.
 priv const BASH_STARTUP: str = r##"
 unset HISTFILE
 unset PROMPT_COMMAND PS0
@@ -71,13 +73,20 @@ __blush_complete() {
         elif (( n == 3 )); then
             if [[ $rows ]]; then choices=wait; else choices='-- wait out err cancel'; fi
         fi
+    elif [[ $cmd == stderr ]]; then
+        if [[ $op == --id && $n == 4 || $op != --id && $n == 3 ]]; then choices=failure; fi
     elif [[ $cmd == team && $n == 2 ]]; then
         choices='peers inbox await read send send-output send-stderr reply ack'
     else
         if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${COMP_WORDS[first+2]-}; ((n--))
         else mode=__peers
         fi
-        [[ ( $n == 2 || ( $n == 3 && $op == @ ) ) && ( $cmd == send || $cmd == send-stderr || $cmd == send-output ) ]] || return 0
+        if [[ $op == @ && $n -gt 2 ]]; then ((n--)); fi
+        if [[ $cmd == send-stderr && ( $n == 5 || ( $n == 7 && ${COMP_WORDS[COMP_CWORD-2]} == : ) ) ]]; then
+            mode=; choices=failure
+        elif [[ $n != 2 || ( $cmd != send && $cmd != send-stderr && $cmd != send-output ) ]]; then
+            return 0
+        fi
     fi
     if [[ -n $mode ]]; then
         while IFS= read -r word; do

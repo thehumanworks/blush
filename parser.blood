@@ -284,6 +284,10 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
                 refs.push(JobReference { argument: first + i, name: value[1..].clone() })
                 continue
             }
+            if spec.name == "send-stderr" && arg.name == "job" && value.starts_with("task:") {
+                if !valid_label(value[5..]) { return bad_word("invalid_label", word) }
+                continue
+            }
             check_argument(arg, value) catch {
                 Problem { error } => {
                     let partial = word.end == end && ((value == "%" && (arg.name == "job" || arg.name == "before")) ||

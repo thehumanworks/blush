@@ -26,8 +26,8 @@ fails. Its stdout and stderr are different.
 ```bash
 b task verify -- bash -c 'echo build-only; echo "expected 8, got 6" >&2; exit 17'
 b task verify wait
-b task verify err
-b team send-stderr @review case.1 task:verify 1
+b stderr --id verify failure
+b team send-stderr @review case.1 task:verify failure
 ```
 
 In a second Blush terminal with the same parent home, enter the other
@@ -121,7 +121,9 @@ incomplete and oversized streams fail without delivery. A retry of the same deli
 still works after the sender's original log expires. The recipient gets
 an escaped preview in a terminal, exact bytes through a pipe or redirect,
 and an output record with `--json`. For a single stage use `send-stderr`
-and `read ID stderr`.
+and `read ID stderr`. The selector `failure` picks the same stage as
+`stderr --id KEY failure`. A retry with that stage’s one-based number
+returns the same receipt.
 
 ## Bring an agent
 

@@ -331,7 +331,10 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             output_page(home, args, opts.json, session.interactive)?
             return 0
         }
-        _ => mail(home, session.who, args)?,
+        _ => {
+            mail(session, args, opts.json)?
+            return 0
+        }
     }
     emit(result, opts.json)?
     0

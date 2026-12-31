@@ -127,15 +127,25 @@ sys.exit(int(code))
     named = run("--json", "script", script, key, plain=True)
     assert not named.stderr and list(map(json.loads, named.stdout.splitlines())) == [second, expected[1]]
     assert run("stderr", "--id", key, "failure", who="peer", code=1)["error"] == "request_not_found"
-    assert run("send-stderr", "peer", "report", first["id"], "failure", code=1)["error"] == "invalid_number"
     assert run("home", "--cursor") == cursor and (root / "starts").read_bytes() == b"ab"
+    # A numeric key and the earlier failure in the same pipeline must not
+    # redirect the selector or turn a different stage into a duplicate.
+    send = ("send-stderr", "peer", "report", f"task:{key}", "failure")
+    assert run(*send) == dict(id="report", duplicate=False)
+    assert run("read", "report", "stderr", who="peer") == expected[1]
+    assert run("send-stderr", "peer", "report", second["id"], 2)["duplicate"]
+    assert not run("send-stderr", "peer", "earlier", second["id"], 1)["duplicate"]
+    assert run("send-stderr", "peer", "earlier", second["id"], "failure", code=1)["error"] == "id_conflict"
 
     # Do not guess at offsets after a short write. Eviction removes even
     # damaged payloads without removing the old receipt.
+    forward = ("send-stderr", "peer", "large", job, "failure")
+    assert run(*forward, code=1)["error"] == "stage_truncated"
     short = sidecar.read_bytes()[:-1]
     sidecar.unlink()
     assert run("stderr", job, "failure", code=1)["error"] == "stage_unavailable"
     sidecar.write_bytes(short)
+    assert run(*forward, code=1)["error"] == "stage_unavailable"
     assert run("stderr", job, 1, code=1)["error"] == "stage_unavailable"
     assert run("stderr", "--id", "build", "failure", code=1)["error"] == "stage_unavailable"
     (root / "fill.blush").write_text("true\n" * (65 - len(run("jobs"))))

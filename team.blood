@@ -31,13 +31,18 @@ priv fn send_team_copy(team: str, session: Session, cell: Option<Cell>, args: Ve
     let id = label(args[2])?
     let stage: Option<u64> = .None
     let stream = ""
-    if args[0] == "send-stderr" { stage = .Some(stage_number(args[4])?) }
+    if args[0] == "send-stderr" { stage = stage_selector(args[4])? }
     else {
         check_stream(args[4])?
         stream = args[4].clone()
     }
-    let number = if args[3].starts_with("task:") {
-        inspect_request(session.home, session.who, label(args[3][5..].clone())?)?.id
+    let number = if args[3].starts_with("task:") || (stream.is_empty() && stage is .None) {
+        let local = connect_store(session.home)?
+        defer release_store(move local)
+        let job = copy_job(mut local.db, session.who, args[3])?
+        if job.owner != session.who { fail Problem { error: "job_not_found" } }
+        if stream.is_empty() { stage = .Some(selected_stage(job, stage)?) }
+        job.id
     } else { job_number(args[3])? }
     let origin = MailSource { job: number, stage, stream }
     if cell is .Some(member) {
@@ -81,14 +86,15 @@ priv fn team_command(opts: Options, move args: Vec<str>) -> u8
     if args[0] == "send-stderr" || args[0] == "send-output" {
         let cell: Option<Cell> = if team == std.sys.Fs.resolve(session.home)? { .None }
             else { .Some(load_cell(team, std.sys.Env.var("BLUSH_CELL") ?? "")?) }
-        emit(std.json.encode(send_team_copy(team, session, cell, args)?), opts.json)?
+        let receipt = send_team_copy(team, session, cell, args)?
+        show_receipt(session, receipt, args[1], opts.json, true)?
         return 0
     }
     session.home = move team
     match args[0] {
         "peers" if args.len() == 1 => show_peers(session, opts.json)?,
         "inbox" | "read" => show_mail(session, opts.json, args, true)?,
-        "send" | "reply" | "ack" => emit(mail(session.home, session.who, args)?, opts.json)?,
+        "send" | "reply" | "ack" => mail(session, args, opts.json, true)?,
         _ => fail Problem { error: "team_usage" },
     }
     0

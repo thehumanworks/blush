@@ -54,12 +54,33 @@ priv fn origin_text(origin: MailSource, team: bool) -> str {
     "cell @${std.text.escape_term_hazards(origin.cell)} job ${origin.job}"
 }
 
-priv fn mail_index(page: Inbox, native: bool, team: bool) -> str {
-    let text = ""
-    let command = if team { "blush team read" } else if native { "read" } else { "blush read" }
+priv fn inbox_name(session: Session, team: bool) -> str needs { std.sys.Env } {
+    if team { return "team inbox" }
+    if active_team(session.home).is_empty() { "inbox" } else { "local inbox" }
+}
+
+priv fn show_receipt(session: Session, receipt: Receipt, to: str, json: bool, team: bool)
+    needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    if json || to.is_empty() || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(receipt), json)? }
+    let peer = if to.starts_with("@") { to.clone() } else { "@$to" }
+    let action = if receipt.duplicate { "Already saved" } else { "Saved" }
+    let target = "${std.text.escape_term_hazards(peer)}’s ${inbox_name(session, team)}"
+    std.sys.Stdio.write_out_no_sigpipe("$action ${receipt.id} in $target\n")?
+}
+
+priv fn mail_index(session: Session, page: Inbox, team: bool) -> str needs { std.sys.Env, std.sys.Stdio } {
+    let color = use_color()
+    let owner = if color { "$RED@${session.who}$RESET" } else { "@${session.who}" }
+    let text = "$owner · ${inbox_name(session, team)}"
+    if page.messages.is_empty() { return "$text empty\n" }
+    let more = if page.more { "+" } else { "" }
+    text.push(" · ${page.messages.len()}$more pending\n")
+    let command = if team { "blush team read" } else if session.interactive { "read" } else { "blush read" }
     for message in page.messages {
         let id = std.text.escape_term_hazards(message.id)
-        text.push("  @${std.text.escape_term_hazards(message.sender)}  $id")
+        let sender = std.text.escape_term_hazards(message.sender)
+        text.push(if color { "  $KEY@$sender$RESET  $id" } else { "  @$sender  $id" })
+        if message.reply_to is .Some(parent) { text.push("  reply to ${std.text.escape_term_hazards(parent)}") }
         if message.stage_stderr is .Some(source) && source.stage is .Some(stage) {
             text.push("  stderr  ${origin_text(source, team)}  stage $stage  ·  $command $id stderr")
         } else if message.output is .Some(source) && STREAMS.contains(source.stream) {
@@ -71,7 +92,6 @@ priv fn mail_index(page: Inbox, native: bool, team: bool) -> str {
         }
         text.push("\n")
     }
-    if page.more { text.push("  More messages pending.\n") }
     text
 }
 
@@ -85,13 +105,7 @@ priv fn show_mail(session: Session, json: bool, args: Vec<str>, team: bool = fal
             defer release_store(move store)
             inbox(mut store.db, session.who)?
         }
-        if tty {
-            for message in page.messages {
-                if message.stage_stderr is .Some(_) || message.output is .Some(_) {
-                    return std.sys.Stdio.write_out_no_sigpipe(mail_index(page, session.interactive, team))?
-                }
-            }
-        }
+        if tty { return std.sys.Stdio.write_out_no_sigpipe(mail_index(session, page, team))? }
         return emit(std.json.encode(page), json)?
     }
     if args.len() != 2 && !(args.len() == 3 && (args[2] == "stderr" || STREAMS.contains(args[2]))) {

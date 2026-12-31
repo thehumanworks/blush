@@ -147,6 +147,8 @@ To read a failed stage by key, check that `describe stderr` includes
 `--id` in `options` and `failure` in the stage argument’s `hints`.
 Otherwise use `inspect --id KEY` where available and pass the returned
 `id` and one-based `failure_stage` to `stderr JOB STAGE` when present.
+Check the stage hints of `describe send-stderr` separately. If `failure`
+is absent, send the preview’s numeric job and stage.
 
 To install from another directory,
 supply the executable explicitly with

@@ -55,7 +55,7 @@
     "schema_version": 1,
     "name": "team",
     "kind": "cli",
-    "summary": "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Copy one complete out or err stream up to 12000 bytes with send-output, or one stage diagnostic with send-stderr. Only your own jobs can be copied. The cell, base and job travel with the bytes. Keys stay local.",
+    "summary": "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Copy one complete out or err stream up to 12000 bytes with send-output, or one stage diagnostic with send-stderr. Use a stage number or failure for the reported failure_stage. Only your own jobs can be copied. The cell, base and job travel with the bytes. Keys stay local.",
     "options": [],
     "arguments": [
       {
@@ -83,7 +83,7 @@
       "send mail",
       "acknowledge mail"
     ],
-    "example": "blush team send-stderr @review failure task:test.1 1",
+    "example": "blush team send-stderr @review report task:test.1 failure",
     "forms": [
       "team peers",
       "team inbox",
@@ -92,8 +92,8 @@
       "team send PEER ID JSON",
       "team send-output PEER ID JOB out|err",
       "team send-output PEER ID task:KEY out|err",
-      "team send-stderr PEER ID JOB STAGE",
-      "team send-stderr PEER ID task:KEY STAGE",
+      "team send-stderr PEER ID JOB STAGE|failure",
+      "team send-stderr PEER ID task:KEY STAGE|failure",
       "team reply PARENT ID JSON",
       "team ack ID"
     ]
@@ -1380,12 +1380,12 @@
     "schema_version": 1,
     "name": "inbox",
     "kind": "builtin",
-    "summary": "List up to 16 pending messages, oldest first. Terminals show a short index when a page includes diagnostics. Use --json for complete envelopes.",
+    "summary": "List up to 16 pending messages, oldest first. The terminal names your inbox and previews short messages. In a cell, use team inbox for shared mail.",
     "options": [],
     "arguments": [],
     "arguments_with_option": [],
     "input": "none",
-    "output": "messages and more flag",
+    "output": "Inbox index, or complete messages and the more flag with --json or a pipe",
     "effects": [
       "read mail"
     ],
@@ -1429,7 +1429,7 @@
     "schema_version": 1,
     "name": "send",
     "kind": "builtin",
-    "summary": "Send a JSON value up to 16 KiB with an ID unique in this home. Address lin or @lin. Retry the same sender, peer, ID and body to recover a duplicate receipt. Use send-stderr for one stage's diagnostic.",
+    "summary": "Send a JSON value up to 16 KiB with an ID unique in this home. Address lin or @lin even before they join. Retry the same sender, peer, ID and body to recover a duplicate receipt. Use send-stderr for one stage's diagnostic.",
     "options": [],
     "arguments": [
       {
@@ -1456,7 +1456,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "message receipt",
+    "output": "Saved message ID and destination, or id and duplicate with --json or a pipe",
     "effects": [
       "send mail"
     ],
@@ -1466,7 +1466,7 @@
     "schema_version": 1,
     "name": "send-stderr",
     "kind": "builtin",
-    "summary": "Copy one complete stage diagnostic to a peer in this home. The message survives capture expiry. Retry the same peer, ID, job and stage as the same sender.",
+    "summary": "Copy one complete stage diagnostic to a peer in this home. Use a job or your task:KEY and a stage number or failure for the reported failure_stage. Retry with the same sender, peer, ID, job and resolved stage even after capture expiry.",
     "options": [],
     "arguments": [
       {
@@ -1494,7 +1494,9 @@
         "name": "stage",
         "required": true,
         "choices": [],
-        "hints": [],
+        "hints": [
+          "failure"
+        ],
         "variadic": false
       }
     ],
@@ -1506,7 +1508,7 @@
       "read capture",
       "send mail"
     ],
-    "example": "send-stderr lin build-error %41 2"
+    "example": "send-stderr lin build-error %41 failure"
   },
   {
     "schema_version": 1,

@@ -226,6 +226,36 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         sh.command(f"b {err} > saved.err")
         assert (root / "saved.err").read_bytes() == b'bad\x1b[2J\r\xff\n' + b'x'*70000
         sh.finish(0)
+    # Deliver before the recipient has ever joined this home.
+    mail_home = str(root / "mail")
+    with session("join", "local", BLUSH_HOME=mail_home) as sender:
+        sender.until()
+        send = """send lin review '{"job":41}'"""
+        saved = sender.command("b " + send)
+        assert "Saved review in @lin’s inbox".encode() in saved and b"job" not in saved, saved
+        assert "Already saved review in @lin’s inbox".encode() in sender.command("b " + send)
+        assert "@local · inbox empty".encode() in sender.command("b inbox")
+        retry = b'{"id":"review","duplicate":true}\r\n'
+        assert retry in sender.command("b --json " + send)
+        assert retry in sender.command("b " + send + " | cat")
+        with session("join", "lin", BLUSH_HOME=mail_home) as recipient:
+            recipient.until()
+            index = recipient.command("b inbox")
+            assert "@lin · inbox · 1 pending".encode() in index and b"@local  review" in index, index
+            page = run(binary, "inbox", env=dict(environment, BLUSH_AS="lin", BLUSH_HOME=mail_home)).stdout
+            message, = json.loads(page)["messages"]
+            assert page.strip() in recipient.command("b --json inbox")
+            assert page.strip() in recipient.command("b inbox | cat")
+            assert message["id"] == "review" and message["body"] == {"job": 41}
+            assert b'"pending":true' in recipient.command("b read review")
+            answer = recipient.command("""b reply review result '{"ok":true}'""")
+            assert "Saved result in @local’s inbox".encode() in answer and b"ok" not in answer, answer
+            index = sender.command("b inbox")
+            assert "@local · inbox · 1 pending".encode() in index and b"@lin  result  reply to review" in index
+            assert b"Already saved" in sender.command("b " + send)
+            assert "@lin · inbox empty".encode() in recipient.command("b inbox")
+            recipient.finish(0)
+        sender.finish(0)
     with session("join", "@west", POSIXLY_CORRECT="1", POSIX_PEDANTIC="1", SHELLOPTS="posix") as sh:
         assert b"@west" in sh.until()
         assert b"request_not_found" in sh.command("b task check")
@@ -242,7 +272,8 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
             assert b"exit 9" in sender.command("b task report wait")
             report = json.loads(
                 run(binary, "--json", "task", "report", env=dict(environment, BLUSH_AS="ada")).stdout)
-            assert b"trace" in sender.command(f"b send-stderr @west trace {report['id']} 1")
+            sent = sender.command(f"b send-stderr @west trace %{report['id']} fai\t")
+            assert "Saved trace in @west’s inbox".encode() in sent and b"bad" not in sent, sent
             assert b"note" in sender.command("b send @wes\tnote 'true'")
             index = sh.command("b inbox")
             assert b"blush read trace stderr" in index and b"base64" not in index and b"note" in index
@@ -300,11 +331,22 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"checker" in left.command("b cell show chec\t")
         assert b"queued" in left.command("b task first -- bash -c 'echo cell-test >&2; exit 17'")
         assert b"exit 17" in left.command("b task fir\twait")
-        assert b"sample" in left.command("b team send-stderr @check\tsample task:first 1")
+        assert "@checker · local inbox empty".encode() in right.command("b inbox")
+        assert "@checker · team inbox empty".encode() in right.command("b team inbox")
+        sent = right.command("b send checker draft 42")
+        assert "Saved draft in @checker’s local inbox".encode() in sent, sent
+        sent = left.command("b team send-stderr @check\tsample task:first fai\t")
+        assert "Saved sample in @checker’s team inbox".encode() in sent and b"cell-test" not in sent, sent
+        local = right.command("b inbox")
+        assert "@checker · local inbox · 1 pending".encode() in local and b"draft" in local and b"sample" not in local
         index = right.command("b team inbox")
+        assert "@checker · team inbox · 1 pending".encode() in index and b"draft" not in index
         assert b"cell @builder job 1" in index and b"blush team read sample stderr" in index, index
         assert b"cell-test" in right.command("b team read sample")
         assert b"sample" in right.command("b team ack sample")
+        assert "Saved check in @checker’s team inbox".encode() in left.command("b team send checker check true")
+        reply = right.command("b team reply check checked false")
+        assert "Saved checked in @builder’s team inbox".encode() in reply and b"false" not in reply, reply
         assert b"queued" in left.command("b task price -- printf '90\\n'")
         assert b"done" in left.command("b task price wait")
         line = r"""printf '%s\n' '[{"key":"build","argv":["true"]},{"key":"lint","argv":["false"]}]' | b batch verify --jobs 2 -"""
@@ -312,7 +354,8 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"2/2 admitted" in report and b"build  done" in report and b"lint  exit 1" in report, report
         assert b"verify  failed" in left.command("b batch verify")
         assert b"batch_not_found" in right.command("b batch verify")
-        assert b"example" in left.command("b team send-output @checker example task:price out")
+        sent = left.command("b team send-output @checker example task:price out")
+        assert "Saved example in @checker’s team inbox".encode() in sent and b"90" not in sent, sent
         left.finish(0)
         assert b"@builder" not in right.command("b team peers")
         assert b"blush team read example out" in right.command("b team inbox")

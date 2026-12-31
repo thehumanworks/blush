@@ -10,6 +10,18 @@ priv fn stage_number(value: str) -> u64 fails { Problem } {
     n
 }
 
+priv fn stage_selector(value: str) -> Option<u64> fails { Problem } {
+    if value == "failure" { .None } else { .Some(stage_number(value)?) }
+}
+
+priv fn selected_stage(job: Job, requested: Option<u64>) -> u64 fails { Problem } {
+    if requested is .Some(n) { return n }
+    let .Some(n) = report_failure_stage(job.phase, job.plan.stages.len(), job.outcome) else {
+        fail Problem { error: "no_failure_stage" }
+    }
+    n
+}
+
 @derive(Copy)
 priv struct StageRange { start: u64, length: u64, file_size: u64 }
 
@@ -98,38 +110,49 @@ priv fn stage_payload(home: str, job: Job, stage: u64) -> std.json.Value
     payload(stage_document(move page, buf))?
 }
 
+// Resolve keys and failure selectors from the journal before looking up
+// the message. A retry needs no capture, even when the original was evicted.
+priv fn copy_job(mut db: kv.KvDb, who: str, value: str) -> Job
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    if !value.starts_with("task:") { return stored_job(mut db, job_number(value)?)? }
+    let request = request_path(who, label(value[5..].clone())?)
+    let .Some(id) = request_id(mut db, request)? else { fail Problem { error: "request_not_found" } }
+    stored_job(mut db, id, request)?
+}
+
 // The caller holds the home lock through lookup, bounded read and commit.
-// Once delivered, a retry depends only on immutable message identity.
+// Explicit coordinates can replay a delivery without even the job record.
 priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Receipt
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if args.len() != 5 { fail Problem { error: "usage" } }
     let to = peer_label(args[1])?
     let id = label(args[2])?
-    let stage = stage_number(args[4])?
-    let source = MailSource { job: job_number(args[3])?, stage: .Some(stage) }
+    let requested = stage_selector(args[4])?
+    let (number, stage) = if requested is .Some(n) && !args[3].starts_with("task:") {
+        (job_number(args[3])?, n)
+    } else {
+        let job = copy_job(mut db, who, args[3])?
+        (job.id, selected_stage(job, requested)?)
+    }
+    let source = MailSource { job: number, stage: .Some(stage) }
     if prior_attachment(mut db, who, to, id, source)? { return Receipt { id, duplicate: true } }
     let job = reconcile(mut db, home, source.job)?
     let body = stage_payload(home, job, stage)?
     post(mut db, who, to, id, body, .None, home, .Some(move source))?
 }
 
-// Only a read can select the failure. Mail identity always contains the
-// concrete one-based stage that was previewed, even after capture expiry.
 priv fn read_stage_error(home: str, who: str, args: Vec<str>, mut buf: std.bytes.Bytes) -> StageError
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let keyed = args.len() > 1 && args[1] == "--id"
     let first = if keyed { 2u64 } else { 1u64 }
     if args.len() != first + 2 { fail Problem { error: "usage" } }
-    let value = args[first + 1]
-    let requested: Option<u64> = if value == "failure" { .None } else { .Some(stage_number(value)?) }
+    let requested = stage_selector(args[first + 1])?
     let job = if keyed {
         inspect_request(home, who, label(args[first])?)?
     } else {
         find_job(home, job_number(args[first])?)?
     }
-    if requested is .None { requested = report_failure_stage(job.phase, job.plan.stages.len(), job.outcome) }
-    let .Some(stage) = requested else { fail Problem { error: "no_failure_stage" } }
-    stage_error(home, job, stage, mut buf)?
+    stage_error(home, job, selected_stage(job, requested)?, mut buf)?
 }
 
 priv fn show_stage_error(session: Session, args: Vec<str>, json: bool)

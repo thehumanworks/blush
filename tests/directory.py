@@ -44,6 +44,8 @@ def failure(script, reason, status, value=0, private=False, problem="unavailable
                          job=report.get("id"), stage=stage, code=status), issue
     if not private:
         assert report["failure_stage"] == stage
+        refused = run("--json", "send-stderr", "peer", "setup", report["id"], "failure", code=1)
+        assert json.loads(refused.stderr)["error"] == ("stage_not_started" if stage else "no_failure_stage")
         saved = run("output", report["id"], "err").stdout
         diagnostic(saved, problem)
         assert result["stderr_bytes"] == len(saved.encode())

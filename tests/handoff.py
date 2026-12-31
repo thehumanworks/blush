@@ -8,6 +8,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import termios
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -131,14 +132,15 @@ def handoff(binary, home):
     expected = run("display", "inbox")
     assert expected["messages"][0]["body"] == body
 
-    def terminal(*flags, **overrides):
+    def terminal(*args, **overrides):
         env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="display", TERM="xterm-256color")
         env.pop("NO_COLOR", None)
         env.update(overrides)
         master, slave = pty.openpty()
         try:
+            termios.tcsetwinsize(slave, (24, 32))
             # This one-message page fits in the PTY buffer. Keep the slave open while reading.
-            subprocess.run([binary, *flags, "inbox"], env=env, stdout=slave, check=True, timeout=10)
+            subprocess.run([binary, *args], env=env, stdout=slave, check=True, timeout=10)
             data = bytearray()
             while select.select([master], [], [], 0.05)[0]:
                 data.extend(os.read(master, 4096))
@@ -147,11 +149,17 @@ def handoff(binary, home):
             os.close(slave)
             os.close(master)
 
-    styled = terminal()
+    styled = terminal("inbox")
     plain, count = re.subn(r"\x1b\[[0-9;:]*m", "", styled)
-    assert count and json.loads(plain) == expected, styled
-    for raw in (terminal(NO_COLOR="1"), terminal(TERM="dumb"), terminal("--json")):
-        assert "\x1b" not in raw and json.loads(raw) == expected, raw
+    assert count and plain.startswith("@display · inbox · 1 pending\r\n"), styled
+    assert json.loads(plain.split("  @lead  style  ")[1]) == body
+    assert terminal("inbox", NO_COLOR="1") == terminal("inbox", TERM="dumb") == plain
+    raw = terminal("--json", "inbox")
+    assert "\x1b" not in raw and json.loads(raw) == expected, raw
+    # The full envelope remains available as styled JSON on read.
+    styled = terminal("read", "style")
+    plain, count = re.subn(r"\x1b\[[0-9;:]*m", "", styled)
+    assert count and json.loads(plain) == run("display", "read", "style"), styled
 
 
 if __name__ == "__main__":

@@ -11,8 +11,8 @@ result as a patch.
 
 @dev ~/work ❯ b task tests.1 wait
   %41  exit 2  @dev  make
-@dev ~/work [2] ❯ b task tests.1 err | tail -n 10
-@dev ~/work ❯ b team send-stderr @lin failure.1 task:tests.1 1
+@dev ~/work [2] ❯ b stderr --id tests.1 failure
+@dev ~/work ❯ b team send-stderr @lin failure.1 task:tests.1 failure
 ```
 
 This guide tracks `main` (0.1.0-rc.7-dev), built in [Blood](https://github.com/anomalyco/blood)
@@ -1085,7 +1085,7 @@ submits a command. The existing [16 KiB limit and retention rules](#jobs-and-sav
 apply. An interrupted job may have missed bytes even if `truncated` is
 false. Before [sending a diagnostic](#send-just-one-stages-stderr), check
 that `outcome.reason` is `finished` and the preview is complete. Review
-the bytes and use the preview’s numeric `id` and `stage`.
+the bytes before running `b send-stderr @lin report task:demo.compile failure`.
 
 On rc.5, use `inspect --id KEY` and pass the returned job ID and
 `failure_stage` to `stderr JOB STAGE`.
@@ -1132,8 +1132,8 @@ shell source. Pass arbitrary data as arguments.
   order of `outcome.stages`. `program` remains the first label. Labels use
   at most 96 bytes of the executable name plus an optional ellipsis.
   Arguments, redirect paths and output bytes stay out of the report.
-- `failure_stage` identifies the stage that determined a failure. Pass the
-  number unchanged to `stderr` or `send-stderr`. A launch error identifies
+- `failure_stage` identifies the stage that determined a failure. Pass
+  `failure` or the number to `stderr` or `send-stderr`. A launch error identifies
   the program that could not start. Read `err.ref` for the shell's own
   diagnostic. The field is `null` on success, during work, and for a
   timeout, cancellation or unknown outcome. A missing field indicates an
@@ -1532,6 +1532,38 @@ reader and passes just its request and response pipes. Review the
 
 ## Mailboxes
 
+Open two terminals with the same `BLUSH_HOME` or use the default home in
+both. In the first terminal, send a request before Lin joins.
+
+```text
+$ ./blush join local
+@local ❯ b send lin review '{"job":41}'
+Saved review in @lin’s inbox
+@local ❯ b inbox
+@local · inbox empty
+```
+
+In the second terminal, join as Lin and reply.
+
+```text
+$ ./blush join lin
+@lin ❯ b inbox
+@lin · inbox · 1 pending
+  @local  review  {"job":41}
+@lin ❯ b read review
+@lin ❯ b reply review result '{"ok":true}'
+Saved result in @local’s inbox
+```
+
+Run `b inbox` again in the first terminal to see the reply. An identical
+retry says `Already saved` and never adds another copy, even after a reply.
+The receipt confirms storage. Use `b read review` to check whether the
+request is still pending. In a cell, `b inbox` checks the local inbox and
+`b team inbox` checks the shared home. Both use your current identity.
+
+With `--json` or a pipe, a send returns `id` and `duplicate`, and the
+inbox includes complete messages.
+
 `send TO ID JSON` posts a message. `inbox` lists up to 16 pending messages,
 oldest first. Check `more` after handling a page. `read ID` returns a message
 and its pending state. Reading never acknowledges it.
@@ -1561,14 +1593,20 @@ home. Replace 41 with the actual job ID and choose a new message ID.
 
 ```sh
 ./blush --json inspect 41
-./blush --json stderr 41 2
-./blush --json send-stderr lin build-41-stage-2 41 2
+./blush --json stderr 41 failure
+./blush --json send-stderr lin build-41-stage-2 41 failure
 ```
 
 In the Bash session the same operation is
-`b send-stderr @lin build-41-stage-2 41 2`. Use the numeric stage you
-previewed. A peer address accepts `lin` or `@lin`. The stored label is `lin`.
-In Lin’s terminal, try these commands.
+`b send-stderr @lin build-41-stage-2 %41 failure`. You can also use
+`task:KEY` for a request under your identity. In a script or native prompt,
+local `send-stderr` also accepts a name such as `%tests`. Both `send-stderr` and
+`team send-stderr` resolve `failure` using the same `failure_stage` as
+the preview. If it is null, delivery stops with `no_failure_stage`.
+
+A one-based number selects a specific stage. Retrying this example with
+`2` in place of `failure` returns the same receipt. A peer address accepts
+`lin` or `@lin`. The stored label is `lin`. In Lin’s terminal, try these commands.
 
 ```bash
 b inbox
@@ -1576,7 +1614,7 @@ b read build-41-stage-2
 b read build-41-stage-2 stderr | wc -c
 ```
 
-An inbox page containing attachments shows a short index on a terminal.
+The terminal index shows how to read each attachment.
 `b read ID` displays the diagnostic with control characters escaped and
 invalid UTF-8 replaced. Use `b read ID stderr` in a pipe for exact bytes,
 including binary data. An ordinary message gives `no_attachment` even if

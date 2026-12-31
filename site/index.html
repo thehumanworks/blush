@@ -470,7 +470,8 @@ b cell enter build</code></pre>
       <p>At the <code>@build</code> prompt, run a check that deliberately exits 17. Send just the first stage’s stderr to the other cell.</p>
       <pre data-label="Inside build"><code>b task verify -- bash -c 'echo private; echo mismatch &gt;&amp;2; exit 17'
 b task verify wait
-b team send-stderr @review case.1 task:verify 1</code></pre>
+b stderr --id verify failure
+b team send-stderr @review case.1 task:verify failure</code></pre>
       <p>Open Blush in a second terminal with the same parent home. A message sent before you join is still there.</p>
       <pre data-label="Second Blush terminal"><code>b cell enter review</code></pre>
       <pre data-label="Inside review"><code>b team peers
@@ -562,6 +563,16 @@ b --json describe result</code></pre>
     <section id="mail">
       <h2>Mail &amp; handoffs</h2>
       <p>Participants in the same trusted home can exchange JSON while offline from one another. <code>BLUSH_AS</code> chooses a mailbox and defaults to <code>local</code>. Nothing runs on receipt.</p>
+      <pre data-label="First terminal · join local"><code>./blush join local
+b send lin review '{"job":41}'
+b inbox</code></pre>
+      <p>The first terminal confirms <code>Saved review in @lin’s inbox</code> and then shows <code>@local · inbox empty</code>. Lin can join later. Sending the same request again reports <code>Already saved</code>.</p>
+      <pre data-label="Second terminal · same home"><code>./blush join lin
+b inbox
+b read review
+b reply review result '{"ok":true}'</code></pre>
+      <p>Run <code>b inbox</code> in the first terminal to find the reply. Use <code>b --json inbox</code> for full messages. In a cell, the heading distinguishes local mail from <code>b team inbox</code>.</p>
+      <h3>Exchange messages from a script</h3>
       <pre><code>BLUSH_AS=dev ./blush send lin check-41 '{"job":41}'
 BLUSH_AS=lin ./blush inbox
 BLUSH_AS=lin ./blush read check-41
@@ -573,10 +584,11 @@ BLUSH_AS=dev ./blush ack answer-41</code></pre>
       <h3 id="send-stderr">Share a diagnostic</h3>
       <p>For a pointer to the combined log, <a href="#first-handoff">send a reference</a> like <code>%41.err | @lin "Check this failure"</code>. The reference can outlive the bytes. To keep one stage’s diagnostic in mail, inspect its contents first. Use the job ID from the <a href="#diagnostics">two-stage failure</a> in place of <code>41</code>.</p>
       <pre><code>./blush --json inspect 41
-./blush --json stderr 41 2</code></pre>
+./blush --json stderr 41 failure</code></pre>
       <p>For a finished job with an untruncated preview of at most 16 KiB including base64 and metadata, you can send the preview body. This plaintext copy survives acknowledgement and capture eviction. It cannot be revoked.</p>
-      <pre><code>./blush --json send-stderr lin build-41-stage-2 41 2
+      <pre><code>./blush --json send-stderr lin build-41-stage-2 41 failure
 BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
+      <p>Both <code>send-stderr</code> and <code>team send-stderr</code> accept a job number or your <code>task:KEY</code>. Use <code>failure</code> to select the reported <code>failure_stage</code>. If it is null, delivery stops with <code>no_failure_stage</code>. Retrying with the same stage’s number returns the original receipt.</p>
       <p>Decode <code>message.body.base64</code> as bytes. <code>message.stage_stderr</code> identifies the job and stage.</p>
       <p>On main, recipients can read the saved copy directly. In Lin’s Blush session, <code>b inbox</code> lists the attachment. <code>b read build-41-stage-2</code> shows the text with terminal controls escaped. Pipe <code>b read build-41-stage-2 stderr</code> for exact bytes, even after the sender’s log expires. Reading leaves the message pending.</p>
     </section>

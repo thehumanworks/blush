@@ -31,9 +31,9 @@ For no_working_directory, inspect saved jobs from the same home. Use an absolute
 
 ## Share only when requested
 
-Use the numeric id and stage from the preview for JOB and STAGE. Confirm the peer is authorized to receive all these bytes and that retaining them in plaintext mail in this home is appropriate. This copy survives capture expiry and acknowledgement.
+Confirm the peer is authorized to receive all these bytes and that retaining them in plaintext mail in this home is appropriate. This copy survives capture expiry and acknowledgement.
 
-Choose a message ID unique in this home. Run `blush --json send-stderr PEER NEW_ID JOB STAGE` only for a finished job and a complete stage diagnostic. The JSON body including base64 must fit 16 KiB. On refusal, report the limit. Never substitute the combined stream or put log bytes into command arguments.
+Choose a message ID unique in this home. For a finished job with a complete failure preview, run `blush --json send-stderr PEER NEW_ID JOB failure`. In a cell use `blush --json team send-stderr PEER NEW_ID task:KEY failure` for your own task. If the stage hints in `blush --json describe send-stderr` lack failure, pass the preview’s numeric stage instead. The JSON body including base64 must fit 16 KiB. On refusal, report the limit. Never substitute the combined stream or put log bytes into command arguments.
 
 If a receipt is lost, retry the same sender, peer, ID, job and stage. A duplicate receipt confirms the original delivery. Stop on id_conflict. Use `blush --json read NEW_ID` to inspect a visible message. An unrelated message can return not_found even though the ID is taken.
 """ },

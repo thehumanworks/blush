@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("complete", "send-stderr dev report %1 ")["expected"] == "stage"
     script = root / "forward.blush"
     script.write_text("touch ran\ntrue || send-stderr dev report $1 $2\n")
-    for job, stage_no in [("1 | cat", "1"), ("1", "0"), ("1", "33"), ("1", "bad")]:
+    for job, stage_no in [("1 | cat", "1"), ("task:", "failure"), ("1", "0"), ("1", "33"), ("1", "bad")]:
         call("script", script, job, stage_no, reject=True)
     for bad in ["send-stderr dev report 1", "send-stderr dev report 1 2 extra",
                 "send-stderr dev report 1 2 &", "send-stderr dev report 1 2 | cat"]:
@@ -69,9 +69,10 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "noise").write_bytes(b"x" * 16385)
     pipeline = ("sh -c 'cat noise >&2; echo private-output' | "
                 "sh -c 'cat failure >&2; cat; exit 17' | sh -c 'echo unrelated >&2; cat'")
-    job = call("-c", pipeline, who="dev", code=17)["id"]
+    job = call("--id", "build", "-c", pipeline, who="dev", code=17)["id"]
     body = stage(job, 2, raw)
     assert call("stderr", job, 1)["truncated"]
+    assert call("stderr", job, "failure") == body
 
     # One more byte forces the next base64 quartet past the 16 KiB JSON limit.
     small = b"a" * 12231
@@ -86,6 +87,8 @@ with tempfile.TemporaryDirectory() as directory:
     jobs = call("jobs")
     cursor = call("home", "--cursor")
     for source, number, reason in [
+        (sizes, "failure", "no_failure_stage"), (missing, "failure", "stage_not_started"),
+        ("task:build", "failure", "request_not_found"),
         (missing, 2, "stage_not_started"), (missing, 3, "stage_not_started"),
         (job, 1, "stage_truncated"), (sizes, 3, "body_too_large"), (job, 4, "invalid_stage"),
     ]:
@@ -95,7 +98,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("home", "--cursor") == cursor
     assert call("inbox", who="dev") == dict(messages=[], more=False)
 
-    send = ("send-stderr", "dev", "report", job, 2)
+    send = ("send-stderr", "dev", "report", f"%{job}", "failure")
     call(*send, discard=True)  # The sender lost its confirmation.
     assert call("send-stderr", "@dev", "report", job, 2) == dict(id="report", duplicate=True)
     assert call(*send) == dict(id="report", duplicate=True)
@@ -115,7 +118,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("send", "dev", "report", compact(body), reject=True) == "id_conflict"
     literal = ("send", "dev", "literal", compact(body))
     assert call(*literal) == dict(id="literal", duplicate=False)
-    assert call("send-stderr", "dev", "literal", job, 2, reject=True) == "id_conflict"
+    assert call("send-stderr", "dev", "literal", job, "failure", reject=True) == "id_conflict"
     assert call(*literal) == dict(id="literal", duplicate=True)
     assert call("read", "literal", "stderr", who="dev", reject=True) == "no_attachment"
     assert call("read", "report", "stderr", who="other", reject=True) == "not_found"
@@ -137,17 +140,24 @@ with tempfile.TemporaryDirectory() as directory:
     live = call("start", "--", "sleep", "10")["id"]
     try:
         assert call("send-stderr", "dev", "live", live, 1, reject=True) == "stream_unavailable"
+        assert call("send-stderr", "dev", "live", live, "failure", reject=True) == "no_failure_stage"
         assert call("team", "send-output", "dev", "live", live, "out", reject=True) == "incomplete_stream"
     finally:
         call("cancel", live)
         call("wait", live, code=130)
     timeout = call("--timeout-ms", 100, "-c", "sleep 10", code=124)["id"]
+    for source in (live, timeout):
+        assert call("team", "send-stderr", "dev", "stopped", source, "failure", reject=True) == "no_failure_stage"
     assert call("send-stderr", "dev", "timeout", timeout, 1, reject=True) == "stage_incomplete"
     assert call("team", "send-output", "dev", "timeout", timeout, "err", reject=True) == "incomplete_stream"
     assert call("inbox", who="dev") == dict(messages=expected, more=False)
 
     # Copy only stdout to a third identity. The producer can recover
     # the exact receipt after both acknowledgement and log eviction.
+    diagnostic = ("team", "send-stderr", "docs", "detail", "task:build", "failure")
+    assert call(*diagnostic, who="dev") == dict(id="detail", duplicate=False)
+    assert call("team", "read", "detail", "stderr", who="docs") == body
+    assert not call("team", "ack", "detail", who="docs")["duplicate"]
     copy = ("team", "send-output", "docs", "example", job, "out")
     assert call(*copy, reject=True) == "job_not_found"
     assert not call(*copy, who="dev")["duplicate"]
@@ -189,6 +199,8 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "fill.blush").write_text("true\n" * (len(retained) - 1))
     call("script", "fill.blush", discard=True)
     assert call("stderr", sizes, 2, reject=True) == "expired"
+    assert call(*diagnostic, who="dev") == dict(id="detail", duplicate=True)
+    assert call("team", "send-stderr", "docs", "detail", job, 2, who="dev")["duplicate"]
     assert call(*copy, who="dev")["duplicate"]
     assert call("team", "send-output", "docs", "another", job, "out", who="dev", reject=True) == "expired"
     stored = call("team", "read", "example", "out", who="docs")
@@ -204,7 +216,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call(*send) == dict(id="report", duplicate=True)
     assert call(*race) == dict(id="empty", duplicate=True)
     assert call("send-stderr", "dev", "report", job, 3, reject=True) == "id_conflict"
-    call("send-stderr", "dev", "fresh", job, 2, reject=True)
+    assert call("send-stderr", "dev", "fresh", job, "failure", reject=True) == "expired"
     assert call("home", "--cursor") == cursor
     letter("report", body, pending=False)
     assert call("inbox", who="dev") == dict(messages=expected[1:], more=False)

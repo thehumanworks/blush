@@ -136,11 +136,16 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
         .AckA => ["ack", "a"],
         .AckB => ["ack", "b"],
     }
-    let output = dispatch(mut db, "/", who, args) catch {
+    let (receipt, to) = dispatch(mut db, "/", who, args) catch {
         Problem { error } => return error,
         _ => ?,
     }
-    let receipt = std.json.decode<Receipt>(output) catch { _ => fail kv.Error.Corrupt }
+    let expected_to = match action {
+        .Send { .. } => "reader",
+        .ReplyA | .ReplyB => "sender",
+        _ => "",
+    }
+    if to != expected_to { return "wrong_recipient" }
     let expected_id = match action {
         .Send { .. } | .InvalidSend | .Ack => "request",
         .ReplyA | .InvalidReply | .AckA => "a",

@@ -43,7 +43,7 @@ priv fn option_arguments(spec: CommandSpec, flag: str) -> view Vec<ArgumentSpec>
 
 priv const BIND_NAME: ArgumentSpec = ArgumentSpec { name: "%name" }
 priv const JOB_ARG: ArgumentSpec = ArgumentSpec { name: "job" }
-priv const READ_STAGE: ArgumentSpec = ArgumentSpec { name: "stage", hints: ["failure"] }
+priv const STAGE_ARG: ArgumentSpec = ArgumentSpec { name: "stage", hints: ["failure"] }
 priv const OUTPUT_STREAM: ArgumentSpec = ArgumentSpec { name: "stream", required: false, choices: STREAMS }
 priv const OUTPUT_LIMIT: ArgumentSpec = ArgumentSpec { name: "limit", required: false }
 priv const WAIT_OUTPUT_ARGS: Vec<ArgumentSpec> = [
@@ -111,15 +111,15 @@ priv const COMMANDS: Vec<CommandSpec> = [
         effects: ["read project", "create checkout", "start session", "run program"],
         example: "blush cell new tests" },
     CommandSpec { name: "team", kind: "cli",
-        summary: "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Copy one complete out or err stream up to 12000 bytes with send-output, or one stage diagnostic with send-stderr. Only your own jobs can be copied. The cell, base and job travel with the bytes. Keys stay local.",
+        summary: "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Copy one complete out or err stream up to 12000 bytes with send-output, or one stage diagnostic with send-stderr. Use a stage number or failure for the reported failure_stage. Only your own jobs can be copied. The cell, base and job travel with the bytes. Keys stay local.",
         arguments: [ArgumentSpec { name: "action", required: false }, EXTRA_ARGS],
         forms: ["team peers", "team inbox", "team await TIMEOUT_MS [mail|mail:ID]...", "team read ID [out|err|stderr]",
                 "team send PEER ID JSON", "team send-output PEER ID JOB out|err",
-                "team send-output PEER ID task:KEY out|err", "team send-stderr PEER ID JOB STAGE",
-                "team send-stderr PEER ID task:KEY STAGE", "team reply PARENT ID JSON", "team ack ID"],
+                "team send-output PEER ID task:KEY out|err", "team send-stderr PEER ID JOB STAGE|failure",
+                "team send-stderr PEER ID task:KEY STAGE|failure", "team reply PARENT ID JSON", "team ack ID"],
         output: "Use team read ID out or err for the copied stream, or stderr for a single stage. Pipes receive exact bytes. With no action, list the team inbox.",
         effects: ["read team presence", "read mail", "read capture", "send mail", "acknowledge mail"],
-        example: "blush team send-stderr @review failure task:test.1 1" },
+        example: "blush team send-stderr @review report task:test.1 failure" },
     CommandSpec { name: "await", kind: "cli", result: WAKE_RESULT,
         summary: "Wait for output, mail or completion of an existing task or job. mail selects the oldest pending message. Use team for the parent inbox from inside a cell. mail:ID and team:ID also match acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
         arguments: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "source", required: false, variadic: true }],
@@ -232,8 +232,8 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "cancel", result: JOB_RESULT, summary: "Request cancellation of a job.",
         arguments: [JOB_ARG], output: "job report", effects: ["cancel job"], example: "cancel %41" },
     CommandSpec { name: "stderr", summary: "Read the last 16 KiB of one program's stderr. Use a stage number starting at 1 or failure for the job's failure_stage. With --id, look up a request in this home under BLUSH_AS. A null failure_stage returns no_failure_stage. For launch_error read err.ref. Preview with --json before send-stderr.",
-        options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }, READ_STAGE],
-        arguments: [JOB_ARG, READ_STAGE], output: "raw bytes or JSON with id, stage, offset, total, truncated and base64",
+        options: ["--id"], arguments_with_option: [ArgumentSpec { name: "key" }, STAGE_ARG],
+        arguments: [JOB_ARG, STAGE_ARG], output: "raw bytes or JSON with id, stage, offset, total, truncated and base64",
         effects: ["reconcile jobs", "read capture"], example: "stderr --id ci42.tests failure" },
     CommandSpec { name: "output", result: WINDOW_RESULT, summary: "Read a byte window. Defaults are out, offset 0 and limit 4096. Use tail for the last bytes. With --wait TIMEOUT_MS before JOB, wait for bytes at a numeric offset or for the job to finish. Pipe complete streams with %41.out or %41.err.",
         options: ["--wait"], arguments_with_option: WAIT_OUTPUT_ARGS,
@@ -241,19 +241,19 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "raw bytes or JSON window with base64 data. Resume at next. A timeout returns state timeout with next unchanged.", effects: ["reconcile jobs", "read capture"],
         example: "output %41 err 0 4096" },
 
-    CommandSpec { name: "inbox", summary: "List up to 16 pending messages, oldest first. Terminals show a short index when a page includes diagnostics. Use --json for complete envelopes.",
-        output: "messages and more flag", effects: ["read mail"], example: "inbox" },
+    CommandSpec { name: "inbox", summary: "List up to 16 pending messages, oldest first. The terminal names your inbox and previews short messages. In a cell, use team inbox for shared mail.",
+        output: "Inbox index, or complete messages and the more flag with --json or a pipe", effects: ["read mail"], example: "inbox" },
     CommandSpec { name: "read", summary: "Read a message without acknowledging it. Use out or err for a copied stream and stderr for a single stage diagnostic, even after the original log expires. Terminals show escaped text.",
         arguments: [MESSAGE_ARG, ArgumentSpec { name: "attachment", choices: ["stderr", "out", "err"], required: false }],
         output: "Message and pending state. With an attachment, exact bytes in a pipe or a stage or output record with --json.", effects: ["read mail"],
         example: "read review" },
-    CommandSpec { name: "send", summary: "Send a JSON value up to 16 KiB with an ID unique in this home. Address lin or @lin. Retry the same sender, peer, ID and body to recover a duplicate receipt. Use send-stderr for one stage's diagnostic.",
+    CommandSpec { name: "send", summary: "Send a JSON value up to 16 KiB with an ID unique in this home. Address lin or @lin even before they join. Retry the same sender, peer, ID and body to recover a duplicate receipt. Use send-stderr for one stage's diagnostic.",
         arguments: [ArgumentSpec { name: "peer" }, ArgumentSpec { name: "new_id" }, ArgumentSpec { name: "json" }],
-        output: "message receipt", effects: ["send mail"], example: r#"send lin review '{"job":41}'"# },
-    CommandSpec { name: "send-stderr", summary: "Copy one complete stage diagnostic to a peer in this home. The message survives capture expiry. Retry the same peer, ID, job and stage as the same sender.",
-        arguments: [ArgumentSpec { name: "peer" }, ArgumentSpec { name: "new_id" }, JOB_ARG, ArgumentSpec { name: "stage" }],
+        output: "Saved message ID and destination, or id and duplicate with --json or a pipe", effects: ["send mail"], example: r#"send lin review '{"job":41}'"# },
+    CommandSpec { name: "send-stderr", summary: "Copy one complete stage diagnostic to a peer in this home. Use a job or your task:KEY and a stage number or failure for the reported failure_stage. Retry with the same sender, peer, ID, job and resolved stage even after capture expiry.",
+        arguments: [ArgumentSpec { name: "peer" }, ArgumentSpec { name: "new_id" }, JOB_ARG, STAGE_ARG],
         input: "Preview the exact body with blush --json stderr JOB STAGE. Requires a finished job and untruncated JSON of at most 16 KiB including base64.",
-        output: "message receipt", effects: ["reconcile jobs", "read capture", "send mail"], example: "send-stderr lin build-error %41 2" },
+        output: "message receipt", effects: ["reconcile jobs", "read capture", "send mail"], example: "send-stderr lin build-error %41 failure" },
     CommandSpec { name: "reply", summary: "Reply and acknowledge the original message together.",
         arguments: [MESSAGE_ARG, ArgumentSpec { name: "new_id" }, ArgumentSpec { name: "json" }],
         output: "message receipt", effects: ["send mail", "acknowledge mail"], example: r#"reply review result '{"ok":true}'"# },

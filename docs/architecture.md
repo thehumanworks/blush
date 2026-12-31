@@ -604,8 +604,10 @@ used to locate the capture. A key that looks like a number is still a key.
 If attribution is absent, the read returns `no_failure_stage` without
 opening the capture. The ordinary numeric reader then enforces stage
 boundaries and retention. No read falls back to a multi-program log.
-The preview carries a concrete job ID and stage. Only these numeric
-coordinates can identify a stage in mail.
+The preview carries a concrete job ID and stage. Local and team sends
+resolve the same selector from the stored job before checking for a
+duplicate. Only the numeric coordinates enter the message. Explicit job
+and stage numbers allow a retry without looking up the job at all.
 
 ## Storage and observation
 
