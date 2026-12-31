@@ -41,7 +41,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
     if opts.script_errors { session.failure.job = .Some(job.id) }
     let .Some(dispatch_lock) = move guard else {
         if !background && !terminal(job.phase) { job = wait_job(session.home, job.id)? }
-        emit_report(session.home, job, true, opts.json)?
+        emit_report(session.home, job, true, opts)?
         return if background { 0 } else { exit_status(job) }
     }
     defer std.sys.Fs.Lock.release(move dispatch_lock)
@@ -54,12 +54,12 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
         }
         if !opts.json && std.sys.Stdio.is_tty(1) {
             std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
-        } else { emit_report(session.home, job, false, opts.json)? }
+        } else { emit_report(session.home, job, false, opts)? }
         return 0
     }
     job = supervise(session.home, job.id, !opts.json, false, snapshot)?
     if opts.json {
-        emit_report(session.home, job, false, true)?
+        emit_report(session.home, job, false, opts)?
     } else if job.outcome is .Some(result) && result.reason != "finished" {
         if setup_failed(result.reason) {
             std.sys.Stdio.eprintln("%${job.id}  ${launch_message(job.plan, result)}")
@@ -194,7 +194,7 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
                 "wait" => wait_job(home, id)?,
                 _ => cancel_job(home, id)?,
             }
-            emit_report(session.home, job, false, opts.json)?
+            emit_report(session.home, job, false, opts)?
             if args[0] != "wait" { return 0 }
             if opts.script_errors {
                 session.failure.job = .Some(id)

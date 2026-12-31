@@ -44,6 +44,19 @@ priv fn handoff(session: Session, opts: Options, id: u64, stream: str, target: V
     0
 }
 
+// The parser has already validated the pipeline. A bare saved stream reads
+// bytes and a direct peer handoff sends mail. Neither produces a job report.
+priv fn reports_job(line: CommandLine) -> bool {
+    if line.background || line.stages.is_empty() { return false }
+    let head = line.words[0][0]
+    if head.kind == .Saved {
+        return line.stages.len() > 1 && line.words[1][0].kind != .Peer
+    }
+    let name = line.stages[0][0]
+    head.quoted || !is_builtin(name) || name == "inspect" || name == "wait" ||
+        (line.stages.len() > 1 && jobs_head(line))
+}
+
 priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {

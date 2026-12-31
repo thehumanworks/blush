@@ -47,7 +47,7 @@ priv const REFERENCES: CommandSpec = CommandSpec {
 priv struct Overview {
     schema_version: u64 = 1, name: str = "blush", version: str = VERSION,
     usage: str = "blush [OPTIONS] COMMAND [ARG...]",
-    options: Vec<str> = ["--json", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
+    options: Vec<str> = ["--json", "--rows", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox.",
     discovery: str = "Use skills for agent workflows, describe NAME for arguments and effects, describe refs for saved output, complete LINE for suggestions and parse LINE for syntax.",
@@ -72,13 +72,13 @@ priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
 // a redraw needs neither allocation nor a probe of the filesystem or PATH.
 priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "run", kind: "cli", summary: "Run a program with literal arguments.",
-        arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON job report with out.ref and err.ref, private runs return only the outcome",
+        arguments: LAUNCH_ARGS, input: "stdin", output: "program output or JSON job report with out.ref and err.ref. Add --rows to --json for complete JSON Lines. Private runs return only the outcome.",
         effects: ["execute program", "save job unless private"], example: "blush run -- printf hello" },
     CommandSpec { name: "start", kind: "cli", summary: "Start a detached job with closed input.",
         arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
     CommandSpec { name: "-c", kind: "cli", summary: "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
-        arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result",
+        arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Use --json --rows for one durable foreground pipeline to include JSON Lines in out.rows.",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
     CommandSpec { name: "script", kind: "cli", summary: "Preflight a file and stop on failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
         arguments: [ArgumentSpec { name: "file" }, EXTRA_ARGS], input: "UTF-8 file. Bind the first argument with let src $$1 and use $$src on a later line.", output: "command results, JSON Lines with --json",
@@ -113,13 +113,13 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
-        output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Filter receipts keep history.next and history.more.",
+        output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Filter receipts keep history.next and history.more. Use --json --rows before -c for out.rows.",
         effects: ["reconcile jobs", "submit a foreground job when piped"], example: "jobs" },
     CommandSpec { name: "inspect", summary: "Pair pipeline programs with outcome.stages in order. Use stderr ID STAGE for one program. Follow source for saved input. jobs_snapshot identifies a jobs query.",
-        arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Use refs with -c or at the prompt.",
+        arguments: [JOB_ARG], output: "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Use --json --rows for complete JSON Lines up to 16 KiB in out.rows, otherwise null with out.rows_state.",
         effects: ["reconcile jobs", "check captures"], example: "inspect %41" },
     CommandSpec { name: "wait", summary: "Wait for a job and return its exit status.",
-        arguments: [JOB_ARG], output: "job report", effects: ["reconcile jobs"], example: "wait %41" },
+        arguments: [JOB_ARG], output: "job report, with optional JSON Lines in out.rows using --json --rows", effects: ["reconcile jobs", "check captures"], example: "wait %41" },
     CommandSpec { name: "cancel", summary: "Request cancellation of a job.",
         arguments: [JOB_ARG], output: "job report", effects: ["cancel job"], example: "cancel %41" },
     CommandSpec { name: "stderr", summary: "Read the last 16 KiB of one program's stderr. Stages start at 1. For launch_error use the job's err.ref instead. Preview send-stderr with --json.",
@@ -229,9 +229,15 @@ priv fn command_help(spec: CommandSpec) -> str {
         text.push("This foreground job sees the 16 most recent jobs plus older active jobs\n")
         text.push("before its own submission. Only records filters may follow jobs.\n")
         text.push("\n  jobs --history | records at /jobs | records each | records where code 1 | records get id\n")
-        text.push("With --json read the filtered bytes via out.ref. While history.more is true,\n")
+        text.push("Use --json --rows before -c for matches and the cursor. While history.more is true,\n")
         text.push("pass history.next as BEFORE even when the filter returned no matches.\n")
         text.push("Use --json with --id to get a receipt on both first run and retry.\n")
+    }
+    let row_help: Vec<str> = ["-c", "run", "jobs", "inspect", "wait"]
+    if row_help.contains(spec.name) {
+        text.push("\n  blush --json --rows -c 'jobs --history | records at /jobs | records each | records get id'\n")
+        text.push("For successful jobs, out.rows includes all JSON Lines up to 16 KiB. An empty\n")
+        text.push("stream gives []. If out.rows is null, check out.rows_state and out.ref.\n")
     }
     if spec.name == "records" {
         text.push("\nat selects one value and fails on a missing path. match keeps whole rows\n")

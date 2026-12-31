@@ -346,7 +346,8 @@ include itself. Each filter counts as one stage of a single foreground job.
 
 Use `--json` with `--id` to get a receipt on both first run and retry.
 The receipt has `jobs_snapshot: true` and `out.ref` points to the filtered
-bytes. Without `--json`, the first run prints the filtered bytes and a retry
+bytes. Add [`--rows`](#read-a-small-result-with-its-receipt) for the
+values in the same response. Without `--json`, the first run prints the filtered bytes and a retry
 returns a receipt. A fresh key requests a fresh snapshot.
 
 Only built-in `records` filters can follow `jobs` or
@@ -390,11 +391,50 @@ the empty key. A missing path stops `at` with `missing_field` and makes
 last-key and equality rules as `get` and `where`.
 
 Each input line can contain up to 1 MiB before LF and 32 nested containers.
+Blush rejects unpaired UTF-16 surrogate escapes as `invalid_json` so two
+different keys cannot quietly become the same replacement character.
 A malformed row stops that stage with status 1 and a JSON error with a
 one-based line number on stderr. Earlier rows may already have reached the
 next stage. Closing a reader early stops the writer cleanly. Direct
 `blush records` needs no home. In a Blush pipeline, normal job capture and
 `--private` rules apply. Quote the command name to run an external `'records'`.
+
+### Read a small result with its receipt
+
+On `main`, add `--rows` to `--json` for a durable `run`, a single foreground
+`-c` pipeline, `inspect` or `wait`. For example, get the IDs of recent jobs
+that exited with code 1.
+
+```sh
+./blush --json --rows -c 'jobs | records each | records where code 1 | records get id'
+```
+
+Check `out.rows_state`. On `complete`, `out.rows` is an array of every
+JSON Lines value on stdout. Zero bytes gives `[]`. A single JSON null
+gives `[null]`. Each line follows the same rules as `records`. The final
+newline is optional. The 16 KiB limit counts all original bytes including
+line endings. The report adds three levels of nesting if you pass the
+whole response back to `records`.
+
+In every other state, `out.rows` is null.
+
+| `out.rows_state` | What to do |
+| --- | --- |
+| `live` | Use `blush --json --rows wait JOB` to read the final result. |
+| `failed` | Check the outcome and stage statuses. A failed pipeline can still print plausible values. |
+| `redirected` | Read the file you selected when launching the job. |
+| `too_large` | Read `out.ref` from byte zero. No prefix has been included. |
+| `invalid_utf8`, `invalid_json` | Read the original bytes via `out.ref`. |
+| `gap`, `expired`, `unavailable`, `unknown` | Check stream retention and job status before drawing conclusions. |
+
+For large results, `blush -c '%41.out'` reads a complete stream. With
+`--json output`, start at offset zero, carry unfinished lines across byte
+windows and resume at each window's `next`. Stop on a gap. Use raw bytes
+when exact whitespace, escaping or duplicate keys matter.
+
+`--rows` changes only the response. Add it on a keyed retry or on a later
+inspection without running the job again. The original job status and
+history cursor survive capture expiry. Default reports omit captured bytes.
 
 ## Come back to a workspace
 
@@ -459,9 +499,9 @@ receives the full page object, so select its `jobs` array before expanding it.
 jobs --history | records at /jobs | records each | records where code 1 | records get id
 ```
 
-For an agent, `--json` puts the original page boundary on the **query
-receipt**. The filtered output is available at `out.ref`. Here is a scan
-from Python, with one new job per page and a distinct retry key per page.
+For an agent, `--json --rows` puts the original page boundary and the
+matching IDs on the **query receipt**. This Python scan uses one call and
+a distinct retry key per page.
 
 ```python
 import json, subprocess, uuid
@@ -472,11 +512,12 @@ filters = " | records at /jobs | records each | records where code 1 | records g
 while True:
     source = "jobs --history" if before is None else "jobs --history $1"
     bound = [] if before is None else [str(before)]
-    request = ["./blush", "--json", "--id", f"{scan}-{before}", "-c", source + filters, *bound]
+    request = ["./blush", "--json", "--rows", "--id", f"{scan}-{before}", "-c", source + filters, *bound]
     receipt = json.loads(subprocess.check_output(request))
-    ids = subprocess.check_output(["./blush", "-c", receipt["out"]["ref"]])
-    for line in ids.splitlines():
-        print(json.loads(line))
+    if receipt["out"]["rows"] is None:
+        raise RuntimeError(receipt["out"]["rows_state"])
+    for job_id in receipt["out"]["rows"]:
+        print(job_id)
     page = receipt["history"]
     if not page["more"]:
         break

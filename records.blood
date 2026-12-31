@@ -62,10 +62,37 @@ priv enum RecordOp {
     Count,
 }
 
+// The JSON decoder accepts lone UTF-16 surrogate escapes and replaces
+// each with U+FFFD. That can merge distinct keys. After syntax validation
+// check only the pairing, skipping escaped backslashes and other escapes.
+priv fn paired_surrogates(bytes: [u8]) -> bool {
+    let at: u64 = 0
+    let high = false
+    while at < bytes.len {
+        if !high { at = std.bytes.find_byte(bytes, at, bytes.len, '\\') }
+        if at + 1 >= bytes.len { break }
+        if bytes[at] != '\\' || bytes[at + 1] != 'u' {
+            if high { return false }
+            at += 2
+            continue
+        }
+        if at + 6 > bytes.len { return false }
+        let d = bytes[at + 2] == 'd' || bytes[at + 2] == 'D'
+        let digit = bytes[at + 3]
+        let low = d && ((digit >= 'c' && digit <= 'f') || (digit >= 'C' && digit <= 'F'))
+        if high != low { return false }
+        high = d && !low && digit >= '8'
+        at += 6
+    }
+    !high
+}
+
 priv fn record_value(bytes: [u8]) -> std.json.Value fails { Problem } {
     if bytes.len > MAX_RECORD { fail Problem { error: "record_too_large" } }
     if !std.bytes.is_valid_utf8(bytes) { fail Problem { error: "invalid_utf8" } }
-    std.json.decode_value_bytes(bytes, RECORD_DEPTH) catch { _ => fail Problem { error: "invalid_json" } }
+    let value = std.json.decode_value_bytes(bytes, RECORD_DEPTH) catch { _ => fail Problem { error: "invalid_json" } }
+    if !paired_surrogates(bytes) { fail Problem { error: "invalid_json" } }
+    move value
 }
 
 priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "at", "match", "count"]

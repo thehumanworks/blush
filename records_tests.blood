@@ -1,5 +1,18 @@
 namespace blush
 
+test "every surrogate group must pair with its opposite in order" {
+    let hex = "0123456789abcdef"
+    for first in 0..16u64 {
+        for second in 0..16u64 {
+            let a = hex[first..first + 1]
+            let b = hex[second..second + 1]
+            let pair = "\\uD${a}00\\ud${b}ff"
+            let expected = (first < 8 && second < 8) || (first >= 8 && first < 12 && second >= 12)
+            assert paired_surrogates(pair) == expected
+        }
+    }
+}
+
 test "records rejects malformed predicates before reading stdin" {
     provide { std.sys.Stdio.Capture } {
         std.sys.Stdio.Capture.feed_text("{}\n")

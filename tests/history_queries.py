@@ -1,4 +1,5 @@
 """Filter one exclusive history page per query and resume from its receipt."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -28,7 +29,7 @@ def record(*args, **opts):
 
 def query(key, before=None):
     source = "jobs --history" if before is None else f"jobs --history {before}"
-    return record("--id", key, "-c", source + filters)
+    return record("--rows", "--id", key, "-c", source + filters)
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -48,7 +49,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert first["history"] == dict(before=None, next=filler[32], more=True)
     assert first["jobs_snapshot"] and first["source"] is None and not first["duplicate"]
     assert first["pipeline"] == [{"stage": i, "program": "records"} for i in range(1, 5)]
-    assert record("inspect", first["id"], who="peer") == first
+    assert record("--rows", "inspect", first["id"], who="peer") == first
+    assert first["out"]["rows"] == [newest["id"]]
     assert run("-c", first["out"]["ref"], who="peer") == f'{newest["id"]}\n'.encode()
     record("-c", "false", who="builder", code=1)
 
@@ -62,6 +64,7 @@ with tempfile.TemporaryDirectory() as directory:
     last = query("last", another["history"]["next"])
     assert last["history"] == dict(before=filler[0], next=None, more=False)
     assert run("output", last["id"]) == f'{oldest["id"]}\n'.encode()
+    assert [item["out"]["rows"] for item in [middle, another, last]] == [[], [], [oldest["id"]]]
 
     checkpoint = record("home", "--cursor")
     assert query("first") == dict(first, duplicate=True)
@@ -85,8 +88,27 @@ with tempfile.TemporaryDirectory() as directory:
     assert scripted["history"] == last["history"] and scripted["stdout_redirected"]
     assert (root / "found").read_text() == f'{oldest["id"]}\n'
 
-    script.write_text("true\n" * 64)
+    # A keyed retry racing the 64th subsequent admission can see either
+    # the original values or expiry. Neither case starts a new scan.
+    original = query("race")
+    assert original["out"]["rows"]
+    script.write_text("true\n" * 63)
     run("script", script)
+    assert query("race") == dict(original, duplicate=True)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        before = pool.submit(query, "race")
+        eviction = pool.submit(record, "-c", "true")
+        after = pool.submit(query, "race")
+        eviction.result()
+    gone = query("race")
+    assert gone["out"] == dict(ref=original["out"]["ref"], state="expired", rows=None, rows_state="expired")
+    assert gone == dict(original, duplicate=True, out=gone["out"], err=dict(original["err"], state="expired"))
+    for read in [before, after]:
+        # The two streams are observed independently.
+        value = read.result()
+        assert value["err"] in [original["err"], gone["err"]]
+        assert value["out"] in [original["out"], gone["out"]]
+        assert value == dict(original, duplicate=True, out=value["out"], err=value["err"])
     checkpoint = record("home", "--cursor")
     expired = query("first")
     assert expired["duplicate"] and expired["id"] == first["id"]

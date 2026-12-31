@@ -20,6 +20,25 @@ the timed interval. A failed command or unexpected payload aborts the run.
 Use `--samples 100 --warmup 10` for longer runs. Pass `--mode dev` to label
 a development build. Build mode is supplied by the caller.
 
+## Three-page history scan
+
+Run `./scripts/bench-rows ./blush` against a release build. It pins the
+same 35 jobs for each scan, including a middle page with zero matches,
+then repeats each request using its original key. Both paths validate
+the two failed IDs. Timings include reading the cursor and decoding the
+values in Python. Bytes include all CLI stdout across a scan.
+
+On the local x86-64 Linux build of 0.1.0-rc.2-dev with Blood 0.0.28,
+two warmups followed by ten alternating samples per path gave these
+medians. Actual gains depend on process startup and storage latency.
+
+| Three pages | Calls | Bytes | Time |
+| --- | ---: | ---: | ---: |
+| Receipt then raw `out.ref` | 6 | 1903.5 | 147.74 ms |
+| `--json --rows` | 3 | 2005 | 120.63 ms |
+| Retry then raw `out.ref` | 6 | 1900.5 | 36.27 ms |
+| Retry with `--json --rows` | 3 | 2002 | 20.10 ms |
+
 ## Editor with workspace notifications
 
 On the same x86-64 Linux 6.18.63 host and Blood 0.0.28, a release build

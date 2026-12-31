@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Compare a three-page failure scan and its keyed retry with and without --rows."""
+import json
+import os
+from pathlib import Path
+from statistics import median
+import subprocess
+import sys
+import tempfile
+import time
+
+binary = Path(sys.argv[1] if len(sys.argv) > 1 else "./blush").resolve(strict=True)
+query = "jobs --history $1 | records at /jobs | records each | records where code 1 | records get id"
+
+
+def call(*words, code=0):
+    p = subprocess.run([binary, *words], env=env, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    if p.returncode != code or p.stderr:
+        raise RuntimeError((words, p.returncode, p.stderr[:200]))
+    return p.stdout
+
+
+def scan(key, inline, retry):
+    # Pin the same range for every sample, even as later queries add jobs.
+    before = last + 1
+    pages = []
+    size = 0
+    flags = ["--rows"] if inline else []
+    start = time.perf_counter_ns()
+    while before is not None:
+        data = call("--json", *flags, "--id", f"{key}-{before}", "-c", query, str(before))
+        size += len(data)
+        report = json.loads(data)
+        assert report["duplicate"] == retry and report["history"]["before"] == before
+        if inline:
+            pages.append(report["out"]["rows"])
+        else:
+            raw = call("-c", report["out"]["ref"])
+            size += len(raw)
+            pages.append([json.loads(line) for line in raw.splitlines()])
+        before = report["history"]["next"]
+    elapsed = (time.perf_counter_ns() - start) / 1e6
+    assert pages == [[last], [], [first]]
+    return size, elapsed
+
+
+with tempfile.TemporaryDirectory() as root:
+    env = dict(os.environ, HOME=root, BLUSH_HOME=f"{root}/state", BLUSH_AS="reader")
+    first = json.loads(call("--json", "-c", "false", code=1))["id"]
+    Path(root, "fill.blush").write_text("true\n" * 33)
+    call("script", "fill.blush")
+    last = json.loads(call("--json", "-c", "false", code=1))["id"]
+    samples = {(inline, retry): [] for inline in [False, True] for retry in [False, True]}
+    for i in range(12):
+        for inline in [i % 2 == 1, i % 2 == 0]:
+            for retry in [False, True]:
+                result = scan(f"scan-{i}-{inline}", inline, retry)
+                if i >= 2:
+                    samples[inline, retry].append(result)
+    for (inline, retry), values in samples.items():
+        sizes, times = zip(*values)
+        print(json.dumps(dict(rows=inline, retry=retry, calls=3 if inline else 6, samples=len(times),
+                              median_bytes=median(sizes), median_ms=median(times))))

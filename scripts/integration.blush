@@ -28,5 +28,6 @@ python3 tests/job_reports.py $shell
 python3 tests/job_history.py $shell
 python3 tests/job_queries.py $shell
 python3 tests/history_queries.py $shell
+python3 tests/rows.py $shell
 python3 tests/query_races.py $shell
 python3 tests/release.py $shell

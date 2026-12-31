@@ -9,9 +9,9 @@ priv struct StreamReport { ref: str, state: str }
 priv struct Program { stage: u64, program: str }
 
 @derive(std.Json)
-priv struct Report {
+priv struct Report<T> {
     id: u64, owner: str, program: str, phase: Phase, outcome: Option<Outcome>, duplicate: bool,
-    out: StreamReport, err: StreamReport, stdout_redirected: bool,
+    out: T, err: StreamReport, stdout_redirected: bool,
     source: Option<str>, jobs_snapshot: bool, history: Option<HistoryCursor>, pipeline: Vec<Program>,
 }
 
@@ -23,9 +23,8 @@ priv fn report_stream(dir: str, job: Job, stream: str) -> StreamReport needs { s
     result
 }
 
-priv fn emit_report(home: str, job: Job, duplicate: bool, json: bool)
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    let tty = !json && std.sys.Stdio.is_tty(1)
+priv fn job_report<T>(dir: str, job: Job, duplicate: bool, tty: bool, move out: T) -> Report<T>
+    needs { std.sys.Fs } {
     let pipeline: Vec<Program> = []
     for stage in job.plan.stages {
         let program = stage_program(stage)
@@ -34,12 +33,22 @@ priv fn emit_report(home: str, job: Job, duplicate: bool, json: bool)
     }
     let source: Option<str> = .None
     if job.plan.source is .Some(saved) { source = .Some(stream_ref(saved.job, saved.stream)) }
-    let dir = job_dir(home, job.id)
-    let report = Report {
+    Report {
         id: job.id, owner: job.owner.clone(), program: pipeline[0].program.clone(), phase: job.phase,
         outcome: job.outcome.clone(), duplicate, source, jobs_snapshot: job.plan.jobs_snapshot, history: page_cursor(job), pipeline,
-        out: report_stream(dir, job, "out"), err: report_stream(dir, job, "err"),
+        out, err: report_stream(dir, job, "err"),
         stdout_redirected: !job.plan.files.output.is_empty(),
     }
-    emit(std.json.encode(report), json)?
+}
+
+priv fn emit_report(home: str, job: Job, duplicate: bool, opts: Options)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let dir = job_dir(home, job.id)
+    let out = report_stream(dir, job, "out")
+    if opts.rows {
+        let rows = report_rows(home, job, move out)
+        return emit(std.json.encode(job_report(dir, job, duplicate, false, move rows)), true)?
+    }
+    let tty = !opts.json && std.sys.Stdio.is_tty(1)
+    emit(std.json.encode(job_report(dir, job, duplicate, tty, move out)), opts.json)?
 }

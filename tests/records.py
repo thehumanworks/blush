@@ -44,6 +44,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert run(b"42\n" + invalid, error="invalid_json", line=2) == b"42\n"
     assert not run(b"0\n1\nbad\n", "count", error="invalid_json", line=3)
     assert not run(b'{}\n"\xff"\n', "where", "x", "1", error="invalid_utf8", line=2)
+    for bad in [br'"\ud800"', br'"\uDfff"', br'"\ud800x\udc00"', br'{"\uD800":1,"\uD801":2}']:
+        assert not run(bad, error="invalid_json", line=1)
+    pair = br'["\uD800\udC00","\udbFf\uDFFF","\\udc00","\ud7ff","\ue000"]'
+    assert json.loads(run(pair)) == json.loads(pair)
     for missing in [b"{}", b"null", b'{"a":{"x":1}}']:
         assert run(b'{"x":null}\n' + missing, "get", "x", error="missing_field", line=2) == b"null\n"
     assert run(b"[1,2]\n{}\n", "each", error="expected_array", line=2) == b"1\n2\n"

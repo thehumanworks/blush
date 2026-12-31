@@ -22,7 +22,7 @@ def call(*args, code=0):
 
 def query(key):
     source = "jobs --history" if key.startswith("history-") else "jobs"
-    return ["--json", "--id", key, "-c", source + " | records"]
+    return ["--json", "--rows", "--id", key, "-c", source + " | records"]
 
 
 def start(key):
@@ -70,8 +70,9 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
         # Change a previously visible phase before any reader can execute.
         first.send_signal(signal.SIGINT)
         assert first.wait(timeout=5) in (-signal.SIGINT, 130)
-        lost = call("--json", "wait", oldest["id"], code=130)
+        lost = call("--json", "--rows", "wait", oldest["id"], code=130)
         assert lost["phase"] == "Cancelled" and lost["outcome"] is None
+        assert lost["out"]["rows"] is None and lost["out"]["rows_state"] == "failed"
 
     expected = {job["id"]: before[i + 1:] for i, job in enumerate(before[:-2])}
     for reader in readers:
@@ -80,6 +81,7 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
         report = json.loads(out)
         assert not report["duplicate"]
         snapshot = call("-c", report["out"]["ref"])
+        assert report["out"]["rows"] == [snapshot]
         prior = expected.pop(report["id"])
         if "--history" in reader.args[-1]:
             assert report["history"] == dict(before=None, next=None, more=False)

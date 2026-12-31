@@ -301,6 +301,16 @@ of request equality and persisted records. A metadata read failure yields
 `unknown` on that stream so it cannot hide a completed command's status.
 Actual byte reads still check retention. Older jobs use the same view.
 
+The opt-in [row view](../rows.blood) changes the stdout field of the
+report. The plan, persisted job and retry key contain no presentation
+settings. An array is evidence of a successful, completed job with
+unredirected stdout. Check the size limit before reading, then verify
+the entire window against the final byte count. Eviction between those
+operations can make the result expire. A file error, malformed last row
+or incomplete read withholds every row and preserves the receipt. Stdout
+and stderr availability are sampled independently. The default report
+reads neither payload.
+
 ## Command discovery
 
 `catalog.blood` supplies static versioned descriptions, builtin recognition,

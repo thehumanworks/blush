@@ -144,6 +144,13 @@ print("built")
     assert sorted(map(json.loads, stages)) == [json.loads(e)["stage"] for e in errors]
     assert effects.read_text().splitlines() == (["release-test"] if legacy else ["saved", "release-test"])
 
+    # Rows are a read option. Both generations use the same job and bytes.
+    prior = call("start", "--", sys.executable, "-c", "print(37)", binary=old)
+    assert call("--rows", "wait", prior["id"])["out"]["rows"] == [37]
+    current = call("--rows", "run", "--", sys.executable, "-c", "print(42)")
+    assert current["out"]["rows"] == [42]
+    assert call("output", current["id"], binary=old)["base64"] == "NDIK"
+
     if not legacy:
         # Changing only the mode or path must conflict in either direction.
         def conflicts(binary, key, mode, changed):

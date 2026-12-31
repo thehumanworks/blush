@@ -35,6 +35,8 @@ Blush  •  a shell for coding agents
 
 Options before the command
   --json            return records instead of echoing command output
+  --rows            with --json, include up to 16 KiB of complete JSON Lines as out.rows
+                    for run, one foreground -c pipeline, inspect or wait
   --script-errors   with --json script, report the stopping line and stage on stderr
   --id KEY          retry a request without launching it twice
   --timeout-ms N    stop the pipeline after N milliseconds
@@ -134,6 +136,7 @@ priv fn guidance(error: str) -> str {
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
+        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect or wait on a durable job.",
         _ => "",
     }
 }
@@ -152,6 +155,7 @@ priv fn emit(output: str, plain: bool) needs { std.sys.Stdio, std.sys.Env } fail
 
 priv struct Options {
     json: bool = false,
+    rows: bool = false,
     script_errors: bool = false,
     key: str = "",
     timeout: u64 = 0,
@@ -168,6 +172,7 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
     while !args.is_empty() {
         match args[0] {
             "--json" => opts.json = true,
+            "--rows" => opts.rows = true,
             "--script-errors" => opts.script_errors = true,
             "--private" => opts.ephemeral = true,
             "--id" if args.len() > 1 => {
@@ -185,6 +190,9 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
     }
     if opts.script_errors && (!opts.json || args.is_empty() || args[0] != "script") {
         fail Problem { error: "script_errors_require_json_script" }
+    }
+    if opts.rows && (!opts.json || opts.ephemeral || !rows_command(args)) {
+        fail Problem { error: "rows_require_json_job" }
     }
     if opts.ephemeral && !opts.key.is_empty() { fail Problem { error: "private_request_id" } }
     opts
@@ -235,6 +243,9 @@ priv fn cli(move args: Vec<str>) -> u8
     if !interactive && args[0] == "-c" && args.len() >= 2 {
         let scope = arguments(args)
         let parsed = parse_bound(args[1], mut scope)?
+        if opts.rows && (!parsed.following.is_empty() || !reports_job(parsed.line)) {
+            fail Problem { error: "rows_require_json_job" }
+        }
         if !parsed.following.is_empty() {
             check_modes(parsed, opts)?
             // The first executed non-discovery branch opens the session.
