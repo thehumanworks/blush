@@ -34,7 +34,12 @@ with tempfile.TemporaryDirectory() as directory:
     intro = call()
     assert intro == call("--help") and intro["version"] == call("--version")["version"]
     assert "plaintext" in intro["storage"] and "--private" in intro["options"]
-    assert intro["commands"] == [s["name"] for s in call("describe") if s["kind"] != "external"]
+    catalog = call("describe")
+    assert intro["commands"] == [s["name"] for s in catalog if s["kind"] != "external"]
+    published = Path(__file__).resolve().parents[1] / "site" / "catalog.json"
+    assert catalog == json.loads(published.read_text(encoding="utf-8")), (
+        "Refresh the docs with ./blush --json describe | python3 -m json.tool --indent 2 > site/catalog.json"
+    )
     assert call("describe", "refs") == call("help", "%41.err") == call("help", "@lin")
     assert values("help ref") == ["refs"] and "refs" not in values("ref")
     problem = call("-c", "%41.err | tail | @lin", code=1)

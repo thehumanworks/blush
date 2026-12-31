@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0c0f">
+  <title>Blush Docs · A shell for coding agents</title>
+  <meta name="description" content="Install Blush, run detached jobs, read saved output and hand off failures between coding agents. Includes shell syntax, JSON examples and a searchable command reference.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Blush · A shell for coding agents">
+  <meta property="og:description" content="Run a build, inspect saved output and hand off failures between sessions. Get started with Blush on Linux and Apple Silicon.">
+  <meta property="og:url" content="https://thehumanworks.github.io/blush/">
+  <meta property="og:image" content="https://thehumanworks.github.io/blush/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Blush, a shell for coding agents">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="blush.svg" type="image/svg+xml">
+  <link rel="alternate" href="catalog.json" type="application/json" title="Blush command catalog">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="docs.js"></script>
+</head>
+<body>
+<a class="skip" href="#overview">Skip to documentation</a>
+
+<!-- The page uses local SVG symbols so the navigation works offline. -->
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M7 5h12v12"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16c-1 0-2-1-2-2V5c0-1 1-2 2-2h9c1 0 2 1 2 2"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="hash" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"/></symbol>
+</svg>
+
+<header>
+  <div class="bar">
+    <button id="menu" hidden aria-controls="navigation" aria-expanded="false" aria-label="Toggle documentation menu">
+      <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    <a class="brand" href="#overview"><img src="blush.svg" width="29" height="33" alt="">Blush</a>
+    <span class="divider">/</span><span class="docs">Docs</span>
+    <button id="search" hidden aria-label="Search docs" aria-keyshortcuts="Control+k Meta+k /">
+      <svg><use href="#search-icon"/></svg><span>Search docs</span><kbd>Ctrl K</kbd>
+    </button>
+    <a class="version" href="#releases" title="Source candidate and public prerelease">0.1.0-rc.4</a>
+    <a class="github" href="https://github.com/thehumanworks/blush" aria-label="Blush on GitHub">
+      <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 .5a11.8 11.8 0 0 0-3.7 23c.6.1.8-.2.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1a2.5 2.5 0 0 1 .7-1.6c-2.6-.3-5.4-1.3-5.4-5.9a4.6 4.6 0 0 1 1.2-3.2 4.2 4.2 0 0 1 .1-3.2s1-.4 3.3 1.2a11.2 11.2 0 0 1 6 0c2.3-1.6 3.3-1.2 3.3-1.2.4 1 .4 2.2.1 3.2a4.6 4.6 0 0 1 1.2 3.2c0 4.6-2.8 5.6-5.4 5.9.4.3.8 1.1.8 2.2v3.2c0 .4.2.7.8.6A11.8 11.8 0 0 0 12 .5Z"/></svg>
+      <span>GitHub</span><svg><use href="#external"/></svg>
+    </a>
+  </div>
+</header>
+
+<div class="layout">
+  <nav id="navigation" aria-label="Documentation">
+    <p>Get started</p>
+    <a href="#overview" aria-current="location">
+      <svg viewBox="0 0 24 24"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14"/></svg>Overview
+    </a>
+    <a href="#quickstart">
+      <svg viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-13h-8Z"/></svg>Quickstart
+    </a>
+    <a href="#installation">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5"/></svg>Installation
+    </a>
+    <p>Using the shell</p>
+    <a href="#shell">
+      <svg viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m8 0h8"/></svg>Interactive shell
+    </a>
+    <a href="#jobs">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m10 8 6 4-6 4Z"/></svg>Jobs &amp; output
+    </a>
+    <a href="#scripts">
+      <svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H5V2Zm8 0v6h5M9 13h6m-6 4h4"/></svg>Scripts &amp; arguments
+    </a>
+    <a href="#records">
+      <svg viewBox="0 0 24 24"><path d="M9 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h2M15 3h2q2 0 2 2v4q0 3 3 3-3 0-3 3v4q0 2-2 2h-2"/></svg>JSON records
+    </a>
+    <p>For agents</p>
+    <a href="#agents">
+      <svg viewBox="0 0 24 24"><path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/></svg>Discovery &amp; skills
+    </a>
+    <a href="#resume">
+      <svg viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7m7-11v5l4 2"/></svg>Resume a session
+    </a>
+    <a href="#mail">
+      <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 6 9 7 9-7"/></svg>Mail &amp; handoffs
+    </a>
+    <p>Reference</p>
+    <a href="#commands">
+      <svg viewBox="0 0 24 24"><path d="M9 4h12M9 12h12M9 20h12M3 4h1M3 12h1M3 20h1"/></svg>Commands
+    </a>
+    <a href="#trust">
+      <svg viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 6-8 11-8-5-8-11V5Zm-4 9 3 3 5-5"/></svg>Storage &amp; trust
+    </a>
+    <a href="#releases">
+      <svg viewBox="0 0 24 24"><path d="M3 3h9l10 10-9 9L3 12Z"/><circle cx="8" cy="8" r="1.5"/></svg>Releases
+    </a>
+  </nav>
+
+  <main>
+    <section id="overview">
+      <figure id="hero-art" aria-hidden="true">
+        <img src="assets/blush.webp" width="1254" height="1254" alt="" fetchpriority="high">
+      </figure>
+      <div class="intro">
+        <h1>Blush</h1>
+        <p class="tagline">A shell for coding agents.</p>
+        <p>Start a build, close the terminal, then inspect the result or hand it off to another agent. Written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+        <div class="actions">
+          <a href="#quickstart">Quickstart <svg><use href="#arrow"/></svg></a>
+          <a href="#commands">Command reference <svg><use href="#arrow"/></svg></a>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <h2>Quickstart</h2>
+      <p>Build the <a href="#releases">0.1.0-rc.4</a> source candidate from <code>main</code> in your usual shell.</p>
+      <div id="platforms">
+        <div id="linux">
+          <h4>Linux</h4>
+          <pre data-label="x86-64 · Nix with flakes"><code>git clone https://github.com/thehumanworks/blush
+cd blush
+nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
+./blush --version</code></pre>
+        </div>
+        <div id="macos">
+          <h4>macOS</h4>
+          <pre data-label="Apple Silicon · macOS 15+ · Xcode Command Line Tools"><code>git clone https://github.com/thehumanworks/blush
+cd blush
+./scripts/build-macos
+./blush --version</code></pre>
+        </div>
+      </div>
+      <p>For the public Linux prerelease, a persistent install or a portable archive, see <a href="#installation">Installation</a>.</p>
+
+      <h3 id="first-job">Start a job</h3>
+      <p>Use a fresh temporary directory for the job store. The first job in this empty home gets ID <code>1</code>. A detached job receives EOF on stdin and keeps running after the submitting process exits.</p>
+      <pre><code>home=$(mktemp -d) &amp;&amp; export BLUSH_HOME="$home" BLUSH_AS=dev
+printf 'Blush home %s\n' "$BLUSH_HOME"
+./blush --json --id demo start -- printf 'ready\n'</code></pre>
+      <p><code>start</code> returns a receipt. Look for <code>id</code>, <code>out.ref</code> and <code>err.ref</code>. The key <code>demo</code> lets you recover that receipt if you lose it.</p>
+
+      <h3 id="first-read">Read the result</h3>
+      <p>Keep the same terminal or export the same <code>BLUSH_HOME</code> and <code>BLUSH_AS</code> in another one. Wait for the exit status, then read the saved bytes.</p>
+      <pre><code>./blush --json wait 1
+./blush output 1
+./blush --json --id demo start -- printf 'ready\n'</code></pre>
+      <p>The second command prints <samp>ready</samp>. The retry returns <code>"duplicate":true</code> with the original job ID. Only one process ran <code>printf</code>.</p>
+
+      <h3 id="first-handoff">Hand it off</h3>
+      <p>Send a reference to job 1’s stdout. Switch to the <code>lin</code> mailbox in the same home to read the note and pipe those saved bytes to another program.</p>
+      <pre><code>./blush --id review -c '%1.out | @lin "Check the output"'
+BLUSH_AS=lin ./blush inbox
+BLUSH_AS=lin ./blush -c '%1.out | head'
+BLUSH_AS=lin ./blush reply review result '{"ok":true}'
+./blush read result</code></pre>
+      <p>The reply acknowledges <code>review</code>. You can return to this temporary home while it exists. Use a <a href="#trust">trusted, persistent directory</a> for work you need to keep.</p>
+    </section>
+
+    <section id="installation">
+      <h2>Installation</h2>
+      <p>These examples use <code>./blush</code> from a <a href="#quickstart">source checkout</a>. Substitute the installed path if you use one of the options below.</p>
+
+      <h3 id="public">Try the Linux prerelease</h3>
+      <p>On x86-64 Linux with Nix and flakes enabled, launch the published <a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> prompt. Enter <code>exit</code> to leave. Follow the <a href="https://github.com/thehumanworks/blush/tree/v0.1.0-rc.1">matching guide</a> for this older release.</p>
+      <pre><code>nix run 'github:thehumanworks/blush/v0.1.0-rc.1#blush'</code></pre>
+
+      <h3 id="profile">Install a Linux profile</h3>
+      <p>A dedicated Nix profile keeps the binary and its dependencies together. This one tracks <code>main</code>. Add the profile to your current shell’s path after checking the version.</p>
+      <pre><code>profile="$HOME/.local/state/nix/profiles/blush"
+mkdir -p "$(dirname "$profile")"
+nix profile add --profile "$profile" github:thehumanworks/blush#blush
+"$profile/bin/blush" --version
+export PATH="$profile/bin:$PATH"</code></pre>
+      <p>Use <code>nix profile upgrade --refresh --profile "$profile" blush</code> to update and <code>nix profile rollback --profile "$profile"</code> to restore the previous generation. Back up your Blush home first. Rollback only switches the executable.</p>
+
+      <h3 id="install-mac">Install on Apple Silicon</h3>
+      <p>With macOS 15 or later and Xcode Command Line Tools, <a href="#macos">build from source</a> first. The build checks the pinned Blood compiler’s digest and removes the temporary toolchain afterward. From that checkout, run</p>
+      <pre><code>./scripts/install
+"$HOME/.local/bin/blush" --private -c 'printf hello'</code></pre>
+      <p>To upgrade, build the next revision and run <code>./scripts/install --replace</code>. Use <code>./scripts/install --remove</code> to remove the executable and checksum receipt. Jobs and mail stay in your home.</p>
+
+      <h3 id="archives">Portable archives</h3>
+      <p>Build a <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#run-on-a-machine-without-nix">Linux archive</a> with Nix for x86-64 systems with glibc 2.39+, <code>/lib64/ld-linux-x86-64.so.2</code> and <code>/proc</code>. On Apple Silicon, <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#move-a-tested-mac-build-to-another-machine">package the Mac build</a> with Python 3.11+. Compare the archive digest with the trusted build’s record before extracting. The Mac archive is unsigned and unnotarized.</p>
+    </section>
+
+    <section id="shell">
+      <h2>Interactive shell</h2>
+      <p>Open <code>./blush</code> in a terminal. The prompt and <code>./blush -c</code> use the same grammar. Try these lines one at a time. Use the ID printed by your prompt in place of <code>%41</code>.</p>
+      <pre data-label="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp;
+jobs
+wait %41
+%41.err | tail -n 10</code></pre>
+      <p>Tab completes commands, paths and local job references. Use the arrow keys to edit or revisit up to 100 in-memory entries. Ctrl-C interrupts a foreground command. Ctrl-D on an empty line or <code>exit</code> leaves the prompt. Background jobs continue.</p>
+
+      <h3 id="pipes">Pipes and conditions</h3>
+      <p>A pipeline connects up to 32 programs with byte pipes. Blush saves the last stage’s stdout and the combined stderr. The rightmost failure determines the status, ignoring an upstream SIGPIPE from an early reader. Foreground SIGINT takes priority.</p>
+      <pre data-label="Blush prompt"><code>printf 'one\ntwo\n' | wc -l
+test -f README.md &amp;&amp; head README.md || echo 'No preview'</code></pre>
+      <p>Pipes bind first. <code>&amp;&amp;</code> runs on success and <code>||</code> on failure, left to right. A skipped branch creates no job. Status 125 or 130 stops the chain even if a recovery branch follows. Keep background jobs, <code>let</code>, <code>exit</code> and keyed requests on separate lines.</p>
+
+      <h3 id="redirects">File redirection</h3>
+      <p>Use <code>&lt;</code> for the first program’s input, <code>&gt;</code> to create or truncate the last program’s destination, and <code>&gt;&gt;</code> to append. Redirected stdout goes straight to the file, leaving saved stdout empty. A failed launch can leave an empty or partial file.</p>
+      <pre data-label="Blush prompt"><code>wc -l &lt; README.md &gt; line-count.txt
+printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
+      <p>Use regular files outside the Blush home. Blush rejects final symlinks, aliases of the input, descriptor syntax such as <code>2&gt;</code> and file input with <code>--id</code>.</p>
+
+      <h3 id="interact">Give a program the terminal</h3>
+      <p>Run <code>interact vim README.md</code> at the prompt. Ctrl-Z suspends the attached program and <code>fg</code> resumes it. Blush omits its invocation from prompt history and leaves its I/O uncaptured. The program can still save its own history.</p>
+      <pre><code>./blush interact -- less README.md</code></pre>
+      <p>All three standard descriptors must be terminals. <code>interact</code> cannot be combined with JSON, deadlines, request keys, pipes or background execution.</p>
+
+      <h3 id="source">Read highlighted source</h3>
+      <p>With Blood’s optional <a href="https://github.com/anomalyco/blood/tree/v0.0.28/apps/bbat">bbat</a> on your PATH, display a Blood file directly or page through a shell script with Bash highlighting in <code>less</code>. Press <kbd>q</kbd> to leave the pager.</p>
+      <pre><code>./blush interact -- bbat -p --paging=never -- main.blood
+./blush interact -- bbat -p -l bash --paging=always --pager 'less -R' -- scripts/build-macos</code></pre>
+      <p>Use <code>cat</code> for raw bytes in pipelines and saved output. These viewers run separately from the shell and are optional.</p>
+    </section>
+
+    <section id="jobs">
+      <h2>Jobs &amp; output</h2>
+      <p>A job ID names one pipeline in a Blush home. <code>run --</code> executes literal arguments in the foreground. <code>start --</code> submits a detached job. Inspect the receipt’s <code>id</code> before using these examples. Replace <code>41</code> with your own ID.</p>
+      <pre><code>./blush --json --id count --timeout-ms 30000 start -- wc -l README.md</code></pre>
+      <pre><code>./blush --json inspect 41
+./blush --json wait 41</code></pre>
+      <p><code>wait</code> returns the job’s exit status. Interrupting the wait leaves the job running. Use <code>./blush cancel 41</code> to request cancellation. Descendants that leave the process group can survive.</p>
+
+      <h3 id="streams">Read saved streams</h3>
+      <p>At the prompt, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its complete saved stdout and stderr. Piping a complete reference to a filter creates a new job with <code>source</code> pointing back to the original.</p>
+      <pre><code>./blush -c '%41.err | tail -n 10'
+./blush output 41 err tail 4096
+./blush --json output --wait 2000 41 out 0 4096</code></pre>
+      <p><code>output</code> reads a byte window. The default is 4,096 bytes from stdout at offset zero and the maximum is 65,536 bytes. In JSON, decode <code>base64</code>, retain incomplete lines and resume at <code>next</code>. A reader owns its own offset.</p>
+      <dl>
+        <dt>live / more</dt><dd>Read again at <code>next</code>. Use <code>--wait</code> with a numeric offset to wait for new bytes or a final state.</dd>
+        <dt>timeout</dt><dd>The read timed out. The offset is unchanged. Use <code>wait</code> to learn the job’s exit status.</dd>
+        <dt>eof</dt><dd>The stream has ended. Process any bytes in this final window.</dd>
+        <dt>gap</dt><dd>Bytes are missing. Use <code>tail_offset</code> if present to reach the retained tail. Never join separated chunks as one continuous log.</dd>
+        <dt>expired / unavailable / unknown</dt><dd>Check the job report. An absent capture tells you nothing about whether the command succeeded.</dd>
+      </dl>
+
+      <h3 id="diagnostics">Find a failed stage</h3>
+      <p>Run a pipeline that deliberately fails in its second program. Expect exit code 17 and a report with <code>"failure_stage":2</code>. Use the new report’s <code>id</code> in place of <code>41</code> below.</p>
+      <pre><code>./blush --json -c "printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17'"</code></pre>
+      <p>Match <code>pipeline</code> with <code>outcome.stages</code> in order. Pass <code>failure_stage</code> unchanged to <code>stderr</code>. Program numbers start at 1. This example reads stage 2’s last 16 KiB with its byte count and truncation flag.</p>
+      <pre><code>./blush --json stderr 41 2</code></pre>
+      <p>For <code>launch_error</code>, read the job’s <code>err.ref</code> for the shell’s diagnostic. Check <code>outcome.reason</code> to distinguish deadlines (124), supervision failures (125), launch failures (127) and cancellation (130) from programs returning those codes themselves.</p>
+
+      <h3 id="retry">Retry a lost request</h3>
+      <p>Choose a unique <code>--id</code> for each operation. Retry with the same home, identity, key, directory, arguments, input reference, redirects, timeout and foreground or background mode. A changed request conflicts. The inherited environment falls outside the comparison.</p>
+      <p>A keyed foreground job reads saved input, a jobs snapshot or EOF. If a supervisor disappears after reserving work, the outcome may be unknown. Inspect any external effects before submitting a new request.</p>
+    </section>
+
+    <section id="scripts">
+      <h2>Scripts &amp; arguments</h2>
+      <p>Use <code>run --</code> to pass literal arguments directly to an executable. For a Blush line, keep the source fixed and pass data separately as <code>$1</code>, <code>$2</code> and so on. Even text containing pipes stays a single argument.</p>
+      <pre><code>./blush --json parse 'printf %s $1' 'a | b'
+./blush -c 'printf %s $1' 'a | b'</code></pre>
+      <p>Double quotes allow substitution. Single quotes keep the dollar literal. <code>let name $1</code> binds a value for subsequent lines in this script or prompt. Blush does not expand environment variables implicitly, glob paths or support command substitution or semicolon separators.</p>
+
+      <h3 id="stdin">Send a script over stdin</h3>
+      <p>Use <code>script FILE</code> or pass UTF-8 source to <code>script -</code> and close the writer. Blush checks the entire script, up to 1 MiB, before running any line. With stdin source, children receive EOF unless given another input.</p>
+      <p>Before sending source to an unfamiliar version, check <code>./blush --json describe script</code> for <code>"-"</code> in <code>arguments[0].hints</code>. Older versions treat the dash as a filename. Use <code>./-</code> to select that file explicitly.</p>
+      <pre><code>./blush --json --script-errors script - 'two words' &lt;&lt;'END'
+let title $1
+printf '%s\n' $title
+test -n $title
+END</code></pre>
+      <p>Each external pipeline produces a JSON Lines report on stdout. A failing foreground line stops execution. <code>--script-errors</code> adds one diagnostic on stderr with the line, branch, job, stage and exit code where available. Source positions are one-based. A script has no single retry key, so resubmitting it may repeat earlier effects.</p>
+    </section>
+
+    <section id="records">
+      <h2>JSON records</h2>
+      <p><code>records</code> filters JSON Lines. Use it directly without a home, inside a pipeline or on a saved stream. This query returns IDs of recent jobs with exit code 1.</p>
+      <pre><code>./blush --json --rows -c 'jobs | records each | records where code 1 | records get id'</code></pre>
+      <p>Blush takes the job snapshot before queuing the query. Only built-in <code>records</code> filters may follow <code>jobs</code>. A keyed retry recovers the same snapshot’s receipt.</p>
+      <dl>
+        <dt>each</dt><dd>Expand one array level into individual rows.</dd>
+        <dt>get / where</dt><dd>Read a literal top-level key or keep rows whose key matches a JSON value.</dd>
+        <dt>at / match</dt><dd>Select a nested value or keep matching rows using a JSON Pointer. Array indices start at zero.</dd>
+        <dt>count</dt><dd>Emit the row count at EOF, including zero for empty input.</dd>
+      </dl>
+      <pre><code>printf '%s\n' '{"result":{"code":17}}' | ./blush records at /result/code</code></pre>
+      <p>A missing path stops <code>at</code> and skips a row for <code>match</code>. Inputs are limited to 1 MiB per line and 32 nested containers. A malformed row stops the stage, potentially after earlier rows reached the next stage.</p>
+
+      <h3 id="rows">Read rows with a receipt</h3>
+      <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code> or <code>wait</code>. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
+      <p>Other states return <code>null</code> for the entire array. Wait on a live job, check the outcome of a failed job, or read the original bytes via <code>out.ref</code> for a result that’s too large or invalid. For redirected output, read the destination file.</p>
+    </section>
+
+    <section id="agents">
+      <h2>Discovery &amp; skills</h2>
+      <p>Any program that can launch a process and read JSON can use Blush. The shell runs no model. Let the agent check its local binary before relying on a feature. These offline lookups work without a workspace.</p>
+      <pre><code>./blush --json --version
+./blush --json --help
+./blush --json describe start
+./blush --json describe refs
+./blush --json complete '%41.'</code></pre>
+      <p>Check the exit status of each call. <code>describe</code> lists arguments, options, input, output, effects and examples. <code>parse</code> reports syntax and UTF-8 byte spans without running the line. By default <code>complete</code> uses only the catalog and parser. Opt into directory listings and local jobs and mail with <code>complete --local</code>.</p>
+
+      <h3 id="skills">Load a built-in skill</h3>
+      <p>Read the built-in index and request a workflow by name. <code>blush-triage</code> locates the failed stage of a saved pipeline. <code>blush-follow</code> follows a running job and tracks a readiness marker across byte windows.</p>
+      <pre><code>./blush --json skills
+./blush --json skills blush-triage
+./blush skills blush-follow</code></pre>
+      <p>The JSON document includes <code>schema_version</code>, <code>version</code>, <code>source</code> and, for a named skill, <code>markdown</code>. Plain named lookup emits a portable <code>SKILL.md</code>. Reading a skill neither installs it nor executes instructions.</p>
+    </section>
+
+    <section id="resume">
+      <h2>Resume a session</h2>
+      <p>Keep a change cursor for each home and identity. Read the cursor before submitting work. When you reconnect, replace <code>42</code> below with the saved value.</p>
+      <pre><code>./blush --json home --cursor
+./blush --json home --since 42
+./blush --json home --wait 42 30000</code></pre>
+      <p>Process up to 16 events, save <code>next</code> and repeat while <code>more</code> is true. Waiting returns immediately for available changes. On a quiet timeout, save <code>next</code> even when the events array is empty. Readers advance independently. Reading never acknowledges mail.</p>
+      <p>Only 256 changes survive. If a cursor is <code>expired</code> or <code>future</code>, get a new cursor <strong>before</strong> reading <code>home</code> and <code>inbox</code>. Resume from that cursor. On a store or watch error, keep your last saved cursor and check the workspace.</p>
+
+      <h3 id="history">Recover a job ID</h3>
+      <p><code>jobs</code> lists the newest 16 jobs plus any older active jobs. To walk all receipts in descending ID order, page through history. Substitute the previous page’s <code>next</code> for <code>213</code>.</p>
+      <pre><code>./blush --json jobs --history
+./blush --json jobs --history 213</code></pre>
+      <p>Each page starts strictly before that boundary. IDs may skip numbers. Stop when <code>more</code> is false. History persists after captured bytes expire.</p>
+    </section>
+
+    <section id="mail">
+      <h2>Mail &amp; handoffs</h2>
+      <p>Participants in the same trusted home can exchange JSON while offline from one another. <code>BLUSH_AS</code> chooses a mailbox and defaults to <code>local</code>. Nothing runs on receipt.</p>
+      <pre><code>BLUSH_AS=dev ./blush send lin check-41 '{"job":41}'
+BLUSH_AS=lin ./blush inbox
+BLUSH_AS=lin ./blush read check-41
+BLUSH_AS=lin ./blush reply check-41 answer-41 '{"seen":true}'
+BLUSH_AS=dev ./blush ack answer-41</code></pre>
+      <p><code>inbox</code> lists up to 16 pending messages, oldest first. <code>read</code> keeps the message pending. <code>reply</code> delivers a response and acknowledges the parent together. Only the first reply wins. Use <code>ack</code> when no reply is needed.</p>
+      <p>Choose message IDs unique within the home. Names, IDs and request keys accept 1–96 ASCII letters, digits, dots, underscores or hyphens. A retry must match the participants, IDs and JSON, including member order and numeric spelling. Bodies are limited to 16 KiB and 32 levels of nesting.</p>
+
+      <h3 id="send-stderr">Share a diagnostic</h3>
+      <p>For a pointer to the combined log, <a href="#first-handoff">send a reference</a> like <code>%41.err | @lin "Check this failure"</code>. The reference can outlive the bytes. To keep one stage’s diagnostic in mail, inspect its contents first. Use the job ID from the <a href="#diagnostics">two-stage failure</a> in place of <code>41</code>.</p>
+      <pre><code>./blush --json inspect 41
+./blush --json stderr 41 2</code></pre>
+      <p>For a finished job with an untruncated preview of at most 16 KiB including base64 and metadata, you can send the preview body. This plaintext copy survives acknowledgement and capture eviction. It cannot be revoked.</p>
+      <pre><code>./blush --json send-stderr lin build-41-stage-2 41 2
+BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
+      <p>Decode <code>message.body.base64</code> as bytes. <code>message.stage_stderr</code> identifies the job and stage.</p>
+    </section>
+
+    <section id="commands">
+      <h2>Command reference</h2>
+      <p>Put global flags before the command. Check your version with <code>./blush --version</code> and inspect a command with <code>./blush --json describe NAME</code>. The <a href="catalog.json">JSON catalog</a> below comes from <code>./blush --json describe</code> on 0.1.0-rc.4.</p>
+      <dl>
+        <dt>--json</dt><dd>Return machine-readable results. Check the process exit code separately.</dd>
+        <dt>--rows</dt><dd>Include <a href="#rows">small JSON Lines results</a> in supported JSON job reports.</dd>
+        <dt>--script-errors</dt><dd>Add a stopping diagnostic to stderr for <a href="#stdin">JSON scripts</a>.</dd>
+        <dt>--id KEY</dt><dd>Request a <a href="#retry">retryable job</a> or name a handoff.</dd>
+        <dt>--timeout-ms N</dt><dd>Set a pipeline execution deadline in milliseconds.</dd>
+        <dt>--private</dt><dd>Run foreground work without reading or creating Blush state.</dd>
+      </dl>
+      <div id="catalog"></div>
+    </section>
+
+    <section id="trust">
+      <h2>Storage &amp; trust</h2>
+      <p>Use a local directory private to your OS account. Blush checks <code>BLUSH_HOME</code>, then <code>$XDG_STATE_HOME/blush</code> with an absolute state path, then <code>$HOME/.local/state/blush</code>. Use the same directory to resume work after reinstalling.</p>
+      <p><strong>Arguments, captured bytes and mail are plaintext.</strong> Anyone with access can choose any mailbox, read data and control jobs. Keep secrets out of arguments. Private mode skips Blush storage, while the programs you run retain your OS privileges.</p>
+      <pre><code>./blush --private run -- printf 'hello\n'</code></pre>
+
+      <h3 id="retention">Limits and retention</h3>
+      <p>A home can have 20 active jobs, with four supervised pipelines running at once. Each background job has a detached supervisor. There’s no persistent daemon to install.</p>
+      <p>Blush keeps up to 64 captures and 1,064 MiB of payload. Each stream retains the first 8 MiB and last 64 KiB. A new submission evicts the oldest eligible capture, skipping live jobs and their inputs. Job metadata and mail remain indefinitely.</p>
+
+      <h3 id="grants">Read-only excerpts</h3>
+      <p>An owner can give an already isolated process two pipes to a <code>grant</code> reader. The reader serves a fixed range of 1–65,536 saved bytes from a completed job until expiry. Review the bytes first. The recipient can copy them. Supply isolation separately and follow the <a href="https://github.com/thehumanworks/blush/blob/main/docs/grants.md">grant protocol</a> before sharing.</p>
+    </section>
+
+    <section id="releases">
+      <img class="ruby" src="assets/ruby.webp" width="4096" height="4096" alt="" loading="lazy">
+      <h2>Releases</h2>
+      <p><strong>0.1.0-rc.4</strong> is the source candidate documented here. It targets x86-64 Linux and Apple Silicon on macOS 15+. Follow the <a href="https://github.com/thehumanworks/blush/issues/51">candidate record</a> for the exact revision and native checks.</p>
+      <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> is the public prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>
+      <p>For contributors, see the <a href="https://github.com/thehumanworks/blush/blob/main/docs/architecture.md">architecture guide</a>, <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md">benchmarks</a> and <a href="https://github.com/thehumanworks/blush">source repository</a>.</p>
+    </section>
+
+    <footer><a href="#overview">Back to top ↑</a><a href="https://github.com/thehumanworks/blush/blob/main/site/index.html">Edit this page <svg><use href="#external"/></svg></a></footer>
+  </main>
+</div>
+
+<dialog aria-label="Search documentation">
+  <form method="dialog">
+    <svg><use href="#search-icon"/></svg>
+    <input type="search" aria-label="Search documentation" placeholder="Search commands and guides…" autofocus autocomplete="off">
+    <button aria-label="Close search">Esc</button>
+  </form>
+  <div class="sr-only" id="count" aria-live="polite"></div>
+  <div id="results"></div>
+</dialog>
+<div class="sr-only" role="status"></div>
+</body>
+</html>

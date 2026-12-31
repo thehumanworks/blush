@@ -1,0 +1,959 @@
+[
+  {
+    "schema_version": 1,
+    "name": "run",
+    "kind": "cli",
+    "summary": "Run a program with literal arguments.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "separator",
+        "required": true,
+        "choices": [
+          "--"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "program",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "stdin",
+    "output": "program output or JSON job report with out.ref and err.ref. Add --rows to --json for complete JSON Lines. Private runs return only the outcome.",
+    "effects": [
+      "execute program",
+      "save job unless private"
+    ],
+    "example": "blush run -- printf hello"
+  },
+  {
+    "schema_version": 1,
+    "name": "start",
+    "kind": "cli",
+    "summary": "Start a detached job with closed input.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "separator",
+        "required": true,
+        "choices": [
+          "--"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "program",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "job receipt with id, out.ref and err.ref",
+    "effects": [
+      "execute program",
+      "save job"
+    ],
+    "example": "blush start -- make test"
+  },
+  {
+    "schema_version": 1,
+    "name": "-c",
+    "kind": "cli",
+    "summary": "Run a line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "line",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "depends on command",
+    "output": "command result. Use --json --rows for one durable foreground pipeline to include JSON Lines in out.rows.",
+    "effects": [
+      "execute line"
+    ],
+    "example": "blush -c 'printf hello | wc -c'"
+  },
+  {
+    "schema_version": 1,
+    "name": "script",
+    "kind": "cli",
+    "summary": "Preflight an entire file or use script - for stdin. Stop on failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "file",
+        "required": true,
+        "choices": [],
+        "hints": [
+          "-"
+        ],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "UTF-8, up to 1 MiB. With - close stdin to start execution. Children receive EOF unless redirected or piped. The terminal commands interact and fg require a file script. Use ./- for a file named -. Bind the first argument with let src $1 and use $src on a later line.",
+    "output": "command results, JSON Lines with --json",
+    "effects": [
+      "read file or stdin",
+      "execute lines"
+    ],
+    "example": "blush script checks.blush"
+  },
+  {
+    "schema_version": 1,
+    "name": "parse",
+    "kind": "cli",
+    "summary": "Inspect syntax without executing the line.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "line",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "syntax, diagnostics and cursor position",
+    "effects": [],
+    "example": "blush parse 'echo hi | wc'"
+  },
+  {
+    "schema_version": 1,
+    "name": "grant",
+    "kind": "cli",
+    "summary": "Serve a read-only snapshot of one saved byte range until expiry.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "stream",
+        "required": true,
+        "choices": [
+          "out",
+          "err"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "offset",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "length",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "ttl_ms",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "read OFFSET LENGTH, relative to the excerpt",
+    "output": "JSON Lines with base64 data",
+    "effects": [
+      "reconcile jobs",
+      "read capture",
+      "serve selected bytes",
+      "audit on stderr"
+    ],
+    "example": "blush grant %41 err 0 128 60000"
+  },
+  {
+    "schema_version": 1,
+    "name": "records",
+    "kind": "filter",
+    "summary": "Use literal keys with get and where. With a JSON Pointer, at selects a nested value and match keeps matching rows.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "operation",
+        "required": false,
+        "choices": [
+          "each",
+          "get",
+          "where",
+          "at",
+          "match",
+          "count"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "field",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "value",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "JSON Lines",
+    "output": "JSON Lines",
+    "effects": [],
+    "example": "records match /outcome/code 1"
+  },
+  {
+    "schema_version": 1,
+    "name": "interact",
+    "kind": "builtin",
+    "summary": "Run a program directly on your terminal without capturing it.",
+    "options": [
+      "--"
+    ],
+    "arguments": [
+      {
+        "name": "program",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "terminal",
+    "output": "terminal",
+    "effects": [
+      "execute program",
+      "transfer terminal control"
+    ],
+    "example": "interact vi README.md"
+  },
+  {
+    "schema_version": 1,
+    "name": "fg",
+    "kind": "builtin",
+    "summary": "Resume the program stopped in this prompt.",
+    "options": [],
+    "arguments": [],
+    "arguments_with_option": [],
+    "input": "terminal",
+    "output": "terminal",
+    "effects": [
+      "resume program"
+    ],
+    "example": "fg"
+  },
+  {
+    "schema_version": 1,
+    "name": "let",
+    "kind": "builtin",
+    "summary": "Bind one literal value for later commands in this prompt or script.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "variable",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "value",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "none",
+    "effects": [
+      "set local variable"
+    ],
+    "example": "let mode debug"
+  },
+  {
+    "schema_version": 1,
+    "name": "cd",
+    "kind": "builtin",
+    "summary": "Change the session directory.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "directory",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "none",
+    "effects": [
+      "change directory"
+    ],
+    "example": "cd src"
+  },
+  {
+    "schema_version": 1,
+    "name": "home",
+    "kind": "builtin",
+    "summary": "Show pending mail and jobs. Bookmark with --cursor, catch up with --since or sleep with --wait.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "mode",
+        "required": false,
+        "choices": [
+          "--cursor",
+          "--since",
+          "--wait"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "cursor",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "summary, current cursor, or changes since a reader cursor",
+    "effects": [
+      "read mail",
+      "reconcile jobs"
+    ],
+    "example": "home"
+  },
+  {
+    "schema_version": 1,
+    "name": "jobs",
+    "kind": "builtin",
+    "summary": "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
+    "options": [
+      "--history"
+    ],
+    "arguments": [],
+    "arguments_with_option": [
+      {
+        "name": "before",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "input": "none",
+    "output": "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Filter receipts keep history.next and history.more. Use --json --rows before -c for out.rows.",
+    "effects": [
+      "reconcile jobs",
+      "submit a foreground job when piped"
+    ],
+    "example": "jobs"
+  },
+  {
+    "schema_version": 1,
+    "name": "inspect",
+    "kind": "builtin",
+    "summary": "failure_stage is the one-based stage responsible for the status or null. Pass it to stderr ID STAGE. For launch_error use err.ref. Pair pipeline programs with outcome.stages in order. Follow source for saved input. jobs_snapshot identifies a jobs query.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "job report with out.ref (%41.out), err.ref (%41.err) and each stream's state. Use --json --rows for complete JSON Lines up to 16 KiB in out.rows, otherwise null with out.rows_state.",
+    "effects": [
+      "reconcile jobs",
+      "check captures"
+    ],
+    "example": "inspect %41"
+  },
+  {
+    "schema_version": 1,
+    "name": "wait",
+    "kind": "builtin",
+    "summary": "Wait for a job and return its exit status.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "job report with failure_stage (one-based or null) and optional JSON Lines in out.rows using --json --rows",
+    "effects": [
+      "reconcile jobs",
+      "check captures"
+    ],
+    "example": "wait %41"
+  },
+  {
+    "schema_version": 1,
+    "name": "cancel",
+    "kind": "builtin",
+    "summary": "Request cancellation of a job.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "job report",
+    "effects": [
+      "cancel job"
+    ],
+    "example": "cancel %41"
+  },
+  {
+    "schema_version": 1,
+    "name": "stderr",
+    "kind": "builtin",
+    "summary": "Read the last 16 KiB of one program's stderr. Stages start at 1. For launch_error use the job's err.ref instead. Preview send-stderr with --json.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "stage",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "raw bytes or a JSON excerpt with offset and total",
+    "effects": [
+      "reconcile jobs",
+      "read capture"
+    ],
+    "example": "stderr %41 2"
+  },
+  {
+    "schema_version": 1,
+    "name": "output",
+    "kind": "builtin",
+    "summary": "Read a byte window. Defaults are out, offset 0 and limit 4096. Use tail for the last bytes. With --wait TIMEOUT_MS before JOB, wait for bytes at a numeric offset or for the job to finish. Pipe complete streams with %41.out or %41.err.",
+    "options": [
+      "--wait"
+    ],
+    "arguments": [
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "stream",
+        "required": false,
+        "choices": [
+          "out",
+          "err"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "choices": [],
+        "hints": [
+          "tail"
+        ],
+        "variadic": false
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [
+      {
+        "name": "timeout_ms",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "stream",
+        "required": false,
+        "choices": [
+          "out",
+          "err"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "input": "none",
+    "output": "raw bytes or JSON window with base64 data. Resume at next. A timeout returns state timeout with next unchanged.",
+    "effects": [
+      "reconcile jobs",
+      "read capture"
+    ],
+    "example": "output %41 err 0 4096"
+  },
+  {
+    "schema_version": 1,
+    "name": "inbox",
+    "kind": "builtin",
+    "summary": "List up to 16 pending messages, oldest first.",
+    "options": [],
+    "arguments": [],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "messages and more flag",
+    "effects": [
+      "read mail"
+    ],
+    "example": "inbox"
+  },
+  {
+    "schema_version": 1,
+    "name": "read",
+    "kind": "builtin",
+    "summary": "Read a message without acknowledging it.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "message",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "message and pending state",
+    "effects": [
+      "read mail"
+    ],
+    "example": "read review"
+  },
+  {
+    "schema_version": 1,
+    "name": "send",
+    "kind": "builtin",
+    "summary": "Send a JSON value up to 16 KiB with an ID unique in this home. Retry the same sender, peer, ID and body to recover a duplicate receipt. Use send-stderr for one stage's diagnostic.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "peer",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "new_id",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "json",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "message receipt",
+    "effects": [
+      "send mail"
+    ],
+    "example": "send lin review '{\"job\":41}'"
+  },
+  {
+    "schema_version": 1,
+    "name": "send-stderr",
+    "kind": "builtin",
+    "summary": "Copy one complete stage diagnostic to a peer in this home. The message survives capture expiry. Retry the same peer, ID, job and stage as the same sender.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "peer",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "new_id",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "stage",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "Preview the exact body with blush --json stderr JOB STAGE. Requires a finished job and untruncated JSON of at most 16 KiB including base64.",
+    "output": "message receipt",
+    "effects": [
+      "reconcile jobs",
+      "read capture",
+      "send mail"
+    ],
+    "example": "send-stderr lin build-error %41 2"
+  },
+  {
+    "schema_version": 1,
+    "name": "reply",
+    "kind": "builtin",
+    "summary": "Reply and acknowledge the original message together.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "message",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "new_id",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "json",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "message receipt",
+    "effects": [
+      "send mail",
+      "acknowledge mail"
+    ],
+    "example": "reply review result '{\"ok\":true}'"
+  },
+  {
+    "schema_version": 1,
+    "name": "ack",
+    "kind": "builtin",
+    "summary": "Acknowledge a message without replying.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "message",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "message receipt",
+    "effects": [
+      "acknowledge mail"
+    ],
+    "example": "ack review"
+  },
+  {
+    "schema_version": 1,
+    "name": "skills",
+    "kind": "builtin",
+    "summary": "List built-in agent workflows or read one as SKILL.md. Reading instructions does not execute them.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "skill",
+        "required": false,
+        "choices": [
+          "blush-triage",
+          "blush-follow"
+        ],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "names and descriptions, or a portable skill document. With --json the document is in markdown.",
+    "effects": [],
+    "example": "skills blush-triage"
+  },
+  {
+    "schema_version": 1,
+    "name": "help",
+    "kind": "builtin",
+    "summary": "Show command help. Use help refs for saved streams and handoffs.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "name",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "help text or JSON descriptions",
+    "effects": [],
+    "example": "help output"
+  },
+  {
+    "schema_version": 1,
+    "name": "describe",
+    "kind": "builtin",
+    "summary": "Describe one command or list the catalog.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "name",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "versioned command descriptions",
+    "effects": [],
+    "example": "describe git"
+  },
+  {
+    "schema_version": 1,
+    "name": "complete",
+    "kind": "builtin",
+    "summary": "Suggest completions without executing the line.",
+    "options": [
+      "--local"
+    ],
+    "arguments": [
+      {
+        "name": "line",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "completion candidates",
+    "effects": [
+      "read local context with --local"
+    ],
+    "example": "complete 'git st'"
+  },
+  {
+    "schema_version": 1,
+    "name": "exit",
+    "kind": "builtin",
+    "summary": "Leave the interactive prompt.",
+    "options": [],
+    "arguments": [],
+    "arguments_with_option": [],
+    "input": "none",
+    "output": "none",
+    "effects": [
+      "end session"
+    ],
+    "example": "exit"
+  },
+  {
+    "schema_version": 1,
+    "name": "git",
+    "kind": "external",
+    "summary": "Work with Git repositories. Common subcommands are shown.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "subcommand",
+        "required": true,
+        "choices": [
+          "status",
+          "diff",
+          "log",
+          "add",
+          "commit"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "depends on subcommand",
+    "output": "program output",
+    "effects": [
+      "execute program",
+      "may modify repository"
+    ],
+    "example": "git status"
+  }
+]

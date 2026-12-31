@@ -20,7 +20,7 @@ is the public prerelease for x86-64 Linux. This guide follows the
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
-[Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
+[Documentation](https://thehumanworks.github.io/blush/) · [Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
 
 ## Take it for a spin
 
