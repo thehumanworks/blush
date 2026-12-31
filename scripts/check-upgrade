@@ -1,10 +1,12 @@
 #!/bin/sh
 # Run inside the pinned development shell with local Git history available.
 set -eu
-if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --portable ]; }; then
-    echo "Usage: scripts/check-upgrade [--portable]" >&2
+if [ "$#" -gt 2 ] || { [ "$#" -gt 0 ] && [ "$1" != --portable ]; }; then
+    echo "Usage: scripts/check-upgrade [--portable [NEW_DIR]]" >&2
     exit 1
 fi
+destination=${2-}
+case "$destination" in ""|/*) ;; *) destination=$PWD/$destination ;; esac
 cd "$(dirname "$0")/.."
 : "${BLUSH_BLOOD_DEPS:?Run nix develop -c ./scripts/check-upgrade}"
 dev=787c3c0f9836b53b17f2bca899749fa9a7b3ec6f
@@ -24,7 +26,7 @@ if [ "${1-}" = --portable ]; then
     nix build --out-link "$dir/archive" .#portable
     portable="$dir/portable"
     mkdir "$portable"
-    (cd "$dir/archive" && sha256sum --check ./*.sha256)
+    (cd "$dir/archive" && sha256sum --check ./*.sha256 && cat ./*.sha256)
     tar -xzf "$dir/archive/"*.tar.gz --strip-components=1 -C "$portable"
     ./scripts/check-portable "$portable"
     ./scripts/bench-candidate "$portable/blush"
@@ -53,3 +55,8 @@ check_upgrade() {
 
 check_upgrade "$dev" 0.1.0-dev
 check_upgrade "$rc1" 0.1.0-rc.1
+if [ -n "$destination" ]; then
+    mkdir "$destination"
+    cp "$dir/archive/"* "$destination/"
+    (cd "$destination" && sha256sum --check ./*.sha256)
+fi

@@ -15,13 +15,36 @@ Blush combines **Bl**ood and **sh**ell.
 
 [**0.1.0-rc.1**](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
 is the public prerelease for x86-64 Linux. This guide follows `main`
-(`0.1.0-rc.2-dev`), built in [Blood](https://github.com/anomalyco/blood).
+(`0.1.0-rc.2`), built in [Blood](https://github.com/anomalyco/blood).
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
 [Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
 
 ## Take it for a spin
+
+An agent with a current build can discover the shell and its bundled
+workflows before creating a workspace. To try a detached job in a
+disposable home, run this in a terminal or script.
+
+```sh
+./blush --json describe start
+./blush --json skills
+(
+  set -e
+  home=$(mktemp -d)
+  export BLUSH_HOME="$home" BLUSH_AS=demo
+  printf 'Blush home %s\n' "$home" >&2
+  ./blush --json --id demo start -- printf 'ready\n'
+  ./blush --json wait 1
+  ./blush --json --id demo start -- printf 'ready\n'
+  ./blush output 1
+)
+```
+
+The second `start` returns the original job with `"duplicate":true`.
+No second process runs the command. The sample leaves its temporary home
+in place. For inspection across terminals, keep the same `BLUSH_HOME`.
 
 On Apple Silicon with macOS 15 or newer and Xcode Command Line Tools,
 build from a checkout with `./scripts/build-macos`. The
@@ -33,7 +56,9 @@ On x86-64 Linux with Nix and flakes enabled, try
 To follow the examples below, build from a checkout. The flake pins Blood
 0.0.28 and supplies Clang and Python. You can also
 [build a small archive](docs/install.md#run-on-a-machine-without-nix)
-on one machine and copy it to an x86-64 Linux agent with glibc 2.39 or newer.
+for x86-64 Linux agents with glibc 2.39 or newer. A
+[Mac archive](docs/install.md#move-a-tested-mac-build-to-another-machine)
+is available through the source build on Apple Silicon.
 
 ```sh
 # Build on Linux. On macOS use ./scripts/build-macos above.
@@ -43,7 +68,8 @@ nix develop -c ./scripts/with-source blood --frozen build -o "$PWD/blush"
 On either platform start with an empty, disposable home.
 
 ```sh
-export BLUSH_HOME="$(mktemp -d)"
+home=$(mktemp -d) &&
+export BLUSH_HOME="$home" &&
 BLUSH_AS=dev ./blush
 ```
 

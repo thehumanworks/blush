@@ -3,7 +3,9 @@
 Install only from a repository or revision you trust. Run Blush alongside
 your usual shell. The installer leaves your login shell and startup files
 alone. The published 0.1.0-rc.1 prerelease is Linux-only. The following
-macOS and portable Linux builds use `main`.
+macOS and portable Linux instructions use the 0.1.0-rc.2 source on
+`main`. The [release record](release.md) distinguishes tested builds
+from published downloads.
 
 ## Apple Silicon on macOS
 
@@ -126,6 +128,20 @@ nix profile add --profile "$profile" github:thehumanworks/blush#blush
 Keep using the full path or run `export PATH="$profile/bin:$PATH"` in the
 shell where you want to use `blush`. In a new terminal set `profile` again.
 These commands leave your login shell and startup files alone.
+
+To test the candidate alongside an existing install, set `rev` to the full
+tested commit from [the candidate record](https://github.com/thehumanworks/blush/issues/51).
+Use a separate profile. The following probe leaves the job store alone.
+
+```sh
+candidate="$HOME/.local/state/nix/profiles/blush-rc2"
+mkdir -p "$(dirname "$candidate")" &&
+nix profile add --profile "$candidate" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&
+"$candidate/bin/blush" --json skills
+```
+
+Use `"$candidate"` as the profile path to list or remove this generation.
+The upgrade commands below apply to the separate profile tracking `main`.
 
 The first build needs network access for uncached inputs. Nix pins the Blood
 compiler, Nixpkgs and a verified cache of the dependencies in `package.lock`.

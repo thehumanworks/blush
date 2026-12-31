@@ -5,6 +5,27 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
+## Candidate record for 0.1.0-rc.2
+
+This source candidate targets Apple Silicon on macOS 15 or newer and
+x86-64 Linux. It adds the two offline agent skills, stage-specific
+diagnostic delivery, cursor-based job queries, bounded JSON row results,
+multiline prompt editing and standalone archives. See the
+[install guide](install.md) for platform requirements.
+
+The two native jobs for the same revision must pass before publication.
+Each job tests the shell, runs the compiler handoff and measures the
+executable from its own archive. Check the [candidate tracker](https://github.com/thehumanworks/blush/issues/51)
+for the exact revision, native runs, timings, independent review and
+publication decision. A passing Actions run does not create a tag,
+attach a download or change which prerelease is public.
+
+Both packages target a trusted local Blush home. Local processes choose
+their own sender names without authentication. Jobs can outlive the
+initiating terminal. A host failure can leave the outcome unknown.
+Reusing a request key recovers the original receipt. Blush cannot undo
+external effects or prove that an interrupted process made no changes.
+
 ## Candidate record for 0.1.0-rc.1
 
 The [implementation tested before publication](https://github.com/thehumanworks/blush/commit/7303035f4373c14bb447f52940dde741d1c9f53a)
@@ -97,7 +118,12 @@ tested archive and checksum locally. Both paths use the same file list
 and normalize ownership, modes and timestamps. The archive contains the
 executable, installer, guide and upstream Blood and Unicode notices.
 Record each digest from the trusted job. A digest alone cannot identify
-the publisher. These checks do not publish any files.
+the publisher. Pushes and pull requests leave the files on the temporary
+runner. A maintainer can manually dispatch the checks on an approved ref
+to retain both tested archives and checksums as Actions artifacts for
+three days. Before attaching them to a release, verify that both jobs
+passed for the intended commit and compare the downloaded bytes with
+the digests from that run. Release publication is separate.
 
 On macOS, compare the extracted bytes with the tested build, measure the
 extracted shell, remove the temporary Blood toolchain, then verify the
@@ -123,6 +149,8 @@ exercise in the [install guide](install.md) to verify rollback separately.
 
 On a supported glibc host, `nix develop -c ./scripts/check-upgrade --portable`
 also checks the archive digest, loader, runtime dependencies and installer.
+Add a new directory after `--portable` to keep the checked archive and
+checksum after the upgrade drill.
 Both builds must pass the live upgrade, roll back to each old version,
 read the same job and stage mail, then upgrade again without redelivery.
 The extracted binary also runs the terminal, agent skills, rows, stage

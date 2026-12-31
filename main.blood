@@ -1,6 +1,6 @@
 namespace blush
 
-priv const VERSION: str = "0.1.0-rc.2-dev"
+priv const VERSION: str = "0.1.0-rc.2"
 
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
