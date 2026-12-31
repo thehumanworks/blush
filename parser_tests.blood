@@ -16,6 +16,36 @@ test "the jobs source consumes no executable stage and accepts only literal reco
     }
 }
 
+test "native task prefixes preserve literal data and cannot create extra branches" {
+    verify.property(seed: 110, trials: 384) { mut t =>
+        let prefixes = ["", "b ", "blush ", "b --json ", "blush --json "]
+        let parts = ["", "雪", " ", "'", "#", "|", ">", "--", "%1.err", "@bob", "&&", "$$1", "\\"]
+        let program = ["bash", "b", "task", "blush", "export", "cell", "cat", "records"]
+        let exe = program[t.pick(program.len())]
+        let word = ""
+        for _ in 0..t.pick(12) { word.push(parts[t.pick(parts.len())]) }
+        let prefix = prefixes[t.pick(prefixes.len())]
+        let scope = arguments(["-c", "", word.clone()])
+        let parsed = inspect_bound("${prefix}task one -- $exe $$1 # $word && touch unexpected", mut scope)
+        parsed.diagnostic is .None && parsed.following.is_empty() && !parsed.line.background &&
+            !cli_entry(parsed.line) && !guest_command(parsed.line.stages[0]) &&
+            parsed.line.stages == [["task", "one", "--", exe.clone(), word.clone()]]
+    }
+}
+
+test "guest transitions cannot leak their arguments into captured pipelines" {
+    for prefix in ["", "b ", "blush "] {
+        for guest in ["bash", "bash -c 'echo secret'", "join lin -- bash", "cell enter dev", "cell vm dev"] {
+            let input = "$prefix$guest"
+            let parsed = parse_line(input)?
+            assert guest_command(parsed.stages[0]) && !reports_job(parsed) && !remember_line(parsed)
+            for suffix in [" | cat", " > file", " < file", " &"] {
+                assert inspect_line("$input$suffix").diagnostic is .Some(_)
+            }
+        }
+    }
+}
+
 test "whitespace, empty arguments and adjacent quoted fragments" {
     assert parse_line("")?.stages.is_empty()
     assert parse_line(" \t ")?.stages.is_empty()
@@ -37,7 +67,7 @@ test "only bare operators delimit stages and the final background marker" {
         SyntaxSpan { start: 14, end: 15, kind: .Pipe },
         SyntaxSpan { start: 22, end: 23, kind: .Background },
     ]
-    assert parse_line("echo \\| \\& # ! a=b a~b")?.stages == [["echo", "|", "&", "#", "!", "a=b", "a~b"]]
+    assert parse_line("echo \\| \\& \\# ! a=b a~b")?.stages == [["echo", "|", "&", "#", "!", "a=b", "a~b"]]
 }
 
 test "unquoted references have syntax, quoted and escaped lookalikes stay literal" {

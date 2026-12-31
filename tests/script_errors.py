@@ -26,6 +26,10 @@ def check(text, *args, code=0, line=None, branch=None, stage=None, error="script
     if code:
         job = rows[-1]["id"] if error == "script_failed" and not private else None
         expected = dict(error=error, line=line, branch=branch, code=code, job=job, stage=stage, hint=None)
+        if error == "undefined_variable":
+            hint = json.loads(p.stderr)["hint"]
+            assert "let" in hint and "bash -c" in hint
+            expected["hint"] = hint
         assert len(p.stderr.splitlines()) == 1 and json.loads(p.stderr) == expected, (p.stderr, expected)
     else:
         assert not p.stderr, p.stderr
@@ -74,6 +78,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert check("wait --any 0 $1 $2 && touch ran\n", str(failed["id"]), str(first["id"]),
                  code=17, line=1, branch=1, stage=2) == [waited]
     assert waited["id"] == failed["id"] and (root / "starts").read_text() == "x\n"
+    started, stopped = check("task receipt -- sh -c 'exit 23'\ntask receipt wait\n",
+                             code=23, line=2, branch=1, stage=1)
+    assert started["id"] == stopped["id"] and stopped["failure_stage"] == 1
 
     derived, = check(f"# 雪\r\n\r\n%{first['id']}.out | sh -c 'exit 7' | cat\r\n",
                      code=7, line=3, branch=1, stage=1)

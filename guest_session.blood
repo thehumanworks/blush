@@ -1,0 +1,151 @@
+namespace blush
+
+// Keep CLI options and CLI-only commands available without teaching the
+// native grammar to reinterpret them or exposing internal worker entries.
+priv fn cli_entry(line: CommandLine) -> bool {
+    if line.bridge is .None || line.stages.is_empty() { return false }
+    let name = line.stages[0][0]
+    if name.starts_with("-") { return true }
+    for spec in COMMANDS { if spec.name == name { return spec.kind == "cli" } }
+    false
+}
+
+priv fn remember_line(line: CommandLine) -> bool {
+    !line.stages.is_empty() && !cli_entry(line) && !terminal_command(line.stages[0][0]) &&
+        !guest_command(line.stages[0])
+}
+
+priv fn check_cli_mode(opts: Options) fails { Problem } {
+    if opts.ephemeral { fail Problem { error: "private_job_only" } }
+    if opts.json || opts.timeout > 0 || !opts.key.is_empty() { fail Problem { error: "terminal_options" } }
+}
+
+priv struct CliCall {
+    argv: Vec<str>,
+    prompt: bool = false,
+    reads_source: bool = false,
+}
+
+priv fn check_transport(call: CliCall, opts: Options, from_stdin: bool) needs { std.sys.Stdio } fails { Problem } {
+    check_cli_mode(opts)?
+    if call.prompt && (from_stdin || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) {
+        fail Problem { error: "terminal_required" }
+    }
+    if call.reads_source && from_stdin { fail Problem { error: "script_input_error" } }
+}
+
+// The bridge must never turn a value into a verb, a launch separator or
+// a program name. Explicitly requested scripts have their own preflight.
+priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
+    let argv: Vec<str> = []
+    if line.bridge is .Some(flags) {
+        if flags.json { argv.push("--json") }
+        if flags.rows { argv.push("--rows") }
+    }
+    for arg in line.stages[0] { argv.push(arg.clone()) }
+    let rest = argv.clone()
+    let opts = options(mut rest)?
+    if rest.is_empty() { fail Problem { error: "native_prefix" } }
+    let before = line.stages[0].len() - rest.len()
+    let words = line.words[0]
+    let i = 0u64
+    while i < before {
+        if variable_word(words[i]) { fail Problem { error: "dynamic_command" } }
+        let option = line.stages[0][i]
+        // Consume the operand by position. A valid request key can
+        // itself be "--id" and must never hide the verb from this check.
+        i += if option == "--timeout-ms" || option == "--id" { 2 } else { 1 }
+    }
+    if variable_word(words[before]) { fail Problem { error: "dynamic_command" } }
+    let name = rest[0]
+    if !opts.key.is_empty() && name != "run" && name != "start" && name != "-c" {
+        fail Problem { error: "job_options_only" }
+    }
+    let n = rest.len()
+    let call = CliCall { argv: move argv }
+    match name {
+        "run" | "start" | "task" => {
+            let at = if name == "task" { 3u64 } else { 2u64 }
+            if n <= at || rest[at - 1] != "--" { fail Problem { error: "usage" } }
+            if variable_word(words[before + at - 1]) || variable_word(words[before + at]) {
+                fail Problem { error: "dynamic_command" }
+            }
+            if name == "task" {
+                if opts.ephemeral { fail Problem { error: "private_job_only" } }
+                let _ = label(rest[1])?
+            }
+            if opts.ephemeral && name == "start" { fail Problem { error: "private_background" } }
+            check_program(rest, at)?
+        }
+        "batch" => {
+            if opts.ephemeral { fail Problem { error: "private_job_only" } }
+            if n > 2 && rest[2].starts_with("--") && variable_word(words[before + 2]) {
+                fail Problem { error: "dynamic_command" }
+            }
+            let .Some(path) = batch_form(rest)?.file else { fail Problem { error: "batch_usage" } }
+            call.reads_source = path == "-"
+        }
+        "-c" | "script" if n >= 2 => call.reads_source = name == "script" && rest[1] == "-",
+        _ if opts.timeout > 0 => fail Problem { error: "job_options_only" },
+        "--native" if n == 1 && !opts.json => call.prompt = true,
+        "--help" | "--version" if n == 1 => (),
+        "parse" if n >= 2 => (),
+        "grant" if !opts.ephemeral => { let _ = grant_args(rest)? }
+        _ => fail Problem { error: "native_prefix" },
+    }
+    move call
+}
+
+// An interactive guest must return to its caller. In a native line these
+// entries run the installed CLI as a child, never replace the editor.
+priv fn guest_command(args: Vec<str>) -> bool {
+    args[0] == "bash" || args[0] == "join" || (args[0] == "cell" && args.len() > 1 &&
+        (args[1] == "enter" || args[1] == "box" || args[1] == "vm"))
+}
+
+priv fn check_guest(opts: Options, args: Vec<str>) needs { std.sys.Stdio } fails { Problem } {
+    check_cli_mode(opts)?
+    let prompt = match args[0] {
+        "bash" => args.len() == 1,
+        "join" => args.len() == 2,
+        _ => args.len() == 3 || (args.len() == 4 && args[3] == "--offline"),
+    }
+    if prompt && (!std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) {
+        fail Problem { error: "terminal_required" }
+    }
+}
+
+priv fn guest_session(mut session: Session, opts: Options, args: Vec<str>, direct: bool = false) -> u8
+    needs { std.sys.Stdio, std.sys.Process, Native } fails { Problem, std.sys.IoError } {
+    if !direct { check_guest(opts, args)? }
+    let exe = std.sys.Process.self_path()?
+    // An explicit program in a native session inherits the same b binding
+    // as a joined agent. Standalone blush bash SCRIPT remains passthrough.
+    let join = !direct && args[0] == "bash" && args.len() > 1
+    let command: Vec<str> = []
+    if session.interactive {
+        command.push("interact")
+        command.push(exe.clone())
+    }
+    if join {
+        command.push("join")
+        command.push(session.who.clone())
+        command.push("--")
+    }
+    for arg in args { command.push(arg.clone()) }
+    if session.interactive {
+        let status = attached(session.cwd, true, opts, command, true)?
+        session.suspended = status.suspended
+        return status.status
+    }
+    let cmd = std.sys.command(exe)
+    cmd.args = move command
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    })?
+    match child.wait()? {
+        .Code { code } => code,
+        .Signal { number } => 128u8 + number,
+        .Unknown => 125,
+    }
+}

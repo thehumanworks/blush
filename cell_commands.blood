@@ -25,7 +25,7 @@ priv fn enter_checkout(team: str, cell: Cell, move args: Vec<str>) -> u8
     let entry = CellEntry { team: team.clone(), work: cell.work.clone() }
     if args.len() == 3 {
         if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { fail Problem { error: "terminal_required" } }
-        return enter_session(["bash"], cell.name, .None, entry)?
+        return enter_prompt(cell.name, entry)?
     }
     if args.len() < 5 || args[3] != "--" { fail Problem { error: "cell_usage" } }
     for _ in 0..4 { let _ = args.try_remove(0) }

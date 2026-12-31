@@ -1,0 +1,107 @@
+namespace blush
+
+// Validate literal command structure before any branch or earlier script
+// line can run. Looking up keys, opening files and checking out a project
+// still happen only when the command is selected.
+priv fn check_program(args: Vec<str>, start: u64) fails { Problem } {
+    if start >= args.len() || args[start].is_empty() || args.len() - start > MAX_STAGE_WORDS {
+        fail Problem { error: "invalid_command" }
+    }
+    for i in start..args.len() {
+        if args[i].len() > MAX_EXEC_WORD { fail Problem { error: "argument_too_long" } }
+    }
+}
+
+priv fn check_cell_args(args: Vec<str>, words: Vec<WordSpan>) fails { Problem } {
+    let n = args.len()
+    if args[1] == "list" && n == 2 { return }
+    if n < 3 { fail Problem { error: "cell_usage" } }
+    let name = cell_name(args[2])?
+    match args[1] {
+        "new" if n == 3 || (n == 4 && args[3] == "--head" && !variable_word(words[3])) => (),
+        "show" | "diff" if n == 3 => (),
+        "fit" => {
+            if n < 5 || n > FIT_LIMIT + 3 { fail Problem { error: "cell_fit_usage" } }
+            let seen = Set.new<str>()
+            let _ = seen.insert(name.clone())
+            for i in 3..n {
+                if !seen.insert(cell_name(args[i])?) { fail Problem { error: "cell_duplicate" } }
+            }
+        }
+        "enter" | "box" | "vm" => {
+            let at = 3u64
+            if args[1] != "enter" && at < n && args[at] == "--offline" {
+                if variable_word(words[at]) { fail Problem { error: "dynamic_command" } }
+                at += 1
+            }
+            if n == at && args[1] != "box" { return }
+            if n <= at || args[at] != "--" { fail Problem { error: "cell_usage" } }
+            if variable_word(words[at]) || (n > at + 1 && variable_word(words[at + 1])) {
+                fail Problem { error: "dynamic_command" }
+            }
+            check_program(args, at + 1)?
+        }
+        _ => fail Problem { error: "cell_usage" },
+    }
+}
+
+priv fn check_await_words(args: Vec<str>, start: u64) fails { Problem } {
+    if args.len() <= start || args.len() > start + 1 + MAX_LIVE_JOBS { fail Problem { error: "await_usage" } }
+    let _ = number(args[start])?
+    for i in start + 1..args.len() {
+        let target = target_of("", args[i])?
+        if start == 2 && !(target is .Mail { team: false, .. }) { fail Problem { error: "team_usage" } }
+    }
+}
+
+priv fn check_team_args(args: Vec<str>) fails { Problem } {
+    let n = args.len()
+    if n == 1 { return }
+    match args[1] {
+        "peers" | "inbox" if n == 2 => (),
+        "await" => check_await_words(args, 2)?,
+        "read" if n == 3 || (n == 4 && (args[3] == "stderr" || STREAMS.contains(args[3]))) => {
+            let _ = label(args[2])?
+        }
+        "ack" if n == 3 => { let _ = label(args[2])? }
+        "send" | "reply" if n == 5 => {
+            let _ = if args[1] == "send" { peer_label(args[2])? } else { label(args[2])? }
+            let _ = label(args[3])?
+            let _ = payload(args[4])?
+        }
+        "send-output" | "send-stderr" if n == 6 => {
+            let _ = peer_label(args[2])?
+            let _ = label(args[3])?
+            if args[4].starts_with("task:") { let _ = label(args[4][5..].clone())? }
+            else { let _ = job_number(args[4])? }
+            if args[1] == "send-output" { check_stream(args[5])? }
+            else { let _ = stage_selector(args[5])? }
+        }
+        _ => fail Problem { error: "team_usage" },
+    }
+}
+
+priv fn check_session_args(args: Vec<str>, words: Vec<WordSpan>) fails { Problem } {
+    let n = args.len()
+    match args[0] {
+        "task" | "tasks" => check_task_args(args)?,
+        "batch" => {
+            if n > 2 && args[2].starts_with("--") && variable_word(words[2]) {
+                fail Problem { error: "dynamic_command" }
+            }
+            let _ = batch_form(args)?
+        }
+        "cell" => check_cell_args(args, words)?,
+        "team" => check_team_args(args)?,
+        "join" => {
+            let _ = peer_label(args[1])?
+            if n > 2 {
+                if args[2] != "--" { fail Problem { error: "usage" } }
+                check_program(args, 3)?
+            }
+        }
+        "bash" => check_program(args, 0)?,
+        "await" => check_await_words(args, 1)?,
+        _ => (),
+    }
+}

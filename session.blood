@@ -5,16 +5,11 @@ namespace blush
 // editing, job control and shell state in a single interactive interpreter.
 // Keep this under the session_source limit in native/session.h. Bash
 // splits @peer and task:KEY at word breaks when completing send-stderr.
+// ${@-home} supplies home only when b has no arguments, even under set -u.
 priv const BASH_STARTUP: str = r##"
 unset HISTFILE
 unset PROMPT_COMMAND PS0
-b() {
-    if (( $# )); then
-        "$BLUSH" "$@"
-    else
-        "$BLUSH" home
-    fi
-}
+b() { "$BLUSH" "${@-home}"; }
 export -f b
 blush() { "$BLUSH" "$@"; }
 __blush_prompt() {
@@ -38,9 +33,9 @@ __blush_prompt() {
     __blush_status=
     if (( s )); then __blush_status=" [$s]"; fi
     if [[ ${TERM:-dumb} == dumb || -n ${NO_COLOR+x} ]]; then
-        PS1='@${__blush_who} ${__blush_path}${__blush_status} ❯ '
+        PS1='bash @${__blush_who} ${__blush_path}${__blush_status} ❯ '
     else
-        PS1='\[\e[38;5;204m\]@${__blush_who}\[\e[0m\] ${__blush_path}\[\e[38;5;204m\]${__blush_status} ❯ \[\e[0m\]'
+        PS1='\[\e[38;5;204m\]bash @${__blush_who}\[\e[0m\] ${__blush_path}\[\e[38;5;204m\]${__blush_status} ❯ \[\e[0m\]'
     fi
 }
 __blush_complete() {
@@ -103,10 +98,11 @@ builtin complete -o default -F __blush_complete b blush 2>/dev/null || :
 PROMPT_COMMAND=__blush_prompt
 PS2='  … '
 if [[ -n ${BLUSH_CELL-} ]]; then
-    printf '%s\n' 'Blush  ·  b task NAME -- PROGRAM  ·  b team peers  ·  b team inbox  ·  b help cell' >&2
+    echo 'Blush Bash  ·  b task KEY -- PROGRAM  ·  b team peers  ·  b team inbox  ·  b help cell' >&2
 else
-    printf '%s\n' 'Blush  ·  b task NAME -- PROGRAM  ·  b tasks  ·  b peers  ·  b cell list  ·  b help' >&2
+    echo 'Blush Bash  ·  b task KEY -- PROGRAM  ·  b tasks  ·  b peers  ·  b cell list  ·  b help' >&2
 fi
+[[ $- == *m* ]] || echo 'Use b task for jobs on this terminal.' >&2
 "##
 
 priv fn session_words(args: Vec<str>, binary: str, home: str, who: str, raw: Option<u64>, prefix: u64) -> std.bytes.Bytes
@@ -133,8 +129,31 @@ priv fn session_words(args: Vec<str>, binary: str, home: str, who: str, raw: Opt
     move data
 }
 
-// Explicit Bash scripts are passed through as argv. The default prompt
-// and join pin the home before any subsequent cd in the child.
+priv fn native_prompt() -> bool needs { std.sys.Env } fails { Problem } {
+    match std.sys.Env.var("BLUSH_SHELL") ?? "native" {
+        "native" => true,
+        "bash" => false,
+        _ => fail Problem { error: "invalid_shell" },
+    }
+}
+
+priv fn prepare_native(mut session: Session)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, Native }
+    fails { Problem, std.sys.IoError } {
+    if session.home.is_empty() { return }
+    // Keep an absolute alias when its physical spelling is not UTF-8.
+    session.home = std.sys.Fs.resolve(session.home) ?? session.home.clone()
+    let exe = std.sys.Process.self_path()?
+    if Native.prepare("$exe\x00${session.home}\x00${session.who}\x00") != 0 {
+        fail Problem { error: "session_environment" }
+    }
+    register_peer(session.home, session.who)?
+    let team = active_team(session.home)
+    if !team.is_empty() { register_peer(team, session.who, true)? }
+}
+
+// Explicit Bash scripts are passed through as argv. Named sessions pin
+// the home before any subsequent cd in the child.
 priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
                       cell: CellEntry = CellEntry {}, prefix: u64 = 0) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, Native }
@@ -145,8 +164,10 @@ priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
         ensure_home(path)?
         home = std.sys.Fs.resolve(path)?
     }
-    let data = session_words(args, std.sys.Process.self_path()?, home, who, raw, prefix)?
-    if !who.is_empty() {
+    let exe = std.sys.Process.self_path()?
+    let native = raw is .None && args[0] != "bash"
+    let data = session_words(args, exe, home, who, raw, prefix)?
+    if !who.is_empty() && !native {
         let team = if cell.team.is_empty() { active_team(home) } else { cell.team.clone() }
         register_peer(home, who)?
         if !team.is_empty() { register_peer(team, who, true)? }
@@ -154,7 +175,7 @@ priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
     if !cell.team.is_empty() && Native.enter_cell("${cell.work}\x00${cell.team}\x00$who\x00") != 0 {
         fail Problem { error: "cell_invalid" }
     }
-    let startup = if raw is .None { BASH_STARTUP } else { "" }
+    let startup = if raw is .None && !native { BASH_STARTUP } else { "" }
     let status = Native.replace(data.view_of(), args.len(), startup)
     if status == std.os.ENOENT {
         if args[0] == "bash" {
@@ -164,6 +185,13 @@ priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
     }
     std.sys.Stdio.eprintln("blush: cannot enter session (errno $status)")
     126
+}
+
+priv fn enter_prompt(who: str, cell: CellEntry = CellEntry {}) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, Native }
+    fails { Problem, std.sys.IoError } {
+    if native_prompt()? { return enter_session([std.sys.Process.self_path()?, "--native"], who, .None, cell)? }
+    enter_session(["bash"], who, .None, cell)?
 }
 
 priv fn session_command(opts: Options, move args: Vec<str>, tty: bool) -> u8
@@ -185,6 +213,7 @@ priv fn session_command(opts: Options, move args: Vec<str>, tty: bool) -> u8
         return enter_session(args, who, .Some(3))?
     }
     if !tty { fail Problem { error: "terminal_required" } }
+    if !args.is_empty() && args[0] == "join" { return enter_prompt(who)? }
     enter_session(["bash"], who)?
 }
 

@@ -69,6 +69,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
         return result.code
     }
     let (job, dispatch) = admit_job(mut session, opts, plan)?
+    if session.interactive && !background { session.receipt = .Some(job.id) }
     let .Some(pending) = move dispatch else {
         if background { return acknowledge_background(mut session, opts, job, binding, true)? }
         if !terminal(job.phase) {
@@ -175,12 +176,7 @@ priv fn direct_reference(opts: Options, args: Vec<str>) -> u8
         .Saved => {
             let Saved { job: id, stream } = saved_address(addr)?
             let session = open_session(opts, false)?
-            let job = find_job(session.home, id)?
-            if !opts.json && std.sys.Stdio.is_tty(1) {
-                preview_reference(session.home, job, stream)?
-            } else {
-                read_saved(session, opts, job, stream)?
-            }
+            show_saved(session, opts, id, stream)?
         }
         _ => fail Problem { error: "reference_usage" },
     }
@@ -217,6 +213,7 @@ priv fn show_saved(session: Session, opts: Options, id: u64, stream: str)
 priv fn read_saved(session: Session, opts: Options, job: Job, stream: str)
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio }
     fails { Problem, std.sys.IoError } {
+    if !opts.json && std.sys.Stdio.is_tty(1) { return preview_reference(session.home, job, stream)? }
     let buf = std.bytes.Bytes.new()
     if opts.json {
         let page = window(session.home, job, stream, 0, 4096, false, mut buf)?
@@ -226,17 +223,14 @@ priv fn read_saved(session: Session, opts: Options, job: Job, stream: str)
     let path = saved_input(session.home, job, stream)?
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
-    let partial = false
     while std.sys.Fs.read_some_max(fd, mut buf, 65_536)? > 0 {
         std.sys.Stdio.write_out_no_sigpipe(buf.view_of())?
-        partial = buf.view_of()[buf.len() - 1] != '\n'
         buf.clear()
     }
-    if session.interactive && partial { std.sys.Stdio.write_out_no_sigpipe("\n")? }
 }
 
 priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     if terminal_command(args[0]) {
         let result = attached(session.cwd, session.interactive, opts, args)?
@@ -244,6 +238,21 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
         return result.status
     }
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
+    if guest_command(args) { return guest_session(mut session, opts, args)? }
+    match args[0] {
+        "tasks" | "task" => return tasks(mut session, opts, args.clone())?,
+        "await" => return await_command(opts, args)?,
+        "team" => return team_command(opts, args.clone())?,
+        "cell" => return cell_command(opts, args.clone())?,
+        "batch" => return batch_command(opts, args)?,
+        "peers" => {
+            if opts.ephemeral { fail Problem { error: "private_job_only" } }
+            if opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+            show_peers(session, opts.json)?
+            return 0
+        }
+        _ => (),
+    }
     if args[0] == "let" {
         bind(mut session.locals, args)?
         return 0
@@ -313,11 +322,7 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
         "wait" => {
             let job = wait_command(home, args)?
             emit_report(home, job, false, opts)?
-            if opts.script_errors {
-                session.failure.job = .Some(job.id)
-                if job.outcome is .Some(outcome) { note_outcome(mut session.failure, outcome) }
-            }
-            return exit_status(job)
+            return waited_status(mut session, opts, job)
         }
         "stderr" => {
             show_stage_error(session, args, opts.json)?

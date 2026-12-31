@@ -24,6 +24,7 @@ priv fn scan_redirect(text: str, mut scope: Bindings, mut at: u64, mut line: Com
         return bad_word("unsupported_descriptor", last)
     }
     let head = words[0]
+    if !head.quoted && guest_command(args) { return .Some(bad_byte("guest_standalone", at)) }
     if head.kind != .Literal || (!head.quoted && is_builtin(args[0])) {
         return .Some(bad_byte("invalid_redirection", at))
     }
@@ -38,7 +39,7 @@ priv fn scan_redirect(text: str, mut scope: Bindings, mut at: u64, mut line: Com
        (!input && !line.files.output.is_empty()) {
         return .Some(ParseDiagnostic { error: "ambiguous_redirection", start, end: at, incomplete: false })
     }
-    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    if skip_gap(text, mut at) { return .Some(bad_byte("missing_file", start)) }
     completion = .Some(Completion { stage: line.stages.len(), argument: args.len(), start: at, file: true })
     if at == text.len() {
         return .Some(ParseDiagnostic { error: "missing_file", start: at, end: at, incomplete: true })

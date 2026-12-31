@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as directory:
     call("--private", "task", "x", "--", "touch", "ran", error="private_job_only")
     call("--rows", "task", "x", "--", "touch", "ran", error="rows_require_json_job")
     assert not list(root.iterdir())
-    assert call("describe", "task")["kind"] == "cli"
+    assert call("describe", "task")["kind"] == "builtin"
     assert call("tasks") == dict(tasks=[], next=None, more=False)
     # Race first use of a nested home. Even the parent is missing here.
     home = root / "team" / "project" / "state"

@@ -32,6 +32,28 @@ with tempfile.TemporaryDirectory() as directory:
     assert run("--private", "-c", line, *values) == b"".join(s.encode() + b"\0" for s in expected)
     assert run("--private", "run", "--", "printf", "%s", "$1") == b"$1"
 
+    # A comment must not revive a disabled branch, including one in a
+    # script. Expanded hashes are data. Failed syntax must not enter argv
+    # history or let an earlier effect run during script preflight.
+    commented = r"""printf '<%s>' a#b '#' \# $1 # disabled && touch ran"""
+    assert run("--private", "-c", commented, "#") == b"<a#b><#><#><#>"
+    script.write_text(commented + "\n")
+    assert run("--private", "script", script.name, "#") == b"<a#b><#><#><#>"
+    for separator in ("\n", "\r", "\r\n"):
+        rejected = run("-c", "touch ran # note" + separator + "false", code=1)
+        assert json.loads(rejected)["error"] == "unsupported_syntax" and not (root / "ran").exists()
+    for prefix in ("--private", "--json --private", "true && --private"):
+        problem = json.loads(run("-c", prefix + " run -- printf CANARY", code=1))
+        assert problem["error"] == "native_option" and "CANARY" not in str(problem) and not home.exists()
+    for invalid in ["TOKEN='do not record' true", "export TOKEN=private", "true | # disabled",
+                    "true && # disabled", "printf x > # disabled", "echo ok || set -e",
+                    "history -s private", "command bash -c 'echo private'", "time bash -c true",
+                    "b --private bash -c true", "b --id req task name -- echo",
+                    "b --timeout-ms 5 peers", "b --native", "blush --json interact -- true", "b --json cell diff demo"]:
+        script.write_text("touch ran\n" + invalid + "\n")
+        assert json.loads(run("script", script.name, code=1))["error"]
+        assert not home.exists() and not (root / "ran").exists()
+
     # A shell-local name shadows an inherited value only in substitutions.
     source = "雪 | touch injected &.c"
     (root / source).write_text("""
@@ -81,6 +103,12 @@ env BLUSH_PROBE=$label ./probe
         ('complete $1 "git s"', "--local", "dynamic_command"),
         ("home $1 0", "--since", "dynamic_command"),
         ("interact -- $1", "true", "dynamic_command"),
+        ("b run -- $1", "true", "dynamic_command"),
+        ("blush --id k $1 -- echo hello", "run", "dynamic_command"),
+        ("b --id --id $1 -- touch ran", "start", "dynamic_command"),
+        ("blush --id --timeout-ms $1 -- touch ran", "run", "dynamic_command"),
+        ("b --private run $1 true", "--", "dynamic_command"),
+        ("b --timeout-ms 50 task key -- $1", "true", "dynamic_command"),
         ("records where id $1", "not-json", "invalid_json"),
     ]:
         issue = json.loads(run("--json", "parse", bad, value, code=1))["diagnostic"]

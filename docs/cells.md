@@ -7,7 +7,10 @@ cell. Use `b team` to exchange selected results.
 
 Start with a development build on x86-64 Linux or Apple Silicon. Open
 Blush in a **trusted Git checkout**. Keep `BLUSH_HOME` outside that
-checkout. These examples use the Bash prompt on `main`.
+checkout. These examples use managed Bash. Open both terminals with
+`BLUSH_SHELL=bash ./blush` so that entered cells use it too. In the
+default native prompt the short commands work without `b`. Enter
+`bash` for the Bash loops, variables and redirections below.
 
 ## Try two terminals
 

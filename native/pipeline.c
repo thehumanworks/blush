@@ -682,12 +682,30 @@ static char **child_environment(const char *cwd, char **pwd) {
     return env;
 }
 
+// Some agents pass all three descriptors of a PTY without making it
+// their controlling terminal. An explicitly requested nested shell may
+// share those streams without trying to claim foreground ownership.
+static int plain_guest_tty(void) {
+    struct stat first, current;
+    if (fstat(0, &first)) return 0;
+    for (int fd = 0; fd < 3; ++fd) {
+        if (!isatty(fd) || fstat(fd, &current) ||
+            current.st_rdev != first.st_rdev || current.st_dev != first.st_dev ||
+            current.st_ino != first.st_ino ||
+            TEMP_FAILURE_RETRY(tcgetpgrp(fd)) != -1 || errno != ENOTTY) return 0;
+    }
+    return 1;
+}
+
 // A NULL argv resumes the prompt's suspended group. No stream is intercepted.
 // The leader remains our waitable child until it exits or we give up on it.
-static int32_t foreground(const char *cwd, char **argv, char **env) {
+static int32_t foreground(const char *cwd, char **argv, char **env, int guest) {
     pid_t shell = getpgrp(), pid = suspended;
-    for (int fd = 0; fd < 3; ++fd)
-        if (TEMP_FAILURE_RETRY(tcgetpgrp(fd)) != shell) return -ENOTTY;
+    int controlled = !(guest && argv && plain_guest_tty());
+    if (controlled) {
+        for (int fd = 0; fd < 3; ++fd)
+            if (TEMP_FAILURE_RETRY(tcgetpgrp(fd)) != shell) return -ENOTTY;
+    }
     struct terminal_state modes;
     if (save_terminal(&modes)) return -4096;
 
@@ -705,11 +723,11 @@ static int32_t foreground(const char *cwd, char **argv, char **env) {
     if (argv) {
         int rc = check_directory(cwd);
         if (rc) { result = rc == WRONG_DIRECTORY ? WRONG_DIRECTORY : NO_DIRECTORY; goto restore_terminal; }
-        rc = launch(&pid, 0, argv, 0, 1, 2, env, 1);
+        rc = launch(&pid, 0, argv, 0, 1, 2, env, controlled);
         // exec can fail after the spawn action has transferred the terminal.
         if (rc) { result = -rc; goto restore_terminal; }
 #ifdef __APPLE__
-        if (TEMP_FAILURE_RETRY(tcsetpgrp(0, pid)) || kill(pid, SIGCONT)) {
+        if (controlled && (TEMP_FAILURE_RETRY(tcsetpgrp(0, pid)) || kill(pid, SIGCONT))) {
             kill(pid, SIGKILL);
             TEMP_FAILURE_RETRY(waitpid(pid, NULL, 0));
             goto restore_terminal;
@@ -723,7 +741,7 @@ static int32_t foreground(const char *cwd, char **argv, char **env) {
     }
     if (TEMP_FAILURE_RETRY(waitpid(pid, &status, WUNTRACED)) < 0) goto restore_terminal;
     if (WIFSTOPPED(status)) {
-        if (save_terminal(&suspended_modes)) {
+        if (!controlled || save_terminal(&suspended_modes)) {
             kill(-pid, SIGKILL);
             TEMP_FAILURE_RETRY(waitpid(pid, NULL, 0));
         } else {
@@ -734,7 +752,7 @@ static int32_t foreground(const char *cwd, char **argv, char **env) {
         result = WIFSIGNALED(status) ? 256 + WTERMSIG(status) : WEXITSTATUS(status);
     }
 restore_terminal:
-    if (TEMP_FAILURE_RETRY(tcsetpgrp(0, shell))) result = -4096;
+    if (controlled && TEMP_FAILURE_RETRY(tcsetpgrp(0, shell))) result = -4096;
     if (restore_terminal_state(&modes)) result = -4096;
 restore_signals:
     for (int i = 0; i < installed; ++i) sigaction(signals[i], &prior[i], NULL);
@@ -743,13 +761,13 @@ restore_signals:
 
 int32_t blush_fg(void) {
     if (!blush_stopped()) return -ECHILD;
-    return foreground(NULL, NULL, NULL);
+    return foreground(NULL, NULL, NULL, 0);
 }
 
 // Packed fields: absolute cwd followed by exactly argc NUL-terminated words.
 // Result is exit, 256+signal, 512+stop signal, -errno, a directory sentinel,
 // or -4096 on internal error.
-int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc) {
+int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc, int32_t guest) {
     if (blush_stopped()) return -EBUSY;
     if (!words || !len || len > PTRDIFF_MAX || !argc || argc > 65536) return -4096;
     const uint8_t *end = words + len;
@@ -764,7 +782,7 @@ int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc) {
     char *pwd;
     char **env = child_environment(cwd, &pwd);
     if (!env) { free(argv); return -4096; }
-    int32_t result = foreground(cwd, argv, env);
+    int32_t result = foreground(cwd, argv, env, guest);
     free(pwd);
     free(env);
     free(argv);

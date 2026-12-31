@@ -1,6 +1,6 @@
 # Blush for agents
 
-Each archive contains a standalone shell with two built-in skills, an
+Each archive contains a standalone shell with built-in skills, an
 optional installer and the notices for Blood and Unicode. Check your
 archive's platform suffix before running it.
 
@@ -12,9 +12,11 @@ archive's platform suffix before running it.
   package on NixOS. Linux ARM and musl are outside this build.
 
 The extracted executable runs without Blood, Nix or a compiler.
-The default terminal session uses Bash on `PATH`, with Readline for Tab
-completion. Run `blush --native` to use the built-in editor. Blush scripts,
-literal launches, saved tasks and mail have no Bash dependency.
+The default terminal runs native Blush. Enter one line at a time. Jobs
+keep arguments and output in plaintext. Use `b --private run -- PROGRAM`
+for unrecorded foreground work. Enter `bash` to use the Bash on `PATH`
+with `b` for Blush commands. Set `BLUSH_SHELL=bash` for a Bash prompt on
+entry. Blush scripts, literal launches, saved tasks and mail work without Bash.
 
 From the extracted directory, try an offline read and a private command.
 

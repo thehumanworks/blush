@@ -211,7 +211,7 @@ with tempfile.TemporaryDirectory() as home:
         tty.command(b"cd ..")
         assert b"one file\r\n" in tty.command(b"false || cd tw\t && cat 'safe|name'")
         tty.command(b"cd ..")
-        assert b"printf" in tty.command(b"jo\t")
+        assert b"printf" in tty.command(b"job\t")
         assert b"printf" in tty.command(b"jobs --hi\t")
         assert b"No earlier jobs." in tty.command(b"jobs --history %1")
         assert b"Read a byte window" in tty.command(b"help outp\t")

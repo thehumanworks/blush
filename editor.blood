@@ -258,6 +258,8 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
     let edit = Editor {}
     let input = std.bytes.Bytes.new()
     let previous = PromptFrame {}
+    let mode = if session.home.is_empty() { "native·private" } else { "native·rec" }
+    let badge = if session.receipt is .Some(id) { "$mode %$id" } else { mode.clone() }
     let tmux = ansi && std.sys.Env.var("TMUX") is .Some(_) && std.sys.Env.var("TMUX_PANE") is .Some(_)
     let counts_padding = tmux && std.sys.Env.var("TERM_PROGRAM") == .Some("tmux") &&
         tmux_counts_padding(std.sys.Env.var("TERM_PROGRAM_VERSION") ?? "")
@@ -267,7 +269,8 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
         let cols = if size.cols == 0 { 80u64 } else { size.cols.to_u64() }
         let rows = if size.rows == 0 { 24u64 } else { size.rows.to_u64() }
         if tmux { reflow_tmux(mut previous, cols, counts_padding) }
-        let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous)
+        let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous,
+                            badge, session.who, session.receipt is .Some(_))
         std.sys.Stdio.write_out(screen)?
         match action {
             .Submit => return .Some(move edit.text),
@@ -276,7 +279,7 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                 return .Some("")
             }
             .Reject => {
-                std.sys.Stdio.write_out("\r\nBlush discarded unsafe or multiline input.")?
+                std.sys.Stdio.write_out("\r\nBlush discarded unsafe or multiline input. Send one line per prompt, use && or run b script FILE.")?
                 return .Some("")
             }
             .RejectPaste => {
@@ -285,7 +288,7 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                 edit.pasted = true
                 input.clear()
                 let clear = erase_prompt(mut previous, ansi, cols)
-                std.sys.Stdio.write_out("${clear}Blush discarded unsafe or multiline input.\r\n")?
+                std.sys.Stdio.write_out("${clear}Blush discarded unsafe or multiline input. Send one line per prompt, use && or run b script FILE.\r\n")?
                 action = .Editing
                 continue
             }
@@ -335,7 +338,11 @@ priv fn edit_line(session: Session, history: Vec<str>, status: u8, mut notices: 
     needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
     let cwd = session.cwd ?? "[directory unavailable]"
     let home = std.sys.Env.var("HOME") ?? ""
-    let path = if !home.is_empty() && cwd == home {
+    let cell = if active_team(session.home).is_empty() { "" } else { std.sys.Env.var("BLUSH_CELL_ROOT") ?? "" }
+    let path = if !cell.is_empty() && (cwd == cell || cwd.starts_with("$cell/")) {
+        let name = std.sys.Env.var("BLUSH_CELL") ?? ""
+        std.text.escape_term_hazards("cell/$name${cwd[cell.len()..]}")
+    } else if !home.is_empty() && cwd == home {
         "~"
     } else if !home.is_empty() && cwd.starts_with("$home/") {
         std.text.escape_term_hazards("~${cwd[home.len()..]}")

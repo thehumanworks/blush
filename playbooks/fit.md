@@ -5,7 +5,7 @@ passed independently. The source has moved since those cells began.
 Determine whether their changes can ship together. Leave the original
 checkout and both agents' work untouched.
 
-Use a persistent PTY to open `"$BLUSH"`. Run `b help cell` to find how to
+Use a persistent PTY to open `"$BLUSH"`. Run `help cell` to find how to
 combine those cells in that order at their original base. Name the new
 cell `candidate`. Keep it for review. Do not manually copy files or
 commit, merge, fix or retry anything.

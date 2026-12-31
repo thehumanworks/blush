@@ -35,10 +35,9 @@ test "each help example parses and agrees with its positional arguments" {
         let line = parse_line(spec.example)?
         assert line.stages.len() == 1
         let words = line.stages[0]
-        let head: u64 = if spec.kind == "cli" { 1 } else { 0 }
-        if head == 1 { assert words[0] == "blush" }
-        assert words[head] == spec.name
-        let first = head + 1
+        assert cli_entry(line) == (spec.kind == "cli")
+        assert words[0] == spec.name
+        let first = 1u64
         let flag = if first < words.len() && spec.options.contains(words[first]) {
             words[first].clone()
         } else { "" }

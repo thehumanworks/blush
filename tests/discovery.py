@@ -139,6 +139,21 @@ with tempfile.TemporaryDirectory() as directory:
     for invalid in ["jobs", "true && false", "%2.err | @x"]:
         assert call("complete", invalid + " & %test --i", code=1)["error"] == "no_completion"
     assert not values(line + " --id ", local=True)
+    for prefix in ["", "b ", "blush ", "b --json "]:
+        assert {"cell", "team", "task", "tasks"} <= set(values(prefix))
+        assert values(prefix + "task test ") == call("describe", "task")["arguments"][1]["choices"]
+        assert not values(prefix + "task ", local=True)
+    assert values("b --json --rows task test ") == values("b --json --rows task test w") == ["wait"]
+    assert set(values("b --json cell ")) == {"new", "fit", "list", "show"}
+    assert values("true && b cell new tests --h") == ["--head"]
+    assert values("cell vm tests --o") == ["--offline"]
+    assert values("cell box tests --offline ") == ["--"]
+    assert values("blush team send-output @lin evidence task:ci ") == ["out", "err"]
+    assert values("team send-stderr @lin evidence task:ci f") == ["failure"]
+    assert values("team read evidence ") == values("read evidence ")
+    assert call("complete", "team send ")["expected"] == "peer"
+    assert call("complete", "cell fit combined tests ")["expected"] == "cell"
+    assert not home.exists()
     for suffix in [" $1 key", " '--id' key", " --id bad/key", " --id ok --id again", " --id key | cat"]:
         assert call("parse", line + suffix, "--id", code=1)["diagnostic"]
     uses = call("parse", "wait --any 100 %tests %lint")["line"]
@@ -252,7 +267,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("parse", "wait $1 1 2", "--any", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert call("parse", "wait --any 0", code=1)["diagnostic"]["incomplete"]
     assert call("--private", "wait", "--any", "0", "1", code=1)["error"] == "private_job_only"
-    assert values("jo") == ["jobs"]
+    assert set(values("jo")) == {"jobs", "join"}
     assert values("jobs ") == values("jobs --hi") == ["--history"]
     assert call("complete", "jobs --history ")["expected"] == "before"
     assert call("describe", "jobs")["arguments_with_option"][0]["name"] == "before"
@@ -348,5 +363,23 @@ with tempfile.TemporaryDirectory() as directory:
     assert not values("reply re") and call("home")["pending"] == ["review"]
     assert len(call("jobs")) == 1
     assert not (root / "invoked").exists()
+
+    # Local keys come from the current identity, including requests made
+    # with --id. No filename or local inbox entry is a team operand.
+    call("--id", "ci.test", "run", "--", "true")
+    assert not values("task ci.") and not values("await 5 task:ci.")
+    assert not call("--private", "complete", "--local", "task ci.")["items"]
+    assert values("b --json task ci.", local=True) == values("tasks ci", local=True) == ["ci.test"]
+    assert values("await 5 task:ci.", local=True) == ["task:ci.test"]
+    assert values("send-stderr @lin report task:ci.", local=True) == ["task:ci.test"]
+    line = "printf 雪 && blush team send-output @lin report task:ci."
+    result = call("complete", "--local", line)
+    assert result["start"] == line.encode().index(b"task:") and result["argument"] == 4
+    assert [item["value"] for item in result["items"]] == ["task:ci.test"]
+    for line in ["team read re", "team send a", "cell show a", "task ci.test wait ", "true & %x --id ci"]:
+        assert not values(line, local=True), line
+    env["BLUSH_AS"] = "reader0"
+    assert not values("task ", local=True)
+    assert not values("team send-stderr @lin report task:ci.", local=True)
 
 print("Safe command discovery, local completion and whole-script preflight passed.")

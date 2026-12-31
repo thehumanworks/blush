@@ -75,7 +75,8 @@ priv fn mail_index(session: Session, page: Inbox, team: bool) -> str needs { std
     if page.messages.is_empty() { return "$text empty\n" }
     let more = if page.more { "+" } else { "" }
     text.push(" · ${page.messages.len()}$more pending\n")
-    let command = if team { "blush team read" } else if session.interactive { "read" } else { "blush read" }
+    let prefix = if session.interactive { "" } else if std.sys.Env.var("BLUSH") is .Some(_) { "b " } else { "blush " }
+    let command = if team { "${prefix}team read" } else { "${prefix}read" }
     for message in page.messages {
         let id = std.text.escape_term_hazards(message.id)
         let sender = std.text.escape_term_hazards(message.sender)

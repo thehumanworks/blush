@@ -47,27 +47,35 @@ priv fn list_tasks(session: Session, after: str, json: bool)
     if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(page), json)? }
     let color = use_color()
     let text = ""
-    if page.tasks.is_empty() { text.push("  No tasks on this page. Start one with task KEY -- PROGRAM.\n") }
+    let prefix = if session.interactive { "" } else if std.sys.Env.var("BLUSH") is .Some(_) { "b " } else { "blush " }
+    if page.tasks.is_empty() { text.push("  No tasks on this page. Start one with ${prefix}task KEY -- PROGRAM.\n") }
     for item in page.tasks { text.push("  ${item.key}${job_row(item.job, color)}") }
-    if page.next is .Some(last) { text.push("  More tasks · tasks $last\n") }
+    if page.next is .Some(last) { text.push("  More tasks · ${prefix}tasks $last\n") }
     std.sys.Stdio.write_out_no_sigpipe(text)?
 }
 
 // Completion must not supervise a job or repair a receipt while editing.
-// Keys are already validated labels in the owner's sorted index.
+// Seek directly to this owner's prefix. Both editors can stop the scan
+// as soon as they have enough matches.
+priv fn task_keys(db: kv.KvDb, who: str, prefix: str, each: |str| -> bool)
+    needs { std.sys.Fs } fails { kv.Error } {
+    let start = request_path(who, prefix)
+    let offset = start.len() - prefix.len()
+    let _ = db.scan_prefix_each_while(start) { key, _ =>
+        let name = std.text.from_utf8_slice(key[offset..]) ?? ""
+        valid_label(name) && each(name)
+    }?
+}
+
 priv fn session_keys(session: Session) -> u8
     needs { std.sys.Fs, std.sys.Stdio } fails { kv.Error, std.sys.IoError } {
     let text = ""
     {
         let store = connect_store(session.home)?
         defer release_store(move store)
-        let prefix = request_path(session.who, "")
-        let _ = store.db.scan_prefix_each_while(prefix) { key, _ =>
-            let path = std.text.from_utf8_slice(key) ?? ""
-            if path.starts_with(prefix) && valid_label(path[prefix.len()..]) {
-                text.push(path[prefix.len()..])
-                text.push("\n")
-            }
+        task_keys(store.db, session.who, "") { key =>
+            text.push(key)
+            text.push("\n")
             text.len() < 16384
         }?
     }
@@ -77,34 +85,46 @@ priv fn session_keys(session: Session) -> u8
 
 priv const TASK_ACTIONS: Vec<str> = ["--", "wait", "out", "err", "cancel"]
 
-// Only an explicit separator grants admission. Every other action resolves
-// an existing request in the current identity and can never submit it.
-priv fn tasks(opts: Options, move args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
-    fails { kv.Error, Problem, std.sys.IoError } {
+priv fn check_task_mode(args: Vec<str>, opts: Options) fails { Problem } {
     if opts.ephemeral { fail Problem { error: "private_job_only" } }
-    if !opts.key.is_empty() { fail Problem { error: "task_usage" } }
-    if args[0] == "tasks" {
-        if args.len() > 2 || opts.timeout > 0 { fail Problem { error: "task_usage" } }
-        let after = if args.len() > 1 { label(args[1])? } else { "" }
-        list_tasks(open_session(opts, false)?, after, opts.json)?
-        return 0
-    }
-    if args.len() < 2 { fail Problem { error: "task_usage" } }
-    let key = label(args[1])?
-    if args.len() >= 4 && args[2] == "--" {
-        let launch = opts.clone()
-        launch.key = move key
-        for _ in 0..3 { let _ = args.try_remove(0) }
-        let session = open_session(launch, false)?
-        return launch_job(mut session, launch, [move args], .None, Redirects {}, true)?
-    }
-    if opts.timeout > 0 || args.len() > 3 ||
-        (args.len() == 3 && (args[2] == "--" || !TASK_ACTIONS.contains(args[2]))) {
+    if !opts.key.is_empty() || (opts.timeout > 0 && (args[0] != "task" || args.len() < 4 || args[2] != "--")) {
         fail Problem { error: "task_usage" }
     }
+}
+
+priv fn check_task_args(args: Vec<str>) fails { Problem } {
+    if args[0] == "tasks" {
+        if args.len() > 2 { fail Problem { error: "task_usage" } }
+        if args.len() == 2 { let _ = label(args[1])? }
+        return
+    }
+    if args.len() < 2 { fail Problem { error: "task_usage" } }
+    let _ = label(args[1])?
+    if args.len() >= 4 && args[2] == "--" { return check_program(args, 3)? }
+    if args.len() > 3 || (args.len() == 3 && (args[2] == "--" || !TASK_ACTIONS.contains(args[2]))) {
+        fail Problem { error: "task_usage" }
+    }
+}
+
+// Only an explicit separator grants admission. Every other action resolves
+// an existing request in the current identity and can never submit it.
+priv fn tasks(mut session: Session, opts: Options, move args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    check_task_mode(args, opts)?
+    if args[0] == "tasks" {
+        let after = if args.len() > 1 { args[1].clone() } else { "" }
+        list_tasks(session, after, opts.json)?
+        return 0
+    }
+    if args.len() >= 4 && args[2] == "--" {
+        let launch = opts.clone()
+        launch.key = args[1].clone()
+        for _ in 0..3 { let _ = args.try_remove(0) }
+        return launch_job(mut session, launch, [move args], .None, Redirects {}, true)?
+    }
+    let key = args[1]
     let action = if args.len() == 3 { args[2].clone() } else { "" }
-    let session = open_session(opts, false)?
     let job = inspect_request(session.home, session.who, key, action == "cancel")?
     if action == "out" || action == "err" {
         read_saved(session, opts, job, action)?
@@ -116,5 +136,5 @@ priv fn tasks(opts: Options, move args: Vec<str>) -> u8
     if action == "wait" && !opts.json && std.sys.Stdio.is_tty(1) {
         std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color()))?
     } else { emit_report(session.home, job, false, opts)? }
-    if action == "wait" { exit_status(job) } else { 0 }
+    if action == "wait" { waited_status(mut session, opts, job) } else { 0 }
 }

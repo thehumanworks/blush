@@ -39,7 +39,7 @@ priv fn scan_job_binding(text: str, mut scope: Bindings, mut at: u64, mut line: 
     }
     line.job_binding = .Some(JobBinding { name: move name, start, end })
     if at == text.len() { return .None }
-    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    if skip_gap(text, mut at) { return .None }
     let flag = at
     completion = .Some(Completion { stage: line.stages.len(), argument, start: flag })
     if at == text.len() { return .None }
@@ -53,7 +53,7 @@ priv fn scan_job_binding(text: str, mut scope: Bindings, mut at: u64, mut line: 
     if !line.files.input.is_empty() {
         return .Some(ParseDiagnostic { error: "keyed_file_input", start: flag, end: at, incomplete: false })
     }
-    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    let _ = skip_gap(text, mut at)
     if at > flag + 4 { completion = .Some(Completion { stage: line.stages.len(), argument, start: at }) }
     let values: Vec<str> = []
     let spans: Vec<WordSpan> = []
@@ -69,7 +69,7 @@ priv fn scan_job_binding(text: str, mut scope: Bindings, mut at: u64, mut line: 
         return bad_word("invalid_label", word)
     }
     if at < text.len() { completion = .None }
-    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    let _ = skip_gap(text, mut at)
     if at < text.len() {
         return .Some(ParseDiagnostic { error: "misplaced_background", start: at, end: text.len(), incomplete: false })
     }

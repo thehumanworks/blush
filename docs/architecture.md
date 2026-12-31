@@ -12,7 +12,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Local arguments and control flow | [bindings](../bindings.blood), [conditions](../conditionals.blood), [redirects](../redirect.blood) | [argument tests](../tests/bindings.py), [file tests](../tests/redirection.py), [chains](../tests/conditionals.py) |
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
-| Interactive Bash and attached agents | [session](../session.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
+| Shell entry and attached agents | [session](../session.blood), [native guests](../guest_session.blood), [preflight](../session_syntax.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
 | Checkouts and independent homes | [cells](../cells.blood), [commands](../cell_commands.blood), [Git](../cell_git.blood), [team](../team.blood) | [parallel edits and receipt provenance](../tests/cells.py), [live playbook](../playbooks/cells.md) |
 | Candidate composition | [cell fit](../cell_fit.blood), [Git operations](../cell_git.blood) | [combined changes](../tests/cell_fit.py), [live task](../playbooks/fit.md) |
 | Guest execution | [common preflight](../isolation/checkout.py), [namespaces](../box/launch.py), [VM transport](../vm/launch.py), [Apple boot](../vm/Boot.swift) | [real namespace drill](../box/check.py), [KVM and Apple VM drill](../vm/check.py) |
@@ -37,10 +37,35 @@ lets a second shell inspect, read or send a result without launching it again.
 ## Platform boundary
 
 The entry point selects a language before parsing. A terminal with no
-arguments enters Bash. The native editor, scripts and direct `-c` keep
-the Blush grammar. Neither engine reinterprets a failed line using the
-other. A program launched by `join` replaces the caller. Terminal
-ownership, job control and child status stay with that program.
+arguments, a named join and a cell prompt use native Blush by default.
+`BLUSH_SHELL=bash` selects managed Bash for all three. Explicit `blush bash`
+and `blush --native` select a language even with a different preference.
+Scripts and direct `-c` always use the native grammar. Neither engine
+reinterprets a failed line using the other.
+
+The [decision on the command surface](https://github.com/thehumanworks/blush/issues/110#issuecomment-8262643703)
+came down to a second agent's ability to recover a first agent's ordinary
+failed command once the code already passed. Native foreground jobs save
+that result without requiring the first agent to plan a handoff. They also
+save plaintext arguments and output, so startup explains recording, private
+execution and Bash entry. The prompt identifies the last foreground job
+and its exit code when space allows. A later conditional branch clears the
+previous receipt to avoid associating the wrong status with a job.
+
+Native commands have the same meaning with or without the optional `b`
+or `blush` prefix. Quote a program name to request a literal executable.
+Session transitions are standalone. The editor starts a child, lends it
+the terminal and waits. Neither the transition nor the line supplied to
+`bash -c` enters Blush history or the store. A quoted executable, a task
+or an explicitly recorded launch follows the ordinary job rules. Outer
+redirects, pipes and background markers on a session transition fail
+preflight. A direct CLI `join NAME -- PROGRAM` replaces the caller.
+
+Some command tools attach stdin, stdout and stderr to one PTY without
+giving it to the process as a controlling terminal. An explicit session
+can use those descriptors if all three identify the same device and
+none has job control. A stopped guest is then terminated. The ordinary
+`interact` and `fg` paths still require foreground ownership.
 
 Blush passes an in-memory startup file through a pipe to the managed Bash
 session. The file contains static shell functions and a descriptor number.
@@ -50,7 +75,7 @@ The Bash functions call Blush through its absolute path, which may point
 to a newer binary after an upgrade. Scripts supplied explicitly to
 `blush bash` receive their original argument bytes and Bash startup rules.
 
-The joined session passes a fixed `b` function in Bash's exported-function
+Native prompts and joined sessions pass a fixed `b` function in Bash's exported-function
 format. This also works through a non-shell agent launching a new Bash for
 each tool call. It reserves the name `b` in those Bash sessions. Profiles
 can override it, and some programs filter functions from the environment.
@@ -61,11 +86,20 @@ Standalone `blush bash -c` and script calls preserve the caller's functions.
 Each join holds a [process-owned read lock](https://man7.org/linux/man-pages/man2/fcntl_locking.2.html)
 on an empty file under `peers-v1`. The label is hex encoded for case-folding
 volumes. A lock survives exec and ends when the process exits, even if
-children retain a copy of the descriptor. An exec into `peers` checks its
-own descriptor because lock queries exclude the caller. Closing a descriptor
+children retain a copy of the descriptor. A prompt or an exec into `peers`
+checks its own descriptor before opening the path, because lock queries
+exclude the caller. Closing a descriptor
 for that file can remove presence early. No PID file, heartbeat or cleanup
 sweep determines liveness. Mail, receipts and permission to read the home
 are independent of presence.
+
+On an empty home the first prompt can establish a zero change cursor
+before any manifest exists. It arms a directory watch under the store
+lock and defers database creation. If a writer wins the lock in between,
+it reads forward from zero after arming. Startup with an existing store
+instead takes the current head under lock. When contention delayed that
+baseline the prompt warns of possibly missed changes. The first operation
+that opens the database still performs the full durability protocol.
 
 The wait set resolves local job identities, phases and mail under one
 store lock, including arguments after an already ready source. The

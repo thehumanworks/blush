@@ -44,6 +44,11 @@ int32_t blush_presence(const uint8_t *path, size_t len, int32_t join) {
             unsetenv(slots[i]);
         }
     }
+    // A native shell may list peers many times. Closing *any* descriptor
+    // on our own inode would release this process's POSIX record lock.
+    if (!join && lstat((const char *)path, &st) == 0 && S_ISREG(st.st_mode) &&
+        (presence_descriptor(-1, &st, "_BLUSH_SESSION_FD") >= 0 ||
+         presence_descriptor(-1, &st, "_BLUSH_TEAM_FD") >= 0)) return 1;
     int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (join ? O_RDONLY | O_CREAT : O_RDWR);
     int fd = TEMP_FAILURE_RETRY(open((const char *)path, flags, 0600));
     if (fd < 0) return !join && errno == ENOENT ? 0 : -1;
@@ -65,8 +70,7 @@ int32_t blush_presence(const uint8_t *path, size_t len, int32_t join) {
         if (!presence_token(value, sizeof value, fd, &st) || setenv(key, value, 1)) goto done;
         return 1;  // The session now holds this FD through exec.
     }
-    active = lock.l_type == F_RDLCK || presence_descriptor(fd, &st, "_BLUSH_SESSION_FD") >= 0 ||
-             presence_descriptor(fd, &st, "_BLUSH_TEAM_FD") >= 0;
+    active = lock.l_type == F_RDLCK;
 done:
     close(fd);
     return active;
@@ -113,6 +117,26 @@ static int session_source(const uint8_t *init, size_t size) {
     return source;
 }
 
+// Native prompts and joined agents use the same binding. Child shells may
+// filter functions. BLUSH always holds the absolute executable path.
+static int session_environment(const char *binary, const char *home, const char *who) {
+    static const char binding[] =
+        "() { if (( $# )); then \"$BLUSH\" \"$@\"; else \"$BLUSH\" home; fi; }";
+    if (setenv("BLUSH", binary, 1) ||
+        (*who && setenv("BASH_FUNC_b%%", binding, 1)) ||
+        (*home && setenv("BLUSH_HOME", home, 1)) ||
+        (*who && setenv("BLUSH_AS", who, 1))) return errno;
+    return 0;
+}
+
+int32_t blush_prepare(const uint8_t *words, size_t len) {
+    if (!words || !len || len > PTRDIFF_MAX) return EINVAL;
+    const uint8_t *end = words + len;
+    char *binary = word(&words, end), *home = word(&words, end), *who = word(&words, end);
+    if (!binary || *binary != '/' || !home || *home != '/' || !who || !*who || words != end) return EINVAL;
+    return session_environment(binary, home, who);
+}
+
 int32_t blush_replace(const uint8_t *words, size_t len, uint64_t argc, const uint8_t *init, size_t size) {
     if (!words || !len || len > PTRDIFF_MAX || !argc || argc > 65536) return EINVAL;
     const uint8_t *end = words + len;
@@ -125,16 +149,7 @@ int32_t blush_replace(const uint8_t *words, size_t len, uint64_t argc, const uin
     for (size_t i = 0; i < argc; i++)
         if (!(argv[i] = word(&words, end))) goto done;
     if (words != end || !*argv[0]) goto done;
-    // A joined agent often starts its own noninteractive Bash for each
-    // tool call. Use Bash's exported function format, even if exec goes
-    // through a non-shell process. All values cross as data, never as
-    // source. Programs that filter functions can exec BLUSH directly.
-    static const char binding[] =
-        "() { if (( $# )); then \"$BLUSH\" \"$@\"; else \"$BLUSH\" home; fi; }";
-    if (setenv("BLUSH", binary, 1) ||
-        (*who && setenv("BASH_FUNC_b%%", binding, 1)) ||
-        (*home && setenv("BLUSH_HOME", home, 1)) ||
-        (*who && setenv("BLUSH_AS", who, 1))) goto failed;
+    if (session_environment(binary, home, who)) goto failed;
     if (size) {
         if (argc != 1 || strcmp(argv[0], "bash")) goto done;
         // An inherited POSIX mode can select a different startup file.

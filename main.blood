@@ -8,7 +8,11 @@ priv struct Version { name: str = "blush", version: str = VERSION }
 priv const HELP: str = """
 Blush  •  a shell for coding agents
 
-  blush                                     interactive Bash with Blush commands via b
+  Native Blush     task build -- make   ·   task build wait   ·   task build err
+  Managed Bash     b task build -- make   ·   b task build wait   ·   b task build err
+  Direct argv      use the absolute value of BLUSH as the executable, followed by tasks
+
+  blush                                     native prompt with live jobs and mail
   blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
   blush cell new NAME [--head]              start an independent checkout from HEAD
   blush cell fit NEW A B [C...]             combine tracked changes at their shared base
@@ -23,8 +27,8 @@ Blush  •  a shell for coding agents
   blush await MS task:KEY:err:OFFSET job:ID:out:OFFSET mail   read a window and resume with next
   blush batch NAME [--jobs N] FILE           run or resume a JSON array of {key, argv} checks
   blush %41.err                              read a saved stream. Use %41 to inspect the job
-  blush bash [ARG...]                       pass a script or -c program to Bash
-  blush --native                            native editor, %names and live notices
+  blush bash [ARG...]                       enter Bash or pass through scripts and -c
+  blush --native                            choose native even with BLUSH_SHELL=bash
   blush [options] run -- PROGRAM ARG...     literal arguments
   blush records [each|get|where|at|match|count]   filter JSON Lines on stdin
   blush records git-status                  decode git status --porcelain=v1 -z
@@ -73,13 +77,18 @@ Options before the command
   --timeout-ms N    stop the pipeline after N milliseconds
   --private         foreground only, keep no record
 
+Native Blush runs programs directly, one line per prompt. Jobs save arguments
+and output in plaintext. The prompt shows %job and [exit code]. In pipelines
+the rightmost failure wins, except upstream SIGPIPE. For Bash syntax enter bash.
+Use b --private run -- PROGRAM for a single unrecorded foreground program.
+Quote a program name like 'task' to run the executable on PATH.
+Set BLUSH_SHELL=bash for Bash on entry. Use exit to leave the current shell.
 In Bash, try b task tests -- make test, b task tests wait and b task tests err.
 Joined Bash tools inherit b. If functions are filtered, use "$$BLUSH" tasks.
 Ordinary Bash commands are unrecorded. Use b --json run -- PROGRAM for a receipt.
 In the native editor or with -c, %41 inspects job 41. Pipe out.ref (%41.out)
 or err.ref (%41.err) to a command or directly to @lin in this home.
-BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.
-Jobs save arguments and output in plaintext by default.\n
+BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.\n
 """
 
 priv fn valid_label(value: str) -> bool {
@@ -181,10 +190,17 @@ priv struct Guidance { error: str, hint: str }
 
 priv fn guidance(error: str) -> str {
     match error {
+        "invalid_shell" => "Set BLUSH_SHELL to native or bash. You can also choose explicitly with blush --native or blush bash.",
+        "bash_syntax" | "unsupported_syntax" | "unsupported_descriptor" => "In native Blush, enter bash or use bash -c 'COMMAND' for unrecorded Bash. Quote a program name to run it literally. For private argv use b --private run -- PROGRAM.",
+        "undefined_variable" => "Native variables come from let. For Bash variables or environment expansion enter bash or use bash -c 'COMMAND'.",
+        "dynamic_command" => "Use literal command and program names. Pass variables as data after the name.",
+        "guest_standalone" => "This command changes sessions without recording input. Put redirects and pipes inside a quoted bash -c program or use task KEY -- bash -c PROGRAM for a durable job.",
+        "native_prefix" => "In native Blush, try task, peers or bash. The optional b and blush prefixes name Blush commands. To run a program from PATH, quote its name.",
+        "native_option" => "Put Blush options after b or blush. Use b --private run -- PROGRAM for an unrecorded command or b --json tasks for structured results.",
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
-        "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
+        "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Use task KEY [wait|out|err|cancel] or tasks. In Bash use b task KEY -- PROGRAM or \"$$BLUSH\" tasks.",
         "await_usage" => "Use await TIMEOUT_MS with up to 20 sources. Try await 30000 team:review task:build:err:0 job:7 or see help await.",
         "no_attachment" => "No matching attachment. Read the message first. Use out or err for a stream, stderr for a stage.",
         "reference_usage" => "Pass one numeric job reference such as %41, %41.out or %41.err. For named work use task KEY err.",
@@ -222,7 +238,7 @@ priv fn guidance(error: str) -> str {
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         "store_error: Error.Io" => "Check free space and access to BLUSH_HOME. First use needs readable parent directories on a local filesystem that can sync them. Retry a lost launch with the original key.",
         "commit_unknown" => "The write may have landed. Inspect the original key, batch or message ID before retrying. Never submit replacement work automatically.",
-        "request_not_found" => "No job found for this key yet. Check BLUSH_HOME and BLUSH_AS. A concurrent submission may still arrive.",
+        "request_not_found" => "Task names belong to one identity in one home. Rejoin with the same BLUSH_HOME and BLUSH_AS, or inspect the job number in that home. A concurrent submission may still arrive.",
         "missing_request_key" => "Use make test & %tests --id ci42.tests with a distinct key for each intended launch.",
         "script_request_id" => "A script can have several effects. Put --id on each retryable launch inside it, as in make test & %tests --id $$1.tests. See help --id.",
         "keyed_file_input" => "A file can change across retries. Pipe a saved stream into the keyed command instead.",
@@ -231,7 +247,7 @@ priv fn guidance(error: str) -> str {
         "redirected_source" => "The job redirected stdout to a file. Its stdout capture cannot supply these bytes.",
         "binary_terminal" => "records paths0 writes binary data. Pipe it to a NUL-aware reader or redirect stdout to a file.",
         "unknown_operation" => "Run help records for the operation list, or help records where for one example.",
-        "unknown_command" => "List commands with describe. For a filter use help records OPERATION.",
+        "unknown_command" => "List commands with describe or b describe in Bash. For a filter use help records OPERATION.",
         "expected_json_filter" => "jobs produces JSON. Use records each, or records at /jobs then records each for history.",
         "no_failure_stage" => "This job has no attributed failure. Check phase, outcome.reason and failure_stage with inspect JOB or inspect --id KEY.",
         "stage_not_started" => "This stage never started. For a launch error, inspect the job and read err.ref for the shell diagnostic. This combined log may include other programs' stderr.",
@@ -266,6 +282,7 @@ priv struct Options {
 priv struct Session {
     home: str, who: str, cwd: Option<str>, interactive: bool, locals: Bindings,
     suspended: bool = false, failure: ScriptFailure = ScriptFailure {},
+    receipt: Option<u64> = .None,
 }
 
 priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
@@ -356,7 +373,7 @@ priv fn cli(move args: Vec<str>) -> u8
     }
     let terminal = (args.is_empty() || args[0] == "--native" || args[0] == "join" || args[0] == "bash") &&
                    std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
-    if (args.is_empty() && terminal && !opts.json && !opts.ephemeral) ||
+    if (args.is_empty() && terminal && !opts.json && !opts.ephemeral && !native_prompt()?) ||
         (!args.is_empty() && (args[0] == "join" || args[0] == "bash")) {
         return session_command(opts, move args, terminal)?
     }
@@ -415,11 +432,15 @@ priv fn cli(move args: Vec<str>) -> u8
         let line = move parsed.line
         if line.stages.is_empty() { return 0 }
         check_path_output(line, opts)?
+        if cli_entry(line) {
+            let session = Session { home: "", who: "", cwd: current_directory(), interactive: false, locals: empty_bindings() }
+            return execute_line(mut session, opts, line)?
+        }
         if !line.words[0][0].quoted && terminal_command(line.stages[0][0]) {
-            return attached(current_directory(), false, opts, line.stages[0])?.status
+            return attached(current_directory(), false, line_options(opts, line), line.stages[0])?.status
         }
         if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
-            args = line.stages[0].clone()
+            return discover_cli(line_options(opts, line), line.stages[0])?
         } else {
             let session = open_session(opts, false)?
             return execute_line(mut session, opts, line)?
@@ -430,7 +451,10 @@ priv fn cli(move args: Vec<str>) -> u8
     }
     if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
     if !interactive && args[0] == "script" { return run_script(opts, args)? }
-    if !interactive && (args[0] == "task" || args[0] == "tasks") { return tasks(opts, move args)? }
+    if !interactive && (args[0] == "task" || args[0] == "tasks") {
+        check_task_mode(args, opts)?
+        check_task_args(args)?
+    }
     if !interactive && job_declaration(args) {
         fail Problem { error: "job_name_scope" }
     }

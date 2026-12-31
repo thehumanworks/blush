@@ -132,15 +132,27 @@ priv fn erase_prompt(mut frame: PromptFrame, ansi: bool, cols: u64) -> str requi
 }
 
 priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols: u64, rows: u64,
-               action: EditAction, mut previous: PromptFrame) -> str requires cols > 0 && rows > 0 {
-    let mark = if cols <= 3 { "" } else if status == 0 || cols < 20 { "❯ " } else { "[$status] ❯ " }
-    let path = if cols < 6 { "" } else if std.text.str_width(cwd) + 1 <= cols / 2 {
+               action: EditAction, mut previous: PromptFrame, badge: str = "", who: str = "", receipt: bool = false) -> str
+               requires cols > 0 && rows > 0 {
+    let mark = if cols <= 3 { "" } else if (status == 0 && !receipt) || cols < 20 { "❯ " } else { "[$status] ❯ " }
+    // Prefer the recording boundary and identity to a truncated directory.
+    // Leave room for the mark and the first input cluster on small screens.
+    let limit = cols / 2
+    let label = ""
+    if !badge.is_empty() && cols >= 20 {
+        label = if std.text.str_width(badge) + 1 <= limit { "$badge " } else { "native " }
+        if std.text.str_width(label) + who.len() + 2 <= limit && cwd != "[directory unavailable]" {
+            label.push("@$who ")
+        }
+    }
+    let room = limit - std.text.str_width(label)
+    let path = if cols < 6 { "" } else if std.text.str_width(cwd) + 1 <= room {
         "$cwd "
-    } else if std.path.file_name_view(cwd) is .Some(name) && std.text.str_width(name) + 3 <= cols / 2 {
+    } else if std.path.file_name_view(cwd) is .Some(name) && std.text.str_width(name) + 3 <= room {
         "…/$name "
     } else { "" }
     let path_width = std.text.str_width(path)
-    let prefix = path_width + std.text.str_width(mark)
+    let prefix = std.text.str_width(label) + path_width + std.text.str_width(mark)
     let finish = action is .Submit | .Cancel | .Reject | .Eof
     let layout = layout_prompt(edit.text, edit.cursor, prefix, cols, finish)
     let count = layout.lines.len()
@@ -165,6 +177,11 @@ priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols
         out = erase_prompt(mut previous, ansi, cols)
     }
     if top == 0 {
+        if !label.is_empty() {
+            if color { out.push(RED) }
+            out.push(label)
+            if color { out.push(RESET) }
+        }
         out.push(path)
         if color { out.push(RED) }
         out.push(mark)
@@ -190,7 +207,7 @@ priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols
                 frame.row = last
                 frame.col = frame.widths[last] + layout.col
             }
-            if !finish && i == 0 && path.len() != path_width { note_wide(mut frame, path, 0) }
+            if !finish && i == 0 && path.len() != path_width { note_wide(mut frame, path, std.text.str_width(label)) }
             if !finish && line.wide {
                 let offset = if i == 0 { prefix } else { frame.widths[last] }
                 note_wide(mut frame, edit.text[line.start..stop], offset)

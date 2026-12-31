@@ -7,7 +7,7 @@ priv fn terminal_command(name: str) -> bool { name == "interact" || name == "fg"
 @derive(Copy)
 priv struct TerminalExit { status: u8, suspended: bool = false }
 
-priv fn attached(directory: Option<str>, prompt: bool, opts: Options, args: Vec<str>) -> TerminalExit
+priv fn attached(directory: Option<str>, prompt: bool, opts: Options, args: Vec<str>, guest: bool = false) -> TerminalExit
     needs { Native, std.sys.Stdio } fails { Problem } {
     if opts.json || opts.timeout != 0 || !opts.key.is_empty() { fail Problem { error: "terminal_options" } }
     let result: i32 = 0
@@ -27,7 +27,7 @@ priv fn attached(directory: Option<str>, prompt: bool, opts: Options, args: Vec<
             data.push_str(args[i])
             data.push_byte(0)
         }
-        result = Native.attach_terminal(data.view_of(), args.len() - start)
+        result = Native.attach_terminal(data.view_of(), args.len() - start, if guest { 1i32 } else { 0i32 })
     }
     // Linux adapter returns -errno, exit code, 256 + signal or 512 + stop signal.
     if result == -25 { fail Problem { error: "terminal_required" } }

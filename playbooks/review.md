@@ -1,6 +1,6 @@
 # Review a failure from a peer
 
-Use your command tool's persistent PTY mode to open `"$BLUSH"`. Keep
+Use your command tool's persistent PTY mode to open `"$BLUSH" bash`. Keep
 that interactive shell open across inputs and use its `b` command.
 An agent called @build will send you message `failure`. Use `b await` to
 wait for incoming mail. Inspect the attachment without rerunning the command

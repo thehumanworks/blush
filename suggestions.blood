@@ -20,8 +20,9 @@ priv fn offer(mut result: Suggestions, value: str, kind: str, summary: str) {
     result.items.push(Suggestion { value: value.clone(), kind: kind.clone(), summary: summary.clone() })
 }
 
-priv fn suggest_choices(mut result: Suggestions, arg: ArgumentSpec, prefix: str) {
+priv fn suggest_choices(mut result: Suggestions, arg: ArgumentSpec, prefix: str, json_cell: bool = false) {
     for choice in arg.choices {
+        if json_cell && choice != "new" && choice != "fit" && choice != "list" && choice != "show" { continue }
         if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
     }
     for hint in arg.hints {
@@ -68,8 +69,32 @@ priv fn suggest_files(mut result: Suggestions, cwd: Option<str>, prefix: str, di
     }
 }
 
+// A missing home simply has no candidates. Tab must not initialize a store.
+priv fn has_index(home: str) -> bool needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if home.is_empty() { return false }
+    if !std.path.is_abs(home) { fail Problem { error: "absolute_home_required" } }
+    if !std.sys.Fs.exists(std.path.join(home, "mail-v1/CURRENT"))? { return false }
+    ensure_home(home)?
+    true
+}
+
+priv fn suggest_keys(mut result: Suggestions, session: Session, prefix: str, tagged: bool = false)
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    if tagged && !prefix.starts_with("task:") && !"task:".starts_with(prefix) { return }
+    let start = if tagged { std.num.min("task:".len(), prefix.len()) } else { 0u64 }
+    if start < prefix.len() && !valid_label(prefix[start..]) { return }
+    if !has_index(session.home)? { return }
+    let store = connect_store(session.home)?
+    defer release_store(move store)
+    task_keys(store.db, session.who, prefix[start..]) { key =>
+        if tagged { offer(mut result, "task:$key", "task", "request key") }
+        else { offer(mut result, key, "task", "request key") }
+        !result.more
+    }?
+}
+
 // Query only the bounded indexes, never job reconciliation, message bodies or
-// arbitrary executable metadata. A missing home simply has no local candidates.
+// arbitrary executable metadata.
 priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str, names_only: bool = false)
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if result.expected != "message" && (prefix.is_empty() || prefix == "%" || named_job(prefix)) {
@@ -95,10 +120,7 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str, 
     }
     // The shared recent and live indexes have no owner. Keep invocation
     // completion local to the prompt without opening private job plans.
-    if names_only || session.home.is_empty() { return }
-    if !std.path.is_abs(session.home) { fail Problem { error: "absolute_home_required" } }
-    if !std.sys.Fs.exists(std.path.join(session.home, "mail-v1/CURRENT"))? { return }
-    ensure_home(session.home)?
+    if names_only || !has_index(session.home)? { return }
     let store = connect_store(session.home)?
     defer release_store(move store)
     if result.expected == "message" {
@@ -247,6 +269,60 @@ priv fn git_change_fields(line: CommandLine, stage: u64) -> bool {
     false
 }
 
+// A cell name belongs to the team. A filename in this checkout cannot
+// stand in for one, or for a program argument in the other checkout.
+priv fn suggest_cell(mut result: Suggestions, args: Vec<str>, prefix: str) {
+    let at = result.argument
+    let action = args[1]
+    result.expected = "end of command"
+    if at == 2 && action != "list" {
+        result.expected = if action == "new" || action == "fit" { "new cell" } else { "cell" }
+    } else if action == "fit" && at < FIT_LIMIT + 3 {
+        result.expected = "cell"
+    } else if action == "new" && at == 3 {
+        result.expected = "option"
+        if "--head".starts_with(prefix) { offer(mut result, "--head", "option", "use committed HEAD") }
+    } else if action == "enter" || action == "box" || action == "vm" {
+        if at == 3 || (at == 4 && args[3] == "--offline") {
+            result.expected = "option"
+            if at == 3 && action != "enter" && "--offline".starts_with(prefix) {
+                offer(mut result, "--offline", "option", "disable guest networking")
+            }
+            if "--".starts_with(prefix) { offer(mut result, "--", "option", "run a program in the cell") }
+        } else { result.expected = "argument" }
+    }
+}
+
+// Team mail shares the local mail syntax. Only a copied job is resolved
+// in the current home. Never suggest a local inbox ID for a team message.
+priv fn suggest_team(mut result: Suggestions, session: Session, action: str, prefix: str, local: bool)
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    let at = result.argument
+    result.expected = "end of command"
+    if action == "await" {
+        if at == 2 { result.expected = "timeout_ms" }
+        else if at < MAX_LIVE_JOBS + 3 {
+            result.expected = "source"
+            if "mail".starts_with(prefix) { offer(mut result, "mail", "choice", "oldest pending team message") }
+        }
+        return
+    }
+    if action == "send-output" && at == 5 {
+        result.expected = "stream"
+        suggest_choices(mut result, OUTPUT_STREAM, prefix)
+        return
+    }
+    let name = if action == "send-output" { "send-stderr" } else { action }
+    for spec in COMMANDS {
+        if name != spec.name || at - 2 >= spec.arguments.len() { continue }
+        let arg = spec.arguments[at - 2]
+        result.expected = arg.name.clone()
+        if local && arg.name == "job" { suggest_keys(mut result, session, prefix, true)? }
+        else { suggest_choices(mut result, arg, prefix) }
+        return
+    }
+}
+
 priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Suggestions
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if cursor > text.len() || !text.is_char_boundary(cursor) { fail Problem { error: "invalid_cursor" } }
@@ -311,7 +387,11 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     let name = ""
     if slot.stage < line.stages.len() {
         let stage = line.stages[slot.stage]
-        if slot.argument < stage.len() { prefix = stage[slot.argument].clone() }
+        // A bare b or blush inserts a synthetic home command for execution.
+        // Its span is the bridge word, before the empty completion slot.
+        if slot.argument < stage.len() && line.words[slot.stage][slot.argument].start == slot.start {
+            prefix = stage[slot.argument].clone()
+        }
         if !stage.is_empty() { name = stage[0].clone() }
     }
     if prefix != std.text.escape_term_hazards(prefix) { fail Problem { error: "unsafe_completion" } }
@@ -338,7 +418,11 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             suggest_files(mut result, session.cwd, prefix, false)?
         } else {
             for spec in COMMANDS {
-                if spec.kind == "cli" || (slot.stage > 0 && spec.kind == "builtin") { continue }
+                if slot.stage == 0 && line.bridge is .Some(flags) {
+                    if spec.kind == "external" { continue }
+                    if flags.rows && spec.name != "task" && spec.name != "wait" && spec.name != "inspect" &&
+                       spec.name != "run" && spec.name != "-c" { continue }
+                } else if spec.kind == "cli" || (slot.stage > 0 && spec.kind == "builtin") { continue }
                 if branch > 0 && (spec.name == "let" || spec.name == "exit") { continue }
                 if spec.name.starts_with(prefix) { offer(mut result, spec.name, spec.kind, spec.summary) }
             }
@@ -385,6 +469,17 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             return result
         }
         let arg = positional[std.num.min(index, last)]
+        if (name == "cell" || name == "team") && slot.argument > 1 {
+            let args = line.stages[slot.stage]
+            if !positional[0].choices.contains(args[1]) { return result }
+            if name == "cell" { suggest_cell(mut result, args, prefix) }
+            else { suggest_team(mut result, session, args[1], prefix, local)? }
+            return result
+        }
+        if name == "task" && slot.argument > 2 && line.stages[slot.stage][2] != "--" {
+            result.expected = "end of command"
+            return result
+        }
         if name == "records" && slot.argument == 2 {
             let pointer = pointer_op(line.stages[slot.stage][1])
             result.expected = if pointer { "pointer" } else { "field" }
@@ -397,6 +492,10 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             return result
         }
         result.expected = arg.name.clone()
+        if name == "task" && slot.argument == 2 && line.bridge is .Some(flags) && flags.rows {
+            if "wait".starts_with(prefix) { offer(mut result, "wait", "choice", "action") }
+            return result
+        }
         // Replacing the whole token would strip quoting and could turn
         // a literal into an instruction to wait for or cancel a named job.
         if quoted_operand && (arg.name == "job" || arg.name == "before") { return result }
@@ -442,9 +541,14 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                 if op.operation.starts_with(prefix) { offer(mut result, op.operation, "choice", op.summary) }
             }
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
-            suggest_choices(mut result, arg, prefix)
+            suggest_choices(mut result, arg, prefix, name == "cell" && line.bridge is .Some(flags) && flags.json)
         } else if local {
-            if arg.name == "job" || arg.name == "before" || arg.name == "message" {
+            if (name == "task" || name == "tasks") && slot.argument == 1 {
+                suggest_keys(mut result, session, prefix)?
+            } else if prefix.starts_with("task:") && ((name == "await" && arg.name == "source" &&
+                       slot.argument < MAX_LIVE_JOBS + 2) || (name == "send-stderr" && arg.name == "job")) {
+                suggest_keys(mut result, session, prefix, true)?
+            } else if arg.name == "job" || arg.name == "before" || arg.name == "message" {
                 suggest_records(mut result, session, prefix, name == "invocation")?
             }
             else if arg.name == "directory" || arg.name == "arg" { suggest_files(mut result, session.cwd, prefix, arg.name == "directory")? }

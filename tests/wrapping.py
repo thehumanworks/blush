@@ -64,6 +64,13 @@ def expect_screen(rows, cursor):
         x, y, history = map(int, coordinates.split())
         position = x, y + history
         actual = screen.rstrip("\n").splitlines()
+        # Keep the full editor scrollback in the comparison, independently
+        # of how tmux reflows the two startup lines above the first prompt.
+        if actual and actual[0].startswith("Blush native"):
+            start = next((i for i, row in enumerate(actual) if row.startswith("❯")), len(actual))
+            if "plaintext" in "".join(actual[:start]):
+                actual = actual[start:]
+                position = x, y + history - start
         if actual == rows and position == cursor:
             return
         if time.monotonic() >= deadline:

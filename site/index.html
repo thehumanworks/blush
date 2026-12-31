@@ -151,7 +151,7 @@ cd blush</code></pre>
 ./blush --version</code></pre>
         </div>
       </div>
-      <p>Run <code>./blush join dev</code> to enter the Bash prompt. <code>b</code> shows your jobs and inbox. Try <a href="#cells">two independent agents</a> or follow the command-line example below from your usual shell. For a persistent install or a portable archive, see <a href="#installation">Installation</a>.</p>
+      <p>Run <code>./blush join dev</code> for the <a href="#shell">native prompt</a>. Run programs directly, one line at a time. <code>home</code> shows your jobs and inbox. Try <a href="#cells">two independent agents</a> or follow the command-line example below from your usual shell. For a persistent install or a portable archive, see <a href="#installation">Installation</a>.</p>
 
       <h3 id="first-job">Start a job</h3>
       <p>Use a fresh temporary directory for the job store. The first job in this empty home gets ID <code>1</code>. A detached job receives EOF on stdin and keeps running after the submitting process exits.</p>
@@ -210,8 +210,20 @@ export PATH="$profile/bin:$PATH"</code></pre>
 
     <section id="shell">
       <h2>Interactive shell</h2>
-      <p>On <a href="https://github.com/thehumanworks/blush#live-inside-blush">main</a>, open <code>./blush join ada</code> or just <code>./blush</code>. Bash runs your commands. Type <code>b</code> for a summary, <code>b help</code> for discovery or <code>b task</code> to give work a durable name. The earlier rc.6 build opens the <a href="#native">native editor</a> instead.</p>
-      <pre data-label="Inside Blush · main"><code>checks=(one two)
+      <p>Open <code>./blush join ada</code> or <code>./blush</code>. The <strong>native</strong> prompt runs ordinary programs directly. Enter one line at a time. Blush saves arguments and output in plaintext. The next prompt shows the job number and exit code. A different agent can inspect the original failure after you fix it.</p>
+      <pre data-label="Native Blush · one line at a time"><code>task unit.1 -- make test
+task lint.1 -- make lint
+await 30000 task:unit.1 task:lint.1 mail
+tasks
+task unit.1 wait
+task unit.1 err | tail -n 20</code></pre>
+      <p>Rejoin the same home and identity to use a task key. Job numbers belong to the home. For example, if <code>%41</code> failed, inspect it with <code>%41</code> or read <code>%41.err</code>. Type <code>peers</code> to find another session. Press Tab to discover commands, local task keys and references.</p>
+      <p>For an unrecorded foreground program use <code>b --private run -- PROGRAM</code>. To select a program whose name is also a Blush command, quote it as in <code>'task' build</code>. This is an ordinary <em>recorded</em> program.</p>
+
+      <h3 id="bash">Bring a Bash program</h3>
+      <p>Enter <code>bash</code> or <code>b bash</code> for persistent Bash in the same directory, home and identity. Use <code>exit</code> to return. For one unrecorded command, try <code>bash -c 'printf "%s\n" *.py'</code> and keep Bash pipes and redirects inside the quotes. For a saved Bash task, use <code>task KEY -- bash -c 'COMMAND'</code>.</p>
+      <p>Open <code>./blush bash</code> to start there, or set <code>BLUSH_SHELL=bash</code> for all new terminals, named joins and cell prompts. Inside Bash, <code>b</code> opens your home and <code>b help</code> lists commands. Bash keeps its variables, functions and job control. A tool PTY without a controlling terminal can still use Blush tasks.</p>
+      <pre data-label="Managed Bash"><code>checks=(one two)
 for check in "${checks[@]}"; do
     b task "demo.$check" -- printf '%s\n' "$check"
 done
@@ -221,8 +233,8 @@ b task demo.two out | tr a-z A-Z</code></pre>
       <p>Leave with <code>exit</code>. Join as <code>ada</code> again in the same home and run <code>b task demo.two out</code> to recover the result. To repeat the work after an edit, choose a new key. Ordinary Bash commands and Bash background jobs stay outside Blush’s job store.</p>
       <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. Its Bash tools inherit <code>b</code>. Tools that drop functions can call <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush bash -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
       <h3 id="batch">Resume parallel checks</h3>
-      <p>In a Git checkout, keep a plan of literal arguments. Run up to four independent commands at a time. Each accepted item gets a durable job number.</p>
-      <pre data-label="Inside Blush · main"><code>cat &gt; checks.json &lt;&lt;'EOF'
+      <p>In a Git checkout, enter <code>bash</code> to write the plan below. Run up to four independent commands at a time. Each accepted item gets a durable job number.</p>
+      <pre data-label="Managed Bash"><code>cat &gt; checks.json &lt;&lt;'EOF'
 [
   {"key":"diff","argv":["git","diff","--check"]},
   {"key":"status","argv":["git","status","--short"]},
@@ -240,12 +252,12 @@ b batch review.1 --jobs 2 checks.json</code></pre>
       <p>Wake on bytes from several jobs at once. Decode <code>output.base64</code> and check the <a href="#streams">window state</a>. Save the outer <code>next</code> array after handling the result. Pass those arguments after the next timeout in the same home and identity. Unfinished streams move to the back with their new offsets. A quiet timeout preserves the list. Stop on <code>[]</code> because an empty invocation waits for mail.</p>
       <p>Inside a <a href="#cells">cell</a>, include <code>team:review.1</code> to wait for a teammate alongside your local tasks. Use <code>b team read review.1</code> for that delivery. <code>mail:review.1</code> can identify a different message in your cell’s own inbox.</p>
       <h3 id="native">Native editor</h3>
-      <p>On main run <code>./blush --native</code>. On the pinned rc.6 build run <code>./blush</code>. Examples labeled “Blush prompt” use this editor. Try these lines one at a time. The first line names a job that deliberately exits 17. The name <code>%tests</code> still identifies that job if another terminal starts work.</p>
+      <p>The native editor is the default. Choose it explicitly with <code>./blush --native</code>. Examples labeled “Blush prompt” use this editor. Try these lines one at a time. The first line names a job that deliberately exits 17. The name <code>%tests</code> still identifies that job if another terminal starts work.</p>
       <pre data-label="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp; %tests
 jobs
 wait %tests
 %tests.err | tail -n 10</code></pre>
-      <p>Tab completes commands, paths and local job references. Use the arrow keys to edit or revisit up to 100 in-memory entries. Ctrl-C interrupts a foreground command. Ctrl-D on an empty line or <code>exit</code> leaves the prompt. Background jobs continue.</p>
+      <p>Tab completes commands, paths, local task keys and job references. Use the arrow keys to edit or revisit up to 100 in-memory entries. Ctrl-C interrupts a foreground command. Ctrl-D on an empty line or <code>exit</code> leaves the prompt. Background jobs continue.</p>
 
       <h3 id="pipes">Pipes and conditions</h3>
       <p>A pipeline connects up to 32 programs with byte pipes. Blush saves the last stage’s stdout and the combined stderr. The rightmost failure determines the status, ignoring an upstream SIGPIPE from an early reader. Foreground SIGINT takes priority.</p>
@@ -463,38 +475,37 @@ END</code></pre>
 
     <section id="cells">
       <h2>Parallel cells</h2>
-      <p>Two agents can edit the same file and both call their task <code>verify</code>. Each cell keeps its own checkout, task keys and output. Start Blush in a trusted Git project. Use a clean tree or add <code>--head</code> to use only committed content.</p>
-      <pre data-label="First Blush terminal"><code>b cell new build
-b cell new review
-b cell enter build</code></pre>
+      <p>Two agents can edit the same file and both call their task <code>verify</code>. Each cell keeps its own checkout, task keys and output. Start native Blush in a trusted Git project. Enter each line separately. Use a clean tree or add <code>--head</code> to use only committed content.</p>
+      <pre data-label="First Blush terminal"><code>cell new build
+cell new review
+cell enter build</code></pre>
       <p>At the <code>@build</code> prompt, run a check that deliberately exits 17. Send just the first stage’s stderr to the other cell.</p>
-      <pre data-label="Inside build"><code>b task verify -- bash -c 'echo private; echo mismatch &gt;&amp;2; exit 17'
-b task verify wait
-b stderr --id verify failure
-b team send-stderr @review case.1 task:verify failure</code></pre>
+      <pre data-label="Inside build"><code>task verify -- bash -c 'echo private; echo mismatch &gt;&amp;2; exit 17'
+task verify wait
+stderr --id verify failure
+team send-stderr @review case.1 task:verify failure</code></pre>
       <p>Open Blush in a second terminal with the same parent home. A message sent before you join is still there.</p>
-      <pre data-label="Second Blush terminal"><code>b cell enter review</code></pre>
-      <pre data-label="Inside review"><code>b team peers
-b team await 30000 mail:case.1
-b team read case.1
-b team reply case.1 confirmed.1 '{"confirmed":true}'</code></pre>
-      <p>Back in the first cell, use <code>b team read confirmed.1</code> and <code>b team ack confirmed.1</code>. Check <code>b task verify out</code> for the original stdout. You can leave and re-enter either cell by name.</p>
+      <pre data-label="Second Blush terminal"><code>cell enter review</code></pre>
+      <pre data-label="Inside review"><code>team peers
+team await 30000 mail:case.1
+team read case.1
+team reply case.1 confirmed.1 '{"confirmed":true}'</code></pre>
+      <p>Back in the first cell, use <code>team read confirmed.1</code> and <code>team ack confirmed.1</code>. Check <code>task verify out</code> for the original stdout. You can leave and re-enter either cell by name.</p>
       <h3 id="team-output">Pass a result across cells</h3>
       <p>A native reference like <code>%1.out | @review</code> stays in the current home. For another cell, send a complete stream of up to 12,000 bytes. Its copy survives the original log’s expiry. A larger or incomplete stream fails before delivery.</p>
-      <pre data-label="Inside build"><code>b task price -- printf '90\n'
-b task price wait
-b team send-output @review price.1 task:price out</code></pre>
-      <pre data-label="Inside review"><code>b team await 30000 mail:price.1
-b team read price.1 out &gt; price.txt
-b team ack price.1</code></pre>
+      <pre data-label="Inside build"><code>task price -- printf '90\n'
+task price wait
+team send-output @review price.1 task:price out</code></pre>
+      <pre data-label="Inside review"><code>team await 30000 mail:price.1
+bash -c 'b team read price.1 out &gt; price.txt'
+team ack price.1</code></pre>
       <h3 id="cell-fit">Test changes together</h3>
       <p>Two agents can both pass their own tests and still break the build together. Pause the writers and stage new files. Combine the tracked edits in a fresh cell at the shared starting commit.</p>
-      <pre data-label="From the parent shell"><code>b cell fit candidate build review &amp;&amp;
-b cell enter candidate -- make test</code></pre>
+      <pre data-label="From the parent shell"><code>cell fit candidate build review &amp;&amp; cell enter candidate -- make test</code></pre>
       <p>Git combines the inputs in order. A conflict reports the input and paths and publishes no candidate. On success, <code>b --json cell show candidate</code> includes the initial Git tree IDs. Both agents keep their original files and tasks.</p>
       <h3 id="run-in-cell">Start an installed agent</h3>
       <pre data-label="From your usual shell"><code>./blush cell enter build -- codex</code></pre>
-      <p>The client inherits <code>BLUSH</code>, <code>BLUSH_AS</code>, the cell home and the team home. It can call <code>"$BLUSH" --json team inbox</code> from any directory. Use <code>b cell show build</code> and <code>b cell diff build</code> to review changes. Stage new files first. Exported patches are checked against the base. Your source stays untouched.</p>
+      <p>The client inherits <code>BLUSH</code>, <code>BLUSH_AS</code>, the cell home and the team home. It can call <code>"$BLUSH" --json team inbox</code> from any directory. Use <code>cell show build</code> and <code>cell diff build</code> to review changes. Stage new files first. Exported patches are checked against the base. Your source stays untouched.</p>
       <h3 id="cell-boundaries">Choose the execution boundary</h3>
       <p>Ordinary cells run with the same host access as your user. The optional launchers give a command a separate process tree and filesystem. Both have <strong>open networking by default</strong>. Add <code>--offline</code> after the cell name to disconnect the guest from the host network.</p>
       <dl>

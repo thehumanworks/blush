@@ -35,6 +35,14 @@ priv fn note_outcome(mut failure: ScriptFailure, result: Outcome) {
     if !hint.is_empty() { failure.hint = .Some(move hint) }
 }
 
+priv fn waited_status(mut session: Session, opts: Options, job: Job) -> u8 {
+    if opts.script_errors {
+        session.failure.job = .Some(job.id)
+        if job.outcome is .Some(outcome) { note_outcome(mut session.failure, outcome) }
+    }
+    exit_status(job)
+}
+
 priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut position: u64) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {

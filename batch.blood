@@ -79,7 +79,6 @@ priv fn batch_items(bytes: [u8]) -> Vec<BatchItem> fails { Problem } {
 
 priv fn read_batch_plan(path: str, limit: u64, timeout: u64) -> BatchPlan
     needs { std.sys.Fs, std.sys.Stdio, Native } fails { std.sys.IoError, Problem } {
-    if limit == 0 || limit > WORKERS { fail Problem { error: "batch_limit" } }
     let bytes = if path == "-" { read_script_input(BATCH_BYTES) catch {
         Problem { error: "script_too_large" } => fail Problem { error: "batch_too_large" },
         _ => ?,

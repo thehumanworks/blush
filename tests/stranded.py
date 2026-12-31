@@ -38,7 +38,7 @@ def prompt():
         data = b""
         for expected, keys in [("[directory unavailable] ❯ ", b"interact true\r"),
                                ("no_working_directory", b""), ("[1] ❯ ", b"cd /\r"),
-                               ("\r/ ❯ ", b"\x04"), ("\r\n", b"")]:
+                               ("@builder / ❯ ", b"\x04"), ("\r\n", b"")]:
             while expected.encode() not in data:
                 assert select.select([master], [], [], 5)[0], (expected, data)
                 data += os.read(master, 4096)

@@ -8,8 +8,10 @@ evidence. Agents own their reasoning.
 ## Development on main
 
 The development version is 0.1.0-rc.7-dev. [Interactive sessions](../README.md#live-inside-blush)
-use Bash by default. Test a fresh Bash terminal and the built-in editor
-with `--native`. The native editor was the default through rc.6. Run
+use native Blush with direct task and team commands. Test plain entry,
+named joins and cells, including the `BLUSH_SHELL=bash` preference.
+Confirm that `bash` returns on exit and that `b --private run` saves
+no private arguments or output. Run
 [the differential corpus](../tests/bash_session.py) on both operating systems.
 [Named tasks](../README.md#start-a-task-and-return-by-name)
 use the existing request index. Check that a task started from one terminal

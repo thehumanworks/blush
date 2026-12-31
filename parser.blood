@@ -36,7 +36,12 @@ priv struct CommandLine {
     operators: Vec<SyntaxSpan> = [],
     files: Redirects = Redirects {},
     targets: Vec<FileTarget> = [],
+    @std.Json(omit_empty) bridge: Option<Bridge> = .None,
 }
+
+// b and blush name the installed shell, never an unrelated PATH program.
+@derive(std.Json, Copy)
+priv struct Bridge { json: bool = false, rows: bool = false }
 
 @derive(std.Json, Eq)
 priv struct ParseDiagnostic { error: str, start: u64, end: u64, incomplete: bool }
@@ -67,6 +72,49 @@ priv fn word_kind(word: str) -> WordKind {
 }
 
 priv fn gap(b: u8) -> bool { b == ' ' || b == '\t' }
+
+// A comment can begin only when the scanner expects a fresh word. Quoted,
+// escaped, embedded and expanded '#' bytes stay in their original argument.
+priv fn skip_gap(text: str, mut at: u64) -> bool {
+    while at < text.len() && gap(text.byte(at)) { at += 1 }
+    if at == text.len() || text.byte(at) != '#' { return false }
+    // A comment ends at the first line boundary. Leave it for the scanner
+    // so -c cannot silently run only the first line of a pasted script.
+    while at < text.len() && text.byte(at) != '\r' && text.byte(at) != '\n' && text.byte(at) != 0 { at += 1 }
+    true
+}
+
+// Reject assignment prefixes before decoding the value. The rhs can
+// contain quotes and sensitive data. Do not turn it into a job name.
+priv fn bash_assignment(text: str, at: u64) -> bool {
+    if at == text.len() || !name_start(text.byte(at)) { return false }
+    let end = variable_end(text, at)
+    if end < text.len() && text.byte(end) == '+' { end += 1 }
+    end < text.len() && text.byte(end) == '='
+}
+
+priv fn bash_word(word: str) -> bool {
+    match word {
+        "export" | "declare" | "local" | "readonly" | "typeset" | "set" | "unset" |
+        "alias" | "unalias" | "source" | "." | "eval" | "exec" | "trap" | "return" |
+        "builtin" | "command" | "history" | "time" | "coproc" | "shopt" | "umask" |
+        "disown" | "bg" | "pushd" | "popd" | "dirs" | "bind" | "fc" | "ulimit" |
+        "break" | "continue" | "getopts" | "readarray" | "mapfile" | "shift" |
+        "for" | "if" | "then" | "elif" | "else" | "fi" | "while" | "until" | "do" |
+        "done" | "case" | "esac" | "select" | "function" | "!" => true,
+        _ => false,
+    }
+}
+
+// A misplaced --private must fail before the attempted invocation,
+// including its argument bytes, can become a launch-error receipt.
+priv fn cli_flag(word: str) -> bool {
+    match word {
+        "--private" | "--json" | "--rows" | "--script-errors" | "--id" | "--timeout-ms" |
+        "--help" | "--native" | "--version" | "-c" => true,
+        _ => false,
+    }
+}
 
 priv fn unsupported(b: u8, first: bool) -> bool {
     match b {
@@ -225,7 +273,8 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         if (spec.name == "help" || spec.name == "describe") && count > 1 && args[1] != "records" &&
            !(symbolic && variable_word(words[1])) { return bad_word("usage", words[2]) }
         if count < positional.len() && positional[count].required {
-            return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
+            let error = if spec.name == "task" { "task_usage" } else { "usage" }
+            return .Some(ParseDiagnostic { error, start: end, end, incomplete: true })
         }
         if spec.name == "interact" {
             if count > MAX_STAGE_WORDS { return bad_word("invalid_command", words[first + MAX_STAGE_WORDS]) }
@@ -309,6 +358,11 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
         if spec.name == "home" && count > 0 && args.len() < home_arity(args[1]) {
             return .Some(ParseDiagnostic { error: "usage", start: end, end, incomplete: true })
         }
+        if !symbolic {
+            check_session_args(args, words) catch {
+                Problem { error } => return bad_word(error, words[words.len() - 1]),
+            }
+        }
         break
     }
     .None
@@ -317,6 +371,11 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
 priv fn jobs_head(line: CommandLine) -> bool {
     !line.stages.is_empty() && !line.stages[0].is_empty() &&
         line.stages[0][0] == "jobs" && !line.words[0][0].quoted
+}
+
+priv fn task_stream(line: CommandLine) -> bool {
+    let args = line.stages[0]
+    !line.words[0][0].quoted && args.len() == 3 && args[0] == "task" && STREAMS.contains(args[2])
 }
 
 // Check the entire command shape before executing any line in a script.
@@ -330,6 +389,25 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<Jo
         let args = line.stages[i]
         let words = line.words[i]
         let head = words[0]
+        if i == 0 && line.bridge is .Some(flags) {
+            if head.quoted { return bad_word("native_prefix", head) }
+            if cli_entry(line) {
+                if !standalone || !line.targets.is_empty() { return bad_word("guest_standalone", head) }
+                let _ = cli_arguments(line) catch {
+                    Problem { error } => return bad_word(error, head),
+                }
+                return .None
+            }
+            if head.kind == .Literal && !is_builtin(args[0]) && args[0] != "records" {
+                return .Some(ParseDiagnostic { error: "native_prefix", start: head.start, end: head.end,
+                    incomplete: head.end == end })
+            }
+            if !symbolic && flags.rows && (!flags.json || !rows_command(args)) { return bad_word("rows_require_json_job", head) }
+            if flags.json && terminal_command(args[0]) { return bad_word("terminal_options", head) }
+            if flags.json && (!standalone || guest_command(args)) { return bad_word("native_prefix", head) }
+        }
+        if !head.quoted && (args[0] == "b" || args[0] == "blush") { return bad_word("native_prefix", head) }
+        if !head.quoted && cli_flag(args[0]) { return bad_word("native_option", head) }
         if snapshot {
             if i == 0 {
                 if line.background { return bad_word("foreground_jobs_query", head) }
@@ -368,7 +446,7 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<Jo
             }
             .Peer => {
                 if line.job_binding is .Some(_) { return bad_word("invalid_handoff", head) }
-                if i != 1 || count != 2 || line.words[0][0].kind != .Saved {
+                if i != 1 || count != 2 || (line.words[0][0].kind != .Saved && !task_stream(line)) {
                     return bad_word("invalid_reference", head)
                 }
                 if args.len() > 2 { return bad_word("invalid_handoff", words[2]) }
@@ -376,19 +454,28 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<Jo
                 if args.len() == 2 && args[1].len() > (MAX_BODY - 96) / 6 {
                     let address = line.stages[0][0]
                     // A named source's numeric ID is known only at launch.
-                    let id = number(address[1..address.len() - 4]) ?? std.u64.MAX
-                    let _ = reference_body(id, address[address.len() - 3..], args) catch {
+                    let from_task = task_stream(line)
+                    let id = if from_task { std.u64.MAX } else { number(address[1..address.len() - 4]) ?? std.u64.MAX }
+                    let stream = if from_task { line.stages[0][2] } else { address[address.len() - 3..] }
+                    let _ = reference_body(id, stream, args) catch {
                         Problem { error } => return bad_word(error, words[1]),
                     }
                 }
             }
             .Literal => {
                 if args[0].is_empty() { return bad_word("invalid_command", head) }
+                if !head.quoted && bash_word(args[0]) { return bad_word("bash_syntax", head) }
                 if !head.quoted && args[0] == "records" {
                     let issue = check_records(args, words, end, i + 1 == count && !line.background, symbolic)
                     if issue is .Some(_) { return move issue }
                 }
                 if !head.quoted && is_builtin(args[0]) {
+                    if !standalone && i == 0 && count > 1 && task_stream(line) {
+                        let issue = check_builtin(args, words, end, symbolic, mut refs)
+                        if issue is .Some(_) { return move issue }
+                        continue
+                    }
+                    if !standalone && guest_command(args) { return bad_word("guest_standalone", head) }
                     if !standalone { return bad_word("standalone_builtin", head) }
                     return check_builtin(args, words, end, symbolic, mut refs)
                 }
@@ -410,10 +497,16 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
     let line = CommandLine { stages: [], background: false }
     let args: Vec<str> = []
     let words: Vec<WordSpan> = []
+    let prefix: Option<WordSpan> = .None
     let completion: Option<Completion> = .None
     let diagnostic: Option<ParseDiagnostic> = loop {
-        while at < text.len() && gap(text.byte(at)) { at += 1 }
-        completion = .Some(Completion { stage: line.stages.len(), argument: args.len(), start: at })
+        completion = if skip_gap(text, mut at) { .None }
+            else { .Some(Completion { stage: line.stages.len(), argument: args.len(), start: at }) }
+        if args.is_empty() && line.stages.is_empty() && prefix is .Some(word) &&
+            (at == text.len() || text.byte(at) == '&' || text.byte(at) == '|') {
+            args.push("home")
+            words.push(word.clone())
+        }
         if at == text.len() {
             if args.is_empty() && !line.operators.is_empty() {
                 let pipe = line.operators[line.operators.len() - 1]
@@ -437,7 +530,7 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
             if b == '&' {
                 let marker = at
                 at += 1
-                while at < text.len() && gap(text.byte(at)) { at += 1 }
+                let _ = skip_gap(text, mut at)
                 line.background = true
                 completion = .None
                 if at < text.len() {
@@ -450,7 +543,34 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
             line.words.push(std.mem.take(mut words))
             at += 1
         } else {
+            if args.is_empty() && bash_assignment(text, at) { break .Some(bad_byte("bash_syntax", at)) }
             let issue = scan_word(text, mut scope, mut at, mut args, mut words, false)
+            // A copied Bash filter is still the built-in records stage.
+            // Never strip the bridge from other programs in a pipeline.
+            if issue is .None && !line.stages.is_empty() && args.len() == 2 && !words[0].quoted &&
+                !words[1].quoted && (args[0] == "b" || args[0] == "blush") && args[1] == "records" {
+                let _ = args.try_remove(0)
+                let _ = words.try_remove(0)
+                if completion is .Some(slot) {
+                    completion = .Some(Completion { stage: slot.stage, argument: 0, start: slot.start })
+                }
+            }
+            if issue is .None && line.stages.is_empty() && args.len() == 1 && !words[0].quoted {
+                if (args[0] == "b" || args[0] == "blush") && prefix is .None {
+                    prefix = .Some(words[0].clone())
+                    line.bridge = .Some(Bridge {})
+                    args.clear()
+                    words.clear()
+                    continue
+                }
+                if line.bridge is .Some(flags) && (args[0] == "--json" || args[0] == "--rows") {
+                    line.bridge = .Some(Bridge { json: flags.json || args[0] == "--json",
+                        rows: flags.rows || args[0] == "--rows" })
+                    args.clear()
+                    words.clear()
+                    continue
+                }
+            }
             if issue is .Some(_) || at == text.len() { break move issue }
         }
     }

@@ -110,23 +110,34 @@ priv fn batch_step(mut store: Store, home: str, plan: Option<BatchPlan>, seed: O
     }
 }
 
+priv struct BatchForm { name: str, file: Option<str> = .None, width: u64 = WORKERS, stop: bool = false }
+
+priv fn batch_form(args: Vec<str>) -> BatchForm fails { Problem } {
+    if args.len() < 2 || args[1].starts_with("-") { fail Problem { error: "batch_usage" } }
+    let name = label(args[1])?
+    if args.len() == 2 { return BatchForm { name } }
+    if args.len() == 3 && args[2] == "--cancel" { return BatchForm { name, stop: true } }
+    let path = args[args.len() - 1]
+    if path.is_empty() || path.starts_with("--") { fail Problem { error: "batch_usage" } }
+    let width = if args.len() == 3 { WORKERS }
+        else if args.len() == 5 && args[2] == "--jobs" { number(args[3])? }
+        else { fail Problem { error: "batch_usage" } }
+    if width == 0 || width > WORKERS { fail Problem { error: "batch_limit" } }
+    BatchForm { name, file: .Some(path.clone()), width }
+}
+
 priv fn batch_command(opts: Options, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     if opts.ephemeral { fail Problem { error: "private_job_only" } }
-    if !opts.key.is_empty() || args.len() < 2 || args[1].starts_with("-") {
-        fail Problem { error: "batch_usage" }
-    }
-    let name = label(args[1])?
-    let stop = args.len() == 3 && args[2] == "--cancel"
-    let plan: Option<BatchPlan> = if stop || args.len() == 2 {
+    if !opts.key.is_empty() { fail Problem { error: "batch_usage" } }
+    let BatchForm { name, file, width, stop } = batch_form(args)?
+    let plan: Option<BatchPlan> = if file is .Some(path) {
+        .Some(read_batch_plan(path, width, opts.timeout)?)
+    } else {
         if opts.timeout > 0 { fail Problem { error: "batch_usage" } }
         .None
-    } else if args.len() == 3 && !args[2].starts_with("--") {
-        .Some(read_batch_plan(args[2], WORKERS, opts.timeout)?)
-    } else if args.len() == 5 && args[2] == "--jobs" && !args[4].starts_with("--") {
-        .Some(read_batch_plan(args[4], number(args[3])?, opts.timeout)?)
-    } else { fail Problem { error: "batch_usage" } }
+    }
     let session = open_session(opts, false)?
     let seed: Option<BatchIndex> = if plan is .Some(input) {
         .Some(batch_index(session.who, name, input))

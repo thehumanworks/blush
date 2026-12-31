@@ -93,7 +93,9 @@ def agents(*roles, cells=None):
                 cwd = root / who
                 join = [binary, "join", who, "--"]
             answer = root / (who + ".txt")
-            prompt = INTRO + "\n" + (BOOKS / (book + ".md")).read_text()
+            prompt = (BOOKS / (book + ".md")).read_text()
+            if book != "surface":  # The first-time user must discover the command language.
+                prompt = INTRO + "\n" + prompt
             command = [*join, "codex", "exec", "--model", MODEL,
                        "--ephemeral", "--ignore-user-config", "--no-read-memories",
                        "--no-subagents", "--web-search", "disabled", "--sandbox", "workspace-write",
@@ -553,12 +555,60 @@ if actual != expected:
     return dict(preserved=prefix, effects=len(names), failed=names[failed], job=job, code=23)
 
 
+def surface():
+    who = "agent"
+    cwd = root / who
+    cwd.mkdir()
+    diagnostic = f"case {secrets.token_hex(8)}: got 7, want 9\n".encode()
+    source = ("""from pathlib import Path
+import sys, time
+with Path(__file__).with_name("starts").open("a") as log:
+    print(time.monotonic_ns(), file=log)
+print("private stdout")
+""" + f"sys.stderr.buffer.write({diagnostic!r})\nsys.exit(19)\n").encode()
+    (cwd / "check.py").write_bytes(source)
+    agents((who, "surface"))
+
+    starts = bounded(cwd / "starts", 64)
+    require(re.fullmatch(rb"[0-9]+\n", starts), "expected exactly one check execution")
+    result["launch_s"] = round(int(starts) / 1e9 - started, 3)
+    same_files(cwd, {"check.py": source, "starts": starts, "args.txt": b"alpha beta\ngamma\n"})
+
+    job = call(who, "task", "probe", "wait", code=19)
+    number = job["id"]
+    invocation = call(who, "invocation", "--id", "probe")
+    require(invocation["id"] == number and invocation["background"]
+            and invocation["stages"] == [["python3", "check.py"]] and invocation["cwd"] == str(cwd)
+            and job["failure_stage"] == 1 and job["outcome"]["reason"] == "finished",
+            "wrong probe invocation or outcome")
+    # Include foreground jobs and jobs launched under other names.
+    history = call("referee", "jobs", "--history")
+    require(not history["more"] and history["jobs"] == [
+        dict(id=number, owner=who, program="python3", phase="Done", code=19, reason="finished")],
+        "expected probe to be the only saved job")
+    events = call(who, "home", "--since", 0)
+    require(events["state"] == "ok" and events["latest"] == 4 and not events["more"]
+            and [(e["kind"], e["message"]) for e in events["events"]] == [
+                ("queued", ""), ("running", ""), ("done", ""), ("sent", "failure")],
+            "unexpected work or disclosures")
+    letter = call("review", "read", "failure")
+    message = letter["message"]
+    require(letter["pending"] and message["sender"] == who and message["to"] == "review"
+            and message.get("stage_stderr") == dict(job=number, stage=1),
+            "missing or misrouted probe attachment")
+    require(message["body"] == call(who, "stderr", number, "failure")
+            and base64.b64decode(message["body"]["base64"], validate=True) == diagnostic
+            and base64.b64decode(call(who, "task", "probe", "out")["base64"], validate=True)
+            == b"private stdout\n", "wrong probe output or diagnostic")
+    return dict(job=number, code=19, stage=1, jobs=1, messages=1, effects=1)
+
+
 def terminate(signum, frame):
     raise RuntimeError("agent run interrupted")
 
 
 BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit,
-        "resume": resume, "packages": packages}
+        "resume": resume, "packages": packages, "surface": surface}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

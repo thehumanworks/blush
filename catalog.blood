@@ -66,7 +66,7 @@ priv const REFERENCES: CommandSpec = CommandSpec {
 priv struct Overview {
     schema_version: u64 = 1, name: str = "blush", version: str = VERSION,
     usage: str = "blush [OPTIONS] COMMAND [ARG...]",
-    terminal: str = "Open blush or blush join NAME on a terminal for Bash with the b command. Bash commands run directly. Use b task KEY -- PROGRAM [ARG...] for durable work. The native editor is blush --native.",
+    terminal: str = "Native Blush is the default terminal. Use task KEY -- PROGRAM, peers and await directly. Enter bash for an unrecorded Bash session using b task KEY -- PROGRAM for durable work. BLUSH_SHELL selects native or bash for new terminals.",
     options: Vec<str> = ["--json", "--rows", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox and request keys. Use inspect --id KEY to find a job without submitting it.",
@@ -101,7 +101,7 @@ priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
 // This is also the parser's builtin table. Keep it static so recognition during
 // a redraw needs neither allocation nor a probe of the filesystem or PATH.
 priv const COMMANDS: Vec<CommandSpec> = [
-    CommandSpec { name: "cell", kind: "cli",
+    CommandSpec { name: "cell",
         summary: "Start a separate checkout at committed HEAD. The source must be clean unless you choose --head. Rejoin by name. Host sessions share your machine and network. Optional box (Linux) and vm (Linux or Apple Silicon) commands run inside a separate process tree. The Apple VM requires a command. Networking is open by default. There is no host fallback.",
         arguments: [ArgumentSpec { name: "action", choices: ["new", "fit", "list", "show", "diff", "enter", "box", "vm"] }, EXTRA_ARGS],
         forms: ["cell new NAME [--head]", "cell fit NEW A B [C...]", "cell list", "cell show NAME", "cell diff NAME",
@@ -109,40 +109,40 @@ priv const COMMANDS: Vec<CommandSpec> = [
                 "cell vm NAME [--offline] [-- PROGRAM ARG...]"],
         output: "Use --json for new, fit, list and show. Fit combines 2 to 128 cells from one project and base in a fresh checkout, recording the input and result trees. Conflicts identify the failing input and paths. Diff writes a binary Git patch against the saved base. Stage additions first. Enter and guest commands pass through the program status.",
         effects: ["read project", "create checkout", "start session", "run program"],
-        example: "blush cell new tests" },
-    CommandSpec { name: "team", kind: "cli",
+        example: "cell new tests" },
+    CommandSpec { name: "team",
         summary: "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Copy one complete out or err stream up to 12000 bytes with send-output, or one stage diagnostic with send-stderr. Use a stage number or failure for the reported failure_stage. Only your own jobs can be copied. The cell, base and job travel with the bytes. Keys stay local.",
-        arguments: [ArgumentSpec { name: "action", required: false }, EXTRA_ARGS],
+        arguments: [ArgumentSpec { name: "action", required: false, choices: ["peers", "inbox", "await", "read", "send", "send-output", "send-stderr", "reply", "ack"] }, EXTRA_ARGS],
         forms: ["team peers", "team inbox", "team await TIMEOUT_MS [mail|mail:ID]...", "team read ID [out|err|stderr]",
                 "team send PEER ID JSON", "team send-output PEER ID JOB out|err",
                 "team send-output PEER ID task:KEY out|err", "team send-stderr PEER ID JOB STAGE|failure",
                 "team send-stderr PEER ID task:KEY STAGE|failure", "team reply PARENT ID JSON", "team ack ID"],
         output: "Use team read ID out or err for the copied stream, or stderr for a single stage. Pipes receive exact bytes. With no action, list the team inbox.",
         effects: ["read team presence", "read mail", "read capture", "send mail", "acknowledge mail"],
-        example: "blush team send-stderr @review report task:test.1 failure" },
-    CommandSpec { name: "await", kind: "cli", result: WAKE_RESULT,
+        example: "team send-stderr @review report task:test.1 failure" },
+    CommandSpec { name: "await", result: WAKE_RESULT,
         summary: "Wait for output, mail or completion of an existing task or job. mail selects the oldest pending message. Use team for the parent inbox from inside a cell. mail:ID and team:ID also match acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
         arguments: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "source", required: false, variadic: true }],
         forms: ["await TIMEOUT_MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...",
                 "await TIMEOUT_MS task:KEY:out:OFFSET job:ID:err:OFFSET [SOURCE...]"],
         output: "Exit 0 with the first ready source. Append :out:OFFSET or :err:OFFSET to a task or job for an output window up to 4096 bytes. Pass next as separate sources to resume. Stop at an empty list. Exit 124 preserves all sources. Reading never acknowledges mail.",
-        effects: ["read mail", "read capture", "reconcile jobs"], example: "blush await 30000 team:review task:build:err:0 job:7" },
-    CommandSpec { name: "peers", kind: "cli",
-        summary: "List live Bash sessions and joined agents in this home, grouped by mailbox. Labels are advisory. Anyone with home access can use any label. You can send mail to offline peers.",
+        effects: ["read mail", "read capture", "reconcile jobs"], example: "await 30000 team:review task:build:err:0 job:7" },
+    CommandSpec { name: "peers",
+        summary: "List live shells and joined agents in this home, grouped by mailbox. Labels are advisory. Anyone with home access can use any label. You can send mail to offline peers.",
         output: "Current identity and a sorted peers array of active labels, including yours when present.",
-        effects: ["read session presence"], example: "blush peers" },
-    CommandSpec { name: "join", kind: "cli",
-        summary: "Start a Bash session or an existing agent as NAME. Bash tools inherit the b function. The child receives BLUSH_AS, the resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
+        effects: ["read session presence"], example: "peers" },
+    CommandSpec { name: "join",
+        summary: "Join this home as NAME, optionally running an existing agent. Bash tools inherit b. The child receives BLUSH_AS, the resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
         arguments: [ArgumentSpec { name: "name" }, ArgumentSpec { name: "separator", required: false, choices: ["--"] }, EXTRA_ARGS],
         forms: ["join NAME", "join NAME -- PROGRAM [ARG...]"],
         input: "An interactive session needs a terminal. An explicit program inherits the caller's streams.",
-        output: "Agent or shell I/O and exit status. Only explicit Blush operations store jobs.",
-        effects: ["open home", "replace the calling process"], example: "blush join lin" },
-    CommandSpec { name: "bash", kind: "cli",
-        summary: "The default interactive shell uses the Bash on PATH with an in-memory startup file. Type b for home, b help to discover commands or b task KEY -- PROGRAM to save work. Pass Bash arguments through unchanged for scripts.",
+        output: "Agent or shell I/O and exit status. This transition is unrecorded. Native commands in the new session can store jobs.",
+        effects: ["open home", "start session or program"], example: "join lin" },
+    CommandSpec { name: "bash",
+        summary: "Enter the Bash on PATH in the same directory, home and identity. Type exit to return to native Blush. Bash state stays in that child. Type b for home or b help for Blush commands. For one line, use bash -c 'COMMAND'.",
         arguments: [EXTRA_ARGS], input: "Terminal, stdin, script or arguments for Bash. Use blush bash -c 'COMMAND' for Bash syntax.",
         output: "Bash stdout, stderr and status. In a joined session use b for durable commands. Standalone scripts can invoke the absolute BLUSH executable.",
-        effects: ["replace the calling process", "execute Bash input"], example: "blush bash -c 'printf hello'" },
+        effects: ["execute Bash input without a Blush job"], example: "bash -c 'printf hello'" },
     CommandSpec { name: "--native", kind: "cli",
         summary: "Use the Blush editor with live notifications, Tab completion, local %names and saved pipes. Use exit to leave.",
         input: "Terminal. This editor shares the Blush script grammar and -c syntax.",
@@ -154,27 +154,27 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "start", result: JOB_RESULT, kind: "cli", summary: "Start a detached job with closed input.",
         arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
-    CommandSpec { name: "batch", kind: "cli", result: BATCH_RESULT,
+    CommandSpec { name: "batch", result: BATCH_RESULT,
         summary: "Run or resume independent checks in input order with 1 to 4 slots. Supply the same plan to continue after disconnecting. A name alone inspects without launching. --cancel permanently stops admission before requesting cancellation of active jobs.",
         forms: ["batch NAME [--jobs N] FILE", "batch NAME", "batch NAME --cancel"],
         arguments: [ArgumentSpec { name: "name" }, EXTRA_ARGS],
         input: "NAME must not start with a hyphen. FILE or - for stdin. JSON array of 1 to 128 objects, each with a unique key and literal argv string array. Limit 256 KiB. Jobs get EOF. Default width 4. --timeout-ms before batch applies to each job. Item keys are local to this batch.",
         output: "Ordered items with job IDs. A null ID means never admitted. Run exits 0 succeeded, 1 failed, 3 unknown, 75 full or 130 stopped. Inspect and --cancel exit 0 on a receipt. A changed plan gives batch_conflict. Unknown holds a slot. Only 64 jobs retain captures per home. Preserve early artifacts separately.",
         effects: ["bind batch to identity and directory", "submit once per key", "reconcile jobs", "stop on request"],
-        example: "blush batch ci.1 --jobs 3 checks.json" },
-    CommandSpec { name: "task", kind: "cli", result: TASK_RESULT,
-        summary: "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY. Add wait, out, err or cancel in any session. A changed launch conflicts. Use a fresh key for new work.",
+        example: "batch ci.1 --jobs 3 checks.json" },
+    CommandSpec { name: "task", result: TASK_RESULT,
+        summary: "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY in the same home and identity. Add wait, out, err or cancel. A changed launch conflicts. Use a fresh key for new work.",
         arguments: [ArgumentSpec { name: "key" }, ArgumentSpec { name: "action", required: false, choices: TASK_ACTIONS }, EXTRA_ARGS],
         input: "Literal program arguments after --. The detached command receives EOF.",
         forms: ["task KEY -- PROGRAM [ARG...]", "task KEY [wait|out|err|cancel]"],
-        output: "Job report or launch receipt. wait returns the job status. out and err read a saved stream or its first JSON window. Use --rows only with task KEY or task KEY wait. $ROW_OUTPUT",
+        output: "Job report or launch receipt. wait returns the job status. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows only with task KEY or task KEY wait. $ROW_OUTPUT",
         effects: ["execute program only after --", "save job", "reconcile jobs", "read capture", "cancel job"],
-        example: "blush task build.1 -- make test" },
-    CommandSpec { name: "tasks", kind: "cli",
+        example: "task build.1 -- make test" },
+    CommandSpec { name: "tasks",
         summary: "List my keyed jobs in byte order. Pass the last key as an exclusive lower bound for the next page. Includes requests made with --id.",
         arguments: [ArgumentSpec { name: "after", required: false }],
         output: "tasks with key and job summary, next key or null, and more flag",
-        effects: ["reconcile jobs", "reveal my request keys"], example: "blush tasks" },
+        effects: ["reconcile jobs", "reveal my request keys"], example: "tasks" },
     CommandSpec { name: "-c", kind: "cli", summary: "Run a native Blush line. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
@@ -348,6 +348,16 @@ priv fn command_help(spec: CommandSpec) -> str {
     let text = "$prefix$usage\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
+    if spec.kind == "builtin" && spec.name != "let" && spec.name != "exit" && spec.name != "cd" && spec.name != "fg" {
+        text.push("  Bash     b ${spec.example}\n")
+    }
+    if spec.name == "bash" || spec.name == "join" || spec.name == "task" {
+        text.push("\nUse task KEY -- PROGRAM in native Blush, b task KEY -- PROGRAM in Bash.\n")
+        text.push("If functions are filtered, use \"$$BLUSH\" tasks. Direct argv callers use the\n")
+        text.push("absolute value of BLUSH as argv[0]. Rejoin the same home and name to recover work.\n")
+        text.push("Ordinary Bash input is unrecorded. Use task KEY -- bash -c 'COMMAND' for a saved job.\n")
+        text.push("Native pipelines take the rightmost failure, except upstream SIGPIPE. Bash uses its own settings.\n")
+    }
     if spec.name == "batch" {
         text.push("\n  printf '%s\\n' '[{\"key\":\"unit\",\"argv\":[\"make\",\"test\"]}]' | blush batch ci.1 -\n")
         text.push("  blush --json batch ci.1\n")

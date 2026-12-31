@@ -57,9 +57,9 @@ class Shell:
         self.until(b"\n")
         return self.until()
 
-    def finish(self, code):
+    def finish(self, code, *, native=False):
         # Drain through shell shutdown. Darwin may wait on outstanding PTY output.
-        os.write(self.fd, f"exit {code}\r".encode())
+        os.write(self.fd, b"exit\r" if native else f"exit {code}\r".encode())
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             if select.select([self.fd], [], [], .03)[0]:
@@ -77,11 +77,22 @@ class Shell:
 
 
 @contextmanager
-def session(*args, who="ada", color=False, **variables):
+def session(*args, who="ada", color=False, controlled=True, **variables):
     env = dict(environment, TERM="xterm-256color", BLUSH_AS=who, **variables)
     if not color:
         env["NO_COLOR"] = "1"
-    pid, fd = pty.fork()
+    if controlled:
+        pid, fd = pty.fork()
+    else:
+        # Codex can pass a PTY without assigning a controlling terminal.
+        fd, slave = os.openpty()
+        pid = os.fork()
+        if not pid:
+            os.setsid()
+            os.close(fd)
+            for stream in range(3):
+                os.dup2(slave, stream)
+        os.close(slave)
     if not pid:
         os.chdir(root)
         termios.tcsetwinsize(0, (30, 120))
@@ -99,10 +110,80 @@ def session(*args, who="ada", color=False, **variables):
             os.waitpid(sh.pid, 0)
 
 
+# A stored check must keep its identity across all three native surfaces
+# and a round trip through real Bash, even with an unrelated b on PATH.
+with tempfile.TemporaryDirectory(prefix="blush boundary ") as directory:
+    root = Path(directory).resolve()
+    home = root / "state"
+    environment = dict(PATH=f"{root}:{os.environ['PATH']}", HOME=str(root), BLUSH_HOME=str(home),
+                       BLUSH_AS="ada", LC_ALL=os.environ.get("LANG") or "C")
+    private = run(binary, "-c", "b --private run -- printf CANARY", env=dict(environment, BLUSH_HOME="relative"))
+    assert private.returncode == 0 and private.stdout == b"CANARY" and not home.exists()
+    for name in ("task", "b", "blush", "peers", "await"):
+        decoy = root / name
+        decoy.write_text('#!/bin/sh\necho external > selected\n')
+        decoy.chmod(0o755)
+    for prefix in ("", "b ", "blush "):
+        probe = run(binary, "-c", prefix + "bash -c 'cat; b --json peers'", data=b"in\x00put")
+        assert probe.returncode == 0 and probe.stdout.startswith(b"in\x00put"), probe
+        assert json.loads(probe.stdout[6:])["identity"] == "ada"
+        for bad in ("bash -c 'echo CANARY' | cat", "bash -c 'echo CANARY' > wrong",
+                    "task old --", "task key -- $1", "peers extra", "batch bad --jobs 0 plan",
+                    "team send @dev id 'bad JSON'", "cell fit retry left left", "await 20 invalid"):
+            source = ("touch wrong\n" + prefix + bad + "\n").encode()
+            p = run(binary, "script", "-", "touch", data=source)
+            assert p.returncode == 1 and not p.stdout and not (root / "wrong").exists(), (bad, p)
+    launch = b"""task check -- sh -c 'echo first; echo broken >&2; exit 23' # && touch wrong
+b task check wait || blush task check err
+"""
+    p = run(binary, "script", "-", data=launch)
+    assert p.returncode == 0 and p.stdout.endswith(b"broken\n"), p
+    job = json.loads(run(binary, "--json", "task", "check").stdout)
+    assert job["outcome"]["code"] == 23
+    for controlled, entry in ((True, "bash"), (False, "b bash")):
+        with session(controlled=controlled) as sh:
+            intro = sh.until()
+            assert b"plaintext" in intro and b"native" in intro and b"@ada" in intro, intro
+            for line in ("peers", "b peers", "blush peers"):
+                assert b"@ada" in sh.command(line)
+            assert json.loads(run(binary, "peers").stdout)["peers"] == ["ada"]
+            assert b"guest_standalone" in sh.command("bash -c 'echo CANARY' | cat")
+            assert b"terminal_options" in sh.command("b --json interact -- touch wrong")
+            assert b"CANARY" in sh.command("b --private run -- printf CANARY")
+            assert b"CANARY" in sh.command("bash -c 'printf CANARY'")
+            assert b"bash @ada" in sh.command(entry)
+            sh.command("parts=('a b' c)")
+            assert b"<a b><c>" in sh.command(r"""printf '<%s>' "${parts[@]}"; echo""")
+            assert b"CANARY" in sh.command("echo CANARY")
+            assert b"first\r\n" in sh.command("b task check out")
+            assert b"native" in sh.command("exit")
+            assert b"broken\r\n" in sh.command("task check err")
+            sh.finish(0, native=True)
+        assert not json.loads(run(binary, "peers").stdout)["peers"]
+    command = 'unset -f b; PATH=/missing; "$BLUSH" --json task check'
+    again = run(binary, "join", "ada", "--", "bash", "-c", command)
+    assert json.loads(again.stdout)["id"] == job["id"]
+    assert len(json.loads(run(binary, "jobs").stdout)) == 1
+    assert all(b"CANARY" not in f.read_bytes() for f in home.rglob("*") if f.is_file())
+    assert not (root / "selected").exists() and not (root / "wrong").exists()
+    assert run(binary, "-c", "task check err | cat").stdout == b"broken\n"
+    assert run(binary, "-c", "'task'").returncode == 0 and (root / "selected").exists()
+    with session("join", "ada") as sh:
+        sh.until()
+        output = sh.command(r"""printf '%s\n' '{"k":"blue"}' | b records get k""")
+        assert b'"blue"' in output and b"[0]" in output, output
+        latest = json.loads(run(binary, "jobs").stdout)[0]
+        assert f"%{latest['id']} ".encode() in output, output
+        assert b"[1]" in sh.command("false | true && touch wrong") and not (root / "wrong").exists()
+        assert b"task_usage" in sh.command("task")
+        assert b"  @ada" in sh.command("b && peers")
+        sh.finish(0, native=True)
+
+
 with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
     root = Path(directory).resolve()
     home = root / "shared home"
-    environment = dict(PATH=os.environ["PATH"], HOME=str(root), BLUSH_HOME=str(home),
+    environment = dict(PATH=os.environ["PATH"], HOME=str(root), BLUSH_HOME=str(home), BLUSH_SHELL="bash",
                        LC_ALL=os.environ.get("LC_ALL") or os.environ.get("LANG") or "C")
     (root / ".bashrc").write_text("echo unexpected-startup > started\n")
     (root / ".bash_history").write_text("echo unrelated-session\n")
@@ -186,8 +267,9 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"@ada ~/sub " in sh.command("mkdir sub && cd sub")
         # Both b and the full shell name resolve when it isn't in PATH.
         assert b"@ada" in sh.command("b")
-        assert b"blush task KEY" in sh.command("blush help task")
-        assert b"No tasks" in sh.command("b tasks")
+        guide = sh.command("blush help task")
+        assert b"b task KEY" in guide and b'"$BLUSH" tasks' in guide, guide
+        assert b"Start one with b task KEY" in sh.command("b tasks")
         assert b"queued" in sh.command("b task check -- sh -c 'echo ok-$ACTUAL; exit 17'")
         assert b"exit 17" in sh.command("b task check wait")
         assert b"ok-42\r\n" in sh.command("b task check out | head -1")
@@ -276,7 +358,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
             assert "Saved trace in @west’s inbox".encode() in sent and b"bad" not in sent, sent
             assert b"note" in sender.command("b send @wes\tnote 'true'")
             index = sh.command("b inbox")
-            assert b"blush read trace stderr" in index and b"base64" not in index and b"note" in index
+            assert b"b read trace stderr" in index and b"base64" not in index and b"note" in index
             view = sh.command("b read trace")
             assert b"pending" in view and b"bad\\x1b[2J\r\nline two" in view and b"\x1b[2J" not in view, view
             assert b"trace" in sh.command("b ack trace")
@@ -322,6 +404,14 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
                   "commit", "--allow-empty", "-qm", "base"],
                  [binary, "cell", "new", "builder"], [binary, "cell", "new", "checker"]):
         subprocess.run(args, env=environment, cwd=tree, check=True, stdout=subprocess.DEVNULL, timeout=10)
+    del environment["BLUSH_SHELL"]
+    with session("cell", "enter", "builder") as member:
+        intro = member.until()
+        assert b"team inbox" in intro and b"@builder cell/builder" in intro, intro
+        assert b"@builder" in member.command("team peers")
+        assert "builder" in json.loads(run(binary, "team", "peers").stdout)["peers"]
+        member.finish(0, native=True)
+    environment["BLUSH_SHELL"] = "bash"
     with session("cell", "enter", "builder") as left, session("cell", "enter", "checker") as right:
         assert b"@builder cell/builder" in left.until()
         assert b"@checker cell/checker" in right.until()
@@ -341,7 +431,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert "@checker · local inbox · 1 pending".encode() in local and b"draft" in local and b"sample" not in local
         index = right.command("b team inbox")
         assert "@checker · team inbox · 1 pending".encode() in index and b"draft" not in index
-        assert b"cell @builder job 1" in index and b"blush team read sample stderr" in index, index
+        assert b"cell @builder job 1" in index and b"b team read sample stderr" in index, index
         assert b"cell-test" in right.command("b team read sample")
         assert b"sample" in right.command("b team ack sample")
         assert "Saved check in @checker’s team inbox".encode() in left.command("b team send checker check true")
@@ -358,7 +448,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert "Saved example in @checker’s team inbox".encode() in sent and b"90" not in sent, sent
         left.finish(0)
         assert b"@builder" not in right.command("b team peers")
-        assert b"blush team read example out" in right.command("b team inbox")
+        assert b"b team read example out" in right.command("b team inbox")
         assert b"90\r\n" in right.command("b team read example out")
         assert b"example" in right.command("b team ack example")
         right.finish(0)

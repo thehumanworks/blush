@@ -47,20 +47,40 @@ priv fn handoff(session: Session, opts: Options, id: u64, stream: str, target: V
 // The parser has already validated the pipeline. A bare saved stream reads
 // bytes and a direct peer handoff sends mail. Neither produces a job report.
 priv fn reports_job(line: CommandLine) -> bool {
-    if line.background || line.stages.is_empty() { return false }
+    if line.background || line.stages.is_empty() || cli_entry(line) { return false }
     let head = line.words[0][0]
     if head.kind == .Saved {
         return line.stages.len() > 1 && line.words[1][0].kind != .Peer
     }
     let name = line.stages[0][0]
+    if task_stream(line) { return line.stages.len() > 1 && line.words[1][0].kind != .Peer }
     head.quoted || !is_builtin(name) || name == "inspect" || name == "wait" ||
+        (name == "task" && rows_command(line.stages[0])) ||
         (line.stages.len() > 1 && jobs_head(line))
 }
 
-priv fn execute_line(mut session: Session, opts: Options, line: CommandLine) -> u8
+priv fn line_options(defaults: Options, line: CommandLine) -> Options {
+    let opts = defaults.clone()
+    if line.bridge is .Some(flags) {
+        opts.json = opts.json || flags.json
+        opts.rows = opts.rows || flags.rows
+    }
+    opts
+}
+
+priv fn execute_line(mut session: Session, defaults: Options, line: CommandLine) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if line.stages.is_empty() { return 0 }
+    // A later branch can have a different exit status. Its prompt must
+    // never attribute that status to an earlier pipeline's receipt.
+    session.receipt = .None
+    if cli_entry(line) {
+        let call = cli_arguments(line)?
+        check_transport(call, defaults, false)?
+        return guest_session(mut session, defaults, call.argv, true)?
+    }
+    let opts = line_options(defaults, line)
     if line.job_refs.is_empty() { return execute_resolved(mut session, opts, line, line.stages[0])? }
     let first = resolve_jobs(session.locals, line)?
     execute_resolved(mut session, opts, line, first)?
@@ -88,18 +108,27 @@ priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine,
         return 0
     }
     let snapshot = line.stages.len() > 1 && jobs_head(line)
+    let saved_task = line.stages.len() > 1 && task_stream(line)
     if snapshot && opts.ephemeral { fail Problem { error: "private_job_only" } }
     let history: Option<HistoryRequest> = if snapshot && first.len() > 1 {
         .Some(history_request(first)?)
     } else { .None }
-    if !snapshot && is_builtin(first[0]) && !line.words[0][0].quoted {
+    if !snapshot && !saved_task && is_builtin(first[0]) && !line.words[0][0].quoted {
         return builtin(mut session, opts, first)?
     }
     let stages: Vec<Vec<str>> = []
     let local_filters: Vec<u64> = []
     let source: Option<Saved> = .None
+    if saved_task {
+        if opts.ephemeral { fail Problem { error: "private_job_only" } }
+        let job = inspect_request(session.home, session.who, label(first[1])?)?
+        if line.words[1][0].kind == .Peer {
+            return handoff(session, opts, job.id, first[2], line.stages[1])?
+        }
+        source = .Some(Saved { job: job.id, stream: first[2].clone() })
+    }
     for i in 0..line.words.len() {
-        if snapshot && i == 0 { continue }
+        if (snapshot || saved_task) && i == 0 { continue }
         match line.words[i][0].kind {
             .Job => {
                 return builtin(mut session, opts, ["inspect", first[0].clone()])?
@@ -111,7 +140,7 @@ priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine,
                 if line.stages.len() == 2 && line.words[1][0].kind == .Peer {
                     return handoff(session, opts, id, stream, line.stages[1])?
                 }
-                if session.interactive && std.sys.Stdio.is_tty(2) {
+                if line.stages.len() > 1 && session.interactive && !opts.json && std.sys.Stdio.is_tty(2) {
                     let job = find_job(session.home, id)?
                     if stream_total(job, stream) is .Some(0) && std.sys.Fs.exists(stream_path(session.home, id, stream)?)? {
                         let command = std.text.escape_term_hazards(summary(job).program)
@@ -156,8 +185,18 @@ priv fn repl(mut session: Session, opts: Options) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { std.sys.IoError, Problem } {
     if !opts.key.is_empty() || opts.json { fail Problem { error: "interactive_options" } }
+    prepare_native(mut session)?
     if Native.interactive() != 0 { fail Problem { error: "signal_setup" } }
     defer Native.hangup()
+    if opts.ephemeral {
+        std.sys.Stdio.eprintln("Blush native  ·  private  ·  foreground only  ·  help")
+    } else {
+        let peers = if active_team(session.home).is_empty() { "peers  ·  cell list" } else { "team peers  ·  team inbox" }
+        std.sys.Stdio.eprintln("Blush native  ·  run programs directly  ·  one line per prompt  ·  help")
+        std.sys.Stdio.eprintln("Jobs save arguments and output in plaintext. The next prompt shows %job and [exit code].")
+        std.sys.Stdio.eprintln("task KEY -- PROGRAM  ·  tasks  ·  $peers  ·  %1.err")
+        std.sys.Stdio.eprintln("For private work use b --private run -- PROGRAM. Enter bash for unrecorded Bash syntax.")
+    }
     let notices = ChangeReader {}
     defer release_reader(move notices)
     let warning = refresh_notices(mut notices, session)
@@ -169,15 +208,17 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         let _ = Native.interrupted()
         let .Some(line) = edit_line(session, history, status, mut notices)? else { break }
         if std.text.trim(line).is_empty() { continue }
-        if std.text.trim(line) == "exit" { break }
+        session.receipt = .None
         status = try {
             session.locals.remaining = EXPANSION_LIMIT
             let parsed = parse_bound(line, mut session.locals)?
+            if !parsed.line.stages.is_empty() && parsed.line.stages[0][0] == "exit" &&
+                !parsed.line.words[0][0].quoted { return status }
             if !parsed.following.is_empty() { check_modes(parsed, opts, false)? }
             else { check_path_output(parsed.line, opts)? }
-            let remember = !parsed.line.stages.is_empty() && !terminal_command(parsed.line.stages[0][0])
+            let remember = remember_line(parsed.line)
             for part in parsed.following {
-                if terminal_command(part.line.stages[0][0]) { remember = false }
+                if !remember_line(part.line) { remember = false }
             }
             if remember {
                 if history.len() == 100 { let _ = history.try_remove(0) }

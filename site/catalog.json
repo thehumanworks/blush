@@ -2,7 +2,7 @@
   {
     "schema_version": 1,
     "name": "cell",
-    "kind": "cli",
+    "kind": "builtin",
     "summary": "Start a separate checkout at committed HEAD. The source must be clean unless you choose --head. Rejoin by name. Host sessions share your machine and network. Optional box (Linux) and vm (Linux or Apple Silicon) commands run inside a separate process tree. The Apple VM requires a command. Networking is open by default. There is no host fallback.",
     "options": [],
     "arguments": [
@@ -39,7 +39,7 @@
       "start session",
       "run program"
     ],
-    "example": "blush cell new tests",
+    "example": "cell new tests",
     "forms": [
       "cell new NAME [--head]",
       "cell fit NEW A B [C...]",
@@ -54,14 +54,24 @@
   {
     "schema_version": 1,
     "name": "team",
-    "kind": "cli",
+    "kind": "builtin",
     "summary": "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Copy one complete out or err stream up to 12000 bytes with send-output, or one stage diagnostic with send-stderr. Use a stage number or failure for the reported failure_stage. Only your own jobs can be copied. The cell, base and job travel with the bytes. Keys stay local.",
     "options": [],
     "arguments": [
       {
         "name": "action",
         "required": false,
-        "choices": [],
+        "choices": [
+          "peers",
+          "inbox",
+          "await",
+          "read",
+          "send",
+          "send-output",
+          "send-stderr",
+          "reply",
+          "ack"
+        ],
         "hints": [],
         "variadic": false
       },
@@ -83,7 +93,7 @@
       "send mail",
       "acknowledge mail"
     ],
-    "example": "blush team send-stderr @review report task:test.1 failure",
+    "example": "team send-stderr @review report task:test.1 failure",
     "forms": [
       "team peers",
       "team inbox",
@@ -101,7 +111,7 @@
   {
     "schema_version": 1,
     "name": "await",
-    "kind": "cli",
+    "kind": "builtin",
     "summary": "Wait for output, mail or completion of an existing task or job. mail selects the oldest pending message. Use team for the parent inbox from inside a cell. mail:ID and team:ID also match acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
     "options": [],
     "arguments": [
@@ -136,7 +146,7 @@
       "read capture",
       "reconcile jobs"
     ],
-    "example": "blush await 30000 team:review task:build:err:0 job:7",
+    "example": "await 30000 team:review task:build:err:0 job:7",
     "forms": [
       "await TIMEOUT_MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...",
       "await TIMEOUT_MS task:KEY:out:OFFSET job:ID:err:OFFSET [SOURCE...]"
@@ -145,8 +155,8 @@
   {
     "schema_version": 1,
     "name": "peers",
-    "kind": "cli",
-    "summary": "List live Bash sessions and joined agents in this home, grouped by mailbox. Labels are advisory. Anyone with home access can use any label. You can send mail to offline peers.",
+    "kind": "builtin",
+    "summary": "List live shells and joined agents in this home, grouped by mailbox. Labels are advisory. Anyone with home access can use any label. You can send mail to offline peers.",
     "options": [],
     "arguments": [],
     "arguments_with_option": [],
@@ -155,13 +165,13 @@
     "effects": [
       "read session presence"
     ],
-    "example": "blush peers"
+    "example": "peers"
   },
   {
     "schema_version": 1,
     "name": "join",
-    "kind": "cli",
-    "summary": "Start a Bash session or an existing agent as NAME. Bash tools inherit the b function. The child receives BLUSH_AS, the resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
+    "kind": "builtin",
+    "summary": "Join this home as NAME, optionally running an existing agent. Bash tools inherit b. The child receives BLUSH_AS, the resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
     "options": [],
     "arguments": [
       {
@@ -190,12 +200,12 @@
     ],
     "arguments_with_option": [],
     "input": "An interactive session needs a terminal. An explicit program inherits the caller's streams.",
-    "output": "Agent or shell I/O and exit status. Only explicit Blush operations store jobs.",
+    "output": "Agent or shell I/O and exit status. This transition is unrecorded. Native commands in the new session can store jobs.",
     "effects": [
       "open home",
-      "replace the calling process"
+      "start session or program"
     ],
-    "example": "blush join lin",
+    "example": "join lin",
     "forms": [
       "join NAME",
       "join NAME -- PROGRAM [ARG...]"
@@ -204,8 +214,8 @@
   {
     "schema_version": 1,
     "name": "bash",
-    "kind": "cli",
-    "summary": "The default interactive shell uses the Bash on PATH with an in-memory startup file. Type b for home, b help to discover commands or b task KEY -- PROGRAM to save work. Pass Bash arguments through unchanged for scripts.",
+    "kind": "builtin",
+    "summary": "Enter the Bash on PATH in the same directory, home and identity. Type exit to return to native Blush. Bash state stays in that child. Type b for home or b help for Blush commands. For one line, use bash -c 'COMMAND'.",
     "options": [],
     "arguments": [
       {
@@ -220,10 +230,9 @@
     "input": "Terminal, stdin, script or arguments for Bash. Use blush bash -c 'COMMAND' for Bash syntax.",
     "output": "Bash stdout, stderr and status. In a joined session use b for durable commands. Standalone scripts can invoke the absolute BLUSH executable.",
     "effects": [
-      "replace the calling process",
-      "execute Bash input"
+      "execute Bash input without a Blush job"
     ],
-    "example": "blush bash -c 'printf hello'"
+    "example": "bash -c 'printf hello'"
   },
   {
     "schema_version": 1,
@@ -341,7 +350,7 @@
   {
     "schema_version": 1,
     "name": "batch",
-    "kind": "cli",
+    "kind": "builtin",
     "summary": "Run or resume independent checks in input order with 1 to 4 slots. Supply the same plan to continue after disconnecting. A name alone inspects without launching. --cancel permanently stops admission before requesting cancellation of active jobs.",
     "options": [],
     "arguments": [
@@ -377,7 +386,7 @@
       "reconcile jobs",
       "stop on request"
     ],
-    "example": "blush batch ci.1 --jobs 3 checks.json",
+    "example": "batch ci.1 --jobs 3 checks.json",
     "forms": [
       "batch NAME [--jobs N] FILE",
       "batch NAME",
@@ -387,8 +396,8 @@
   {
     "schema_version": 1,
     "name": "task",
-    "kind": "cli",
-    "summary": "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY. Add wait, out, err or cancel in any session. A changed launch conflicts. Use a fresh key for new work.",
+    "kind": "builtin",
+    "summary": "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY in the same home and identity. Add wait, out, err or cancel. A changed launch conflicts. Use a fresh key for new work.",
     "options": [],
     "arguments": [
       {
@@ -421,7 +430,7 @@
     ],
     "arguments_with_option": [],
     "input": "Literal program arguments after --. The detached command receives EOF.",
-    "output": "Job report or launch receipt. wait returns the job status. out and err read a saved stream or its first JSON window. Use --rows only with task KEY or task KEY wait. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "output": "Job report or launch receipt. wait returns the job status. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows only with task KEY or task KEY wait. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "result": {
       "version": 1,
       "describe": [
@@ -441,7 +450,7 @@
       "read capture",
       "cancel job"
     ],
-    "example": "blush task build.1 -- make test",
+    "example": "task build.1 -- make test",
     "forms": [
       "task KEY -- PROGRAM [ARG...]",
       "task KEY [wait|out|err|cancel]"
@@ -450,7 +459,7 @@
   {
     "schema_version": 1,
     "name": "tasks",
-    "kind": "cli",
+    "kind": "builtin",
     "summary": "List my keyed jobs in byte order. Pass the last key as an exclusive lower bound for the next page. Includes requests made with --id.",
     "options": [],
     "arguments": [
@@ -469,7 +478,7 @@
       "reconcile jobs",
       "reveal my request keys"
     ],
-    "example": "blush tasks"
+    "example": "tasks"
   },
   {
     "schema_version": 1,

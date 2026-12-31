@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pair interactive startup and builtin round trips on a controlling PTY."""
+"""Pair interactive startup and verified round trips on a controlling PTY."""
 import argparse
 import errno
 import json
@@ -31,7 +31,7 @@ def receive(fd, needle):
     return data
 
 
-def run(argv, env, marker, lines):
+def run(argv, env, marker, command, result, lines):
     start = time.perf_counter_ns()
     pid, fd = pty.fork()
     if not pid:
@@ -48,13 +48,13 @@ def run(argv, env, marker, lines):
         rounds = []
         for _ in range(lines + 1):
             start = time.perf_counter_ns()
-            os.write(fd, b"printf 'round%d\\n' 42\r")
-            data = receive(fd, b"round42\r\n")
-            if marker not in data.split(b"round42\r\n", 1)[1]:
+            os.write(fd, command + b"\r")
+            data = receive(fd, result)
+            if marker not in data.split(result, 1)[1]:
                 receive(fd, marker)
             rounds.append(time.perf_counter_ns() - start)
         rss = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)]))
-        os.write(fd, b"exit 0\r")
+        os.write(fd, b"exit\r")
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             if select.select([fd], [], [], .02)[0]:
@@ -89,6 +89,7 @@ def main():
     parser.add_argument("binary", nargs="?", default="./blush")
     parser.add_argument("--sessions", type=int, default=20)
     parser.add_argument("--lines", type=int, default=20)
+    parser.add_argument("--workload", choices=("builtin", "peers", "tasks"), default="builtin")
     args = parser.parse_args()
     if min(args.sessions, args.lines) < 1:
         parser.error("use positive counts")
@@ -96,13 +97,25 @@ def main():
     bash = shutil.which("bash")
     if not bash:
         parser.error("bash is required")
-    controls = {
-        "bash": ([bash, "--noprofile", "--norc", "-i"], b"ready> "),
-        "blush": ([binary], "@bench ~ ❯ ".encode()),
-    }
+    mark = "@bench ~ ❯ ".encode()
+    if args.workload == "builtin":
+        command, result = b"printf 'round%d\\n' 42", b"round42\r\n"
+        controls = {
+            "bash": ([bash, "--noprofile", "--norc", "-i"], b"ready> ", command),
+            "blush": ([binary, "bash"], mark, command),
+        }
+    else:
+        command = args.workload.encode()
+        result = ("  @bench  ·  you\r\n" if command == b"peers" else
+                  "  probe  %1  done  @bench  true\r\n").encode()
+        controls = {
+            "bash_bridge": ([binary, "bash"], mark, b"b " + command),
+            "native": ([binary, "--native"], mark, command),
+        }
     output = {"platform": platform.platform(), "bash": subprocess.check_output(
         [bash, "--version"], text=True).splitlines()[0],
-        "blush": subprocess.check_output([binary, "--version"], text=True).strip()}
+        "blush": subprocess.check_output([binary, "--version"], text=True).strip(),
+        "workload": args.workload}
     env = dict(PATH=os.environ["PATH"], LC_ALL=os.environ.get("LANG") or "C",
                BLUSH_AS="bench", PS1="ready> ", TERM="xterm-256color", NO_COLOR="1", HISTFILE="/dev/null")
     samples = {name: [] for name in controls}
@@ -111,8 +124,13 @@ def main():
             with tempfile.TemporaryDirectory() as tmp:
                 env["HOME"] = str(Path(tmp).resolve())
                 env["BLUSH_HOME"] = env["HOME"] + "/state"
-                argv, marker = controls[name]
-                sample = run(argv, env, marker, args.lines)
+                if command == b"tasks":
+                    for action in (["--", "true"], ["wait"]):
+                        subprocess.run([binary, "--json", "task", "probe", *action], cwd=env["HOME"],
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       env=env, check=True, timeout=10)
+                argv, marker, line = controls[name]
+                sample = run(argv, env, marker, line, result, args.lines)
                 if i >= 2:
                     samples[name].append(sample)
     for name, data in samples.items():

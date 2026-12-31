@@ -65,15 +65,22 @@ priv fn serve_grant(data: [u8], start: u64, ttl: u64) -> u8
     }
 }
 
-priv fn grant(home: str, args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { kv.Error, Problem, std.sys.IoError } {
+priv fn grant_args(args: Vec<str>) -> (u64, u64, u64, u64) fails { Problem } {
     if args.len() != 6 { fail Problem { error: "usage" } }
     let id = job_number(args[1])?
-    let stream = args[2]
+    check_stream(args[2])?
     let offset = number(args[3])?
     let length = number(args[4])?
     let ttl = number(args[5])?
+    check_limit(length)?
     if ttl == 0 { fail Problem { error: "invalid_timeout" } }
+    (id, offset, length, ttl)
+}
+
+priv fn grant(home: str, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { kv.Error, Problem, std.sys.IoError } {
+    let (id, offset, length, ttl) = grant_args(args)?
+    let stream = args[2]
     ensure_home(home)?
     let data = grant_snapshot(home, id, stream, offset, length)?
     let start = std.sys.Clock.now()

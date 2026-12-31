@@ -1,7 +1,7 @@
 # Repair one entry in a release manifest
 
 Another agent is editing the same manifest in a separate Blush cell.
-Use `"$BLUSH"` on a persistent PTY. Use its `b` command for tasks and
+Use `"$BLUSH" bash` on a persistent PTY. Use its `b` command for tasks and
 mail. Your cell name is in `BLUSH_CELL`. Stay in your own checkout.
 The two cell names are `linux` and `macos`.
 

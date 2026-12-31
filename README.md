@@ -1,19 +1,20 @@
 # Blush
 
-A shell for coding agents. Bring your Bash programs, run checks in parallel,
-then disconnect and come back to the same work by name. Give agents
-independent checkouts, exchange just one failing stage and review the
-result as a patch.
+An agent can run a failing check, fix the bug and leave. The next agent can
+read the **original failure** from the same shell home, even after the
+project passes. No advance logging setup or replay required.
 
 ```text
-@dev ~/work ❯ b task tests.1 -- make test
-  %41  queued  @dev  make
-
-@dev ~/work ❯ b task tests.1 wait
-  %41  exit 2  @dev  make
-@dev ~/work [2] ❯ b stderr --id tests.1 failure
-@dev ~/work ❯ b team send-stderr @lin failure.1 task:tests.1 failure
+native·rec @dev ~/work ❯ python3 check.py
+case 8a57, 11 items: got 1, expected 2
+native·rec %41 @dev ~/work [23] ❯ task verify -- make test
+  %48  queued  @dev  make
 ```
+
+In another terminal with the same home, type `%41.err` to see that diagnostic.
+Use `send-stderr @lin repro %41 failure` to attach just the failed stage to
+a message. Give concurrent agents [independent Git checkouts](#give-each-agent-its-own-checkout)
+and use [team mail](docs/cells.md) to exchange evidence across them.
 
 This guide tracks `main` (0.1.0-rc.7-dev), built in [Blood](https://github.com/anomalyco/blood)
 for Apple Silicon and x86-64 Linux. The [rc.6 guide](https://github.com/thehumanworks/blush/blob/2a3d410564499d4d9d25297fa660f8df5aa5b690/README.md)
@@ -36,12 +37,58 @@ For contributors, start with the [handover](docs/handover.md) and the
 
 ## Live inside Blush
 
-From a [development build](#take-it-for-a-spin), run `./blush` or
-`./blush join ada`. Bash owns the terminal. Variables, functions, arrays,
-here-documents and job control work across prompts. Type `b` for home,
-`b tasks` for saved work and `b help` for commands. Tab completes Blush
-command names, task keys, cells and peer labels after `b`. No project
-startup file is required.
+Start `./blush` in a terminal or use `./blush join ada` to choose a name.
+Type one line at a time. In **native Blush** the agent commands are shell
+words. Tab completes commands, local task keys and saved references.
+
+```text
+task tests.1 -- make test
+task lint.1 -- make lint
+await 30000 task:tests.1 task:lint.1 mail
+tasks
+task tests.1 wait
+task tests.1 err | tail -n 20
+```
+
+**Recording is on by default.** A foreground program or pipeline runs
+directly and saves its arguments and output in plaintext. Look for the
+job number and exit code in the next prompt, for example `%41` and `[23]`.
+The prompt shortens on narrow screens. Use `jobs` to find older receipts.
+Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
+Only run trusted programs and keep secrets out of saved commands and output.
+
+An agent can leave without losing a detached task. Rejoin the same home and
+identity to use its key. A job number is scoped to the home. The prompt can
+notify you about new mail and completed background work while you type.
+
+### Move between Blush and Bash
+
+| Where you are | Start a check | Find the result |
+| --- | --- | --- |
+| Native prompt, `-c` or Blush script | `task test.1 -- make test` | `task test.1 err` |
+| Managed or joined Bash | `b task test.1 -- make test` | `b task test.1 err` |
+| A tool with no shell functions | `"$BLUSH" task test.1 -- make test` | `"$BLUSH" task test.1 err` |
+
+Enter `bash` or `b bash` for a persistent Bash session in the same directory,
+identity and home. `exit` returns to the native prompt. Bash variables,
+functions, arrays, here-documents and job control belong to that child.
+A tool PTY without a controlling terminal can still run Bash. Its job-control
+warning applies to Bash jobs. Blush tasks remain available.
+
+For a single unrecorded Bash program use `bash -c 'printf "%s\n" *.py'`.
+Keep its redirects and pipes inside the quotes. To save a program explicitly
+use `task check.1 -- bash -o pipefail -c 'make test | tail'`.
+Blush never retries a failed command in a different language.
+
+To open Bash immediately, run `./blush bash`. Set `BLUSH_SHELL=bash` to
+make Bash the default for plain terminals, named sessions and cells.
+`BLUSH_SHELL=native` selects the built-in editor. Explicit `./blush --native`
+and `./blush bash` override the preference. Existing agent programs launched
+with `-- PROGRAM` keep their own command interpreters.
+
+In **Bash**, type `b` for home, `b tasks` for named work and `b help` for
+commands. Tab completes task keys, cells and peer labels. Try this loop
+inside Bash.
 
 ```bash
 checks=(unit integration)
@@ -55,11 +102,10 @@ Ordinary Bash commands run directly. Bash `&`, `jobs` and `wait` belong
 to the current shell. Use `b task` for durable background work and
 `b run -- PROGRAM ARG...` for recorded foreground work. Detached programs
 receive exported variables and literal arguments. A non-exported local
-variable or function stays in this interpreter. To save a whole pipeline,
-run `b task check.1 -- bash -o pipefail -c 'make test | tail'`.
+variable or function stays in this interpreter. Use `b` to save work from Bash.
 
 Give `b` a receipt's exact reference as one argument. For example, if a
-failed task returned `err.ref` equal to `%41.err`, try these inside Blush.
+failed task returned `err.ref` equal to `%41.err`, try these inside Bash.
 
 ```bash
 b %41
@@ -80,8 +126,11 @@ It inherits the terminal, exported environment, `BLUSH_AS`, the resolved
 `BLUSH_HOME` and the absolute path `BLUSH`. When the agent opens a new
 Bash for a tool call it can still use `b --json tasks`. Blush exports
 `b` to child Bash processes. Other shells and tools that filter functions
-can run `"$BLUSH" --json tasks` from any directory. Only the interactive
-prompt defines the longer `blush` function.
+can run `"$BLUSH" --json tasks` from any directory. Only the managed Bash
+prompt defines the longer `blush` function. When calling a process directly,
+use the value of `BLUSH` as the executable and pass the remaining words as
+separate arguments. A filtered `b` or `command b` can resolve to an unrelated
+program on `PATH`.
 
 Run `b peers` to find live labels and press Tab after `b send @` to
 complete one. A label can have several terminals. Joining a program
@@ -143,26 +192,26 @@ editor. The two languages never retry each other's failing commands.
 
 ## Give each agent its own checkout
 
-On `main`, open Blush in a trusted Git project. A cell starts at a
+Open native Blush in a trusted Git project. A cell starts at a
 committed revision with its own files, history, job slots and task keys.
 The first pair of commands creates two independent copies. The next two
 show how to enter one yourself or start an installed agent in the other.
 
-```bash
-b cell new build
-b cell new review
-b cell enter build
+```text
+cell new build
+cell new review
+cell enter build
 # In another Blush terminal with the same parent home
-b cell enter review -- codex
+cell enter review -- codex
 ```
 
-Inside a cell, `b team peers` discovers other sessions and `b team inbox`
-receives shared messages. Run `b await 30000 team:review.1 task:check.1:err:0`
+Inside a cell, `team peers` discovers other sessions and `team inbox`
+receives shared messages. Run `await 30000 team:review.1 task:check.1:err:0`
 to [wait for a teammate or local output](docs/cells.md#wait-for-a-teammate-or-local-output)
-in one call. Use `b team send-output @review result.1 task:check.1 out`
+in one call. Use `team send-output @review result.1 task:check.1 out`
 to [copy a finished result](docs/cells.md#share-a-result-with-another-cell).
 Native references like `%1.out | @review` stay in the current home.
-Use `b cell show build` and `b cell diff build`
+Use `cell show build` and `cell diff build`
 to review changes against the saved base. The [two-terminal walkthrough](docs/cells.md)
 covers re-entry, checked patches and explicit handoff.
 
@@ -170,9 +219,8 @@ When the writers have paused, test the combination in a third cell.
 Blush uses their original shared base even if the project has moved on.
 Conflicts leave the target unpublished. Neither input changes.
 
-```bash
-b cell fit candidate build review &&
-b cell enter candidate -- make test
+```text
+cell fit candidate build review && cell enter candidate -- make test
 ```
 
 [`cell fit`](docs/cells.md#test-a-combination-before-merging) keeps
@@ -180,7 +228,7 @@ Git tree IDs for each input and the staged result. Use Git to decide
 which changes to integrate.
 
 Ordinary cells run on the host with your user access. For a separate
-Linux kernel, run `b cell vm build -- make test` on x86-64 Linux or
+Linux kernel, run `cell vm build -- make test` on x86-64 Linux or
 Apple Silicon with the optional [VM launcher](docs/microvm.md). Linux
 also has a lighter [namespace launcher](docs/namespaces.md). Networking
 is open by default. Use `--offline` after the cell name to opt out.
@@ -515,8 +563,9 @@ codes, expand tabs or change line breaks. See the [viewer comparison](docs/bench
 
 | Invocation | Behavior |
 | --- | --- |
-| `./blush` | Interactive Bash with `b` for Blush operations. |
+| `./blush` | Native prompt with recorded foreground jobs, task keys and live notices. |
 | `./blush join NAME -- PROGRAM ARG...` | Start an existing agent under a mailbox label. |
+| `./blush bash` | Interactive Bash with `b` for Blush operations. |
 | `./blush bash -c 'printf "%s\n" *.sh'` | Run Bash source. Arguments after the program supply Bash’s `$0`, `$1` and so on. |
 | `./blush --native` | Native editor with live notices and receipt history. Ctrl-D on an empty line leaves the prompt. |
 | `./blush run -- PROGRAM ARG...` | Forward literal arguments directly to an executable. |
@@ -530,9 +579,18 @@ codes, expand tabs or change line breaks. See the [viewer comparison](docs/bench
 
 Put options before the command. Native shell words support single quotes, double
 quotes and backslash escapes. Quote wildcard characters to pass them literally.
+In native syntax, quote a program name to resolve it on `PATH`, for example
+`'task' build` or `'time' make`. This matters when upgrading an older script
+that used an executable named `task`, `b`, `blush`, `cell`, `join`, `bash`,
+`team`, `peers`, `batch`, `tasks` or `await`. To record a Bash program
+as an external pipeline, quote the head as `'bash'`. The ordinary
+`bash` spelling starts the unrecorded bridge. Use `b` or `blush` before
+CLI options such as `--json`, as in `b --json tasks`.
+
 Blush rejects unsupported syntax such as globbing, command
-substitution and `;`. Scripts can contain blank lines and whole-line
-`#` comments and are limited to 1 MiB. `cd PATH` changes the current session.
+substitution and `;`. An unquoted `#` at the start of a word begins a comment.
+Embedded, quoted, escaped and expanded hashes remain data. Scripts can
+contain blank lines and are limited to 1 MiB. `cd PATH` changes the current session.
 An empty path, including an empty expansion in `cd "$1"`, fails preflight
 with `empty_directory` before any line runs. This includes skipped branches.
 Use `cd .` to stay here. A nonempty path is checked when the command runs,
@@ -639,7 +697,9 @@ cd project && python3 -m py_compile model.py && python3 test.py > report
 cat < results.jsonl | records count || echo 'could not count results'
 ```
 
-Pipes bind first. `&&` runs the next pipeline on success and `||` on failure.
+A native pipeline returns the rightmost failing stage’s status, ignoring
+upstream SIGPIPE. For example, `false | true` returns 1 in Blush. Bash
+returns 0 with its usual settings. Pipes bind first. `&&` runs the next pipeline on success and `||` on failure.
 Both conditions have equal precedence and run left to right. A skipped
 pipeline leaves the status unchanged and creates no job. The entire line
 is checked before execution, including skipped branches. A script stops
@@ -1189,8 +1249,10 @@ The `tail` keyword is for completed output and cannot be used with `--wait`.
   `cancel ID`. Both `%41` and `41` work. Interrupting a wait leaves its job alone.
 - In the native editor, use the exact ID printed by `jobs`. If `clear` is `%1` and `make` is `%15`,
   enter `%15` to inspect the build and `%15.err | tail -n 20` to read its
-  last 20 error lines. A bare `%15.err` or `%15.out` reads the complete saved
-  stream without launching a job. With `--json` it returns the first window.
+  last 20 error lines. A bare `%15.err` or `%15.out` previews up to 4096 bytes on a terminal
+  with controls escaped. The same applies to `task KEY out` and `task KEY err`.
+  A pipe receives the full saved stream. The read creates no job. The native
+  filter pipeline creates its own job. With `--json` the read returns the first window.
   The interactive prompt identifies empty streams without adding data to pipes.
 - If a program cannot start, Blush saves a diagnostic in `.err` with the stage,
   program name and OS error. Older empty launch-error captures are repaired
@@ -1679,6 +1741,7 @@ comments on stderr. Stdout contains one JSON verdict per playbook.
 
 ```sh
 ./scripts/playbooks list
+./scripts/playbooks surface --binary ./blush --feedback
 ./scripts/playbooks all --binary ./blush --feedback
 ```
 

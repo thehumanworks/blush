@@ -35,8 +35,8 @@ on macOS. History memory measurements use KiB on both platforms.
 ./scripts/bench-session ./blush --sessions 40 --lines 20 > session.json
 ```
 
-The [session benchmark](../scripts/bench-session) pairs the new default
-terminal with the Bash on PATH using `--noprofile --norc -i`. It alternates
+The [session benchmark](../scripts/bench-session) pairs `blush bash`
+with the Bash on PATH using `--noprofile --norc -i`. It alternates
 order, discards two warmup pairs and starts each in a fresh home. Startup
 includes the PTY fork, Blush home creation where applicable and reading the
 first prompt. Each subsequent sample runs Bash’s `printf` builtin and reads
@@ -61,6 +61,43 @@ showed a 5.09 ms median first prompt for plain Bash and 15.64 ms for
 Blush. Median builtin round trips were 75 and 94 µs. Median RSS was
 2,784 and 2,848 KiB respectively. These figures include the named
 session's home creation and presence registration at startup.
+
+### The same agent operation in two shells
+
+The following two probes compare `peers` and `tasks` with their
+`b peers` and `b tasks` equivalents through Bash. Each round trip
+waits for a known answer and the next prompt. The peers probe starts
+with an empty home. The tasks probe starts with one completed check.
+
+```sh
+./scripts/bench-session ./blush --workload peers --sessions 20 --lines 16
+./scripts/bench-session ./blush --workload tasks --sessions 20 --lines 16
+```
+
+In [#110](https://github.com/thehumanworks/blush/issues/110) development,
+20 pairs on Linux and 16 on Apple Silicon gave these p50 / p95 round
+trips in milliseconds. The Bash versions were 5.3.20 and 3.2.57.
+
+| Host | Operation | Native | Managed Bash |
+| --- | --- | ---: | ---: |
+| x86-64 Linux | List peers | 0.141 / 0.171 | 3.57 / 4.13 |
+| x86-64 Linux | List tasks | 2.02 / 2.11 | 5.87 / 6.47 |
+| Mac Studio | List peers | 0.053 / 0.069 | 2.78 / 3.36 |
+| Mac Studio | List tasks | 0.242 / 0.476 | 3.64 / 9.09 |
+
+Native reads run inside the current shell. The Bash function launches a
+Blush process per call. The native prompt in the peers probe had median
+RSS of 4,196 KiB on Linux and 3,464 KiB on the Mac, versus 4,916 and
+2,928 KiB for managed Bash. These figures describe those queries.
+Saving an external pipeline pays for a durable commit, while a Bash
+builtin such as `printf` can run entirely in memory.
+
+The [cold-start change](https://github.com/thehumanworks/blush/issues/113)
+arms the native watcher before opening the database. In a separate
+20-pair Linux probe, median time to the first prompt fell from 56.3 to
+14.2 ms. Querying `home` immediately after startup pays the deferred
+initialization. Median time from launch through that query was 57.9 ms
+before and 55.4 ms after the change.
 
 ## Offline discovery
 
