@@ -131,6 +131,31 @@ The prompt highlights source as you type and keeps up to 100 history entries
 in memory. `NO_COLOR=1` disables color. `TERM=dumb` disables ANSI sequences.
 Use `--json` for compact records without styling, including at a terminal.
 
+### Stay in the middle of a thought
+
+A notification names new mail or a completed background job for your
+`BLUSH_AS` identity. It shows no message body, arguments or captured bytes.
+Your draft and cursor stay where you left them. In monochrome the same
+exchange looks like this.
+
+```text
+~/work ❯ %1.err | tail
+• %1  exit 17
+• mail  @lin  review
+~/work ❯ %1.err | tail -n 5
+compile failed at src/app.c:17
+```
+
+[Watch the terminal capture](docs/prompt.cast) with
+`asciinema play docs/prompt.cast`. Notices start with new changes and never
+acknowledge mail. Use `home` to catch up after a gap or a lost notification
+watch. Private prompts skip workspace notifications.
+
+Bracketed paste accepts one line up to 64 KiB. A queued Return is ignored.
+Press Enter separately to submit. Rejected multiline pastes leave your
+draft intact. This protection depends on terminal support for bracketed
+paste. `TERM=dumb` disables that protocol.
+
 ## Pass arguments without building command strings
 
 Save this as `build.blush` and run `./blush script build.blush 'my program.c' debug`

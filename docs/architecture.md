@@ -21,6 +21,23 @@ lets a second shell inspect, read or send a result without launching it again.
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
 
+## Notifications
+
+A prompt starts its own change cursor under the home lock and watches the
+KV directory for modifications across log rotations. Inotify is a wakeup
+hint. The durable event sequence decides what to show. The prompt retries
+a busy lock without blocking input and never acknowledges a message. New
+events include background mode and an optional exit code. Older entries
+default to foreground with no code. Notifications reveal only sanitized
+routing labels, message IDs and the current owner's final background states.
+
+The editor waits for stdin, a resize or a store change. No idle database
+polling is needed. A notice clears the visible row and redraws the same
+draft, cursor and partial input. Terminal resize clips by display width.
+A linear Blood value owns the watch descriptor. A lost watch leaves the
+prompt usable and points to `home` for recovery. See [notices](../notices.blood)
+and the [PTY fixture](../tests/notices.py).
+
 ## Terminal ownership
 
 `interact.blood` selects an explicit foreground-only path. On Linux the

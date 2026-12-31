@@ -102,12 +102,16 @@ priv fn repl(mut session: Session, opts: Options) -> u8
     if !opts.key.is_empty() || opts.json { fail Problem { error: "interactive_options" } }
     if Native.interactive() != 0 { fail Problem { error: "signal_setup" } }
     defer Native.hangup()
+    let notices = Notices {}
+    defer release_notices(move notices)
+    let warning = refresh_notices(mut notices, session)
+    if !warning.is_empty() { std.sys.Stdio.eprintln(warning) }
     let history: Vec<str> = []
     let status: u8 = 0
     loop {
         Native.reap()
         let _ = Native.interrupted()
-        let .Some(line) = edit_line(session, history, status)? else { break }
+        let .Some(line) = edit_line(session, history, status, mut notices)? else { break }
         if std.text.trim(line).is_empty() { continue }
         if std.text.trim(line) == "exit" { break }
         status = try {

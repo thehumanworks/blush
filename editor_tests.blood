@@ -3,6 +3,7 @@ namespace blush
 priv fn keys(mut edit: Editor, history: Vec<str>, sequence: str) -> EditAction {
     let input = std.bytes.Bytes.new()
     input.push_str(sequence)
+    edit.pasted = false
     feed(mut edit, history, mut input)
 }
 
@@ -53,7 +54,7 @@ test "a bracketed paste is text until a separate Enter and rejects unsafe conten
             assert action == .Editing && edit.text == text
             assert keys(mut edit, [], "\r") == .Submit
         } else {
-            assert action == .Reject && edit.text.is_empty()
+            assert action == .RejectPaste && edit.text.is_empty()
         }
     }
     let edit = Editor {}
@@ -75,4 +76,27 @@ test "highlighting follows the parser and clips at display cell boundaries" {
     let plain = redraw(edit, "/long/path", 0, false, 8, mut previous)
     assert plain == "\r❯ def雪\x08\x08"
     assert previous == 7
+}
+
+test "paste confirmation needs a fresh input read, including after a Tab" {
+    for suffix in ["\r", " \r", "\x1b[F\r", "\t\r"] {
+        let edit = Editor {}
+        let input = std.bytes.Bytes.new()
+        input.push_str("\x1b[200~printf hello\x1b[201~$suffix")
+        let action = feed(mut edit, [], mut input)
+        if action == .Suggest { action = feed(mut edit, [], mut input) }
+        assert action == .Editing && edit.text.starts_with("printf hello")
+        assert keys(mut edit, [], "\r") == .Submit
+    }
+}
+
+test "shrinking a terminal never clears past its new width" {
+    let edit = Editor { text: "abc雪é", cursor: 3 }
+    for cols in 1..40u64 {
+        let previous: u64 = 100
+        let row = redraw(edit, "/long/path", 127, false, cols, mut previous)
+        assert previous < cols
+        let end = std.bytes.find_byte(row, 1, row.len(), '\x08')
+        assert std.text.str_width(row[1..end]) < cols
+    }
 }

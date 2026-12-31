@@ -1,0 +1,88 @@
+namespace blush
+
+// A kernel event is only a wakeup. The same durable cursor used by an API
+// reader establishes order and visibility, including across WAL rotation.
+priv linear struct Notices {
+    fd: i32 = -1,
+    cursor: u64 = 0,
+    retry: bool = false,
+}
+
+priv fn release_notices(move feed: Notices) needs { Native } {
+    let Notices { fd, .. } = move feed
+    if fd >= 0 { Native.unwatch(fd) }
+}
+
+priv fn close_notices(mut feed: Notices) needs { Native } {
+    if feed.fd >= 0 { Native.unwatch(feed.fd) }
+    feed.fd = -1
+    feed.retry = false
+}
+
+priv fn notice_line(event: Change, who: str) -> str {
+    if event.job == 0 {
+        if event.recipient != who || (event.kind != "sent" && event.kind != "replied") { return "" }
+        return "mail  @${event.sender}  ${event.message}"
+    }
+    if !event.background || event.sender != who { return "" }
+    let state = match event.kind {
+        "cancelled" => "cancelled",
+        "unknown" => "unknown",
+        "done" => if event.code is .Some(code) && code != 0 { "exit $code" } else { "done" },
+        _ => return "",
+    }
+    "%${event.job}  $state"
+}
+
+priv fn next_notices(mut feed: Notices, session: Session) -> str
+    needs { std.sys.Fs, Native } fails { std.sys.IoError, kv.Error } {
+    if session.home.is_empty() { return "" }
+    let path = std.path.join(session.home, "mail-v1")
+    let .Some(guard) = std.sys.Fs.try_lock_path(path)? else {
+        feed.retry = true
+        return ""
+    }
+    let store = locked_store(path, move guard)?
+    defer release_store(move store)
+    let delayed = feed.retry
+    feed.retry = false
+    if feed.fd < 0 {
+        feed.cursor = change_cursor(mut store.db)?
+        // The lock stays held until the watch and baseline are both ready.
+        feed.fd = Native.watch("$path\x00")
+        if feed.fd < 0 { return "notifications unavailable · run home" }
+        if delayed && feed.cursor > 0 { return "changes may have been missed · run home" }
+        return ""
+    }
+    let page = change_page(mut store.db, session.who, feed.cursor)?
+    feed.cursor = page.next
+    feed.retry = page.more
+    if page.state != "ok" { return "changes missed · run home" }
+    let text = ""
+    let count: u64 = 0
+    for event in page.events {
+        let line = notice_line(event, session.who)
+        if line.is_empty() { continue }
+        count += 1
+        if count > 3 { continue }
+        if !text.is_empty() { text.push("\r\n  ") }
+        text.push(std.text.escape_term_hazards(line))
+    }
+    if count > 3 { text.push("\r\n  +${count - 3} more · run home") }
+    move text
+}
+
+// Losing the optimization must not take away the prompt. No store lock is
+// held while waiting for terminal input or writing a notice.
+priv fn refresh_notices(mut feed: Notices, session: Session) -> str needs { std.sys.Fs, Native } {
+    next_notices(mut feed, session) catch {
+        std.sys.IoError { .. } => {
+            close_notices(mut feed)
+            "notifications unavailable · run home"
+        }
+        issue => {
+            close_notices(mut feed)
+            "notifications unavailable ($issue) · run home"
+        }
+    }
+}

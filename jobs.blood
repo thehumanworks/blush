@@ -6,6 +6,11 @@ priv struct Store { db: kv.KvDb, lock: std.sys.Fs.Lock }
 priv fn connect_store(home: str) -> Store needs { std.sys.Fs } fails { kv.Error, std.sys.IoError } {
     let path = std.path.join(home, "mail-v1")
     let lock = std.sys.Fs.lock_path(path)?
+    locked_store(path, move lock)?
+}
+
+priv fn locked_store(path: str, move lock: std.sys.Fs.Lock) -> Store needs { std.sys.Fs }
+    fails { kv.Error } {
     errdefer std.sys.Fs.Lock.release(move lock)
     // Each fresh shell replays the active WAL. Trigger a flush before the
     // usual replay reaches a second 64 KiB chunk. Inline values avoid
@@ -79,7 +84,8 @@ priv fn commit_phase(mut db: kv.KvDb, mut job: Job, event: Event) -> bool
         .Queued => "queued", .Running => "running", .Cancelling => "cancelling",
         .Done => "done", .Cancelled => "cancelled", .Unknown => "unknown",
     }
-    record_change(mut db, mut batch, kind, job.id, "", job.owner, "")?
+    let code: Option<u8> = if job.outcome is .Some(result) { .Some(result.code) } else { .None }
+    record_change(mut db, mut batch, kind, job.id, "", job.owner, "", .None, job.plan.background, code)?
     db.write_batch_with(batch, .Stable)?
     true
 }
@@ -176,7 +182,7 @@ priv fn submit(home: str, owner: str, key: str, plan: Invocation) -> (Job, Optio
     batch.put(index, value)
     batch.put("live/$id", value)
     if !key.is_empty() { batch.put(request_key, value) }
-    record_change(mut store.db, mut batch, "queued", job.id, "", owner, "")?
+    record_change(mut store.db, mut batch, "queued", job.id, "", owner, "", .None, job.plan.background)?
     store.db.write_batch_with(batch, .Stable)?
     (move job, .Some(move guard))
 }

@@ -19,6 +19,7 @@ parser.add_argument("binary", nargs="?", default="./blush")
 parser.add_argument("--samples", type=int, default=30)
 parser.add_argument("--warmup", type=int, default=4)
 parser.add_argument("--mode", default="release")
+parser.add_argument("--redraw-only", action="store_true", help="measure only the live PTY editor")
 args = parser.parse_args()
 binary = Path(args.binary).resolve()
 if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -112,18 +113,19 @@ with tempfile.TemporaryDirectory() as root:
         data = call("--help")
         return lambda: b"Blush" in data
 
-    measure("help", help_text)
-    measure("home empty", record(["home"], lambda r: r["identity"] == "dev" and not r["pending"]))
-    measure("durable send", send)
-    for i in range(16):
-        if not send(i, "dev")():
-            raise RuntimeError("failed to seed inbox")
-    measure("home 16", record(["home"], lambda r: r["pending"] == [f"dev-{i}" for i in range(16)]))
-    measure("inbox 16", record(["inbox"], lambda r: len(r["messages"]) == 16))
-    measure("private true", record(["--private", "run", "--", "true"], lambda r: r["code"] == 0))
-    measure("durable true", record(["run", "--", "true"], lambda r: r["outcome"]["code"] == 0))
-    measure("capture 1 MiB", record(["run", "--", "head", "-c", "1048576", "/dev/zero"],
-                                    lambda r: r["outcome"]["stdout_bytes"] == 1048576))
+    if not args.redraw_only:
+        measure("help", help_text)
+        measure("home empty", record(["home"], lambda r: r["identity"] == "dev" and not r["pending"]))
+        measure("durable send", send)
+        for i in range(16):
+            if not send(i, "dev")():
+                raise RuntimeError("failed to seed inbox")
+        measure("home 16", record(["home"], lambda r: r["pending"] == [f"dev-{i}" for i in range(16)]))
+        measure("inbox 16", record(["inbox"], lambda r: len(r["messages"]) == 16))
+        measure("private true", record(["--private", "run", "--", "true"], lambda r: r["code"] == 0))
+        measure("durable true", record(["run", "--", "true"], lambda r: r["outcome"]["code"] == 0))
+        measure("capture 1 MiB", record(["run", "--", "head", "-c", "1048576", "/dev/zero"],
+                                        lambda r: r["outcome"]["stdout_bytes"] == 1048576))
     redraw(env)
     meta = {
         "platform": platform.platform(), "machine": platform.machine(), "build": args.mode,

@@ -135,8 +135,8 @@ with tempfile.TemporaryDirectory() as home:
         jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
         assert jobs[0]["code"] == 130 and jobs[0]["reason"] == "interrupted"
         os.write(tty.fd, b"\x1b[200~touch bad\nexit\x1b[201~")
-        tty.until(disable)
-        tty.prompt()
+        tty.until(b"discarded")
+        tty.until(mark)
         tty.command(b"sleep 8 &")
         active = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
         os.write(tty.fd, f"wait {active['id']}\r".encode())

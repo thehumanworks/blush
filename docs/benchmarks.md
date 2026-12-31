@@ -20,6 +20,19 @@ the timed interval. A failed command or unexpected payload aborts the run.
 Use `--samples 100 --warmup 10` for longer runs. Pass `--mode dev` to label
 a development build. Build mode is supplied by the caller.
 
+## Editor with workspace notifications
+
+On the same x86-64 Linux 6.18.63 host and Blood 0.0.28, a release build
+with the live directory watch enabled took 0.053 ms at p50, 0.063 ms at
+p95 and 0.068 ms at p99. The 500 measured edits followed 20 warmups. The
+workspace was idle while typing. This measures key delivery through receipt
+of the complete redraw. Actual rendering, a remote link and periods of
+intense concurrent writes can add latency.
+
+```sh
+nix develop -c ./scripts/bench --redraw-only --samples 500 --warmup 20
+```
+
 ## Initial local baseline
 
 Two runs of the release build at `652c690` on x86-64 Linux 6.18.63 with

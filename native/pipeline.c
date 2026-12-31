@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
@@ -28,13 +29,19 @@ static void interrupt(int signal_number) { interrupted = signal_number; }
 // (including wait) interrupt only that operation. The runner temporarily
 // replaces this handler and hands the foreground terminal to the pipeline.
 static volatile sig_atomic_t waiting_interrupt;
+static volatile sig_atomic_t resized;
 static int in_prompt;
 static void stop_waiting(int sig) { waiting_interrupt = sig; }
+static void resize_prompt(int sig) { resized = sig; }
 int32_t blush_interactive(void) {
     struct sigaction act = {.sa_handler = stop_waiting};
     sigemptyset(&act.sa_mask);
+    if (sigaction(SIGINT, &act, NULL)) return -1;
+    act.sa_handler = resize_prompt;
+    act.sa_flags = SA_RESTART;
+    if (sigaction(SIGWINCH, &act, NULL)) return -1;
     in_prompt = 1;
-    return sigaction(SIGINT, &act, NULL);
+    return 0;
 }
 int32_t blush_interrupted(void) {
     int signal_number = waiting_interrupt;
@@ -134,6 +141,71 @@ static int write_all(int fd, const char *buf, size_t len) {
 static void drop(int *fd) {
     if (*fd >= 0) close(*fd);
     *fd = -1;
+}
+
+// Watch the directory across WAL rotations. Even readers open the WAL for
+// writing, so IN_CLOSE_WRITE would make each refresh trigger another one.
+int32_t blush_watch(const uint8_t *bytes, size_t len) {
+    if (!bytes || !len || len > PTRDIFF_MAX || bytes[0] != '/' ||
+        memchr(bytes, 0, len) != bytes + len - 1) return -1;
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd >= 0 && inotify_add_watch(fd, (const char *)bytes,
+                                     IN_ONLYDIR | IN_MODIFY | IN_MOVE_SELF) < 0) drop(&fd);
+    return fd;
+}
+
+void blush_unwatch(int32_t fd) { drop(&fd); }
+
+// A single paste can span multiple tty reads. A queued return is still
+// part of the burst, even if it follows the end marker in a later read.
+int32_t blush_input_queued(void) {
+    struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+    return TEMP_FAILURE_RETRY(poll(&input, 1, 0)) != 0;
+}
+
+enum { INPUT_READY = 1, STORE_CHANGED = 2, RESIZED = 4, WATCH_LOST = 8 };
+
+// A single read coalesces bursts without starving input under continuous
+// writes. Any overflow also asks the caller to read the current state.
+static int watch_events(int fd) {
+    _Alignas(struct inotify_event) char events[4096];
+    ssize_t n = TEMP_FAILURE_RETRY(read(fd, events, sizeof(events)));
+    if (n < 0 && errno == EAGAIN) return 0;
+    if (n <= 0) return WATCH_LOST;
+    int result = 0;
+    for (ssize_t i = 0; i < n;) {
+        struct inotify_event *event = (struct inotify_event *)(events + i);
+        result |= event->mask & (IN_IGNORED | IN_MOVE_SELF) ? WATCH_LOST : STORE_CHANGED;
+        i += sizeof(*event) + event->len;
+    }
+    return result;
+}
+
+// Block SIGWINCH between testing the flag and sleeping. A pending resize
+// still polls with zero timeout so the editor can handle queued keys first.
+int32_t blush_prompt_wait(int32_t fd, int32_t retry) {
+    struct pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {fd, POLLIN, 0}};
+    const struct timespec delay = {.tv_nsec = 50000000}, zero = {0};
+    sigset_t winch, prior;
+    sigemptyset(&winch);
+    sigaddset(&winch, SIGWINCH);
+    if (sigprocmask(SIG_BLOCK, &winch, &prior)) return -1;
+    sigset_t waiting = prior;
+    sigdelset(&waiting, SIGWINCH);
+    int result = 0;
+    while (!result) {
+        int n = ppoll(fds, 2, resized ? &zero : retry ? &delay : NULL, resized ? NULL : &waiting);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) { result = -1; break; }
+        if (fds[0].revents & (POLLIN | POLLHUP)) result |= INPUT_READY;
+        else if (fds[0].revents) { result = -1; break; }
+        if (resized) { resized = 0; result |= RESIZED; }
+        else if (!n) result |= STORE_CHANGED;
+        if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) result |= WATCH_LOST;
+        else if (fds[1].revents & POLLIN) result |= watch_events(fd);
+    }
+    if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
+    return result;
 }
 
 // Keep one pending chunk per stream. A slow reader only applies backpressure
