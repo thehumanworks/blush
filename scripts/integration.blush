@@ -23,6 +23,7 @@ python3 tests/wait_any.py $shell
 python3 tests/named_jobs.py $shell
 python3 tests/keyed_launches.py $shell
 python3 tests/tasks.py $shell
+python3 tests/batches.py $shell
 python3 tests/recover_names.py $shell
 python3 tests/queue_wait.py $shell
 python3 tests/select_jobs.py $shell

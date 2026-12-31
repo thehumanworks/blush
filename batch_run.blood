@@ -1,0 +1,159 @@
+namespace blush
+
+@derive(std.Json)
+priv struct BatchRow {
+    key: str, id: Option<u64> = .None, phase: Option<Phase> = .None,
+    code: Option<u8> = .None, reason: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct BatchReport {
+    name: str, owner: str, limit: u64 = 0, admitted: u64 = 0,
+    state: str = "paused", items: Vec<BatchRow> = [],
+}
+
+priv enum BatchAction {
+    Start { id: u64, guard: std.sys.Fs.Lock },
+    Wait { ids: Vec<u64> },
+    Return,
+}
+
+priv fn load_batch(mut db: kv.KvDb, owner: str, name: str, seed: Option<BatchIndex>) -> BatchIndex
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
+    let .Some(raw) = db.get(batch_path(owner, name))? else {
+        let .Some(first) = seed else { fail Problem { error: "batch_not_found" } }
+        return first.clone()
+    }
+    let index = std.json.decode_bytes<BatchIndex>(raw) catch { _ => fail kv.Error.Corrupt }
+    if index.name != name || index.owner != owner || index.ids.is_empty() ||
+        index.ids.len() > index.keys.len() || index.keys.len() > MAX_BATCH_ITEMS ||
+        index.limit == 0 || index.limit > WORKERS { fail kv.Error.Corrupt }
+    if seed is .Some(request) {
+        if index.digest != request.digest { fail Problem { error: "batch_conflict" } }
+        if index.keys != request.keys || index.limit != request.limit { fail kv.Error.Corrupt }
+    }
+    move index
+}
+
+// Every driver sees the committed prefix while holding the same admission
+// lock. Terminal rows cannot change, so only a new or unfinished job needs
+// to be reloaded on successive passes in one process.
+priv fn batch_step(mut store: Store, home: str, plan: Option<BatchPlan>, seed: Option<BatchIndex>,
+                   stop: bool, mut report: BatchReport) -> BatchAction
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    let index = load_batch(mut store.db, report.owner, report.name, seed)?
+    if report.items.is_empty() {
+        report.limit = index.limit
+        for key in index.keys { report.items.push(BatchRow { key: key.clone() }) }
+    }
+    if report.admitted > index.ids.len() || report.items.len() != index.keys.len() { fail kv.Error.Corrupt }
+    report.admitted = index.ids.len()
+    let live: Vec<u64> = []
+    let unknown = 0u64
+    let failed = false
+    for i in 0..index.ids.len() {
+        let id = index.ids[i]
+        if id == 0 || (i > 0 && id <= index.ids[i - 1]) { fail kv.Error.Corrupt }
+        if report.items[i].id is .Some(prior) && prior != id { fail kv.Error.Corrupt }
+        if !(report.items[i].phase is .Some(phase) && terminal(phase)) {
+            let key = member_key(index.name, index.keys[i])
+            let job = reconcile(mut store.db, home, id, request_path(index.owner, key))?
+            report.items[i].id = .Some(id)
+            report.items[i].phase = .Some(job.phase)
+            if job.outcome is .Some(result) { report.items[i].reason = .Some(result.reason.clone()) }
+            if terminal(job.phase) { report.items[i].code = .Some(exit_status(job)) }
+            else { live.push(id) }
+        }
+        if report.items[i].phase == .Some(.Unknown) { unknown += 1 }
+        if report.items[i].code is .Some(code) && code != 0 { failed = true }
+    }
+    let pending = index.ids.len() < index.keys.len()
+    if stop && (pending || !live.is_empty()) {
+        // Freeze the prefix before signalling workers. Repeating --cancel
+        // after a lost reply also completes an interrupted cancellation.
+        if !index.stopped {
+            index.stopped = true
+            let writes = kv.WriteBatch.new()
+            writes.put(batch_path(index.owner, index.name), std.json.encode(index))
+            store.db.write_batch_with(writes, .Stable)?
+        }
+        for i in 0..index.ids.len() {
+            let id = index.ids[i]
+            if !live.contains(id) { continue }
+            let job = load_job(mut store.db, home, id)?
+            cancel_locked(mut store.db, home, mut job)?
+            report.items[i].phase = .Some(job.phase)
+            if terminal(job.phase) { report.items[i].code = .Some(exit_status(job)) }
+        }
+    }
+    report.state = if index.stopped { "stopped" }
+        else if !live.is_empty() { "active" }
+        else if unknown > 0 { "unknown" }
+        else if pending { "paused" }
+        else if failed { "failed" }
+        else { "succeeded" }
+    let .Some(input) = plan else { return .Return }
+    match batch_turn(index.keys.len(), index.limit, index.ids.len(), live.len(), unknown, index.stopped) {
+        .Return => .Return,
+        .Wait => .Wait { ids: move live },
+        .Admit => {
+            let item = input.items[index.ids.len()]
+            let invocation = Invocation { stages: [item.argv.clone()], cwd: input.cwd.clone(),
+                source: .None, background: true, timeout_ms: input.timeout_ms }
+            let (job, dispatch, _) = submit_locked(mut store, home, index.owner, "", invocation, .Some(index.clone())) catch {
+                Problem { error: "queue_full" } => { report.state = "full"; return .Return }
+                _ => ?,
+            }
+            let .Some(guard) = move dispatch else { fail kv.Error.Corrupt }
+            .Start { id: job.id, guard: move guard }
+        }
+    }
+}
+
+priv fn batch_command(opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    if opts.ephemeral { fail Problem { error: "private_job_only" } }
+    if !opts.key.is_empty() || args.len() < 2 || args[1].starts_with("-") {
+        fail Problem { error: "batch_usage" }
+    }
+    let name = label(args[1])?
+    let stop = args.len() == 3 && args[2] == "--cancel"
+    let plan: Option<BatchPlan> = if stop || args.len() == 2 {
+        if opts.timeout > 0 { fail Problem { error: "batch_usage" } }
+        .None
+    } else if args.len() == 3 && !args[2].starts_with("--") {
+        .Some(read_batch_plan(args[2], WORKERS, opts.timeout)?)
+    } else if args.len() == 5 && args[2] == "--jobs" && !args[4].starts_with("--") {
+        .Some(read_batch_plan(args[4], number(args[3])?, opts.timeout)?)
+    } else { fail Problem { error: "batch_usage" } }
+    let session = open_session(opts, false)?
+    let seed: Option<BatchIndex> = if plan is .Some(input) {
+        .Some(batch_index(session.who, name, input))
+    } else { .None }
+    let report = BatchReport { name, owner: session.who.clone() }
+    loop {
+        let action = {
+            let store = connect_store(session.home)?
+            defer release_store(move store)
+            batch_step(mut store, session.home, plan, seed, stop, mut report)?
+        }
+        match move action {
+            .Start { id, guard } => {
+                defer std.sys.Fs.Lock.release(move guard)
+                dispatch_worker(session.home, id)?
+            }
+            .Wait { ids } => { let _ = await_jobs(session.home, ids)? }
+            .Return => break,
+        }
+    }
+    show_batch(report, opts.json)?
+    if plan is .None { return 0 }
+    match report.state {
+        "succeeded" => 0,
+        "unknown" => 3,
+        "full" => 75,
+        "stopped" => 130,
+        _ => 1,
+    }
+}

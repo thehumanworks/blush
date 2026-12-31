@@ -1,0 +1,104 @@
+namespace blush
+
+// Count uncertain effects against the caller's width. The supervisor may
+// have died after launching a program. A resumer cannot free that slot on
+// the strength of a missing lease alone.
+priv const MAX_BATCH_ITEMS: u64 = 128
+
+@derive(Copy, Eq)
+priv enum BatchTurn { Admit, Wait, Return }
+
+priv fn batch_turn(total: u64, limit: u64, admitted: u64, live: u64, unknown: u64, stopped: bool) -> BatchTurn
+    requires total <= MAX_BATCH_ITEMS && admitted <= total && live <= admitted && unknown <= admitted {
+    if stopped { return .Return }
+    if admitted < total && live + unknown < limit { return .Admit }
+    if live > 0 { .Wait } else { .Return }
+}
+
+// Input is an ordered list. Include directory, job width and per-command
+// timeout in the equality check. Whitespace and object key order do not
+// distinguish otherwise identical submissions.
+priv const BATCH_BYTES: u64 = 262_144
+
+@derive(std.Json)
+priv struct BatchItem { key: str, argv: Vec<str> }
+
+@derive(std.Json)
+priv struct BatchPlan {
+    cwd: str, device: u64, inode: u64, birth: u64, limit: u64, timeout_ms: u64, items: Vec<BatchItem>,
+}
+
+// Keep only labels and a plan identity for unadmitted work. Each accepted
+// command has a normal Job. The IDs form a durable prefix of the input.
+@derive(std.Json)
+priv struct BatchIndex {
+    owner: str, name: str, digest: str, limit: u64, keys: Vec<str>,
+    ids: Vec<u64> = [], stopped: bool = false,
+}
+
+priv fn batch_path(owner: str, name: str) -> str { "batch-v1/$owner/$name" }
+
+// Colons cannot occur in a task key or a batch/item label. An internal
+// binding can never alias a user's --id, even for dotted names.
+priv fn member_key(name: str, item: str) -> str { "batch:$name:$item" }
+
+priv fn batch_index(owner: str, name: str, plan: BatchPlan) -> BatchIndex {
+    let keys: Vec<str> = []
+    for item in plan.items { keys.push(item.key.clone()) }
+    let digest = std.enc.hex_str(std.hash.blake3(std.json.encode(plan)))
+    BatchIndex { owner: owner.clone(), name: name.clone(), digest, limit: plan.limit, keys }
+}
+
+priv fn batch_items(bytes: [u8]) -> Vec<BatchItem> fails { Problem } {
+    if bytes.len > BATCH_BYTES { fail Problem { error: "batch_too_large" } }
+    let document = record_value(bytes)?
+    let .List { items } = document else { fail Problem { error: "invalid_batch" } }
+    if items.len() == 0 || items.len() > MAX_BATCH_ITEMS { fail Problem { error: "batch_size" } }
+    let plan: Vec<BatchItem> = []
+    let seen = Set.new<str>()
+    for i in 0..items.len() {
+        let row = items.get(i)
+        // Require exactly one key and one argv. Ignoring a field such as
+        // cwd or env could launch a different program from the one intended.
+        if !(row is .Object { keys, .. } && keys.len() == 2) { fail Problem { error: "invalid_batch" } }
+        let .Some(.Str { value: key }) = row.get_view("key") else { fail Problem { error: "invalid_batch" } }
+        let .Some(.List { items: words }) = row.get_view("argv") else { fail Problem { error: "invalid_batch" } }
+        if !valid_label(key) { fail Problem { error: "invalid_label" } }
+        if !seen.insert(key.clone()) { fail Problem { error: "duplicate_batch_item" } }
+        if words.len() == 0 || words.len() > MAX_STAGE_WORDS { fail Problem { error: "invalid_command" } }
+        let argv: Vec<str> = []
+        for n in 0..words.len() {
+            let .Str { value } = words.get(n) else { fail Problem { error: "invalid_batch" } }
+            argv.push(value.clone())
+        }
+        check_argv(argv)?
+        plan.push(BatchItem { key: key.clone(), argv })
+    }
+    move plan
+}
+
+priv fn read_batch_plan(path: str, limit: u64, timeout: u64) -> BatchPlan
+    needs { std.sys.Fs, std.sys.Stdio, Native } fails { std.sys.IoError, Problem } {
+    if limit == 0 || limit > WORKERS { fail Problem { error: "batch_limit" } }
+    let bytes = if path == "-" { read_script_input(BATCH_BYTES) catch {
+        Problem { error: "script_too_large" } => fail Problem { error: "batch_too_large" },
+        _ => ?,
+    } } else {
+        std.sys.Fs.read_regular_bounded(path, BATCH_BYTES)? catch {
+            std.sys.IoError { kind: .Invalid, .. } => {
+                if file_size(path)? is .Some(size) && size > BATCH_BYTES {
+                    fail Problem { error: "batch_too_large" }
+                }
+                fail Problem { error: "batch_input" }
+            }
+            _ => ?,
+        }
+    }
+    let items = batch_items(bytes.view_of())?
+    let .Some(cwd) = current_directory() else { fail Problem { error: "no_working_directory" } }
+    // A resumer can enter a replacement checkout at the very same path.
+    // Pin directory identity, not file timestamps that the work will change.
+    let dir = std.sys.Fs.stat(".")?
+    BatchPlan { cwd, device: dir.dev, inode: dir.inode, birth: Native.directory_birth(),
+        limit, timeout_ms: timeout, items }
+}

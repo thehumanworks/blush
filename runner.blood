@@ -13,6 +13,7 @@ priv extern service Native {
     fn keyed_stdin_ok() -> i32 = "blush_keyed_stdin_ok"
     fn end_script_input() -> i32 = "blush_end_script_input"
     fn enter_directory(words: [u8]) -> i32 = "blush_enter"
+    fn directory_birth() -> u64 = "blush_directory_birth"
     fn replace(words: [u8], argc: u64, init: [u8]) -> i32 = "blush_replace"
     fn presence(path: [u8], join: i32) -> i32 = "blush_presence"
     fn enter_cell(words: [u8]) -> i32 = "blush_cell"

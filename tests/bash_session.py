@@ -307,6 +307,11 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"sample" in right.command("b team ack sample")
         assert b"queued" in left.command("b task price -- printf '90\\n'")
         assert b"done" in left.command("b task price wait")
+        line = r"""printf '%s\n' '[{"key":"build","argv":["true"]},{"key":"lint","argv":["false"]}]' | b batch verify --jobs 2 -"""
+        report = left.command(line)
+        assert b"2/2 admitted" in report and b"build  done" in report and b"lint  exit 1" in report, report
+        assert b"verify  failed" in left.command("b batch verify")
+        assert b"batch_not_found" in right.command("b batch verify")
         assert b"example" in left.command("b team send-output @checker example task:price out")
         left.finish(0)
         assert b"@builder" not in right.command("b team peers")

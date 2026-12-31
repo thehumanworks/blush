@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Compare twelve native compilations and their replay in fresh Blush homes."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import tempfile
+import time
+
+
+def invoke(args):
+    before = time.monotonic_ns()
+    raw = subprocess.check_output([binary, "--json", *args], env=env, cwd=work,
+                                  stdin=subprocess.DEVNULL, timeout=90)
+    elapsed = time.monotonic_ns() - before
+    if args[0] == "batch":
+        receipt = json.loads(raw)
+        assert receipt["state"] == "succeeded"
+        rows = receipt["items"]
+        assert [row["key"] for row in rows] == keys
+        assert all(row["code"] == 0 for row in rows)
+    else:
+        reports = [json.loads(line) for line in raw.splitlines()]
+        assert len(reports) == 2 * len(keys)
+        rows = [reports[n] for group in groups for n in range(2 * group + width, 2 * group + 2 * width)]
+        assert all(row["outcome"]["code"] == 0 for row in rows)
+    ids = [row["id"] for row in rows]
+    assert len(set(ids)) == len(keys)
+    return elapsed, ids
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--samples", type=int, default=6)
+parser.add_argument("--jobs", type=int, choices=(1, 2, 3, 4), default=3)
+opts = parser.parse_args()
+if opts.samples < 1:
+    parser.error("use a positive sample count")
+binary = opts.binary.resolve(strict=True)
+width = opts.jobs
+keys = [f"unit{i}" for i in range(12)]
+groups = range(0, len(keys), width)
+checks = [dict(key=key, argv=["sh", "build", key]) for key in keys]
+script = []
+for start in groups:
+    members = keys[start:start + width]
+    script.extend(f"sh build {key} & %{key} --id checks.{key}" for key in members)
+    script.extend(f"wait %{key}" for key in members)
+modes = {"batch": ["batch", "checks", "--jobs", str(width), "plan.json"],
+         "script": ["script", "plan.blush"]}
+times = {name: {"run": [], "retry": []} for name in modes}
+for i in range(opts.samples + 1):
+    for name in list(modes)[::1 if i % 2 else -1]:
+        with tempfile.TemporaryDirectory(prefix="blush-build-") as tmp:
+            work = Path(tmp).resolve()
+            env = dict(os.environ, BLUSH_HOME=str(work / "state"), BLUSH_AS="build")
+            (work / "plan.json").write_text(json.dumps(checks))
+            (work / "plan.blush").write_text("\n".join(script) + "\n")
+            (work / "build").write_text('echo "$1" >> effects\nexec clang -c "$1.c" -o "$1.o"\n')
+            for n, key in enumerate(keys):
+                (work / (key + ".c")).write_text(f"int {key}(void) {{return {n};}}\n")
+            elapsed, ids = invoke(modes[name])
+            replay, after = invoke(modes[name])
+            if ids != after or sorted((work / "effects").read_text().splitlines()) != sorted(keys):
+                raise RuntimeError("missing or repeated compiler effect")
+            # The link and execution are outside both timed intervals.
+            source = "".join(f"int {key}(void);\n" for key in keys)
+            source += "int main(void) {return " + "+".join(key + "()" for key in keys) + " != 66;}\n"
+            (work / "check.c").write_text(source)
+            subprocess.run(["clang", "check.c", *(key + ".o" for key in keys), "-o", "check"],
+                           cwd=work, check=True, timeout=30)
+            subprocess.run([work / "check"], cwd=work, check=True, timeout=10)
+            if i:
+                times[name]["run"].append(elapsed)
+                times[name]["retry"].append(replay)
+
+report = {name: {case: dict(samples_ns=values, median_ns=statistics.median(values))
+                 for case, values in cases.items()} for name, cases in times.items()}
+version = json.loads(subprocess.check_output([binary, "--json", "--version"]))["version"]
+print(json.dumps(dict(platform=platform.platform(), version=version, jobs=width, items=len(keys), **report)))

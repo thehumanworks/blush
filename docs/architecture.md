@@ -21,6 +21,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
 | Receipt recovery | [history](../history.blood), [requests](../jobs.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py), [key lookup](../tests/request_lookup.py) |
 | Durable names | [tasks](../tasks.blood) | [owner and cursor checks](../tasks_tests.blood), [rejoin and retry](../tests/tasks.py) |
+| Bounded checks | [batch plans](../batch.blood), [admission](../batch_run.blood) | [model and crash check](../batch_tests.blood), [resumers](../tests/batches.py), [live exercise](../playbooks/packages.md) |
 | Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
 | Waiting for selected jobs | [job waits](../job_wait.blood), [deadline](../change_wait.blood) | [selection property](../job_wait_tests.blood), [concurrent readers](../tests/wait_any.py) |
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |
@@ -360,6 +361,35 @@ before and after reservation and require the retry to bind the original
 cancelled or uncertain job. The [process test](../tests/keyed_launches.py)
 kills a script between launches, races two retries and counts each
 external write. Unkeyed lines keep their ordinary effects.
+
+### Continuing a batch
+
+The driver holds no queue of its own. Each turn reads the durable prefix
+under the same lock as ordinary job admission. Only that prefix can select
+the next position. One stable write publishes the extended index, job,
+capture slot and feed entry. The driver releases the store before
+dispatching or waiting. A second driver can continue from the same plan.
+Neither driver can launch an item it recovered from the index.
+
+The first accepted item binds the name to the owner and a digest over
+typed, ordered inputs, including width, per-item timeout and the path,
+device, inode and available creation time of the working directory. An
+inode can be reused after deletion. Where creation time is absent or
+coarse, this check can miss a replacement. Within a running driver the
+worker inherits the directory itself as for ordinary launches.
+Formatting differences in
+the input JSON are immaterial. This checks the request, without freezing
+the environment or project files. The stored index contains all keys
+and the admitted IDs. A job carries its batch and item name in a binding
+that ordinary request keys cannot spell. Recovery validates that binding
+and the owner before reconciling the job.
+
+Only a caller with the matching plan can advance the prefix. Inspection
+reconciles abandoned leases. Cancellation durably closes admission first,
+then requests cancellation of each live job. A second cancel can finish
+that work. An uncertain launch permanently consumes one slot in this
+batch. Width counts live and uncertain jobs together. A full home can
+interrupt admission at any prefix, including zero.
 
 ### Foreground admission
 
@@ -705,7 +735,7 @@ step. The shell never starts a test as part of fitting.
 ## Evidence and boundaries
 
 [Blood verify](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/verify)
-explores three finite models. Tests require an exhaustive verdict and compare
+explores finite models. Tests require an exhaustive verdict and compare
 each reachable decision with production code.
 
 - The mailbox model covers 49 states and 735 transitions. It replays each
@@ -721,6 +751,14 @@ each reachable decision with production code.
   It checks launch uniqueness and terminal stability against the pure
   decisions in `lifecycle.blood`. A deliberately unsafe retry rule must
   produce a second launch in seven actions.
+- The batch model explores three items, two slots, two resumers, lost
+  replies, worker loss and cancellation using the production admission
+  decision. Trusting a stale caller must admit an item twice. Freeing a
+  lost slot must exceed the limit. A separate check crashes Blood's
+  simulated disk after a real KV admission and before dispatch. It checks
+  the recovered index, job binding, cancellation and feed cursor over 32
+  crash choices. The process suite kills a driver, races two resumptions
+  and counts the observable effects.
 - The change reader model covers 13 states and 22 transitions for a visible
   publication, unrelated wakes and a deadline. The live output variant adds
   an explicit registration step and covers 17 states and 30 transitions.

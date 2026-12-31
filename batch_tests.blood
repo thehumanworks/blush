@@ -1,0 +1,124 @@
+namespace blush
+
+// Exhaust the serialized admission boundary for three ordered items and
+// two callers. A caller may disappear after publication but before receiving
+// the ID. Completion order is immaterial to the number of possible effects.
+// The individual lease/launch transitions are checked in lifecycle_tests.
+@derive(Copy, Eq, Hash, Show)
+priv struct Pool {
+    admitted: u64 = 0, live: u64 = 0, unknown: u64 = 0,
+    seen_a: u64 = 0, seen_b: u64 = 0, stopped_at: Option<u64> = .None,
+    duplicate: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+priv enum PoolEvent { ResumeA, ResumeB, LoseReply, Finish, LoseWorker, Stop }
+
+@derive(Copy)
+priv struct PoolModel { trust_caller: bool = false, forget_unknown: bool = false }
+
+impl verify.Model<Pool, PoolEvent> for PoolModel {
+    fn init(_m: Self, mut out: Vec<Pool>) { out.push(Pool {}) }
+
+    fn actions(_m: Self, s: Pool, mut out: Vec<PoolEvent>) {
+        for e in [PoolEvent.ResumeA, .ResumeB, .LoseReply] { out.push(e) }
+        if s.live > 0 { out.push(.Finish); out.push(.LoseWorker) }
+        if s.admitted > 0 && s.stopped_at is .None { out.push(.Stop) }
+    }
+
+    fn step(m: Self, s: Pool, e: PoolEvent) -> Option<Pool> {
+        let next = s
+        match e {
+            .Stop => next.stopped_at = .Some(s.admitted),
+            .Finish => next.live -= 1,
+            .LoseWorker => { next.live -= 1; next.unknown += 1 }
+            .ResumeA | .ResumeB | .LoseReply => {
+                let lost = if m.forget_unknown { 0u64 } else { s.unknown }
+                if batch_turn(3, 2, s.admitted, s.live, lost, s.stopped_at is .Some(_)) == .Admit {
+                    let seen = if e == .ResumeB { s.seen_b } else { s.seen_a }
+                    let slot = if m.trust_caller { seen } else { s.admitted }
+                    if slot < s.admitted { next.duplicate = true }
+                    next.admitted += 1
+                    next.live += 1
+                }
+                if e == .ResumeA { next.seen_a = next.admitted }
+                if e == .ResumeB { next.seen_b = next.admitted }
+            }
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: Pool, mut broken: Vec<verify.FailureId>) {
+        if s.duplicate || s.admitted > 3 {
+            broken.push(verify.FailureId.invariant("batch", .Custom("replayed_item")))
+        }
+        if s.live + s.unknown > 2 {
+            broken.push(verify.FailureId.invariant("batch", .Custom("over_limit")))
+        }
+        if s.stopped_at is .Some(n) && n != s.admitted {
+            broken.push(verify.FailureId.invariant("batch", .Custom("admission_after_stop")))
+        }
+    }
+}
+
+test "concurrent batch resumptions use the durable prefix and reserve unknown effects" {
+    let result = verify.spec<PoolModel, Pool, PoolEvent>(PoolModel {}).try_explore(.{ name: "batch" })
+    let assert .Proved { stats: .Graph { states, .. } } = result.verdict
+    let reach = verify.ReachTracker.new()
+    for name in ["two lost receipts", "work beside unknown", "complete", "stopped"] { reach.expect(.Sometimes, name) }
+    for i in 0..states {
+        let assert .Some(s) = result.space.get_cloned(i)
+        let _ = reach.sometimes("two lost receipts", s.seen_a == 0 && s.seen_b == 0 && s.live == 2)
+        let _ = reach.sometimes("work beside unknown", s.admitted == 3 && s.unknown == 1 && s.live == 1)
+        let _ = reach.sometimes("complete", s.admitted == 3 && s.live == 0 && s.unknown == 0)
+        let _ = reach.sometimes("stopped", s.stopped_at == .Some(1) && s.live == 0)
+    }
+    reach.assert_all()
+    let stale = verify.spec<PoolModel, Pool, PoolEvent>(PoolModel { trust_caller: true })
+    verify.breaks("stale cursor", stale.try_explore(.{ name: "batch" }).verdict,
+        op: .Some("batch"), kind: .Some(.Custom("replayed_item"))).assert_caught()
+    let lost = verify.spec<PoolModel, Pool, PoolEvent>(PoolModel { forget_unknown: true })
+    verify.breaks("freed a lost slot", lost.try_explore(.{ name: "batch" }).verdict,
+        op: .Some("batch"), kind: .Some(.Custom("over_limit"))).assert_caught()
+}
+
+// The model assumes atomic publication. Exercise that assumption through
+// the real KV write, dispatch guard and a crash before any worker exists.
+priv fn batch_admission(plan: BatchPlan, index: BatchIndex) -> Option<u64>
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let store = connect_store("/jobs")?
+    defer release_store(move store)
+    let report = BatchReport { name: "check", owner: "agent" }
+    let action = batch_step(mut store, "/jobs", .Some(plan.clone()), .Some(index.clone()), false, mut report)?
+    match move action {
+        .Start { id, guard } => { std.sys.Fs.Lock.release(move guard); .Some(id) }
+        .Return => .None,
+        .Wait { .. } => fail kv.Error.Corrupt,
+    }
+}
+
+test "a durable batch member and its job survive together before dispatch" {
+    let plan = BatchPlan { cwd: "/", device: 0, inode: 1, birth: 0, limit: 1, timeout_ms: 0,
+        items: [BatchItem { key: "a", argv: ["check"] }] }
+    let index = batch_index("agent", "check", plan)
+    for seed in 0..32u64 {
+        provide { std.sim.SimDisk } {
+            let saved = provide { std.sys.SimFs } {
+                ensure_home("/jobs")?
+                batch_admission(plan, index)?
+            }
+            std.sim.Disk.crash(seed)
+            provide { std.sys.SimFs } {
+                let assert .Some(id) = saved
+                assert batch_admission(plan, index)? is .None
+                let store = connect_store("/jobs")?
+                defer release_store(move store)
+                let entry = load_batch(mut store.db, "agent", "check", .None)?
+                assert entry.ids == [id]
+                let job = stored_job(mut store.db, id)?
+                assert job.key == member_key("check", "a") && job.phase == .Cancelled
+                assert change_cursor(mut store.db)? == 2
+            }
+        }
+    }
+}

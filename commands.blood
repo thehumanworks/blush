@@ -1,15 +1,17 @@
 namespace blush
 
+priv fn check_argv(stage: Vec<str>) fails { Problem } {
+    if stage.is_empty() || stage[0].is_empty() || stage.len() > MAX_STAGE_WORDS {
+        fail Problem { error: "invalid_command" }
+    }
+    for word in stage {
+        if std.text.contains(word, "\x00") { fail Problem { error: "nul_argument" } }
+    }
+}
+
 priv fn check_stages(stages: Vec<Vec<str>>) fails { Problem } {
     if stages.is_empty() || stages.len() > MAX_STAGES { fail Problem { error: "invalid_pipeline" } }
-    for stage in stages {
-        if stage.is_empty() || stage[0].is_empty() || stage.len() > MAX_STAGE_WORDS {
-            fail Problem { error: "invalid_command" }
-        }
-        for word in stage {
-            if std.text.contains(word, "\x00") { fail Problem { error: "nul_argument" } }
-        }
-    }
+    for stage in stages { check_argv(stage)? }
 }
 
 priv struct Dispatch {
@@ -83,12 +85,7 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
         defer std.sys.Fs.Lock.release(move slot)
         job = run_reserved(session.home, job, !opts.json, snapshot)?
     } else if background {
-        start_worker(job.id) catch {
-            err => {
-                let _ = cancel_job(session.home, job.id)?
-                fail err
-            }
-        }
+        dispatch_worker(session.home, job.id)?
         return acknowledge_background(mut session, opts, job, binding, false)?
     } else if job.phase == .Queued {
         job = supervise(session.home, job.id, !opts.json, false, snapshot)?

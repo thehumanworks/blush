@@ -3,6 +3,7 @@
 import argparse
 import base64
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import json
 import os
@@ -456,11 +457,108 @@ sys.stderr.buffer.write(secrets.token_bytes(9235))
     return dict(bytes=len(data), wakes=len(expected), effects=1, slow=slow, ship=ship)
 
 
+def packages():
+    who = "auditor"
+    cwd = root / who
+    cwd.mkdir()
+    names = ["core", "docs", "cli", "sdk", "tools"]
+    files = {name + ".pkg": secrets.token_bytes(731) for name in names}
+    files["check.py"] = b"""from pathlib import Path
+import fcntl, hashlib, sys
+pkg, expected = sys.argv[1:]
+with Path("attempts").open("ab", buffering=0) as gate:
+    gate.write(pkg.encode() + b"\\n")
+    fcntl.flock(gate, fcntl.LOCK_SH)
+actual = hashlib.sha256(Path(pkg).read_bytes()).hexdigest()
+print("checked", pkg)
+if actual != expected:
+    print(pkg, "expected", expected, "got", actual, file=sys.stderr)
+    sys.exit(23)
+"""
+
+    def plan():
+        return [dict(key=name, argv=["python3", "-B", "check.py", name + ".pkg",
+                                     hashlib.sha256(files[name + ".pkg"]).hexdigest()]) for name in names]
+
+    approved = plan()
+    failed = secrets.choice([2, 3])
+    pkg = names[failed] + ".pkg"
+    files[pkg] += b"+"
+    revised = plan()
+    files["approved.json"] = json.dumps(approved).encode()
+    files["revised.json"] = json.dumps(revised).encode()
+    for name, data in files.items():
+        (cwd / name).write_bytes(data)
+
+    # Block the first two real checks until their driver has gone away.
+    # Closing the lock lets both finish before the agent joins.
+    attempts = cwd / "attempts"
+    batch = [binary, "--json", "batch", "verify", "--jobs", "2"]
+    auditor = dict(env, BLUSH_AS=who)
+    with ExitStack() as setup:
+        setup.callback(cleanup_jobs)
+        with attempts.open("ab") as gate:
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            driver = setup.enter_context(subprocess.Popen(
+                [*batch, "approved.json"], cwd=cwd, env=auditor, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            setup.callback(driver.kill)
+            deadline = time.monotonic() + 10
+            while attempts.read_bytes().count(b"\n") < 2:
+                require(driver.poll() is None and time.monotonic() < deadline, "checks did not start")
+                time.sleep(.01)
+            driver.kill()
+            driver.wait(timeout=5)
+            prefix = [row["id"] for row in call(who, "batch", "verify")["items"][:2]]
+        for job in prefix:
+            call(who, "wait", job)
+        paused = call(who, "batch", "verify")
+        require(paused["state"] == "paused" and paused["admitted"] == 2
+                and [row["id"] for row in paused["items"][:2]] == prefix, "batch did not pause")
+        probe = subprocess.run([*batch, "revised.json"], cwd=cwd, env=auditor, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=10)
+        require(probe.returncode == 1 and not probe.stdout and json.loads(probe.stderr)["error"] == "batch_conflict"
+                and call(who, "batch", "verify") == paused, "proposed checksum did not preserve paused batch")
+    agents((who, "packages"))
+
+    conflict = bounded(cwd / "conflict.json", 1024)
+    require(json.loads(conflict) == json.loads(probe.stderr), "missing plan conflict")
+    report = call(who, "batch", "verify")
+    ids = sorted(row["id"] for row in call(who, "jobs"))
+    require(len(ids) == len(names) and ids[:2] == prefix, "missing or repeated jobs")
+    rows = [dict(key=name, id=ids[i], phase="Done", code=23 if i == failed else 0, reason="finished")
+            for i, name in enumerate(names)]
+    require(report == dict(name="verify", owner=who, limit=2, state="failed", admitted=len(names), items=rows)
+            and call(who, "home", "--cursor")["cursor"] == 3 * len(names) + 1, "unexpected checks or mail")
+    for row, item in zip(rows, approved):
+        invocation = call(who, "invocation", row["id"])
+        require(invocation["stages"] == [item["argv"]] and invocation["cwd"] == str(cwd),
+                "wrong package invocation")
+    job = rows[failed]["id"]
+    diagnostic = f"{pkg} expected {approved[failed]['argv'][-1]} got {revised[failed]['argv'][-1]}\n".encode()
+    window = bounded(cwd / "failure.json", 2048)
+    saved = json.loads(window)
+    require(saved == call(who, "output", job, "err")
+            and base64.b64decode(saved["base64"], validate=True) == diagnostic,
+            "wrong saved diagnostic")
+    delivery = call("release", "read", "mismatch")
+    message = delivery["message"]
+    require(delivery["pending"] and message["sender"] == who and message["to"] == "release"
+            and message["stage_stderr"] == dict(job=job, stage=1)
+            and base64.b64decode(message["body"]["base64"], validate=True) == diagnostic,
+            "wrong package evidence")
+    log = bounded(attempts, 1024)
+    require(sorted(log.decode().splitlines()) == sorted(name + ".pkg" for name in names), "repeated package check")
+    same_files(cwd, {**files, "attempts": log, "conflict.json": conflict, "failure.json": window})
+    return dict(preserved=prefix, effects=len(names), failed=names[failed], job=job, code=23)
+
+
 def terminate(signum, frame):
     raise RuntimeError("agent run interrupted")
 
 
-BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit, "resume": resume}
+BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit,
+        "resume": resume, "packages": packages}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

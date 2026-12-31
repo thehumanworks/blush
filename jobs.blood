@@ -213,7 +213,8 @@ priv fn recent(mut db: kv.KvDb, home: str) -> Vec<JobSummary> needs { std.sys.Fs
     results
 }
 
-priv fn submit_locked(mut store: Store, home: str, owner: str, key: str, plan: Invocation)
+priv fn submit_locked(mut store: Store, home: str, owner: str, key: str, plan: Invocation,
+                      group: Option<BatchIndex> = .None)
     -> (Job, Option<std.sys.Fs.Lock>, str)
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     let request_key = request_path(owner, key)
@@ -255,7 +256,13 @@ priv fn submit_locked(mut store: Store, home: str, owner: str, key: str, plan: I
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(home))?
     let guard = std.sys.Fs.lock_path("$dir/dispatch")?
     errdefer std.sys.Fs.Lock.release(move guard)
-    let job = Job { id, key: key.clone(), owner: owner.clone(), plan: plan.clone(), phase: .Queued, outcome: .None, history_next }
+    let binding = if group is .Some(index) {
+        if !key.is_empty() || index.owner != owner || index.stopped || index.ids.len() >= index.keys.len() {
+            fail kv.Error.Corrupt
+        }
+        member_key(index.name, index.keys[index.ids.len()])
+    } else { key.clone() }
+    let job = Job { id, key: binding, owner: owner.clone(), plan: plan.clone(), phase: .Queued, outcome: .None, history_next }
     let captures = admit_capture(mut store.db, home, active, id, plan)?
     let batch = kv.WriteBatch.new()
     batch.put("captures", std.json.encode(captures))
@@ -267,6 +274,13 @@ priv fn submit_locked(mut store: Store, home: str, owner: str, key: str, plan: I
     batch.put(recent_key(id), value)
     batch.put("live/$id", value)
     if !key.is_empty() { batch.put(request_key, value) }
+    // A job and its batch position become durable together. The caller
+    // releases this same store lock before it can dispatch the worker.
+    if group is .Some(index) {
+        let advanced = index.clone()
+        advanced.ids.push(id)
+        batch.put(batch_path(owner, index.name), std.json.encode(advanced))
+    }
     record_change(mut store.db, mut batch, "queued", job.id, "", owner, "", .None, job.plan.background)?
     store.db.write_batch_with(batch, .Stable)?
     (move job, .Some(move guard), move snapshot)

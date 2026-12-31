@@ -21,6 +21,7 @@ Blush  •  a shell for coding agents
   blush peers                               show active labels in this home
   blush await MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...   wait for the first ready source
   blush await MS task:KEY:err:OFFSET job:ID:out:OFFSET mail   read a window and resume with next
+  blush batch NAME [--jobs N] FILE           run or resume a JSON array of {key, argv} checks
   blush %41.err                              read a saved stream. Use %41 to inspect the job
   blush bash [ARG...]                       pass a script or -c program to Bash
   blush --native                            native editor, %names and live notices
@@ -178,6 +179,15 @@ priv fn guidance(error: str) -> str {
         "await_usage" => "Use await TIMEOUT_MS with up to 20 sources. Try await 30000 team:review task:build:err:0 job:7 or see help await.",
         "no_attachment" => "No matching attachment. Read the message first. Use out or err for a stream, stderr for a stage.",
         "reference_usage" => "Pass one numeric job reference such as %41, %41.out or %41.err. For named work use task KEY err.",
+        "batch_usage" => "Use batch NAME [--jobs N] FILE to start or resume. Inspect with batch NAME or stop with batch NAME --cancel.",
+        "batch_not_found" => "No batch admitted under this name. Check BLUSH_HOME, BLUSH_AS and the name.",
+        "batch_conflict" => "This name already identifies a different batch. Check the working directory, item order, keys, arguments, limit and timeout. Inspect with batch NAME.",
+        "invalid_batch" => "Supply a JSON array of objects with exactly key and argv. Each argv must be an array of strings.",
+        "batch_too_large" => "Keep the entire plan within 262144 bytes.",
+        "batch_input" => "Pass a regular plan file or - for stdin.",
+        "batch_size" => "Use between 1 and 128 items.",
+        "batch_limit" => "Use --jobs 1 through --jobs 4.",
+        "duplicate_batch_item" => "Each item needs a distinct key within this batch.",
         "cell_usage" => "Try cell new NAME [--head], fit NEW A B, list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
         "cell_fit_usage" => "Use cell fit NEW A B [C...] with 2 to 128 distinct cells from one project and base.",
         "cell_merge_failed" => "Git could not combine these trees. Check git merge-tree --write-tree support and inspect the input cells.",
@@ -299,6 +309,7 @@ priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let opts = options(mut args)?
+    if !args.is_empty() && args[0] == "batch" { return batch_command(opts, args)? }
     if !args.is_empty() && args[0].starts_with("%") { return direct_reference(opts, args)? }
     if !args.is_empty() && args[0] == "cell" { return cell_command(opts, move args)? }
     if !args.is_empty() && args[0] == "team" { return team_command(opts, move args)? }

@@ -199,7 +199,7 @@ function usage(entry) {
   return base;
 }
 
-const shapes = {report: 'Job receipt', outcome: 'Program outcome', window: 'Byte window', wake: 'Await result'};
+const shapes = {report: 'Job receipt', outcome: 'Program outcome', window: 'Byte window', wake: 'Await result', batch: 'Batch receipt'};
 
 function shapeLink(ref) {
   const name = ref.split('/').pop();

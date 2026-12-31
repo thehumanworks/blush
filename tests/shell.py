@@ -289,12 +289,40 @@ def queue_capacity(gate):
         duplicate, stopped = map(json.loads, replay.stdout.splitlines())
         assert stopped["id"] == queued and stopped["phase"] == "Cancelled"
         assert duplicate == dict(stopped, duplicate=True)
+        # The home has no spare admission. Return an explicit empty
+        # prefix. After one slot opens, only that prefix may be accepted.
+        effects = root / "batch-effects"
+        plan = json.dumps([dict(key=k, argv=["sh", "-c", 'echo "$0" >> "$1"', k, str(effects)])
+                           for k in ["left", "right"]]).encode()
+        full = run("batch", "pressure", "-", input=plan, code=75)
+        assert full["state"] == "full" and full["admitted"] == 0
+        assert run("batch", "pressure", code=1)["error"] == "batch_not_found"
+        assert run("cancel", jobs.pop())["phase"] == "Cancelled"
+        partial = run("batch", "pressure", "-", input=plan, code=75)
+        assert partial["state"] == "full" and partial["admitted"] == 1
+        assert partial["items"][1]["id"] is None and not effects.exists()
     finally:
         for job in reversed(jobs):
             run("cancel", job)
         for job in jobs:
             assert run("wait", job, code=130)["phase"] == "Cancelled"
     assert not marker.exists()
+    resumed = run("batch", "pressure", "-", input=plan)
+    assert resumed["state"] == "succeeded"
+    assert resumed["items"][0]["id"] == partial["items"][0]["id"]
+    assert sorted(effects.read_text().splitlines()) == ["left", "right"]
+
+
+def supervisor_pid(pidfile):
+    wait_for(lambda: pidfile.exists() and pidfile.read_text().strip())
+    pid = int(pidfile.read_text())
+    assert pid > 1
+    if sys.platform == "darwin":
+        executable = subprocess.check_output([os.environ["BLUSH_TEST_PROCESS"], str(pid), "path"], text=True)
+        assert Path(executable.strip()).resolve() == Path(BIN)
+    else:
+        assert Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
+    return pid
 
 
 def supervision():
@@ -304,15 +332,8 @@ def supervision():
             "import os,sys,time; parent=os.getppid(); os.write(1,b'x'*11000); print(parent,file=open(sys.argv[1],'a')); "
             "end=time.monotonic()+10\nwhile os.getppid()==parent and time.monotonic()<end: time.sleep(.02)", pidfile)
     job = run(*args)["id"]
-    wait_for(lambda: pidfile.exists() and pidfile.read_text().strip())
     wait_for(lambda: page(job)[0]["retained"] == 11000)
-    pid = int(pidfile.read_text())
-    assert pid > 1
-    if sys.platform == "darwin":
-        executable = subprocess.check_output([os.environ["BLUSH_TEST_PROCESS"], str(pid), "path"], text=True)
-        assert Path(executable.strip()).resolve() == Path(BIN)
-    else:
-        assert Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
+    pid = supervisor_pid(pidfile)
     cursor = run("home", "--cursor")["cursor"]
     # A lost lease has no corresponding WAL write to wake a sleeping reader.
     def listen(*args):
@@ -357,6 +378,31 @@ def supervision():
     replay = run("--json", "script", "-", *args[6:], input=source.encode(), raw=True, code=125)
     assert list(map(json.loads, replay.stdout.splitlines())) == [again, lost]
     assert pidfile.read_text().splitlines() == [str(pid)]
+
+    # A missing lease cannot authorize the next item when this worker
+    # may have left an external effect running in the only allowed slot.
+    witness, marker = root / "batch-pid", root / "never"
+    plan = root / "lost.json"
+    plan.write_text(json.dumps([dict(key="first", argv=[*args[4:-1], str(witness)]),
+                                dict(key="second", argv=["touch", str(marker)])]))
+    command = ("batch", "lost", "--jobs", "1", str(plan))
+    with subprocess.Popen([BIN, "--json", *command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          env=dict(os.environ, BLUSH_AS="lead", BLUSH_HOME=str(home))) as driver:
+        try:
+            pid = supervisor_pid(witness)
+            os.kill(pid, signal.SIGKILL)
+            lost = json.loads(driver.communicate(timeout=6)[0])
+            assert driver.returncode == 3
+        finally:
+            if driver.poll() is None:
+                driver.kill()
+    assert lost["state"] == "unknown" and lost["admitted"] == 1
+    assert lost["items"][0]["phase"] == "Unknown" and lost["items"][1]["id"] is None
+    assert lost["items"][0]["code"] == 125 and lost["items"][0]["reason"] is None
+    assert run(*command, code=3) == run("batch", "lost") == lost
+    stopped = run("batch", "lost", "--cancel")
+    assert stopped == dict(lost, state="stopped") == run(*command, code=130)
+    assert witness.read_text().splitlines() == [str(pid)] and not marker.exists()
 
 
 def retention():

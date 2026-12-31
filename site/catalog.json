@@ -340,6 +340,52 @@
   },
   {
     "schema_version": 1,
+    "name": "batch",
+    "kind": "cli",
+    "summary": "Run or resume independent checks in input order with 1 to 4 slots. Supply the same plan to continue after disconnecting. A name alone inspects without launching. --cancel permanently stops admission before requesting cancellation of active jobs.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "name",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "NAME must not start with a hyphen. FILE or - for stdin. JSON array of 1 to 128 objects, each with a unique key and literal argv string array. Limit 256 KiB. Jobs get EOF. Default width 4. --timeout-ms before batch applies to each job. Item keys are local to this batch.",
+    "output": "Ordered items with job IDs. A null ID means never admitted. Run exits 0 succeeded, 1 failed, 3 unknown, 75 full or 130 stopped. Inspect and --cancel exit 0 on a receipt. A changed plan gives batch_conflict. Unknown holds a slot. Only 64 jobs retain captures per home. Preserve early artifacts separately.",
+    "result": {
+      "version": 1,
+      "describe": [
+        "describe",
+        "result"
+      ],
+      "schema": "#/$defs/batch"
+    },
+    "effects": [
+      "bind batch to identity and directory",
+      "submit once per key",
+      "reconcile jobs",
+      "stop on request"
+    ],
+    "example": "blush batch ci.1 --jobs 3 checks.json",
+    "forms": [
+      "batch NAME [--jobs N] FILE",
+      "batch NAME",
+      "batch NAME --cancel"
+    ]
+  },
+  {
+    "schema_version": 1,
     "name": "task",
     "kind": "cli",
     "summary": "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY. Add wait, out, err or cancel in any session. A changed launch conflicts. Use a fresh key for new work.",

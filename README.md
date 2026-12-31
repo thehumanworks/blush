@@ -216,6 +216,63 @@ includes foreground and script requests with `--id`. A key of `42` still
 means the name `42`. For job number 42 use `inspect 42`. Names like
 `%tests` in the [native prompt](#name-a-job-in-a-script-or-prompt) are local.
 
+## Resume a batch of checks
+
+Use a batch for independent commands that can run together. Use a script
+for dependencies, pipelines and conditional steps. In a joined shell,
+save the plan alongside the project and choose a name for this run.
+
+```bash
+cat > checks.json <<'EOF'
+[
+  {"key":"diff","argv":["git","diff","--check"]},
+  {"key":"status","argv":["git","status","--short"]},
+  {"key":"head","argv":["git","rev-parse","HEAD"]}
+]
+EOF
+b batch review.1 --jobs 2 checks.json
+```
+
+If the terminal disappears, admitted jobs have their own supervisors.
+The remaining items need a caller. Rejoin with the same home, identity
+and working directory. Inspect the batch, then repeat the launch.
+
+```bash
+b --json batch review.1
+b --json batch review.1 --jobs 2 checks.json
+```
+
+The receipt lists items in plan order. A null `id` means the item never
+entered the queue. Read `phase` before `code`. The latter is the Blush
+wait status, including 125 for `Unknown` and 130 for `Cancelled`.
+Use the actual job number in `b %7.err` or `b %7.out`.
+Item names belong to the batch and stay out of `b tasks`. Up to 64 jobs
+per home retain output. Save early artifacts separately on longer runs.
+
+Blush checks the whole plan before submitting anything. Use 1–128 unique
+keys with literal argument arrays in at most 256 KiB of JSON. Pass `-`
+to read the plan from stdin. Each command gets EOF. The width defaults
+to four. Put `--timeout-ms N` before `batch` for a per-command deadline.
+Keep the plan. Blush stores the keys, a digest and admitted jobs. Changing
+the order, arguments, directory identity, width or timeout conflicts.
+Resume only in a trusted checkout. File contents and exported variables
+can change between attempts. A filesystem that reuses directory IDs
+and lacks distinct creation times can hide a replacement. Use a fresh
+name to request a fresh run.
+
+| Run exit | What to do |
+| --- | --- |
+| 0 | All items succeeded. |
+| 1 | Inspect failed items, or check stderr if there was no receipt. Other checks continue after an item fails. |
+| 3 | Investigate an `Unknown` job. Its program might still be active. It keeps its slot and never runs again automatically. |
+| 75 | The home is full. Check `admitted` and retry the same plan when capacity returns. If nothing was admitted, the name is still free. |
+| 130 | Admission was stopped. Inspect any jobs still cancelling. |
+
+`b batch review.1 --cancel` freezes an unfinished batch before requesting
+cancellation of active jobs. Repeat after a lost reply. Inspection and
+cancel return zero when they produce a receipt. See the
+[live recovery exercise](playbooks/packages.md).
+
 ## Take it for a spin
 
 An agent with a current build can discover the shell and its bundled
@@ -334,7 +391,7 @@ selects the [job report](#follow-a-job-report). For a private `run`,
 use `with_private` to get the outcome alone. For `task KEY out` or
 `task KEY err`, use `actions.out` or `actions.err` to get the byte window.
 
-The links cover `run`, `start`, `inspect`, `task`, `wait`, `cancel`,
+The links cover `run`, `start`, `inspect`, `task`, `batch`, `wait`, `cancel`,
 `output` and `await`. They describe JSON on stdout, including job
 failures. Empty stdout and a diagnostic on stderr require error handling.
 The schema records which fields are required and which can hold null.

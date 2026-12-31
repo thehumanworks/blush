@@ -160,6 +160,16 @@ priv fn await_slot(home: str, id: u64, background: bool) -> (Job, Option<std.sys
     }
 }
 
+priv fn dispatch_worker(home: str, id: u64) needs { std.sys.Fs, std.sys.Process, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    start_worker(id) catch {
+        err => {
+            let _ = cancel_job(home, id)?
+            fail err
+        }
+    }
+}
+
 priv fn start_worker(id: u64) needs { std.sys.Process, Native } fails { std.sys.IoError } {
     Native.reap()
     // On Linux a replaced executable has no usable pathname. Let the

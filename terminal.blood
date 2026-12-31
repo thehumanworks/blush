@@ -47,23 +47,43 @@ priv fn render(output: str, help: bool, plain: bool) -> str needs { std.sys.Stdi
 
 // Keep the working set legible in a narrow terminal. Command arguments and
 // message bodies are only shown through an explicit request for their data.
-priv fn job_row(job: JobSummary, color: bool, duplicate: bool = false) -> str {
-    let state = match job.phase {
+priv fn job_status(id: u64, phase: Phase, code: Option<u8>, reason: Option<str>) -> str {
+    match phase {
         .Queued => "queued",
         .Running => "running",
         .Cancelling => "stopping",
         .Cancelled => "cancelled",
         .Unknown => "unknown",
-        .Done if (job.reason ?? "") == "input_error" || (job.reason ?? "") == "output_error" => "file error  %${job.id}.err",
-        .Done if (job.reason ?? "") == "launch_error" => "launch failed  %${job.id}.err",
-        .Done if (job.code ?? 0) == 0 => "done",
-        .Done => "exit ${job.code ?? 0}",
+        .Done if (reason ?? "") == "input_error" || (reason ?? "") == "output_error" => "file error  %$id.err",
+        .Done if (reason ?? "") == "launch_error" => "launch failed  %$id.err",
+        .Done if (code ?? 0) == 0 => "done",
+        .Done => "exit ${code ?? 0}",
     }
+}
+
+priv fn job_row(job: JobSummary, color: bool, duplicate: bool = false) -> str {
+    let state = job_status(job.id, job.phase, job.code, job.reason)
     let mark = if color { "$RED%${job.id}$RESET" } else { "%${job.id}" }
     let owner = if color { "$KEY@${job.owner}$RESET" } else { "@${job.owner}" }
     let program = std.text.escape_term_hazards(job.program)
     let reused = if duplicate { "  duplicate" } else { "" }
     "  $mark$reused  $state  $owner  $program\n"
+}
+
+priv fn show_batch(report: BatchReport, json: bool)
+    needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(report), json)? }
+    let color = use_color()
+    let name = if color { "$KEY${report.name}$RESET" } else { report.name.clone() }
+    let text = "  $name  ${report.state}  ·  ${report.admitted}/${report.items.len()} admitted  ·  limit ${report.limit}\n"
+    for item in report.items {
+        let key = std.text.escape_term_hazards(item.key)
+        if item.id is .Some(id) && item.phase is .Some(phase) {
+            let mark = if color { "$RED%$id$RESET" } else { "%$id" }
+            text.push("  $mark  $key  ${job_status(id, phase, item.code, item.reason)}\n")
+        } else { text.push("  ·  $key  not admitted\n") }
+    }
+    std.sys.Stdio.write_out_no_sigpipe(text)?
 }
 
 priv fn print_jobs(jobs: Vec<JobSummary>, page: Option<Home>)

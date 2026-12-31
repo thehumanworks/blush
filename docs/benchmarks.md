@@ -249,6 +249,31 @@ trial. It assumes that every NUL ends a change, so it is unsuitable for
 renames or copies. This measures a specific workflow on a warm checkout.
 Both native archive checks run the same probe.
 
+## Resuming twelve compilations
+
+```sh
+./scripts/bench-batch ./blush --samples 6 --jobs 3
+```
+
+Each round compiles twelve C files in a fresh home and repeats the same
+request. A batch refills slots as jobs finish. The native script starts
+three named, keyed jobs and waits for the group before starting the next.
+Both invocations produce JSON. Outside the timer the probe checks that the
+IDs match on retry, counts one effect per source, links the objects and
+runs the resulting executable. Both modes get one warm-up. Order alternates.
+
+Medians in milliseconds on the same rc.7 development sources, six rounds.
+
+| Host | Batch | Script | Batch retry | Script retry |
+| --- | ---: | ---: | ---: | ---: |
+| x86-64 Linux 6.18.63 | 618.70 | 638.59 | 4.54 | 53.61 |
+| Apple Silicon macOS 27.4 | 571.99 | 559.07 | 4.47 | 8.86 |
+
+Compilation time was close on both hosts. The clearer difference was
+recovering finished jobs. A batch reads the saved positions together.
+The script revisits all twelve launches and all twelve waits. Storage
+latency and compiler startup can dominate these small builds.
+
 ## Starting a short command
 
 From a checkout with Python 3.11 and Clang, run

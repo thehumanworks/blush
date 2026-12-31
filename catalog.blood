@@ -154,6 +154,14 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "start", result: JOB_RESULT, kind: "cli", summary: "Start a detached job with closed input.",
         arguments: LAUNCH_ARGS, output: "job receipt with id, out.ref and err.ref", effects: ["execute program", "save job"],
         example: "blush start -- make test" },
+    CommandSpec { name: "batch", kind: "cli", result: BATCH_RESULT,
+        summary: "Run or resume independent checks in input order with 1 to 4 slots. Supply the same plan to continue after disconnecting. A name alone inspects without launching. --cancel permanently stops admission before requesting cancellation of active jobs.",
+        forms: ["batch NAME [--jobs N] FILE", "batch NAME", "batch NAME --cancel"],
+        arguments: [ArgumentSpec { name: "name" }, EXTRA_ARGS],
+        input: "NAME must not start with a hyphen. FILE or - for stdin. JSON array of 1 to 128 objects, each with a unique key and literal argv string array. Limit 256 KiB. Jobs get EOF. Default width 4. --timeout-ms before batch applies to each job. Item keys are local to this batch.",
+        output: "Ordered items with job IDs. A null ID means never admitted. Run exits 0 succeeded, 1 failed, 3 unknown, 75 full or 130 stopped. Inspect and --cancel exit 0 on a receipt. A changed plan gives batch_conflict. Unknown holds a slot. Only 64 jobs retain captures per home. Preserve early artifacts separately.",
+        effects: ["bind batch to identity and directory", "submit once per key", "reconcile jobs", "stop on request"],
+        example: "blush batch ci.1 --jobs 3 checks.json" },
     CommandSpec { name: "task", kind: "cli", result: TASK_RESULT,
         summary: "Start once with task KEY -- PROGRAM [ARG...]. Look up any of your request keys with task KEY. Add wait, out, err or cancel in any session. A changed launch conflicts. Use a fresh key for new work.",
         arguments: [ArgumentSpec { name: "key" }, ArgumentSpec { name: "action", required: false, choices: TASK_ACTIONS }, EXTRA_ARGS],
@@ -340,6 +348,12 @@ priv fn command_help(spec: CommandSpec) -> str {
     let text = "$prefix$usage\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
+    if spec.name == "batch" {
+        text.push("\n  printf '%s\\n' '[{\"key\":\"unit\",\"argv\":[\"make\",\"test\"]}]' | blush batch ci.1 -\n")
+        text.push("  blush --json batch ci.1\n")
+        text.push("A retry requires the same owner, directory, plan, limit and timeout.\n")
+        text.push("Use a new name for a fresh run. Keep the original plan until all items are admitted.\n")
+    }
     if spec.result is .Some(link) {
         text.push("\n  JSON Schema    blush --json describe result    ${link.schema}\n")
         if spec.name == "run" { text.push("  With --private the response is only an outcome.\n") }
