@@ -315,6 +315,24 @@ object member order. For duplicate keys the last wins. `count` returns zero
 for empty input and emits only at EOF. Values stay JSON, including quotes
 around strings. Use ordinary byte pipes when spelling or whitespace matters.
 
+For nested data, `match POINTER JSON` keeps the entire matching row and
+`at POINTER` emits just the selected value. Suppose `reports.jsonl` contains
+one `blush --json -c` report per line. Find the stderr reference for each
+job whose second stage exited with code 17. Check the stage kind first
+because a signal can have the same numeric value.
+
+```text
+records match /outcome/stages/1/kind '"exit"' < reports.jsonl | records match /outcome/stages/1/value 17 | records at /err/ref
+```
+
+Use the string form of [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901.html#section-3).
+Array indices start at zero, so `/outcome/stages/1` corresponds to
+`stderr JOB 2`. Use `~1` for a slash and `~0` for a tilde in a
+key. The empty pointer `''` selects the entire row. The pointer `/` selects
+the empty key. A missing path stops `at` with `missing_field` and makes
+`match` skip that row. A present JSON `null` can match. Blush uses the same
+last-key and equality rules as `get` and `where`.
+
 Each input line can contain up to 1 MiB before LF and 32 nested containers.
 A malformed row stops that stage with status 1 and a JSON error with a
 one-based line number on stderr. Earlier rows may already have reached the

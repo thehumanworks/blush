@@ -92,10 +92,10 @@ priv const COMMANDS: Vec<CommandSpec> = [
                     ArgumentSpec { name: "offset" }, ArgumentSpec { name: "length" }, ArgumentSpec { name: "ttl_ms" }],
         input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
         effects: ["reconcile jobs", "read capture", "serve selected bytes", "audit on stderr"], example: "blush grant %41 err 0 128 60000" },
-    CommandSpec { name: "records", kind: "filter", summary: "Read JSON Lines. Expand arrays, select a field, match a value or count.",
+    CommandSpec { name: "records", kind: "filter", summary: "Use literal keys with get and where. With a JSON Pointer, at selects a nested value and match keeps matching rows.",
         arguments: [ArgumentSpec { name: "operation", required: false, choices: RECORD_OPS },
                     ArgumentSpec { name: "field", required: false }, ArgumentSpec { name: "value", required: false }],
-        input: "JSON Lines", output: "JSON Lines", example: "records where code 1" },
+        input: "JSON Lines", output: "JSON Lines", example: "records match /outcome/code 1" },
     CommandSpec { name: "interact", summary: "Run a program directly on your terminal without capturing it.",
         options: ["--"], arguments: [ArgumentSpec { name: "program" }, EXTRA_ARGS], input: "terminal",
         output: "terminal", effects: ["execute program", "transfer terminal control"], example: "interact vi README.md" },
@@ -198,7 +198,7 @@ priv fn argument_usage(args: Vec<ArgumentSpec>) -> str {
 
 priv fn command_usage(spec: CommandSpec) -> str {
     if spec.kind == "syntax" { return "%JOB    %JOB.out    %JOB.err    %JOB.STREAM | @PEER [NOTE]" }
-    if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | count]" }
+    if spec.name == "records" { return "records [each | get FIELD | where FIELD JSON | at POINTER | match POINTER JSON | count]" }
     if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"
@@ -216,5 +216,11 @@ priv fn command_help(spec: CommandSpec) -> str {
     let text = "$prefix${command_usage(spec)}\n${spec.summary}\n\n"
     text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n  Effects  $effects\n")
     text.push("  Example  ${spec.example}\n")
+    if spec.name == "records" {
+        text.push("\nat selects one value and fails on a missing path. match keeps whole rows\n")
+        text.push("whose selected value equals JSON and skips missing paths.\n")
+        text.push("Use ~1 for / and ~0 for ~ in keys. Arrays start at zero.\n")
+        text.push("  records at /outcome/stages/1/value    second stage, as in stderr JOB 2\n")
+    }
     text
 }

@@ -19,7 +19,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Linux adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
-| JSON Lines | [records](../records.blood) | [filter properties](../records_tests.blood), [pipeline tests](../tests/record_pipelines.py) |
+| JSON Lines | [records](../records.blood) | [filter properties](../records_tests.blood), [pipeline tests](../tests/record_pipelines.py), [nested handoff](../tests/nested_records.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
 

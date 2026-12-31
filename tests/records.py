@@ -68,12 +68,12 @@ with tempfile.TemporaryDirectory() as directory:
 
     # The shared file offset reveals read-ahead while the consumer stalls.
     # Then either drain all the rows or close the pipe as head would.
-    data = (b'"' + b"x" * 2045 + b'"\n') * 4096
+    data = (b'{"stages":[{"code":1}],"log":"' + b"x" * 2014 + b'"}\n') * 4096
     with tempfile.TemporaryFile(dir=root) as source:
         source.write(data)
-        for close_early in (False, True):
+        for extra, close_early in [([], False), ([], True), (["match", "/stages/0/code", "1"], True)]:
             source.seek(0)
-            with subprocess.Popen(command, cwd=root, env=env, stdin=source,
+            with subprocess.Popen([*command, *extra], cwd=root, env=env, stdin=source,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
                 assert select.select([child.stdout], [], [], 5)[0]
                 time.sleep(0.03)

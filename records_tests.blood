@@ -61,3 +61,28 @@ test "array expansion preserves every value and its order under projection" {
         (transform(["records", "get", "name"], rows) ?? "invalid") == expected
     }
 }
+
+test "generated pointer projections select a leaf and matching preserves the entire row" {
+    verify.property(seed: 39, trials: 256) { mut t =>
+        let keys: Vec<str> = ["", "a/b", "~", "0", "01", "雪", "~1", "a.b", "/~", " "]
+        let leaves: Vec<str> = ["null", "0", "1.00", "false", "\"雪\""]
+        let leaf = leaves[t.pick(leaves.len())]
+        let row = leaf.clone()
+        let pointer = ""
+        for _ in 0..t.pick(RECORD_DEPTH + 1) {
+            if t.pick(2) == 0 {
+                row = "[true,$row]"
+                pointer = "/1$pointer"
+            } else {
+                let key = keys[t.pick(keys.len())]
+                row = "{${std.json.encode(key)}:$row}"
+                let escaped = key.replace("~", "~0").replace("/", "~1")
+                pointer = "/$escaped$pointer"
+            }
+        }
+        let projected = transform(["records", "at", pointer.clone()], row) ?? "invalid"
+        let matched = transform(["records", "match", pointer.clone(), leaf.clone()], row) ?? "invalid"
+        let skipped = transform(["records", "match", pointer.clone(), "true"], row) ?? "invalid"
+        projected == "$leaf\n" && matched == "$row\n" && skipped.is_empty()
+    }
+}

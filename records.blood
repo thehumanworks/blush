@@ -1,25 +1,77 @@
 namespace blush
 
 priv const MAX_RECORD: u64 = 1_048_576
+priv const RECORD_DEPTH: u64 = 32
+
+// A token is always an object key. Only canonical decimal tokens can
+// also index an array. Literal get/where never opt into array lookup.
+priv struct RecordKey { key: str, index: Option<u64> = .None }
+
+priv fn array_index(key: str) -> Option<u64> {
+    if key.is_empty() || !std.text.is_ascii_digit(key.byte(0)) { return .None }
+    let index = std.num.parse_u64(key) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
+    if "$index" == key { .Some(index) } else { .None }
+}
+
+priv fn pointer_op(op: str) -> bool { op == "at" || op == "match" }
+
+// Compile the string form of JSON Pointer once, before reading stdin.
+// Validate the entire pointer, including unreachable suffixes, but only
+// keep one token beyond the decoder's depth limit to signal a miss.
+priv fn record_path(op: str, field: str) -> Vec<RecordKey> fails { Problem } {
+    if !pointer_op(op) { return [RecordKey { key: field.clone() }] }
+    if field.is_empty() { return [] }
+    if !field.starts_with("/") { fail Problem { error: "invalid_pointer" } }
+    let path: Vec<RecordKey> = []
+    let start = 1u64
+    for i in 1..field.len() + 1 {
+        if i == field.len() || field.byte(i) == '/' {
+            if path.len() <= RECORD_DEPTH {
+                let key = field[start..i].clone().replace("~1", "/").replace("~0", "~")
+                let index = array_index(key)
+                path.push(RecordKey { key: move key, index })
+            }
+            start = i + 1
+        } else if field.byte(i) == '~' {
+            if i + 1 == field.len() || (field.byte(i + 1) != '0' && field.byte(i + 1) != '1') {
+                fail Problem { error: "invalid_pointer" }
+            }
+        }
+    }
+    move path
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn lookup_record(value: std.json.Value, path: Vec<RecordKey>, at: u64 = 0) -> Option<view std.json.Value> from {value} {
+    if at == path.len() { return .Some(value) }
+    let token = path[at]
+    let next = if value is .List { .. } && token.index is .Some(index) {
+        value.at_view(index)
+    } else { value.get_view(token.key) }
+    let .Some(child) = next else { return .None }
+    lookup_record(child, path, at + 1)
+}
 
 priv enum RecordOp {
     Copy,
     Each,
-    Get { field: str },
-    Where { field: str, expected: std.json.Value },
+    Get { path: Vec<RecordKey> },
+    Where { path: Vec<RecordKey>, expected: std.json.Value },
     Count,
 }
 
 priv fn record_value(bytes: [u8]) -> std.json.Value fails { Problem } {
     if bytes.len > MAX_RECORD { fail Problem { error: "record_too_large" } }
     if !std.bytes.is_valid_utf8(bytes) { fail Problem { error: "invalid_utf8" } }
-    std.json.decode_value_bytes(bytes, 32) catch { _ => fail Problem { error: "invalid_json" } }
+    std.json.decode_value_bytes(bytes, RECORD_DEPTH) catch { _ => fail Problem { error: "invalid_json" } }
 }
 
-priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "count"]
+priv const RECORD_OPS: Vec<str> = ["each", "get", "where", "at", "match", "count"]
 
 priv fn record_arity(op: str) -> u64 {
-    match op { "each" | "count" => 2, "get" => 3, "where" => 4, _ => 0 }
+    match op { "each" | "count" => 2, "get" | "at" => 3, "where" | "match" => 4, _ => 0 }
 }
 
 priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {
@@ -27,8 +79,8 @@ priv fn record_op(args: Vec<str>) -> RecordOp fails { Problem } {
     if args.len() != record_arity(args[1]) { fail Problem { error: "usage" } }
     match args[1] {
         "each" => .Each,
-        "get" => .Get { field: args[2].clone() },
-        "where" => .Where { field: args[2].clone(), expected: record_value(args[3])? },
+        "get" | "at" => .Get { path: record_path(args[1], args[2])? },
+        "where" | "match" => .Where { path: record_path(args[1], args[2])?, expected: record_value(args[3])? },
         "count" => .Count,
         _ => fail Problem { error: "usage" },
     }
@@ -53,9 +105,15 @@ priv fn check_records(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool
         let at = if last { end } else { words[words.len() - 1].end }
         return .Some(ParseDiagnostic { error: "usage", start: at, end: at, incomplete: last })
     }
-    if symbolic && variable_word(words[expected - 1]) { return .None }
-    let _ = record_op(args) catch {
-        Problem { error } => return bad_word(error, words[expected - 1]),
+    if pointer_op(args[1]) && !(symbolic && variable_word(words[2])) {
+        let _ = record_path(args[1], args[2]) catch {
+            Problem { error } => return bad_word(error, words[2]),
+        }
+    }
+    if expected == 4 && !(symbolic && variable_word(words[3])) {
+        let _ = record_value(args[3]) catch {
+            Problem { error } => return bad_word(error, words[3]),
+        }
     }
     .None
 }
@@ -74,14 +132,14 @@ priv fn filter_record(op: RecordOp, bytes: [u8])
             let .List { items } = value else { fail Problem { error: "expected_array" } }
             for i in 0..items.len() { write_record(items.get(i))? }
         }
-        .Get { field } => {
-            let .Some(item) = value.get_view(field) else { fail Problem { error: "missing_field" } }
+        .Get { path } => {
+            let .Some(item) = lookup_record(value, path) else { fail Problem { error: "missing_field" } }
             write_record(item)?
         }
-        .Where { field, expected } => {
+        .Where { path, expected } => {
             // As for get, the last occurrence wins. Value equality includes
             // number spelling, array order and object member order.
-            if value.get_view(field) is .Some(item) && item == expected { write_record(value)? }
+            if lookup_record(value, path) is .Some(item) && item == expected { write_record(value)? }
         }
     }
 }

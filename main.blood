@@ -10,7 +10,7 @@ Blush  •  a shell for coding agents
 
   blush                                     interactive prompt on a terminal
   blush [options] run -- PROGRAM ARG...     literal arguments
-  blush records [each|get|where|count]      filter JSON Lines on stdin
+  blush records [each|get|where|at|match|count]   filter JSON Lines on stdin
   blush interact -- PROGRAM ARG...          give a program the terminal, no capture
   blush [options] start -- PROGRAM ARG...   detached job
   blush [options] -c 'COMMAND | COMMAND &' [ARG...]

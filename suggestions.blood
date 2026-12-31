@@ -255,6 +255,10 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             return result
         }
         let arg = positional[std.num.min(index, last)]
+        if name == "records" && slot.argument == 2 && pointer_op(line.stages[slot.stage][1]) {
+            result.expected = "pointer"
+            return result
+        }
         result.expected = arg.name.clone()
         if arg.name == "name" {
             if REFERENCES.name.starts_with(prefix) {
