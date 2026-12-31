@@ -76,19 +76,36 @@ done:
     return active;
 }
 
-// A host session retains its tools and credentials. Do not let an
-// inherited Git worktree selection redirect ordinary Git writes back
-// into the project the caller just left.
+// Keep the host tools and credentials. Inherited Git worktree selection
+// must not redirect ordinary writes into the project we just left.
+static int enter_project(const char *work) {
+    const char *keys[] = { "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX",
+                           "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH",
+                           "GIT_SHALLOW_FILE", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT" };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i)
+        if (unsetenv(keys[i])) return errno;
+    if (chdir(work) || setenv("PWD", work, 1)) return errno;
+    return 0;
+}
+
+// Only the detached worker enters this disposable checkout. Its task
+// and any evidence still belong to the caller's identity and home.
+int32_t blush_check_directory(const uint8_t *words, size_t len) {
+    if (!words || !len || len > PTRDIFF_MAX) return EINVAL;
+    const uint8_t *end = words + len;
+    char *work = word(&words, end);
+    if (!work || *work != '/' || words != end) return EINVAL;
+    return enter_project(work);
+}
+
 int32_t blush_cell(const uint8_t *words, size_t len) {
     if (!words || !len || len > PTRDIFF_MAX) return EINVAL;
     const uint8_t *end = words + len;
     char *work = word(&words, end), *team = word(&words, end), *label = word(&words, end);
     if (!work || *work != '/' || !team || *team != '/' || !label || !*label || words != end) return EINVAL;
-    const char *keys[] = { "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX",
-                           "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH",
-                           "GIT_SHALLOW_FILE", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT" };
-    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) unsetenv(keys[i]);
-    if (chdir(work) || setenv("PWD", work, 1) || setenv("BLUSH_CELL", label, 1) ||
+    int rc = enter_project(work);
+    if (rc) return rc;
+    if (setenv("BLUSH_CELL", label, 1) ||
         setenv("BLUSH_CELL_ROOT", work, 1) ||
         setenv("BLUSH_TEAM_HOME", team, 1)) return errno;
     return 0;

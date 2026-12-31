@@ -16,6 +16,7 @@ the tasks uses no model.
 ./scripts/playbooks handoff --binary ./blush --feedback
 ./scripts/playbooks cells --binary ./blush --feedback
 ./scripts/playbooks fit --binary ./blush --feedback
+./scripts/playbooks offer --binary ./blush --feedback
 ./scripts/playbooks resume --binary ./blush --feedback
 ./scripts/playbooks packages --binary ./blush --feedback
 ./scripts/playbooks surface --binary ./blush --feedback
@@ -37,6 +38,7 @@ untrusted text. It has no vote in the verdict.
 | `handoff` | A [builder](diagnose.md) and a [reviewer](review.md) use separate interactive shells and one mailbox store. | One execution of the named test, exit 17, exact stderr from stage 1, a reply with the generated case number, both messages handled, no extra deliveries or project edits. |
 | `cells` | [Two agents](cells.md) fix different records in one manifest from independent Git cells. Both name their local task `verify`. | Same job number, different origins, two verified checksums, exact cross-delivery of fresh receipts, pending wake records, unchanged source and two patches that work together in a separate checkout. |
 | `fit` | [An integrator](fit.md) checks two agents' changes after the source has moved on. Both passed on their own. | The original base, ordered inputs, matching candidate bytes and index, one failing combined task and a pending team message with that task's exact stdout. |
+| `offer` | [A maintainer](offer.md) recovers a passed price check after someone edited the candidate. | One execution, a local branch with the checked commit, tree and parent, all other checkouts unchanged and a message with exactly the original job and tree. |
 | `resume` | [A release reviewer](resume.md) re-enters a cell after a reader disconnected. Team and local budgets share an ID and imply opposite decisions. | One sampler run, exact mixed wait results and continuations after the saved window, the correct team reply over all 9,235 samples and untouched local mail. |
 | `packages` | [A package reviewer](packages.md) resumes an interrupted batch after testing a proposed checksum change. | A plan conflict, two preserved job IDs, exactly one approved check per package and only the failed stage's diagnostic delivered to release. |
 | `surface` | [A new user](surface.md) discovers the default terminal, shares a failure, uses a Bash array across prompts and looks up the same task again. | One saved job across all owners, one execution, exit 19, the exact stage diagnostic pending for review, and the two array elements on separate lines. |
@@ -52,10 +54,10 @@ Codex and its provider have their own logging and data handling. Use a
 trusted installation and a machine suitable for running agents. The
 workspace sandbox limits writes and can read other accessible files.
 
-The handoff, cells, fit, surface and repair prompts request a persistent
+The handoff, cells, fit, offer, surface and repair prompts request a persistent
 interactive terminal.
 The verdict checks their effects. [Separate PTY tests](../tests/bash_session.py)
-drive the editor, completion and team exchange directly. The cells, fit and
+drive the editor, completion and team exchange directly. The cells, fit, offer and
 resume playbooks require Git. The cells playbook uses two trusted host
 sessions. The roles named `linux`
 and `macos` work on artifacts in one local fixture. Both clients see the

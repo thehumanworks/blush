@@ -216,11 +216,20 @@ working on one project, use the following commands in the parent shell.
 ```bash
 b cell fit candidate parser compiler
 b cell show candidate
-b cell enter candidate -- make test
+b cell check candidate verify.1 -- make test
+b task verify.1 wait
+b --json cell check candidate verify.1
 ```
 
-You can also give the test its own guest and a durable host receipt.
-This example requires the [VM launcher](microvm.md).
+The last two lines also work from a new terminal in the parent home
+under the same agent name. The test runs once on the host in a fresh
+copy of the fitted tree. Edit the candidate as much as you like.
+Even a new check key tests the **original** fit. Use `b cell enter
+candidate -- make test` to test current edits, or make a new fit under
+a new name for another review.
+
+For a guest test of the editable cell, use the [VM launcher](microvm.md).
+This records a task without authorizing a branch.
 
 ```bash
 b task joined.1 -- "$BLUSH" cell vm candidate --offline -- make test
@@ -256,6 +265,44 @@ trees. These snapshots remain available in the new Git clone under
 Later edits do not change that receipt. Treat the checkout as containing
 the inputs as well as the result, especially before publishing any refs.
 The [live integrator playbook](../playbooks/fit.md) exercises this workflow.
+
+## Offer exactly what passed
+
+Only proceed when `passed` is true. From the original project, create a
+**new local branch** with the checked commit. Review it with ordinary Git.
+
+```bash
+b cell offer candidate verify.1 review/parser
+git show --stat refs/heads/review/parser
+git rev-parse 'refs/heads/review/parser^{tree}'
+```
+
+The last line must match `input.tree` in the check. The receipt also has
+the source, base, cell instance, argument vector, deadline, job and
+`observation.commit`. Forgot the cell name? `b invocation --id verify.1`
+includes the binding in `check`. Inspect output with `b task verify.1 out`
+or `b task verify.1 err`. Reusing the key with a different command or
+binding fails. Older fits without a frozen copy need a fresh fit.
+
+A check is a normal host task with the caller's access. Run only trusted
+programs. Git checks the detached HEAD, index and tracked files before
+and after the command. The checkout uses raw blobs without checkout
+filters. Checks reject trees containing submodules. Untracked files,
+including builds and recreated deleted paths,
+are discarded. A tracked edit can make a zero exit a failed check with
+code 125. The original stage status stays in the job. These observations
+cannot detect a change restored before exit or prove what the program
+read. A lost worker can leave `.check-*` scratch space and an unknown
+job. Inspect effects before deciding to start a different task.
+
+A first offer requires the original checkout and base to be current.
+Blush never switches branches, edits the source index, merges or pushes.
+Keep worktree layout stable. A conflicting name fails. If a confirmation
+was lost, repeat the same offer. It confirms an exact branch even if
+HEAD has moved. Once Blush has recorded the attempt it cannot recreate
+a missing branch. Inspect the refs and choose a fresh name if appropriate.
+The [live offer playbook](../playbooks/offer.md) changes the editable
+candidate after the test and verifies the original commit, tree and parent.
 
 ## Review without merging
 

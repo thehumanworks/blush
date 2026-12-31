@@ -504,8 +504,14 @@ bash -c 'b team read price.1 out &gt; price.txt'
 team ack price.1</code></pre>
       <h3 id="cell-fit">Test changes together</h3>
       <p>Two agents can both pass their own tests and still break the build together. Pause the writers and stage new files. Combine the tracked edits in a fresh cell at the shared starting commit.</p>
-      <pre data-label="From the parent shell"><code>cell fit candidate build review &amp;&amp; cell enter candidate -- make test</code></pre>
-      <p>Git combines the inputs in order. A conflict reports the input and paths and publishes no candidate. On success, <code>b --json cell show candidate</code> includes the initial Git tree IDs. Both agents keep their original files and tasks.</p>
+      <pre data-label="From the parent shell"><code>cell fit candidate build review
+cell check candidate verify.1 -- make test
+task verify.1 wait
+b --json cell check candidate verify.1</code></pre>
+      <p>Git combines the inputs in order. A conflict identifies the input and paths. The test runs once on a disposable host copy of the combined tree. Recover the result from another terminal with the last two commands.</p>
+      <pre data-label="When passed is true"><code>cell offer candidate verify.1 review/combined
+git show --stat refs/heads/review/combined</code></pre>
+      <p>From the original checkout, <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md#offer-exactly-what-passed">offer the exact commit that passed</a>. Later edits to the candidate stay out. Blush creates a new local branch without switching, merging or pushing.</p>
       <h3 id="run-in-cell">Start an installed agent</h3>
       <pre data-label="From your usual shell"><code>./blush cell enter build -- codex</code></pre>
       <p>The client inherits <code>BLUSH</code>, <code>BLUSH_AS</code>, the cell home and the team home. It can call <code>"$BLUSH" --json team inbox</code> from any directory. Use <code>cell show build</code> and <code>cell diff build</code> to review changes. Stage new files first. Exported patches are checked against the base. Your source stays untouched.</p>

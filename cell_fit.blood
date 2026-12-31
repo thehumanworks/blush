@@ -145,8 +145,20 @@ priv fn build_fit(team: str, name: str, building: str, cells: Vec<Cell>) -> Cell
     // result makes additions visible to the same cell diff path.
     let _ = cell_git(work, ["update-ref", "refs/blush/fit/result", fit.tree.clone()])?
     checkout_files(work, fit.tree)?
+    freeze_fit(building, base, fit.tree)?
     std.sys.Fs.create_dir_mode("$building/state", 0o700)?
-    publish_cell(team, building, Cell { name: name.clone(), source: cells[0].source.clone(),
+    // Old inputs have no location identity. Capture it here if no newer
+    // input supplied one. A detached fit can still be inspected offline.
+    let source_id = ""
+    for cell in cells {
+        if cell.source_id.is_empty() { continue }
+        if !source_id.is_empty() && source_id != cell.source_id {
+            fail FitStop { detail: FitError { error: "cell_incompatible", input: cell.name.clone() } }
+        }
+        source_id = cell.source_id.clone()
+    }
+    if source_id.is_empty() { source_id = project_location(cells[0].source) ?? "" }
+    publish_cell(team, building, Cell { name: name.clone(), source: cells[0].source.clone(), source_id,
                  base, head_only: true, fit: .Some(move fit) })?
 }
 

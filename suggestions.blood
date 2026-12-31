@@ -22,7 +22,8 @@ priv fn offer(mut result: Suggestions, value: str, kind: str, summary: str) {
 
 priv fn suggest_choices(mut result: Suggestions, arg: ArgumentSpec, prefix: str, json_cell: bool = false) {
     for choice in arg.choices {
-        if json_cell && choice != "new" && choice != "fit" && choice != "list" && choice != "show" { continue }
+        if json_cell && choice != "new" && choice != "fit" && choice != "check" &&
+           choice != "offer" && choice != "list" && choice != "show" { continue }
         if choice.starts_with(prefix) { offer(mut result, choice, "choice", arg.name) }
     }
     for hint in arg.hints {
@@ -279,6 +280,15 @@ priv fn suggest_cell(mut result: Suggestions, args: Vec<str>, prefix: str) {
         result.expected = if action == "new" || action == "fit" { "new cell" } else { "cell" }
     } else if action == "fit" && at < FIT_LIMIT + 3 {
         result.expected = "cell"
+    } else if (action == "check" || action == "offer") && at == 3 {
+        result.expected = "key"
+    } else if action == "check" && at == 4 {
+        result.expected = "option"
+        if "--".starts_with(prefix) { offer(mut result, "--", "option", "test the frozen tree") }
+    } else if action == "check" && at > 4 {
+        result.expected = if at == 5 { "program" } else { "argument" }
+    } else if action == "offer" && at == 4 {
+        result.expected = "branch"
     } else if action == "new" && at == 3 {
         result.expected = "option"
         if "--head".starts_with(prefix) { offer(mut result, "--head", "option", "use committed HEAD") }
@@ -472,7 +482,10 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         if (name == "cell" || name == "team") && slot.argument > 1 {
             let args = line.stages[slot.stage]
             if !positional[0].choices.contains(args[1]) { return result }
-            if name == "cell" { suggest_cell(mut result, args, prefix) }
+            if name == "cell" {
+                suggest_cell(mut result, args, prefix)
+                if local && result.expected == "key" { suggest_keys(mut result, session, prefix)? }
+            }
             else { suggest_team(mut result, session, args[1], prefix, local)? }
             return result
         }

@@ -7,6 +7,7 @@ priv struct InvocationReport {
     schema_version: u64 = 1, id: u64, owner: str, cwd: str, stages: Vec<Vec<str>>,
     local_filter_stages: Vec<u64>, source: Option<str>, files: Redirects,
     timeout_ms: u64, background: bool, jobs_snapshot: bool, history: Option<HistoryRequest>,
+    @std.Json(omit_empty) check: Option<CheckBinding> = .None,
 }
 
 priv fn invocation_job(home: str, who: str, args: Vec<str>) -> Job
@@ -39,7 +40,7 @@ priv fn invocation_report(move job: Job) -> InvocationReport fails { kv.Error } 
         id: job.id, owner: move job.owner, cwd: move plan.cwd, stages: move plan.stages,
         local_filter_stages: move local, source: input_ref(plan.source), files: move plan.files,
         timeout_ms: plan.timeout_ms, background: plan.background,
-        jobs_snapshot: plan.jobs_snapshot, history: move plan.history,
+        jobs_snapshot: plan.jobs_snapshot, history: move plan.history, check: move plan.check,
     }
 }
 

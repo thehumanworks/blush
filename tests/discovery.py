@@ -157,7 +157,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert values(prefix + "task test ") == call("describe", "task")["arguments"][1]["choices"]
         assert not values(prefix + "task ", local=True)
     assert values("b --json --rows task test ") == values("b --json --rows task test w") == ["wait"]
-    assert set(values("b --json cell ")) == {"new", "fit", "list", "show"}
+    assert set(values("b --json cell ")) == {"new", "fit", "check", "offer", "list", "show"}
+    assert values("cell check candidate tests ") == ["--"]
+    assert call("complete", "cell offer candidate tests ")["expected"] == "branch"
     assert values("true && b cell new tests --h") == ["--head"]
     assert values("cell vm tests --o") == ["--offline"]
     assert values("cell box tests --offline ") == ["--"]

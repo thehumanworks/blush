@@ -82,7 +82,7 @@ priv const RESULT_SCHEMA: str = r##"{
     "outcome":{
       "type":"object","required":["reason","code","stages","stdout_bytes","stderr_bytes","stage_stderr_bytes"],
       "properties":{
-        "reason":{"enum":["finished","launch_error","input_error","output_error","timeout","cancelled","interrupted","io_error"],"description":"Check before code. An exit of 127 from a finished program differs from a launch_error."},
+        "reason":{"enum":["finished","launch_error","input_error","output_error","timeout","cancelled","interrupted","io_error","check_changed","check_unavailable"],"description":"Check before code. An exit of 127 from a finished program differs from a launch_error. A cell check can exit 125 after a zero stage exit if its tracked tree changed or could not be verified."},
         "code":{"type":"integer","minimum":0,"maximum":255},
         "setup_error":{"enum":["directory_replaced","directory_unavailable"],"description":"Present only for a directory setup failure."},
         "stages":{"type":"array","items":{"type":"object","required":["kind","value"],"properties":{

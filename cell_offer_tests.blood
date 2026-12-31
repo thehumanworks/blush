@@ -1,0 +1,97 @@
+namespace blush
+
+// One (job, branch) pair. The two irreversible boundaries are a stable
+// intent and Git's conditional create. Caller loss can separate them.
+// Another user can create, delete or repoint the branch between calls.
+@derive(Copy, Eq, Hash, Show)
+priv enum RefState { Absent, Checked, Other }
+
+@derive(Copy, Eq, Hash, Show)
+priv struct RefWorld {
+    passed: bool, current: bool = true, branch: RefState = .Absent,
+    intent: bool = false, publishing: bool = false, accepted: bool = false,
+    confirmed: bool = false, unsafe: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+priv enum RefEvent { Offer, Commit, Disconnect, MoveBase, MakeExact, Compete, Delete }
+
+@derive(Copy)
+priv struct RefModel { lose_confirmation: bool = false, skip_compare: bool = false }
+
+impl verify.Model<RefWorld, RefEvent> for RefModel {
+    fn init(_m: Self, mut out: Vec<RefWorld>) {
+        out.push(RefWorld { passed: false })
+        out.push(RefWorld { passed: true })
+    }
+
+    fn actions(_m: Self, s: RefWorld, mut out: Vec<RefEvent>) {
+        if s.current { out.push(.MoveBase) }
+        if s.publishing { out.push(.Commit); out.push(.Disconnect) }
+        else if s.branch != .Other { out.push(.Offer) }
+        if s.branch == .Absent { out.push(.MakeExact); out.push(.Compete) }
+        else { out.push(.Delete) }
+    }
+
+    fn step(m: Self, s: RefWorld, e: RefEvent) -> Option<RefWorld> {
+        let after = s
+        match e {
+            .MoveBase => after.current = false,
+            .MakeExact => after.branch = .Checked,
+            .Compete => after.branch = .Other,
+            .Delete => after.branch = .Absent,
+            .Disconnect => after.publishing = false,
+            .Offer => match offer_step(s.passed, s.branch == .Checked, s.intent) {
+                .Refuse | .Uncertain => (),
+                .Remember | .Confirm => {
+                    after.intent = s.intent || !m.lose_confirmation
+                    after.accepted = true
+                    after.confirmed = true
+                }
+                .Create if s.current => {
+                    after.intent = true
+                    after.publishing = true
+                }
+                .Create => (),
+            }
+            .Commit => {
+                after.publishing = false
+                if m.skip_compare || (s.current && s.branch == .Absent) {
+                    after.unsafe = s.accepted || !s.current || s.branch != .Absent
+                    after.accepted = true
+                    after.branch = .Checked
+                }
+            }
+        }
+        .Some(after)
+    }
+
+    fn check(_m: Self, s: RefWorld, mut broken: Vec<verify.FailureId>) {
+        if s.unsafe || (s.accepted && !s.passed) {
+            broken.push(verify.FailureId.invariant("offer", .Custom("unverified_replay_or_overwrite")))
+        }
+    }
+}
+
+test "a checked ref can be confirmed after lost output but never recreated after deletion" {
+    let result = verify.spec<RefModel, RefWorld, RefEvent>(RefModel {}).try_explore(.{ name: "offer" })
+    let assert .Proved { stats: .Graph { states, edges, .. } } = result.verdict
+    let reach = verify.ReachTracker.new()
+    for name in ["lost before create", "confirmed after advance", "deleted", "competing"] {
+        reach.expect(.Sometimes, name)
+    }
+    for i in 0..states {
+        let assert .Some(s) = result.space.get_cloned(i)
+        let _ = reach.sometimes("lost before create", s.intent && !s.publishing && !s.accepted && s.branch == .Absent)
+        let _ = reach.sometimes("confirmed after advance", s.confirmed && !s.current && s.branch == .Checked)
+        let _ = reach.sometimes("deleted", s.accepted && s.branch == .Absent)
+        let _ = reach.sometimes("competing", s.publishing && s.branch == .Other)
+    }
+    reach.assert_all()
+    assert edges > states
+    for fault in [RefModel { lose_confirmation: true }, RefModel { skip_compare: true }] {
+        let bad = verify.spec<RefModel, RefWorld, RefEvent>(fault).try_explore(.{ name: "offer" })
+        verify.breaks("unsafe offer", bad.verdict, op: .Some("offer"),
+                     kind: .Some(.Custom("unverified_replay_or_overwrite"))).assert_caught()
+    }
+}

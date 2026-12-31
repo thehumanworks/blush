@@ -46,20 +46,27 @@ priv fn reserve(mut db: kv.KvDb, mut job: Job, interrupted: bool) -> bool
     commit_phase(mut db, mut job, .Reserve)?
 }
 
-priv fn finish(home: str, id: u64, move result: Outcome) -> Job needs { std.sys.Fs }
+priv fn finish(home: str, id: u64, move result: Outcome,
+               move observation: Option<CheckObservation> = .None) -> Job needs { std.sys.Fs }
     fails { kv.Error, std.sys.IoError, Problem } {
     let store = connect_store(home)?
     defer release_store(move store)
     let job = load_job(mut store.db, home, id)?
     let event: Event = if result.reason == "cancelled" { .Stopped } else { .Finish }
     job.outcome = .Some(move result)
+    job.observation = observation
     if !commit_phase(mut store.db, mut job, event)? { fail Problem { error: "stale_completion" } }
     job
 }
 
 priv fn run_reserved(home: str, job: Job, echo: bool, snapshot: str) -> Job
-    needs { std.sys.Fs, std.sys.Process, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let dir = job_dir(home, job.id)
+    if job.plan.check is .Some(binding) {
+        let (result, observation) = run_check(home, job, binding)
+        if setup_failed(result.reason) { capture_launch_error(dir, job.plan, mut result)? }
+        return finish(home, job.id, move result, .Some(move observation))?
+    }
     let source = if job.plan.jobs_snapshot {
         snapshot.clone()
     } else if job.plan.source is .Some(input) {
@@ -72,7 +79,7 @@ priv fn run_reserved(home: str, job: Job, echo: bool, snapshot: str) -> Job
 }
 
 priv fn supervise(home: str, id: u64, echo: bool, background: bool, snapshot: str = "") -> Job
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let dir = job_dir(home, id)
     let .Some(lease) = std.sys.Fs.try_lock_path("$dir/lease")? else {
         // Only the fresh foreground submitter owns dispatch. Returning

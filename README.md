@@ -230,12 +230,20 @@ Blush uses their original shared base even if the project has moved on.
 Conflicts leave the target unpublished. Neither input changes.
 
 ```text
-cell fit candidate build review && cell enter candidate -- make test
+cell fit candidate build review
+cell check candidate verify.1 -- make test
+task verify.1 wait
+b --json cell check candidate verify.1
 ```
 
 [`cell fit`](docs/cells.md#test-a-combination-before-merging) keeps
-Git tree IDs for each input and the staged result. Use Git to decide
-which changes to integrate.
+Git tree IDs for each input and the staged result. The check runs once
+on a disposable host checkout of that result. The last two commands
+work after a disconnect. If `passed` is true, run
+`cell offer candidate verify.1 review/combined` from the original
+checkout to [create a local branch](docs/cells.md#offer-exactly-what-passed)
+at the checked commit. Later edits to the candidate stay out. Git
+remains in charge of integration.
 
 Ordinary cells run on the host with your user access. For a separate
 Linux kernel, run `cell vm build -- make test` on x86-64 Linux or

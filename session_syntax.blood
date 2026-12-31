@@ -20,6 +20,13 @@ priv fn check_cell_args(args: Vec<str>, words: Vec<WordSpan>) fails { Problem } 
     match args[1] {
         "new" if n == 3 || (n == 4 && args[3] == "--head" && !variable_word(words[3])) => (),
         "show" | "diff" if n == 3 => (),
+        "check" | "offer" => {
+            if variable_word(words[1]) || (launches_check(args) &&
+               (variable_word(words[4]) || variable_word(words[5]))) {
+                fail Problem { error: "dynamic_command" }
+            }
+            check_review_args(args)?
+        }
         "fit" => {
             if n < 5 || n > FIT_LIMIT + 3 { fail Problem { error: "cell_fit_usage" } }
             let seen = Set.new<str>()

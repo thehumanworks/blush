@@ -1,0 +1,95 @@
+namespace blush
+
+// Test exactly the bytes that will be offered. Override checkout and clean
+// conversions in these two private repositories only, even for nested paths.
+priv const CHECK_ATTRIBUTES: str = "* -text -crlf -ident -filter !working-tree-encoding -eol\n"
+
+priv fn snapshot_metadata(git: str, base: str, objects: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    if objects.contains("\n") { fail Problem { error: "cell_snapshot_unsupported" } }
+    std.sys.Fs.make_dir_all("$git/info")?
+    std.sys.Fs.write_atomic("$git/info/attributes", CHECK_ATTRIBUTES)?
+    std.sys.Fs.write_atomic("$git/objects/info/alternates", "$objects\n")?
+    std.sys.Fs.write_atomic("$git/shallow", "$base\n")?
+}
+
+priv fn verify_frozen(frozen: str, base: str, tree: str)
+    needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    if cell_commit(frozen, "HEAD")? != base ||
+       git_line(cell_git(frozen, ["rev-parse", "--verify", "refs/blush/fit/result"])?)? != tree {
+        fail Problem { error: "cell_snapshot_invalid" }
+    }
+}
+
+// While the fit checkout is still private, retain the result independently
+// of its editable refs and files. The relative alternate survives publication.
+priv fn freeze_fit(building: str, base: str, tree: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let frozen = "$building/frozen"
+    git_init(frozen, base, true)?
+    snapshot_metadata(frozen, base, "../../../base-$base/objects")?
+    let _ = cell_git(frozen, ["update-ref", "refs/heads/base", base.clone()])?
+    let _ = cell_git(frozen, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+                              "--no-write-fetch-head", "--", "$building/work",
+                              "refs/blush/fit/result:refs/blush/fit/result"])?
+    verify_frozen(frozen, base, tree)?
+}
+
+priv struct CheckTree { frozen: str, work: str, tree: str }
+
+priv fn prepare_check(target: CheckTree, base: str, id: u64) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let CheckTree { frozen, work, tree } = target
+    if !std.sys.Fs.exists(frozen)? { fail Problem { error: "cell_snapshot_missing" } }
+    cell_folder(frozen)?
+    verify_frozen(frozen, base, tree)?
+    // A gitlink identifies a commit in another repository. Its contents
+    // cannot be materialized or observed from the frozen result.
+    let modes = cell_git(frozen, ["ls-tree", "-r", "--format=%(objectmode)", tree.clone()])?
+    if modes.contains("160000\n") { fail Problem { error: "cell_snapshot_unsupported" } }
+    let commit = git_line(cell_git(frozen, ["-c", "user.name=Blush", "-c", "user.email=check@blush.invalid",
+                          "commit-tree", tree.clone(), "-p", base.clone(), "-m", "Blush check $id"])?)?
+    if !valid_base(commit) { fail Problem { error: "cell_git_failed" } }
+    let _ = cell_git(frozen, ["update-ref", "refs/blush/checks/$commit", commit.clone()])?
+    git_init(work, base, false)?
+    snapshot_metadata("$work/.git", base, "$frozen/objects")?
+    let _ = cell_git(work, ["update-ref", "--no-deref", "HEAD", commit.clone()])?
+    checkout_files(work, tree)?
+    move commit
+}
+
+priv fn observe_check(target: CheckTree, commit: str) -> bool
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let CheckTree { frozen, work, tree } = target
+    cell_folder(work)?
+    cell_folder("$work/.git")?
+    let head = std.sys.Fs.read_regular_bounded_nofollow("$work/.git/HEAD", 65)?
+    if (head.to_str() ?? "") != "$commit\n" { return false }
+    let attrs = std.sys.Fs.read_regular_bounded_nofollow("$frozen/info/attributes", 128)?
+    if (attrs.to_str() ?? "") != CHECK_ATTRIBUTES { return false }
+    let staged = GitView { work: work.clone(), index: "$work/.git/index" }
+    if !(std.sys.Fs.stat(staged.index)?.kind is .File) { return false }
+
+    // Both views use host config. Compare stages and flags separately from
+    // the bytes on disk. A fresh index has no cached stat data from checkout
+    // or from any previous observation, even for same-timestamp edits.
+    let (pid, nonce) = std.sys.Fs.temp_seed(frozen)
+    let view = GitView { work: work.clone(), index: "$frozen/check-$pid-$nonce.index" }
+    if std.sys.Fs.exists(view.index)? { fail Problem { error: "cell_review_busy" } }
+    defer {
+        std.sys.Fs.remove(view.index) ?? ()
+        std.sys.Fs.remove("${view.index}.lock") ?? ()
+    }
+    let _ = cell_git(frozen, ["read-tree", tree.clone()], .Some(view.clone()))?
+    let expected = cell_git(frozen, ["ls-files", "--stage", "-v"], .Some(view.clone()))?
+    if cell_git(frozen, ["ls-files", "--stage", "-v"], .Some(staged.clone()))? != expected { return false }
+    // Intent-to-add on a tracked empty file has the same stage listing
+    // as the original entry. It still represents a staged deletion.
+    let changes = cell_git(frozen, ["diff", "--cached", "--name-only", "--ita-invisible-in-index",
+                           "--no-ext-diff", "--no-textconv", "--no-renames", tree.clone(), "--"],
+                           .Some(move staged))?
+    if !changes.is_empty() { return false }
+    let cmd = git_command(frozen, ["update-index", "--really-refresh"], .Some(view.clone()))
+    let result = std.sys.Process.run_status(cmd)?
+    result.status == (std.sys.Exit.Code { code: 0 }) && result.stderr.is_empty() && result.stdout.is_empty()
+}

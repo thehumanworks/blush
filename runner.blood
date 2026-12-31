@@ -18,6 +18,7 @@ priv extern service Native {
     fn prepare(words: [u8]) -> i32 = "blush_prepare"
     fn presence(path: [u8], join: i32) -> i32 = "blush_presence"
     fn enter_cell(words: [u8]) -> i32 = "blush_cell"
+    fn enter_check(words: [u8]) -> i32 = "blush_check_directory"
     fn attach_terminal(words: [u8], argc: u64, guest: i32) -> i32 = "blush_interact"
     fn resume_terminal() -> i32 = "blush_fg"
     fn stopped() -> i32 = "blush_stopped"
@@ -49,6 +50,7 @@ priv struct Invocation {
     files: Redirects = Redirects {},
     timeout_ms: u64,
     background: bool,
+    @std.Json(omit_empty) check: Option<CheckBinding> = .None,
 }
 
 @derive(std.Json)

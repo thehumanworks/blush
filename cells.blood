@@ -6,7 +6,16 @@ namespace blush
 priv struct Cell {
     name: str, source: str, base: str, instance: str = "", work: str = "", head_only: bool,
     isolation: str = "checkout", network: str = "host",
+    @std.Json(omit_empty) source_id: str = "",
     @std.Json(omit_empty) fit: Option<CellFit> = .None,
+}
+
+// A replacement checkout can have the same absolute path and HEAD.
+// Bind both the directory and its Git entry (a file for a linked tree).
+priv fn project_location(source: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.sys.Fs.stat(source)?
+    let git = std.sys.Fs.stat("$source/.git")?
+    "${root.dev}.${root.inode}.${git.dev}.${git.inode}"
 }
 
 priv fn cells_dir(team: str) -> str { std.path.join(team, "cells-v1") }
@@ -24,7 +33,7 @@ priv fn cell_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError, Pro
     if !(std.sys.Fs.stat(path)?.kind is .Dir) { fail Problem { error: "cell_invalid" } }
 }
 
-priv fn load_cell(team: str, name: str) -> Cell needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+priv fn load_cell(team: str, name: str, checkout: bool = true) -> Cell needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let root = cell_dir(team, name)
     if !std.sys.Fs.exists(root)? { fail Problem { error: "cell_not_found" } }
     cell_folder(cells_dir(team))?
@@ -36,7 +45,7 @@ priv fn load_cell(team: str, name: str) -> Cell needs { std.sys.Fs } fails { std
         fail Problem { error: "cell_invalid" }
     }
     if cell.fit is .Some(fit) && !valid_fit(cell, fit) { fail Problem { error: "cell_invalid" } }
-    cell_folder(cell.work)?
+    if checkout { cell_folder(cell.work)? }
     cell_folder("$root/state")?
     cell
 }
@@ -81,6 +90,7 @@ priv fn create_cell(team: str, name: str, head_only: bool) -> Cell
     let lock = std.sys.Fs.lock_path(target)?
     defer std.sys.Fs.Lock.release(move lock)
     if std.sys.Fs.exists(target)? { fail Problem { error: "cell_exists" } }
+    let source_id = project_location(source)?
     let base = cell_commit(source, "HEAD")?
     check_source(source, head_only)?
     let saved = ensure_base(team, source, base)?
@@ -89,8 +99,10 @@ priv fn create_cell(team: str, name: str, head_only: bool) -> Cell
     snapshot("$building/work", saved, base, .Work)?
     std.sys.Fs.create_dir_mode("$building/state", 0o700)?
     check_source(source, head_only)?
-    if cell_commit(source, "HEAD")? != base { fail Problem { error: "cell_source_changed" } }
-    publish_cell(team, building, Cell { name: name.clone(), source, base, head_only })?
+    if cell_commit(source, "HEAD")? != base || project_location(source)? != source_id {
+        fail Problem { error: "cell_source_changed" }
+    }
+    publish_cell(team, building, Cell { name: name.clone(), source, source_id, base, head_only })?
 }
 
 // Creation and composition share one publication point. Everything needed

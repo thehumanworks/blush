@@ -1,0 +1,104 @@
+namespace blush
+
+priv fn launches_check(args: Vec<str>) -> bool {
+    args.len() >= 6 && args[1] == "check" && args[4] == "--"
+}
+
+// A read never starts work. A launch uses a key from the ordinary task
+// namespace and the same durable reservation, queue, streams and lease.
+priv fn check_review_args(args: Vec<str>) fails { Problem } {
+    if args.len() < 4 { fail Problem { error: "cell_check_usage" } }
+    let _ = label(args[3])?
+    if args[1] == "offer" {
+        if args.len() != 5 { fail Problem { error: "cell_offer_usage" } }
+        return review_branch(args[4])?
+    }
+    if args.len() == 4 { return }
+    if args.len() < 6 || args[4] != "--" { fail Problem { error: "cell_check_usage" } }
+    check_program(args, 5)?
+}
+
+priv fn submit_check(session: Session, args: Vec<str>, input: CheckBinding, timeout: u64)
+    -> (Job, bool) needs { std.sys.Fs, std.sys.Process, Native } fails { kv.Error, Problem, std.sys.IoError } {
+    let key = args[3]
+    let argv: Vec<str> = []
+    for i in 5..args.len() { argv.push(args[i].clone()) }
+    check_argv(argv)?
+    let slot = check_slot(std.sys.Fs.resolve(session.home)?, session.who, key)
+    let plan = Invocation { stages: [move argv], cwd: "$slot/work", background: true, timeout_ms: timeout,
+                            source: .None, check: .Some(input.clone()) }
+    let (job, dispatch, _) = {
+        let store = connect_store(session.home)?
+        defer release_store(move store)
+        submit_locked(mut store, session.home, session.who, key, plan)?
+    }
+    let .Some(guard) = move dispatch else { return (move job, true) }
+    defer std.sys.Fs.Lock.release(move guard)
+    dispatch_worker(session.home, job.id)?
+    (move job, false)
+}
+
+// Keep argv in the owner's explicit view. Shared job reports continue to
+// expose only the program and stream references.
+@derive(std.Json)
+priv struct CheckReceipt {
+    key: str, input: CheckBinding, argv: Vec<str>, timeout_ms: u64,
+    job: Report<StreamReport>, observation: Option<CheckObservation>, passed: bool,
+}
+
+priv fn show_check(home: str, job: Job, input: CheckBinding, duplicate: bool, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let passed = check_passed(job)
+    if json || !std.sys.Stdio.is_tty(1) {
+        let dir = job_dir(home, job.id)
+        let report = job_report(dir, job, duplicate, false, report_stream(dir, job, "out"))
+        let receipt = CheckReceipt { key: job.key.clone(), input: input.clone(), argv: job.plan.stages[0].clone(),
+            timeout_ms: job.plan.timeout_ms, job: move report, observation: job.observation.clone(), passed }
+        return emit(std.json.encode(receipt), json)?
+    }
+    let text = job_row(summary(job), use_color(), duplicate)
+    let key = job.key
+    let name = input.cell
+    text.push("  $name · ${input.base[..12]} → ${input.tree[..12]}")
+    if job.observation is .Some(checked) {
+        if checked.state == "clean" { text.push(" · tracked files unchanged") }
+        else if checked.state == "changed" { text.push(" · checkout changed") }
+        else { text.push(" · checkout unverified") }
+        if !checked.error.is_empty() { text.push(" · ${std.text.escape_term_hazards(checked.error)}") }
+    }
+    if passed {
+        let branch = "review/$name"
+        review_branch(branch) catch {
+            Problem { .. } => { branch = "review/check-${job.id}" }
+        }
+        text.push("\n  cell offer $name $key $branch")
+    } else if !terminal(job.phase) {
+        text.push("\n  task $key wait · cell check $name $key")
+    } else if job.observation is .Some(checked) && checked.state != "clean" {
+        text.push("\n  Cannot offer this check. Inspect the frozen tree and check in a fresh task.")
+    } else { text.push("\n  task $key err") }
+    text.push("\n  b --json cell check $name $key")
+    std.sys.Stdio.write_out_no_sigpipe("$text\n")?
+}
+
+priv fn cell_action(team: str, name: str, opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    check_review_args(args)?
+    let session = open_session(opts, false)?
+    if args[1] == "check" && args.len() > 4 {
+        let input = fit_binding(team, name)?
+        if !std.sys.Fs.exists("${cell_dir(team, name)}/frozen")? {
+            fail Problem { error: "cell_snapshot_missing" }
+        }
+        let (job, duplicate) = submit_check(session, args, input, opts.timeout)?
+        show_check(session.home, job, input, duplicate, opts.json)?
+        return 0
+    }
+    let job = inspect_request(session.home, session.who, args[3])?
+    let .Some(input) = job.plan.check else { fail Problem { error: "cell_check_invalid" } }
+    if input.cell != name { fail Problem { error: "cell_check_invalid" } }
+    if args[1] == "offer" { return offer_checked(session.home, team, job, args[4], opts.json)? }
+    show_check(session.home, job, input, false, opts.json)?
+    0
+}

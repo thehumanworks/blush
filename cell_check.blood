@@ -1,0 +1,99 @@
+namespace blush
+
+// Part of Invocation equality. A plain task with the same key and argv
+// must never acquire permission to publish a tree.
+@derive(std.Json, Eq)
+priv struct CheckBinding { cell: str, instance: str, source: str, source_id: str, base: str, tree: str }
+
+@derive(std.Json)
+priv struct CheckObservation {
+    state: str,
+    @std.Json(omit_empty) commit: str = "",
+    @std.Json(omit_empty) error: str = "",
+}
+
+priv fn fit_binding(team: str, name: str) -> CheckBinding
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let cell = load_cell(team, name, false)?
+    let .Some(fit) = cell.fit else { fail Problem { error: "cell_fit_required" } }
+    CheckBinding { cell: move cell.name, instance: move cell.instance, source: move cell.source,
+                   source_id: move cell.source_id, base: move cell.base, tree: fit.tree.clone() }
+}
+
+// Key and owner are labels without slashes. Keep the component short
+// even for maximum-length names. Only the admitted worker creates it.
+priv fn check_slot(home: str, owner: str, key: str) -> str {
+    "$home/.check-${std.enc.hex_str(std.hash.blake3("$owner/$key"))}"
+}
+
+priv fn check_passed(job: Job) -> bool {
+    if job.phase != .Done || job.plan.check is .None { return false }
+    let .Some(observation) = job.observation else { return false }
+    let .Some(outcome) = job.outcome else { return false }
+    observation.state == "clean" && valid_base(observation.commit) &&
+        outcome.reason == "finished" && outcome.code == 0 && outcome.stages.len() == 1 &&
+        outcome.stages[0].kind == "exit" && outcome.stages[0].value == 0
+}
+
+priv fn check_blocked(error: str) -> (Outcome, CheckObservation) {
+    (Outcome { reason: "check_unavailable", code: 125, stages: [stage_result(-4096)],
+               stdout_bytes: 0, stderr_bytes: 0, stage_stderr_bytes: [0] },
+     CheckObservation { state: "unavailable", error: error.clone() })
+}
+
+// Never remove a slot that predated us or whose directory was replaced.
+// The checkout is disposable, including build products. A dead worker can
+// leave its slot behind. Its durable job remains Unknown and cannot rerun.
+priv fn discard_slot(slot: str, device: u64, inode: u64) needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(slot) catch { std.sys.IoError { .. } => return }
+    if stat.kind is .Dir && stat.dev == device && stat.inode == inode {
+        std.sys.Fs.remove_tree(slot) ?? ()
+    }
+}
+
+priv fn execute_check(home: str, job: Job, input: CheckBinding) -> (Outcome, CheckObservation)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, Native } fails { std.sys.IoError, Problem } {
+    let team = team_home()?
+    let slot = check_slot(std.sys.Fs.resolve(home)?, job.owner, job.key)
+    let work = "$slot/work"
+    if !job.plan.background || job.key.is_empty() || job.plan.cwd != work ||
+       job.plan.stages.len() != 1 || fit_binding(team, input.cell)? != input {
+        fail Problem { error: "cell_check_invalid" }
+    }
+    let target = CheckTree { frozen: "${cell_dir(team, input.cell)}/frozen", work: work.clone(), tree: input.tree.clone() }
+    std.sys.Fs.create_dir_mode(slot, 0o700)?
+    let owned = std.sys.Fs.stat(slot)?
+    defer discard_slot(slot, owned.dev, owned.inode)
+    let commit = prepare_check(target, input.base, job.id)?
+    let expected = std.sys.Fs.stat(work)?
+    if !observe_check(target, commit)? { fail Problem { error: "cell_snapshot_invalid" } }
+    if Native.enter_check("$work\x00") != 0 { fail Problem { error: "cell_checkout_failed" } }
+    defer { let _ = Native.enter_directory("$home\x00$home\x00") }
+    let outcome = run_native(job.plan, job_dir(home, job.id), "", false, false)
+    // The stage may have exited zero even when the checkout cannot
+    // substantiate the result. Preserve its actual exit in stages[0].
+    let state = try {
+        // A build may have moved its current directory and recreated its
+        // old name. Never inspect a clean replacement as evidence.
+        let named = std.sys.Fs.stat(work)?
+        let actual = std.sys.Fs.stat(".")?
+        if expected.dev == named.dev && expected.inode == named.inode &&
+           actual.dev == named.dev && actual.inode == named.inode &&
+           observe_check(target, commit)? { "clean" } else { "changed" }
+    } catch {
+        std.sys.IoError { .. } | Problem { .. } => "unavailable",
+    }
+    if state != "clean" && outcome.reason == "finished" && outcome.code == 0 {
+        outcome.reason = "check_$state"
+        outcome.code = 125
+    }
+    (move outcome, CheckObservation { state, commit })
+}
+
+priv fn run_check(home: str, job: Job, input: CheckBinding) -> (Outcome, CheckObservation)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, Native } {
+    execute_check(home, job, input) catch {
+        Problem { error } => check_blocked(error),
+        std.sys.IoError { .. } => check_blocked("io_error"),
+    }
+}

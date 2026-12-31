@@ -57,6 +57,7 @@ priv struct Job {
     phase: Phase,
     outcome: Option<Outcome>,
     history_next: Option<u64> = .None,
+    @std.Json(omit_empty) observation: Option<CheckObservation> = .None,
 }
 
 @derive(std.Json)

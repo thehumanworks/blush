@@ -46,6 +46,8 @@ Blush  •  a shell for coding agents
   blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
   blush cell new NAME [--head]              start an independent checkout from HEAD
   blush cell fit NEW A B [C...]             combine tracked changes at their shared base
+  blush cell check NAME KEY [-- PROGRAM ARG...]  test a frozen fit once or inspect the result
+  blush cell offer NAME KEY BRANCH          create a local branch at the checked commit
   blush cell list | show NAME | diff NAME   find cells and review their changes
   blush cell enter NAME [-- PROGRAM ARG...] rejoin files and durable jobs
   blush team peers|inbox|await|read|send|reply|ack   coordinate across cells
@@ -255,7 +257,19 @@ priv fn guidance(error: str) -> str {
         "batch_size" => "Use between 1 and 128 items.",
         "batch_limit" => "Use --jobs 1 through --jobs 4.",
         "duplicate_batch_item" => "Each item needs a distinct key within this batch.",
-        "cell_usage" => "Try cell new NAME [--head], fit NEW A B, list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
+        "cell_usage" => "Try cell new NAME [--head], fit NEW A B, check NAME KEY, offer NAME KEY BRANCH, list, show NAME, diff NAME or enter NAME [-- PROGRAM ARG...]. Use help cell for isolation options.",
+        "cell_check_usage" => "Start with cell check NAME KEY -- PROGRAM ARG... and rejoin with cell check NAME KEY. Use task KEY wait for exit status.",
+        "cell_offer_usage" => "From the original checkout run cell offer NAME KEY BRANCH after a successful check.",
+        "cell_fit_required" => "Run cell fit NAME A B to produce a frozen candidate first.",
+        "cell_snapshot_missing" => "This candidate lacks a frozen tree. Use cell fit with a fresh name on a build supporting check.",
+        "cell_snapshot_invalid" => "The frozen Git tree did not match its recorded inputs. Inspect the fit before trying another check.",
+        "cell_snapshot_unsupported" => "Checks require a self-contained tree without submodules and a home path without line breaks.",
+        "cell_check_invalid" => "The task or stored tree does not match this candidate. Confirm the home, identity, cell name and check key.",
+        "cell_check_failed" => "Use task KEY wait and cell check NAME KEY. Only a successful check with unchanged tracked files and index can be offered.",
+        "invalid_cell_branch" => "Use up to 96 letters, digits, dots, underscores, hyphens and slashes, as in review/parser. Use a short branch name without refs/heads/.",
+        "cell_branch_exists" => "Choose a new branch name. Blush never moves a branch or publishes to a symbolic or checked-out destination.",
+        "cell_wrong_source" => "Run cell offer in the candidate's original source checkout. Use cell check NAME KEY to inspect the binding.",
+        "cell_offer_failed" | "cell_offer_uncertain" => "Inspect the local branch. Repeat the offer to confirm an exact match. If an attempted branch is missing, Blush will not recreate it. Choose a fresh name for a new offer.",
         "cell_fit_usage" => "Use cell fit NEW A B [C...] with 2 to 128 distinct cells from one project and base.",
         "cell_merge_failed" => "Git could not combine these trees. Check git merge-tree --write-tree support and inspect the input cells.",
         "cell_checkout_failed" => "Git could not write every tracked path. Check for names that collide on this filesystem.",
@@ -267,7 +281,7 @@ priv fn guidance(error: str) -> str {
         "cell_exists" => "Use cell enter NAME to rejoin, or choose a fresh name. The original cell is unchanged.",
         "cell_not_found" => "Use cell list to find a checkout in this team.",
         "cell_home_in_project" => "Keep BLUSH_HOME outside the source repository.",
-        "cell_source_changed" => "The source HEAD changed during setup. Inspect it before creating a cell.",
+        "cell_source_changed" => "The source HEAD has changed. Inspect git status and the cell base. A new offer needs the original HEAD.",
         "cell_git_failed" => "Check the source commit and Git installation. Review needs the private base and cell index.",
         "cell_git_unavailable" => "Install Git on PATH to create and review checkouts.",
         "invalid_label" => "Use 1 to 96 ASCII letters, digits, dots, underscores or hyphens. A peer address may start with @.",

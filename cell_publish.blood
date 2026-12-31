@@ -1,0 +1,172 @@
+namespace blush
+
+// A short literal name, also safe in update-ref's line-oriented protocol.
+// In particular never ask Git to expand a previous checkout like @{-1}.
+priv fn review_branch(branch: str) fails { Problem } {
+    if branch.is_empty() || branch.len() > 96 || branch == "HEAD" || branch.starts_with("refs/") ||
+       branch.contains("..") {
+        fail Problem { error: "invalid_cell_branch" }
+    }
+    for part in std.text.split(branch, "/") {
+        if !valid_label(part) || part.starts_with("-") || part.starts_with(".") ||
+           part.ends_with(".") || part.ends_with(".lock") {
+            fail Problem { error: "invalid_cell_branch" }
+        }
+    }
+}
+
+priv struct OfferTarget { source: str, source_id: str, branch: str, commit: str, base: str }
+
+priv fn offer_source(target: OfferTarget)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Problem } {
+    review_branch(target.branch)?
+    if !valid_base(target.base) || !valid_base(target.commit) || target.base.len() != target.commit.len() {
+        fail Problem { error: "cell_check_invalid" }
+    }
+    let source = target.source
+    let cwd = std.sys.Fs.resolve(".")?
+    if target.source_id.is_empty() || !(cwd == source || cwd.starts_with("$source/")) ||
+       project_location(source)? != target.source_id ||
+       git_line(cell_git(cwd, ["rev-parse", "--show-toplevel"])?)? != source {
+        fail Problem { error: "cell_wrong_source" }
+    }
+}
+
+priv fn branch_conflict(reference: str, other: str) -> bool {
+    reference == other || other.starts_with("$reference/") || reference.starts_with("$other/")
+}
+
+// for-each-ref omits dangling symbolic refs. Also protect an unborn
+// branch checked out in another worktree. Git's create allows the latter.
+priv fn offer_available(source: str, reference: str)
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, Problem } {
+    let cmd = git_command(source, ["symbolic-ref", "-q", "--no-recurse", reference.clone()], .None)
+    let sym = std.sys.Process.run_status(cmd)?
+    if sym.status == (std.sys.Exit.Code { code: 0 }) { fail Problem { error: "cell_branch_exists" } }
+    if sym.status != (std.sys.Exit.Code { code: 1 }) || !sym.stderr.is_empty() {
+        fail Problem { error: "cell_git_failed" }
+    }
+    let worktrees = cell_git(source, ["worktree", "list", "--porcelain"])?
+    for line in std.text.split(worktrees, "\n") {
+        if line.starts_with("branch ") && branch_conflict(reference, line[7..]) {
+            fail Problem { error: "cell_branch_exists" }
+        }
+    }
+}
+
+priv fn offer_present(target: OfferTarget) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Problem } {
+    offer_source(target)?
+    let source = target.source
+    let reference = "refs/heads/${target.branch}"
+    let _ = cell_git(source, ["check-ref-format", reference.clone()]) catch {
+        Problem { error: "cell_git_failed" } => fail Problem { error: "invalid_cell_branch" },
+        _ => ?,
+    }
+    // Check the exact name and directory/file conflicts. Only a direct
+    // ref at the expected commit confirms an offer, even if HEAD moved.
+    let parts = std.text.split(target.branch, "/")
+    let refs = cell_git(source, ["for-each-ref", "--format=%(refname) %(objectname) %(symref)",
+                                 "refs/heads/${parts[0]}"])?
+    for line in std.text.split(refs, "\n") {
+        if line.is_empty() { continue }
+        if line == "$reference ${target.commit} " {
+            if cell_git(source, ["cat-file", "-t", target.commit.clone()])? != "commit\n" {
+                fail Problem { error: "cell_check_invalid" }
+            }
+            return true
+        }
+        let fields = std.text.split(line, " ")
+        if branch_conflict(reference, fields[0]) {
+            fail Problem { error: "cell_branch_exists" }
+        }
+    }
+    offer_available(source, reference)?
+    false
+}
+
+// The private ref must still name exactly the checked commit, with one
+// parent and the tested tree. A bundle imports its reachable objects above
+// base without fetching refs, touching FETCH_HEAD or consulting a remote.
+// A failed publication can leave unreferenced objects for Git to prune.
+priv fn prepare_offer(target: OfferTarget, frozen: str, tree: str, scratch: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Problem } {
+    offer_source(target)?
+    let base = target.base
+    let commit = target.commit
+    if !valid_base(tree) || base.len() != tree.len() {
+        fail Problem { error: "cell_check_invalid" }
+    }
+    let reference = "refs/blush/checks/$commit"
+    let format = "--format=%(symref)%(refname) %(objectname) %(tree) %(parent)"
+    if cell_git(frozen, ["for-each-ref", format, reference.clone()])? != "$reference $commit $tree $base\n" {
+        fail Problem { error: "cell_check_invalid" }
+    }
+    if cell_commit(target.source, "HEAD")? != base { fail Problem { error: "cell_source_changed" } }
+    let bundle = "$scratch/offer.bundle"
+    let _ = cell_git(frozen, ["-c", "pack.useSparse=false", "bundle", "create", "-q",
+                              bundle.clone(), "^$base", reference.clone()])?
+    let expected = "$commit $reference\n"
+    if cell_git(frozen, ["bundle", "list-heads", bundle.clone()])? != expected ||
+       cell_git(target.source, ["bundle", "unbundle", bundle])? != expected {
+        fail Problem { error: "cell_offer_failed" }
+    }
+}
+
+// Git acknowledges prepare only after acquiring the locks and verifying
+// all old values. EOF on an explicit uncommitted transaction aborts it.
+priv fn offer_lock(mut child: std.sys.IoChild, commands: str)
+    fails { std.sys.IoError, Problem } {
+    child.write_all("start\n$commands\nprepare\n")?
+    let expected = "start: ok\nprepare: ok\n"
+    let response = std.bytes.Bytes.new()
+    while response.len() < expected.len() {
+        if child.read_stdout_some(mut response)? == 0 { fail Problem { error: "cell_offer_failed" } }
+    }
+    if (std.text.from_utf8_slice(response.view_of()) ?? "") != expected {
+        fail Problem { error: "cell_offer_failed" }
+    }
+}
+
+priv fn offer_create(target: OfferTarget, verify: str)
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, Problem } {
+    let cmd = git_command(target.source, ["update-ref", "--stdin"], .None)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let reference = "refs/heads/${target.branch}"
+    try {
+        offer_lock(mut child, "${verify}option no-deref\ncreate $reference ${target.commit}")?
+        // Recheck under lock even on Git versions that would overwrite a
+        // dangling symref. Other worktrees must stay stable during publication.
+        offer_available(target.source, reference)?
+        child.write_all("commit\n")?
+    } catch {
+        err => { let _ = child.close()?; fail err }
+    }
+    let output = child.close()?
+    if output.status != (std.sys.Exit.Code { code: 0 }) || output.stdout != "commit: ok\n" ||
+       !output.stderr.is_empty() {
+        fail Problem { error: "cell_offer_failed" }
+    }
+}
+
+priv fn publish_offer(target: OfferTarget)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Problem } {
+    offer_source(target)?
+    if cell_git(target.source, ["rev-parse", "--show-ref-format"])? == "reftable\n" {
+        // Reftable holds a common lock for all the shared refs.
+        return offer_create(target, "option no-deref\nverify HEAD ${target.base}\n")?
+    }
+    // With files, verify HEAD must dereference to lock both HEAD and its
+    // branch against a rename from a linked worktree. Committing that
+    // verification can append a bogus deletion to the HEAD reflog. Hold
+    // it prepared over the create, then let EOF release both locks.
+    let cmd = git_command(target.source, ["update-ref", "--stdin"], .None)
+    let guard = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    try {
+        offer_lock(mut guard, "verify HEAD ${target.base}")?
+        offer_create(target, "")?
+    } catch {
+        err => { let _ = guard.close()?; fail err }
+    }
+    let _ = guard.close()?
+}

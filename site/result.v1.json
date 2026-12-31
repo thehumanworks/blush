@@ -168,9 +168,11 @@
             "timeout",
             "cancelled",
             "interrupted",
-            "io_error"
+            "io_error",
+            "check_changed",
+            "check_unavailable"
           ],
-          "description": "Check before code. An exit of 127 from a finished program differs from a launch_error."
+          "description": "Check before code. An exit of 127 from a finished program differs from a launch_error. A cell check can exit 125 after a zero stage exit if its tracked tree changed or could not be verified."
         },
         "code": {
           "type": "integer",

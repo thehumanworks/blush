@@ -1,0 +1,94 @@
+namespace blush
+
+@derive(std.Json)
+priv struct OfferReceipt {
+    cell: str, key: str, job: u64, branch: str, base: str, tree: str, commit: str, duplicate: bool,
+}
+
+@derive(Copy, Eq)
+priv enum OfferStep { Refuse, Confirm, Remember, Uncertain, Create }
+
+// Git is authoritative about the branch. Blush can confirm a lost
+// acknowledgement but must never recreate a branch someone removed.
+priv fn offer_step(passed: bool, present: bool, attempted: bool) -> OfferStep {
+    if !passed { return .Refuse }
+    if present { return if attempted { .Confirm } else { .Remember } }
+    if attempted { return .Uncertain }
+    .Create
+}
+
+priv fn offer_marker(home: str, job: Job, target: OfferTarget, claim: bool) -> bool
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError } {
+    let store = connect_store(home)?
+    defer release_store(move store)
+    let key = "offer/${job.id}/${target.branch}"
+    if store.db.get(key)? is .Some(raw) {
+        if (std.text.from_utf8_slice(raw) ?? "") != target.commit { fail kv.Error.Corrupt }
+        return true
+    }
+    if claim {
+        let batch = kv.WriteBatch.new()
+        batch.put(key, target.commit)
+        store.db.write_batch_with(batch, .Stable)?
+    }
+    false
+}
+
+priv fn create_offer(home: str, job: Job, target: OfferTarget, tree: CheckTree) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { kv.Error, std.sys.IoError, Problem } {
+    // Serialize only this job's offers. Git and filesystem work never
+    // happen under the store lock shared by regular jobs and readers.
+    let dir = job_dir(home, job.id)
+    let lock = std.sys.Fs.lock_path("$dir/offer")?
+    defer std.sys.Fs.Lock.release(move lock)
+    let present = offer_present(target)?
+    // An exact branch could also have been created by another caller.
+    // Once confirmed, its absence on a later retry means it was removed.
+    let attempted = offer_marker(home, job, target, false)?
+    match offer_step(check_passed(job), present, attempted) {
+        .Refuse => fail Problem { error: "cell_check_failed" },
+        .Confirm => return true,
+        .Remember => {
+            let _ = offer_marker(home, job, target, true)?
+            return true
+        }
+        .Uncertain => fail Problem { error: "cell_offer_uncertain" },
+        .Create => (),
+    }
+    let scratch = stage_directory(dir)
+    std.sys.Fs.create_dir_mode(scratch, 0o700)?
+    defer { std.sys.Fs.remove_tree(scratch) ?? () }
+    prepare_offer(target, tree.frozen, tree.tree, scratch)?
+    if offer_marker(home, job, target, true)? { fail Problem { error: "cell_offer_uncertain" } }
+    publish_offer(target) catch {
+        Problem { error: "cell_offer_failed" } => {
+            if offer_present(target)? { return true }
+            if cell_commit(target.source, "HEAD")? != target.base { fail Problem { error: "cell_source_changed" } }
+            fail Problem { error: "cell_offer_failed" }
+        }
+        _ => ?,
+    }
+    false
+}
+
+priv fn offer_checked(home: str, team: str, job: Job, branch: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    if !check_passed(job) { fail Problem { error: "cell_check_failed" } }
+    let .Some(input) = job.plan.check else { fail Problem { error: "cell_check_invalid" } }
+    let .Some(checked) = job.observation else { fail Problem { error: "cell_check_invalid" } }
+    if fit_binding(team, input.cell)? != input { fail Problem { error: "cell_check_invalid" } }
+    let target = OfferTarget { source: input.source.clone(), source_id: input.source_id.clone(), branch: branch.clone(),
+                               commit: checked.commit.clone(), base: input.base.clone() }
+    let tree = CheckTree { frozen: "${cell_dir(team, input.cell)}/frozen", work: job.plan.cwd.clone(),
+                           tree: input.tree.clone() }
+    let duplicate = create_offer(home, job, target, tree)?
+    let receipt = OfferReceipt { cell: input.cell.clone(), key: job.key.clone(), job: job.id, branch: branch.clone(),
+                                 base: input.base.clone(), tree: input.tree.clone(), commit: checked.commit.clone(), duplicate }
+    if json || !std.sys.Stdio.is_tty(1) { emit(std.json.encode(receipt), json)? }
+    else {
+        let action = if duplicate { "Already offered" } else { "Offered" }
+        std.sys.Stdio.write_out_no_sigpipe("$action $branch · ${checked.commit[..12]} · git show refs/heads/$branch\n")?
+    }
+    0
+}

@@ -115,13 +115,18 @@ priv fn checkout_files(work: str, tree: str)
                            "--ignore-submodules=all", tree.clone(), "--"])?
 }
 
-priv fn snapshot(dir: str, source: str, base: str, mode: Checkout)
+priv fn git_init(dir: str, base: str, bare: bool)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
     std.sys.Fs.create_dir_mode(dir, 0o700)?
     let format = if base.len() == 64 { "sha256" } else { "sha1" }
     let init: Vec<str> = ["init", "-q", "--template=", "--initial-branch=base", "--object-format=$format"]
-    if mode is .Bare { init.push("--bare") }
+    if bare { init.push("--bare") }
     let _ = cell_git(dir, move init)?
+}
+
+priv fn snapshot(dir: str, source: str, base: str, mode: Checkout)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Problem } {
+    git_init(dir, base, mode is .Bare)?
     let dest = if mode is .Bare { "refs/heads/base" } else { "refs/blush/base" }
     let _ = cell_git(dir, ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
                            "--no-write-fetch-head", "--depth=1", "--", source.clone(), "HEAD:$dest"])?
