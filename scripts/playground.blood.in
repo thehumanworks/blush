@@ -1,0 +1,97 @@
+namespace blush
+
+// This file enters only the temporary Wasm package. The caller supplies
+// disjoint buffers. Return the UTF-8 length, negated for JSON errors, or
+// -1 for insufficient space. Zero is a successful filter with no rows.
+priv const PLAYGROUND_LINE: u64 = 4096
+priv const PLAYGROUND_DATA: u64 = 65_536
+priv const PLAYGROUND_RESULT: u64 = 262_144
+
+@derive(std.Json)
+priv struct PlaygroundError {
+    error: str,
+    @std.Json(omit_empty) stage: Option<u64> = .None,
+    @std.Json(omit_empty) line: Option<u64> = .None,
+}
+
+priv fn playground_write(text: str, mut output: [u8]) -> i32 {
+    if text.len() > output.len { return -1 }
+    for i in 0..text.len() { output[i] = text.byte(i) }
+    text.len().to_i32()
+}
+
+priv fn playground_error(issue: PlaygroundError, mut output: [u8]) -> i32 {
+    let size = playground_write(std.json.encode(issue), mut output)
+    if size < 0 { return -1 }
+    -size
+}
+
+@export("blush_inspect")
+pub fn blush_inspect(input: [u8], mut output: [u8]) -> i32 {
+    if input.len > PLAYGROUND_LINE { return playground_error(PlaygroundError { error: "input_too_large" }, mut output) }
+    let text = std.text.from_utf8_slice(input) catch { _ => return playground_error(PlaygroundError { error: "invalid_utf8" }, mut output) }
+    let result = std.json.encode(inspect_line(text))
+    if result.len() > 524_288 { return playground_error(PlaygroundError { error: "output_too_large" }, mut output) }
+    playground_write(result, mut output)
+}
+
+// Use exactly the same stdin and stream filter as a native records command.
+// Stop on failure. Never forward a partial stream to the next stage.
+priv fn playground_stage(args: Vec<str>, data: str, stage: u64) -> str fails { PlaygroundError } {
+    let failed = PlaygroundError { error: "filter_failed", stage: .Some(stage) }
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(data)
+        let status = records(args) catch {
+            Problem { error } => fail PlaygroundError { error, stage: .Some(stage) },
+            _ => fail failed,
+        }
+        if status != 0 {
+            let detail = std.json.decode_bytes<RecordError>(std.sys.Stdio.Capture.stderr_bytes()) catch { _ => fail failed }
+            fail PlaygroundError { error: detail.error.clone(), stage: .Some(stage), line: .Some(detail.line) }
+        }
+        let result = std.sys.Stdio.Capture.stdout_text() catch { _ => fail failed }
+        if result.len() > PLAYGROUND_RESULT { fail PlaygroundError { error: "output_too_large", stage: .Some(stage) } }
+        move result
+    }
+}
+
+priv fn playground_filter(op: str) -> bool {
+    match op {
+        "each" | "get" | "where" | "at" | "match" | "count" => true,
+        _ => false,
+    }
+}
+
+priv fn playground_pipeline(text: str, move data: str) -> str fails { PlaygroundError } {
+    let parsed = inspect_line(text)
+    if parsed.diagnostic is .Some(issue) { fail PlaygroundError { error: issue.error.clone() } }
+    let line = move parsed.line
+    if !parsed.following.is_empty() || line.stages.is_empty() || line.background || !line.targets.is_empty() ||
+        line.bridge is .Some(_) {
+        fail PlaygroundError { error: "unsupported_pipeline" }
+    }
+    if line.stages.len() > 8 { fail PlaygroundError { error: "too_many_stages" } }
+    // Require every stage to be a supported unquoted records builtin before
+    // reading any data. External commands, paths0 and git-status stay native.
+    for i in 0..line.stages.len() {
+        let args = line.stages[i]
+        if line.words[i][0].quoted || args[0] != "records" ||
+            (args.len() > 1 && !playground_filter(args[1])) {
+            fail PlaygroundError { error: "unsupported_pipeline", stage: .Some(i + 1) }
+        }
+    }
+    for i in 0..line.stages.len() { data = playground_stage(line.stages[i], data, i + 1)? }
+    move data
+}
+
+@export("blush_filter")
+pub fn blush_filter(input: [u8], rows: [u8], mut output: [u8]) -> i32 {
+    if input.len > PLAYGROUND_LINE || rows.len > PLAYGROUND_DATA {
+        return playground_error(PlaygroundError { error: "input_too_large" }, mut output)
+    }
+    let text = std.text.from_utf8_slice(input) catch { _ => return playground_error(PlaygroundError { error: "invalid_utf8" }, mut output) }
+    let data = std.text.from_utf8_slice(rows) catch { _ => return playground_error(PlaygroundError { error: "invalid_utf8" }, mut output) }
+    let result = playground_pipeline(text, move data) catch { PlaygroundError { error, stage, line } =>
+        return playground_error(PlaygroundError { error, stage, line }, mut output) }
+    playground_write(result, mut output)
+}

@@ -1096,3 +1096,27 @@ and pass literal argv. A description conveys no permission. Third-party
 descriptors remain unsupported, including automatic discovery on PATH. Schema
 compatibility, descriptor provenance and revocation need explicit decisions
 before opening the catalog to plugins.
+
+## Browser playground
+
+The Pages build compiles the same Blood parser and record filters as the
+native shell. One Worker handles one request. The browser only fetches the
+module when someone runs a filter or inspects syntax. The module has no
+imports and a 64 MiB memory ceiling. The worker is stopped after ten
+seconds. Only the filter mode evaluates operations on pasted JSON Lines.
+Inspect mode parses one native line. It cannot confirm files, environment,
+job IDs or executables. A failed stage discards partial output in the tab.
+
+On x86-64 Linux with Nix, flakes and Node on PATH, serve a staging directory
+outside the checkout. The build compares the module with the native binary,
+checks its imports and limits, and installs the Blood and Unicode notices
+beside `engine.wasm`.
+
+```sh
+dest=$(mktemp -d)
+cp -R site/. "$dest/"
+nix develop -c ./scripts/build-playground "$dest"
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$dest"
+```
+
+Visit [the local playground](http://127.0.0.1:8000/#playground).

@@ -21,6 +21,8 @@
   <link rel="preload" href="assets/Blood-Bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/BloodSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="playground.css">
+  <script defer src="playground.js"></script>
   <script defer src="docs.js"></script>
   <script defer src="streams.js"></script>
 </head>
@@ -91,6 +93,9 @@
     </a>
     <a href="#quickstart">
       <svg viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-13h-8Z"/></svg>Quickstart
+    </a>
+    <a href="#playground">
+      <svg><use href="#play"/></svg>Playground
     </a>
     <a href="#installation">
       <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5"/></svg>Installation
@@ -176,6 +181,43 @@ BLUSH_AS=lin ./blush -c '%1.out | head'
 BLUSH_AS=lin ./blush reply review result '{"ok":true}'
 ./blush read result</code></pre>
       <p>The reply acknowledges <code>review</code>. You can return to this temporary home while it exists. Use a <a href="#trust">trusted, persistent directory</a> for work you need to keep.</p>
+    </section>
+
+    <section id="playground">
+      <h2>Playground</h2>
+      <p>Which job exited with code <code>1</code>?</p>
+      <p id="play-requirements">The playground needs JavaScript, Web Workers and WebAssembly.</p>
+      <div id="play-tool" hidden>
+        <div class="play-bar">
+          <label for="play-data"><svg aria-hidden="true"><use href="#json"/></svg>JSON Lines</label>
+          <button id="play-expand" aria-controls="play-data" aria-expanded="false">Expand</button>
+          <button id="play-reset" aria-label="Reset example"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></svg><span>Reset<span> example</span></span></button>
+        </div>
+        <textarea id="play-data" rows="3" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="play-limits">[{"id":27,"owner":"local","program":"wc","phase":"Done","code":0,"reason":"finished"},{"id":14,"owner":"local","program":"grep","phase":"Done","code":1,"reason":"finished"},{"id":1,"owner":"local","program":"printf","phase":"Done","code":0,"reason":"finished"}]</textarea>
+        <div class="play-bar">
+          <label for="play-line"><svg aria-hidden="true"><use href="#terminal"/></svg>Blush pipeline</label>
+          <button id="play-copy" aria-label="Copy pipeline"><svg aria-hidden="true"><use href="#copy"/></svg><span>Copy</span></button>
+        </div>
+        <textarea id="play-line" rows="2" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-describedby="play-limits">records each | records where code 1 | records get id</textarea>
+        <div class="play-actions">
+          <button id="play-run" aria-keyshortcuts="Control+Enter Meta+Enter"><svg aria-hidden="true"><use href="#play"/></svg><span>Run filters</span></button>
+          <button id="play-inspect">Inspect syntax</button>
+          <kbd>Ctrl Enter</kbd>
+        </div>
+        <div class="play-bar">
+          <span id="play-status">Output</span>
+          <button id="play-copy-result" hidden><svg aria-hidden="true"><use href="#copy"/></svg><span>Copy output</span></button>
+        </div>
+        <div id="play-result" tabindex="0" role="region" aria-labelledby="play-status"></div>
+        <div id="play-note" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+      </div>
+      <div id="play-fallback">
+        <p>In Blush, put <code>jobs |</code> before the example to filter your history. From <a href="#installation">another shell</a>, run the full command.</p>
+        <pre><code>blush --json --rows -c 'jobs | records each | records where code 1 | records get id'</code></pre>
+      </div>
+      <p>Change <code>1</code> to <code>0</code> to find successful jobs, or replace <code>id</code> with <code>program</code> to see what ran.</p>
+      <p>JSON Lines holds a saved <code>blush --json jobs</code> array. <code>each</code> splits it into rows, <code>where</code> filters by exit code and <code>get</code> returns the job ID.</p>
+      <p id="play-limits">Your input stays in this tab. WebAssembly runs only <a href="#records">JSON filters</a>. <a href="#agents">Inspect syntax</a> parses a single command without running it. Try <code>%14.err | @lin "Check the error"</code>. Use up to 2,048 JSON lines (64 KiB). Keep the pipeline on one line (4 KiB) with up to 8 filter stages. If a filter fails, the playground discards partial output. <a href="BLOOD-LICENSE.txt">Blood&nbsp;license</a> · <a href="UNICODE-LICENSE.txt">Unicode&nbsp;license</a></p>
     </section>
 
     <section id="installation">

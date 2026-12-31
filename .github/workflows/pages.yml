@@ -5,6 +5,15 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - '**/*.blood'
+      - 'package.lock'
+      - 'native/**'
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'scripts/with-source'
+      - 'scripts/playground.blood.in'
+      - 'scripts/build-playground'
+      - 'tests/playground.mjs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -18,15 +27,14 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check the static site
         run: |
-          node --check site/docs.js
-          node --check site/streams.js
+          for script in site/*.js; do node --check "$script"; done
           python3 -m json.tool site/catalog.json > /dev/null
           test -s site/assets/Blood-OFL.txt
           for font in Blood-Bold BloodSans-Regular BloodSans-Medium BloodSans-Bold BloodMono-Regular; do
@@ -35,9 +43,14 @@ jobs:
           test -s site/index.html
           test -s site/style.css
           test -z "$(find site -type l -print)"
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build the isolated playground and compare it with native Blush
+        run: |
+          cp -R site "$RUNNER_TEMP/pages"
+          nix develop -c ./scripts/build-playground "$RUNNER_TEMP/pages"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: site
+          path: ${{ runner.temp }}/pages
 
   deploy:
     needs: build

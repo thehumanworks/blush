@@ -1,0 +1,38 @@
+#!/bin/sh
+# Linux x86-64. Run `nix develop -c ./scripts/build-playground DEST` with
+# Node on PATH. DEST should be a staging copy of site/, outside the checkout.
+set -eu
+[ "$#" = 1 ] && [ -d "$1" ] || { echo 'usage: build-playground EXISTING_DIRECTORY' >&2; exit 2; }
+dest=$(realpath "$1")
+cd "$(dirname "$0")/.."
+build=$(realpath "$(mktemp -d)")
+trap 'rm -rf "$build"' EXIT
+compiler=$(dirname "$(realpath "$(command -v blood)")")
+
+# Match the flake's Clang without adding the Wasm linker to the native shell.
+if [ -z "${BLOOD_WASM_LD:-}" ]; then
+    lld=$(nix build --no-link --print-out-paths --impure --expr \
+        '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.llvmPackages.lld')
+    BLOOD_WASM_LD="$lld/bin/wasm-ld"
+fi
+export PLAYGROUND_LD="$BLOOD_WASM_LD"
+# Blood 0.0.28 accepts a custom linker, but not --max-memory in package.blood.
+cat > "$build/wasm-ld" <<'LINK'
+#!/bin/sh
+exec "$PLAYGROUND_LD" --max-memory=67108864 "$@"
+LINK
+chmod +x "$build/wasm-ld"
+
+# Expand the positional arguments in the inner shell.
+# shellcheck disable=SC2016
+./scripts/with-source sh -eu -c '
+    blood --frozen build -o "$1/blush"
+    cp "$2" playground.blood
+    BLOOD_WASM_LD="$1/wasm-ld" blood --frozen build blush \
+        --target wasm32-unknown-unknown --emit cdylib -o "$1/engine.wasm"
+' build "$build" "$PWD/scripts/playground.blood.in"
+
+node tests/playground.mjs "$build/engine.wasm" "$build/blush"
+install -m644 "$compiler/LICENSE" "$dest/BLOOD-LICENSE.txt"
+install -m644 "$compiler/UNICODE-LICENSE.txt" "$dest/UNICODE-LICENSE.txt"
+install -m644 "$build/engine.wasm" "$dest/engine.wasm"

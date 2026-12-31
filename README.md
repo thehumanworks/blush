@@ -30,7 +30,7 @@ In rc.6, [queued jobs refuse a replacement checkout](#recover-a-working-director
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
-[Documentation](https://thehumanworks.github.io/blush/) · [Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
+[Try the playground](https://thehumanworks.github.io/blush/#playground) · [Documentation](https://thehumanworks.github.io/blush/) · [Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
 
 For contributors, start with the [handover](docs/handover.md) and the
 [prioritized feature list](docs/roadmap.md).
@@ -343,6 +343,12 @@ cancel return zero when they produce a receipt. See the
 [live recovery exercise](playbooks/packages.md).
 
 ## Take it for a spin
+
+[Find a failed job in your browser](https://thehumanworks.github.io/blush/#playground).
+The playground runs the Blood parser and `records` filters in WebAssembly.
+Edit the data or inspect a command before copying it into a real shell.
+Your input stays in the tab. The playground cannot start processes, open
+files or connect to a Blush home. [Build it locally](docs/architecture.md#browser-playground).
 
 An agent with a current build can discover the shell and its bundled
 workflows before creating a workspace. To try a detached job in a
