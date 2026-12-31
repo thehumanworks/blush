@@ -1112,13 +1112,14 @@
     "schema_version": 1,
     "name": "home",
     "kind": "builtin",
-    "summary": "Show pending mail and jobs. Bookmark with --cursor, catch up with --since or sleep with --wait.",
+    "summary": "Show pending mail and jobs. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
     "options": [],
     "arguments": [
       {
         "name": "mode",
         "required": false,
         "choices": [
+          "--resume",
           "--cursor",
           "--since",
           "--wait"
@@ -1143,7 +1144,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "summary, current cursor, or changes since a reader cursor",
+    "output": "summary, personal work with cursor, cursor alone or a change page",
     "effects": [
       "read mail",
       "reconcile jobs"

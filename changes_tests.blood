@@ -55,6 +55,11 @@ test "change events for cancellation and lost workers exclude refused transition
         assert page.events.len() == 3 && page.next == 3
         assert page.events[0].kind == "cancelling" && page.events[1].kind == "cancelled"
         assert page.events[2].kind == "unknown" && page.events[2].job == 2
+        let view = resume_snapshot(mut db, "/", "a")?
+        assert view.recent.len() == 2 && view.cursor == 3 && view.recent_after == 0
+        assert view.recent[0].id == 2 && view.recent[0].phase == .Unknown
+        assert view.recent[1].id == 1 && view.recent[1].phase == .Cancelled
+        assert resume_snapshot(mut db, "/", "b")?.recent.is_empty()
     }
 }
 

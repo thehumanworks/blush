@@ -98,9 +98,9 @@ builtin complete -o default -F __blush_complete b blush 2>/dev/null || :
 PROMPT_COMMAND=__blush_prompt
 PS2='  … '
 if [[ -n ${BLUSH_CELL-} ]]; then
-    echo 'Blush Bash  ·  b task KEY -- PROGRAM  ·  b team peers  ·  b team inbox  ·  b help cell' >&2
+    echo 'Blush Bash  ·  b home --resume  ·  b task KEY -- PROGRAM  ·  b team peers  ·  b team inbox  ·  b help cell' >&2
 else
-    echo 'Blush Bash  ·  b task KEY -- PROGRAM  ·  b tasks  ·  b peers  ·  b cell list  ·  b help' >&2
+    echo 'Blush Bash  ·  b home --resume  ·  b task KEY -- PROGRAM  ·  b tasks  ·  b peers  ·  b cell list  ·  b help' >&2
 fi
 [[ $- == *m* ]] || echo 'Use b task for jobs on this terminal.' >&2
 "##

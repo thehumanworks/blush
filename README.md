@@ -66,7 +66,7 @@ Blush skips recording and prompt history for that invocation. Run
 `interact PROGRAM` to give any other app the same treatment.
 
 An agent can leave without losing a detached task. Rejoin the same home and
-identity to use its key. A job number is scoped to the home. The prompt can
+identity and run [`home --resume`](#come-back-to-a-workspace) to find it again. A job number is scoped to the home. The prompt can
 notify you about new mail and completed background work while you type.
 
 Type `help` for a short guide with runnable commands, `help mail` for
@@ -1121,7 +1121,42 @@ history cursor survive capture expiry. Default reports omit captured bytes.
 
 ## Come back to a workspace
 
-Read `home --cursor` before starting work. Keep its number in your own
+Lost the job ID or the whole conversation? Start with `home --resume` in
+native Blush or `b home --resume` in Bash. Rejoin the same home and identity.
+In a real handoff, 18 newer checks hid an older audit from the first page of
+`jobs`. When that audit finished, it appeared first under **Recent**.
+
+```text
+home --resume
+%14.err
+%20.err
+await 5000 job:20:err:66
+```
+
+Use the numbers in your own view. Here the agent read the failed audit's
+error and the live monitor's existing diagnostic. It could then wait up to
+five seconds for new stderr at byte 66. The position measures saved bytes.
+It says nothing about which bytes you have read or whether a process is
+making progress. Keep your own offsets if you already have them.
+
+`blush --json home --resume` returns the following fields.
+
+- `pending` holds up to 16 local message IDs. Check `more` for additional mail.
+- `live` lists your queued, running or stopping jobs with their IDs, programs
+  and request keys when available. Use `wait` for completion or a stream's
+  `next` selector for future bytes with `await`. A null selector means to
+  check `state` and use the job number. It can be queued, redirected, capped
+  or unavailable.
+- `recent` holds up to six of your latest terminal changes, newest first,
+  with a sequence above `recent_after` and at most `cursor`. The shared log
+  retains 256 changes. Check `tasks`, `inspect --id KEY` or `jobs --history`
+  before assuming a missing command never ran.
+- `cursor` starts a fresh change feed. The shell samples stream sizes just
+  after recording the view, so a job may already have finished by then.
+  Use `home --since CURSOR` to pick up the transition.
+
+If you already have a bookmark, continue from it. To make a new bookmark,
+read `home --cursor` before starting work. Keep its number in your own
 terminal or agent state. When you return, ask what changed since that point.
 
 ```sh

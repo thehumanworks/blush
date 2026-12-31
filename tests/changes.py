@@ -72,11 +72,15 @@ with tempfile.TemporaryDirectory() as root:
     call("peer", "script", script)
     cursor = call("lead", "home", "--cursor")["cursor"]
     assert cursor == 250
+    recovered = call("lead", "home", "--resume")
+    assert recovered["recent_after"] == 0 and recovered["recent"][0]["sequence"] == 6
     names = [f"item-{i}" for i in range(20)]
     with ThreadPoolExecutor(max_workers=8) as pool:
         requests = [pool.submit(call, "lead", "send", "lin", name, "null") for name in names * 2]
         snapshot = since("lin", cursor)
         assert sum(r.result()["duplicate"] for r in requests) == 20
+    expired = call("lead", "home", "--resume")
+    assert expired["cursor"] == 270 and expired["recent_after"] == 14 and expired["recent"] == []
     assert since("lin", 0) == dict(events=[], next=270, more=False, oldest=15, latest=270, state="expired")
     # A lost reply receipt remains recoverable after both ack and event expiry.
     assert call("lin", *reply) == dict(id=answer, duplicate=True)

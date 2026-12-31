@@ -629,8 +629,17 @@ b --json describe result</code></pre>
         <dt>Request key</dt><dd><a href="#request-key"><code>inspect --id KEY</code></a> recovers the job number without submitting work. A miss can race a submission.</dd>
         <dt>Job number</dt><dd><code>inspect ID</code> gives the current phase. For a finished failure, check <a href="#diagnostics"><code>failure_stage</code></a>. If the phase is <code>Unknown</code>, check the external effect before considering another launch.</dd>
         <dt>Output offset</dt><dd><a href="#streams"><code>output --wait</code></a> resumes one stream at its saved byte position. Handle a gap explicitly.</dd>
-        <dt>No receipt</dt><dd>Check the <a href="#history">job history</a> and compare your <a href="#invocation">saved arguments</a> before choosing a result.</dd>
+        <dt>No receipt</dt><dd>Try <code>home --resume</code> first. Check the <a href="#history">job history</a> and compare your <a href="#invocation">saved arguments</a> before choosing a result.</dd>
       </dl>
+
+      <h3 id="context-reset">Return after a context reset</h3>
+      <p>Rejoin the same home and identity. Use <code>home --resume</code> in native Blush or <code>b home --resume</code> in Bash. One read finds your pending mail, live tasks and recent results. A long check that just finished appears ahead of newer commands that finished earlier.</p>
+      <pre><code>home --resume
+%14.err
+%20.err
+await 5000 job:20:err:66</code></pre>
+      <p>Substitute your own IDs and offsets. Read the failed audit and a related live monitor, then wait up to five seconds for new stderr after the monitor’s first 66 bytes. A selector skips earlier output. Keep your own position if you have one.</p>
+      <p><code>blush --json home --resume</code> returns <code>live</code> and <code>recent</code>. The latter covers at most six terminal jobs within 256 shared changes. Check <code>tasks</code> or <code>jobs --history</code> before relaunching anything missing. Use the returned <code>cursor</code> for the next change.</p>
 
       <h3 id="change-cursor">Follow workspace changes</h3>
       <p>Keep a change cursor for each home and identity. Read the cursor before submitting work. When you reconnect, replace <code>42</code> below with the saved value.</p>

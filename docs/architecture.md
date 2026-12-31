@@ -807,6 +807,23 @@ Each ring slot contains its own sequence so a stale slot cannot masquerade
 as a valid event. Polling checks live leases first, allowing a lost worker
 to produce an unknown outcome without requiring a separate lookup.
 
+`home --resume` reads the current identity's pending message IDs, reconciles
+the bounded live index, then reads the change cursor under the same lock.
+A lost worker is therefore either in the view or discoverable after its
+cursor. The reader walks the ring backwards until it finds six terminal
+events for that owner or reaches its floor. It checks the stored job owner
+before projecting any task label. Batch addresses stay internal. The
+exclusive lower bound describes the event interval, including when newer
+traffic has evicted older results. A legacy job with no retained event may
+still be discoverable by name or history.
+
+After releasing the lock, the shell samples each live capture's retained
+prefix length. A missing file is distinct from a present zero-byte file.
+The service offers an output selector only below the prefix cap. There is
+no persistent reader position or automatic acknowledgement. A producer
+can finish or its bytes can be evicted before the next read. The consumer
+must still handle terminal events and stream gaps.
+
 `home --wait` reads a page and registers a kernel watch under one
 store lock. It releases the lock before sleeping. After a wake the reader
 checks that the path still names the watched directory before reopening

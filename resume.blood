@@ -1,0 +1,128 @@
+namespace blush
+
+// A cold reader has no bookmark. Bound the recovery view by the same ring
+// as home --since. Its exclusive lower bound is a coverage limit, not proof
+// that a job which is absent never ran.
+priv const RESUME_RECENT: u64 = 6
+
+@derive(std.Json)
+priv struct Position {
+    state: str, retained: Option<u64> = .None, next: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct ResumeRow {
+    id: u64, key: Option<str>, program: str, phase: Phase,
+    background: bool, code: Option<u8>, reason: Option<str>,
+    @std.Json(omit_empty) sequence: Option<u64> = .None,
+    @std.Json(omit_empty) wait: str = "",
+    @std.Json(omit_empty) out: Option<Position> = .None,
+    @std.Json(omit_empty) err: Option<Position> = .None,
+}
+
+@derive(std.Json)
+priv struct Resume {
+    identity: str, pending: Vec<str>, more: bool,
+    live: Vec<ResumeRow> = [], recent: Vec<ResumeRow> = [],
+    cursor: u64 = 0, recent_after: u64 = 0,
+}
+
+priv fn resume_row(job: Job, sequence: u64 = 0) -> ResumeRow {
+    let item = summary(job)
+    let key: Option<str> = if valid_label(job.key) { .Some(job.key.clone()) } else { .None }
+    let row = ResumeRow { id: job.id, key, program: move item.program, phase: job.phase,
+                          background: job.plan.background, code: item.code, reason: move item.reason }
+    if sequence != 0 { row.sequence = .Some(sequence) } else {
+        row.wait = "job:${job.id}"
+        if !job.plan.files.output.is_empty() { row.out = .Some(Position { state: "redirected" }) }
+    }
+    row
+}
+
+priv fn resume_snapshot(mut db: kv.KvDb, home: str, who: str) -> Resume
+    needs { std.sys.Fs } fails { std.sys.IoError, kv.Error, Problem } {
+    let mail = home_page(db, who)?
+    let view = Resume { identity: move mail.identity, pending: move mail.pending, more: mail.more }
+    for id in indexed_ids(db, "live/", MAX_LIVE_JOBS)? {
+        let job = reconcile(mut db, home, id)?
+        if job.owner == who && !terminal(job.phase) { view.live.push(resume_row(job)) }
+    }
+    // Losing a supervisor can itself publish the latest terminal change.
+    // Bookmark after reconciliation and walk backwards in commit order.
+    view.cursor = change_cursor(mut db)?
+    let floor = view.cursor - std.num.min(view.cursor, CHANGE_HISTORY)
+    view.recent_after = view.cursor
+    while view.recent_after > floor && view.recent.len() < RESUME_RECENT {
+        let event = read_change(mut db, view.recent_after)?
+        view.recent_after -= 1
+        if event.job == 0 || event.sender != who { continue }
+        if event.kind != "done" && event.kind != "cancelled" && event.kind != "unknown" { continue }
+        let job = stored_job(mut db, event.job)?
+        if job.owner != who || !terminal(job.phase) { fail kv.Error.Corrupt }
+        view.recent.push(resume_row(job, event.sequence))
+    }
+    view
+}
+
+// Capture growth is independent of the change ring. These are starting
+// positions for NEW bytes, never acknowledgements of bytes already read.
+priv fn resume_position(home: str, id: u64, phase: Phase, stream: str) -> Position
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if phase == .Queued { return Position { state: "queued" } }
+    let .Some(size) = file_size("${job_dir(home, id)}/$stream")? else {
+        return Position { state: "unavailable" }
+    }
+    if size >= STREAM_LIMIT { return Position { state: "capped", retained: .Some(size) } }
+    Position { state: "available", retained: .Some(size), next: .Some("job:$id:$stream:$size") }
+}
+
+priv fn show_resume(session: Session, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
+    let store = connect_store(session.home)?
+    let view = {
+        defer release_store(move store)
+        resume_snapshot(mut store.db, session.home, session.who)?
+    }
+    for i in 0..view.live.len() {
+        let id = view.live[i].id
+        let phase = view.live[i].phase
+        if view.live[i].out is .None {
+            view.live[i].out = .Some(resume_position(session.home, id, phase, "out")?)
+        }
+        view.live[i].err = .Some(resume_position(session.home, id, phase, "err")?)
+    }
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(view), json)? }
+    print_resume(view)?
+}
+
+priv fn resume_line(row: ResumeRow, color: bool) -> str {
+    let mark = if color { "$RED%${row.id}$RESET" } else { "%${row.id}" }
+    let status = job_status(row.id, row.phase, row.code, row.reason)
+    let line = "  $mark  $status  "
+    if row.key is .Some(key) { line.push(if color { "task $KEY$key$RESET  " } else { "task $key  " }) }
+    line.push(std.text.escape_term_hazards(row.program))
+    line.push("\n")
+    if !row.wait.is_empty() {
+        line.push("    await 5000")
+        if row.out is .Some(out) && out.next is .Some(next) { line.push(" $next") }
+        if row.err is .Some(err) && err.next is .Some(next) { line.push(" $next") }
+        line.push(" ${row.wait}\n")
+        if row.out is .Some(out) && out.next is .None { line.push("    out  ${out.state}\n") }
+        if row.err is .Some(err) && err.next is .None { line.push("    err  ${err.state}\n") }
+    }
+    line
+}
+
+priv fn print_resume(view: Resume) needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let color = use_color()
+    let text = inbox_line(view.identity, view.pending, view.more, color)
+    text.push("Live  ·  ${view.live.len()}\n")
+    for row in view.live { text.push(resume_line(row, color)) }
+    if !view.live.is_empty() {
+        text.push("  Wait for new bytes or exit. Read earlier output with %N.out or %N.err.\n")
+    }
+    text.push("Recent  ·  ${view.recent.len()}  ·  after change ${view.recent_after}\n")
+    for row in view.recent { text.push(resume_line(row, color)) }
+    text.push("  Older work  jobs --history    Changes  home --since ${view.cursor}\n")
+    std.sys.Stdio.write_out_no_sigpipe(text)?
+}

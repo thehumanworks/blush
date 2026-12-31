@@ -18,14 +18,14 @@ Blush  •  native prompt  ·  one command per line
   printf 'hello\\n'                 run a program directly
   printf 'ready\\n' &               start a background job
   jobs                            find its number, for example %41
+  home --resume                   find your tasks, recent results and mail
   wait %41                        wait for that job
   %41.out                         read saved output or use %41.err for errors
   search 'failed'                 find earlier output and its byte offset
   help web                        search the web, read a page or save a PNG
   task check -- printf 'done\\n'    start once by key
   task check wait                 wait by key, even after reconnecting
-  inbox                           find pending mail
-  help mail                       read, reply and send mail
+  help mail                       use inbox, read, reply and send
 
 Keep b or blush before CLI commands, as in b start -- printf 'ready\\n'
 or b run -- printf 'hello\\n'. Bare start and run search PATH.
@@ -104,6 +104,7 @@ Blush  •  a shell for coding agents
   blush stderr JOB STAGE                    stage number or failure, last 16 KiB
   blush stderr --id KEY STAGE               same read by request key
   blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
+  blush home --resume                      find your tasks, recent results and wait positions
   blush home [--cursor | --since N]         catch up from your own bookmark
   blush home --wait CURSOR TIMEOUT_MS       sleep until a visible change
   blush inbox | read ID [out|err|stderr] | ack ID   read an attachment even after log expiry

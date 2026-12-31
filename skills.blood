@@ -50,6 +50,8 @@ Reuse the job ID and BLUSH_HOME. Use `blush --json inspect JOB` to check the job
 
 For a known marker, use `b --json search --wait 5000 'Serving HTTP' task:site.1:out` or pass a stream like `%41.err`. Read stdout for matched (0), absent (1), timeout (124) or inconclusive (125). Command errors go to stderr. A timeout leaves the job running. The marker can outlive the service. Check phase and use a separate health probe before relying on it. Use `b task site.1 cancel` only when authorized to stop it.
 
+After losing context, use `blush --json home --resume` with the same BLUSH_HOME and BLUSH_AS. It lists your live jobs and up to six recent results. A missing entry is not permission to relaunch. Use live[].err.next or live[].out.next with `blush --json await 5000 SELECTOR` for future bytes only. Check the saved output separately for earlier diagnostics.
+
 If you lost the job ID, use `blush --json inspect --id KEY` with the original BLUSH_AS and request key. Use the returned id for output and wait. On request_not_found check the home and identity. An in-flight submission could still appear.
 
 ## Rejoin parallel checks

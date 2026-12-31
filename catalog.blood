@@ -243,10 +243,10 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "cd", summary: "Enter a directory for this session. An empty path fails preflight with empty_directory. Use cd . to stay here. After directory_replaced or no_working_directory, check the checkout and use an absolute path.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
-    CommandSpec { name: "home", summary: "Show pending mail and jobs. Bookmark with --cursor, catch up with --since or sleep with --wait.",
-        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--cursor", "--since", "--wait"] },
+    CommandSpec { name: "home", summary: "Show pending mail and jobs. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
+        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--resume", "--cursor", "--since", "--wait"] },
                     ArgumentSpec { name: "cursor", required: false }, ArgumentSpec { name: "timeout_ms", required: false }],
-        output: "summary, current cursor, or changes since a reader cursor", effects: ["read mail", "reconcile jobs"], example: "home" },
+        output: "summary, personal work with cursor, cursor alone or a change page", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
         output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. $ROW_OUTPUT",
@@ -376,7 +376,7 @@ priv fn command_usage(spec: CommandSpec) -> str {
     if spec.name == "help" || spec.name == "describe" {
         return "${spec.name} [NAME]\n${spec.name} records OPERATION"
     }
-    if spec.name == "home" { return "home [--cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
+    if spec.name == "home" { return "home [--resume | --cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"
         for flag in spec.options {
@@ -426,6 +426,13 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("absolute value of BLUSH as argv[0]. Rejoin the same home and name to recover work.\n")
         text.push("Ordinary Bash input is unrecorded. Use task KEY -- bash -c 'COMMAND' for a saved job.\n")
         text.push("Native pipelines take the rightmost failure, except upstream SIGPIPE. Bash uses its own settings.\n")
+    }
+    if spec.name == "home" {
+        text.push("\nUse home --resume after losing a task ID or reconnecting as the same agent.\n")
+        text.push("Read earlier bytes with %41.err. Use await 5000 job:41:err:90 for new\n")
+        text.push("bytes past offset 90. A position is not proof you read earlier output.\n")
+        text.push("Recent covers up to six of your terminal jobs in the last 256 changes.\n")
+        text.push("If a job is missing, check tasks, inspect --id KEY or jobs --history.\n")
     }
     if spec.name == "scripts" {
         text.push("\nAfter reviewing the source, replace FULL_DIGEST with all 64 digits shown.\n")

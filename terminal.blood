@@ -86,19 +86,22 @@ priv fn show_batch(report: BatchReport, json: bool)
     std.sys.Stdio.write_out_no_sigpipe(text)?
 }
 
+priv fn inbox_line(identity: str, pending: Vec<str>, more: bool, color: bool) -> str {
+    let text = if color { "$RED@$identity$RESET" } else { "@$identity" }
+    if pending.is_empty() { text.push("  inbox empty") } else {
+        text.push("  inbox")
+        for id in pending { text.push("  $id") }
+        if more { text.push("  …") }
+    }
+    text.push("\n")
+    text
+}
+
 priv fn print_jobs(jobs: Vec<JobSummary>, page: Option<Home>)
     needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let color = use_color()
     let text = ""
-    if page is .Some(p) {
-        text.push(if color { "$RED@${p.identity}$RESET" } else { "@${p.identity}" })
-        if p.pending.is_empty() { text.push("  inbox empty") } else {
-            text.push("  inbox")
-            for id in p.pending { text.push("  $id") }
-            if p.more { text.push("  …") }
-        }
-        text.push("\n")
-    }
+    if page is .Some(p) { text.push(inbox_line(p.identity, p.pending, p.more, color)) }
     if jobs.is_empty() { text.push("  No jobs yet.\n") }
     for job in jobs { text.push(job_row(job, color)) }
     std.sys.Stdio.write_out_no_sigpipe(text)?
