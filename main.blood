@@ -21,9 +21,9 @@ Blush  •  native prompt  ·  one command per line
   wait %41                        wait for that job
   %41.out                         read saved output or use %41.err for errors
   search 'failed'                 find earlier output and its byte offset
+  help web                        search the web, read a page or save a PNG
   task check -- printf 'done\\n'    start once by key
   task check wait                 wait by key, even after reconnecting
-
   inbox                           find pending mail
   help mail                       read, reply and send mail
 
@@ -63,6 +63,9 @@ Blush  •  a shell for coding agents
   blush bash [ARG...]                       enter Bash or pass through scripts and -c
   blush --native                            choose native even with BLUSH_SHELL=bash
   blush [options] run -- PROGRAM ARG...     literal arguments
+  blush web search 'QUERY'                  send one keyless query to Tavily
+  blush web read 'URL'                      read a page with the optional Blood Browser
+  blush web shot 'URL' FILE                 save a new PNG. See web status
   blush records [each|get|where|at|match|count]   filter JSON Lines on stdin
   blush records git-status                  decode git status --porcelain=v1 -z
   blush records paths0                      turn JSON path values into NUL-delimited bytes
@@ -308,6 +311,7 @@ priv fn guidance(error: str) -> str {
         "request_conflict" => "This key already identifies different work. Use invocation --id KEY to compare your saved arguments and directory. Keep sensitive details private. Check inspect --id KEY for the outcome.",
         "failed_source" => "The saved job failed. Inspect its outcome and err.ref. Path filters require a successful source.",
         "redirected_source" => "The job redirected stdout to a file. Its stdout capture cannot supply these bytes.",
+        code if code.starts_with("web_") => web_guidance(code),
         "binary_terminal" => "records paths0 writes binary data. Pipe it to a NUL-aware reader or redirect stdout to a file.",
         "unknown_operation" => "Run help records for the operation list, or help records where for one example.",
         "unknown_command" => "List commands with describe or b describe in Bash. For a filter use help records OPERATION.",
@@ -464,6 +468,10 @@ priv fn cli(move args: Vec<str>) -> u8
         let parsed = inspect_bound(args[1], mut scope)
         emit(std.json.encode(parsed), opts.json)?
         return if parsed.diagnostic is .Some(_) { 1 } else { 0 }
+    }
+    if !interactive && args[0] == "web" {
+        if args.len() == 2 && args[1] == "--help" { return discover_cli(opts, ["help", "web"])? }
+        return web_command(opts, args)?
     }
     if !interactive && args[0] == "records" {
         if args.len() >= 2 && args[1] == "--help" {

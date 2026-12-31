@@ -155,14 +155,14 @@ priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine,
             }
             .Literal => {
                 let stage = line.stages[i].clone()
-                // Re-enter this exact executable for a filter, independent
+                // Re-enter this exact executable for a native stage, independent
                 // of PATH and the session directory. The child sees no shell
                 // source, only the validated literal operation and its args.
-                if !line.words[i][0].quoted && stage[0] == "records" {
+                if !line.words[i][0].quoted && local_stage(stage[0]) {
                     let command: Vec<str> = ["/proc/self/exe"]
                     if std.os.target() is .MacOs {
                         local_filters.push(stages.len())
-                        command[0] = "records"
+                        command[0] = stage[0].clone()
                     }
                     // The filter receiving the snapshot never needs a home.
                     // Its argv must also differ from a plain records pipeline

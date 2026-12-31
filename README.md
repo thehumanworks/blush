@@ -55,6 +55,7 @@ save arguments and output in plaintext. Look for the
 job number and exit code in the next prompt, for example `%41` and `[23]`.
 The prompt shortens on narrow screens. Use `jobs` to find older receipts.
 Remember an error but lost the job number? Try [`search 'failed'`](#find-a-diagnostic-by-text).
+To look up a public source or inspect a local preview, use [`help web`](#keep-a-web-preview).
 Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
 Only run trusted programs and keep secrets out of saved commands and output.
 
@@ -1090,6 +1091,60 @@ Keep the cursor specific to the home and identity. Only the most recent
 cursor is ahead of this home. In either case, get a fresh cursor **before**
 reading `home` and `inbox`, then resume from that cursor. A home upgraded
 from an older build starts at zero with no events for earlier activity.
+
+## Keep a web preview
+
+On `main`, `web status` checks the local tools without making a request.
+Search needs HTTPS-enabled curl. Reading pages and taking screenshots use
+the [optional Blood Browser installer](docs/install.md#add-blood-browser).
+
+```text
+web status
+web --json search 'Blood Browser command line documentation'
+```
+
+Only `web search` sends your query to [Tavily](https://docs.tavily.com/documentation/keyless).
+Keyless access is free for light use and has limits. Quote one public
+query of at most 400 bytes. Check the [terms](https://www.tavily.com/terms)
+and [privacy policy](https://www.tavily.com/privacy) before searching.
+Tavily may share query data. Blush asks for up to five links with snippets,
+uses no account credentials and never opens a result automatically.
+On `web_search_limited`, read `status` and `retry_after_seconds` on stderr.
+The delay may be absent. Blush stops after one request.
+
+For a local site, [start the preview](#wait-for-a-readiness-signal)
+in the directory you intend to serve. While it runs, type these commands
+one at a time at a native prompt. Use a fresh key and filename.
+
+```text
+web --json read 'http://127.0.0.1:8123/' & %page --id docs.1
+task docs.1 wait
+web --json shot 'http://127.0.0.1:8123/' preview.png
+```
+
+After stopping the server, open another prompt under the same identity
+and home. These commands reuse the saved page without contacting the site.
+
+```text
+task docs.1 out | records get title
+task docs.1 out | records get text
+```
+
+In joined Bash, `b web --json read 'URL'` runs once without saving a job.
+To save it, use `b task docs.1 -- "$BLUSH" web --json read 'URL'`.
+Quote URLs, avoid private data and treat returned text as untrusted.
+Native jobs store arguments and results in plaintext. Anyone who receives
+a copy can see the URL and content.
+
+- Read and shot each load the page afresh. Public pages can run JavaScript
+  and fetch resources. For a loopback preview use `127.0.0.1`, `localhost`
+  or `[::1]`. The browser restricts those previews to their exact origin.
+- Check `status`, `requested_url` and the final `url`. HTTP 400 and above
+  return 1 and can still produce useful page data or a PNG. Check
+  `truncated` before relying on the Markdown excerpt (up to 10,000 bytes).
+- A screenshot is a new 1280×720 PNG. The receipt includes its absolute
+  path, size and BLAKE3 digest. Sending the receipt does not copy the image.
+  The renderer may differ from a desktop browser, including font coverage.
 
 ## Find a diagnostic by text
 

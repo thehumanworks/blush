@@ -435,7 +435,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                     if spec.kind == "external" { continue }
                     if flags.rows && spec.name != "task" && spec.name != "wait" && spec.name != "inspect" &&
                        spec.name != "run" && spec.name != "-c" { continue }
-                } else if spec.kind == "cli" || (slot.stage > 0 && spec.kind == "builtin") { continue }
+                } else if spec.kind == "cli" || (slot.stage > 0 && (spec.kind == "builtin" || spec.name == "web")) { continue }
                 if branch > 0 && (spec.name == "let" || spec.name == "exit") { continue }
                 if spec.name.starts_with(prefix) { offer(mut result, spec.name, spec.kind, spec.summary) }
             }
@@ -444,6 +444,21 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     }
     for spec in COMMANDS {
         if quoted || spec.name != name || spec.kind == "cli" { continue }
+        if name == "web" {
+            let args = line.stages[slot.stage]
+            let op = if slot.argument > 1 { web_action(args) } else { 1u64 }
+            if slot.argument == op {
+                result.expected = "action"
+                if op == 1 && "--json".starts_with(prefix) { offer(mut result, "--json", "option", "return structured data") }
+                suggest_choices(mut result, spec.arguments[0], prefix)
+            } else if slot.argument >= op + web_arity(args[op]) { result.expected = "end of command" }
+            else if slot.argument == op + 1 { result.expected = if args[op] == "search" { "query" } else { "url" } }
+            else {
+                result.expected = "file"
+                if local { suggest_files(mut result, session.cwd, prefix, true)? }
+            }
+            return result
+        }
         if (name == "help" || name == "describe") && slot.argument > 1 &&
            (slot.argument > 2 || line.stages[slot.stage][1] != "records") {
             result.expected = "end of command"

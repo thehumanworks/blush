@@ -32,6 +32,17 @@ if grep -aFq '/nix/store/' "$binary"; then exit 1; fi
 env -i "$binary" --version
 env -i "$binary" skills blush-triage >/dev/null
 python3 tests/install.py "$binary" "$dir/install"
+# Exercise the packaged shell with the actual companion when the web
+# integration changes. No remote page, search account or API key needed.
+if [ -n "${BLUSH_BENCH_BASE:-}" ] && ! git diff --quiet "$BLUSH_BENCH_BASE" HEAD -- \
+    web.blood web_browser.blood web_search.blood scripts/install-browser tests/web.py scripts/check-portable; then
+    (
+        prefix=$(mktemp -d)
+        trap 'rm -rf "$prefix"' EXIT
+        ./scripts/install-browser --prefix "$prefix"
+        BLUSH_TEST_BROWSER="$prefix/bin/blood-browser" python3 tests/web.py "$binary"
+    )
+fi
 for suite in skills rows stage_output stage_handoff terminal interact script_stdin request_lookup invocation directory stranded wait_any named_jobs keyed_launches recover_names queue_wait select_jobs git_status release; do
     python3 "tests/$suite.py" "$binary"
 done

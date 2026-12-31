@@ -14,3 +14,4 @@ trap 'rm -rf "$build_dir"' EXIT
 ' check "$build_dir/blush"
 python3 tests/pipe_race.py
 "$build_dir/blush" --private script scripts/integration.blush "$build_dir/blush"
+python3 tests/wrapping.py "$build_dir/blush"

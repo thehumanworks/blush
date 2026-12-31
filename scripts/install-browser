@@ -1,0 +1,111 @@
+#!/bin/sh
+# Optional companion only. The shell installer and Blush never run this.
+set -eu
+
+usage() {
+    echo 'Usage: scripts/install-browser --prefix DIR [ASSET_DIR]'
+    echo 'Download Blood Browser 0.1.14 and its notices into DIR/bin.'
+    echo 'For offline installation provide the release .gz and NOTICES.txt in ASSET_DIR.'
+}
+fail() {
+    printf 'blush install-browser: %s\n' "$*" >&2
+    exit 1
+}
+if [ "${1-}" = --help ]; then usage; exit 0; fi
+case "$#:${1-}" in 2:--prefix|3:--prefix) ;; *) usage >&2; exit 1 ;; esac
+case "$2" in /*) bin=$2/bin ;; *) fail "use an absolute prefix" ;; esac
+if [ "$#" = 3 ]; then
+    [ -d "$3" ] || fail "missing asset directory: $3"
+    assets=$3
+else
+    assets=
+fi
+
+# Pinned from https://github.com/context-dot-dev/blood-browser/releases/expanded_assets/v0.1.14
+release=https://github.com/context-dot-dev/blood-browser/releases/download/v0.1.14
+system=$(uname -s)
+case "$system $(uname -m)" in
+    'Linux x86_64')
+        grep -qw avx2 /proc/cpuinfo || fail "Linux x86-64 requires AVX2"
+        asset=blood-browser-linux-x64.gz
+        sha=415e7da0b603b87ada0b6d73ee000b3125f3924b2be27360ba12cc6a5bdd13cd
+        loader=/lib64/ld-linux-x86-64.so.2 ;;
+    'Linux aarch64'|'Linux arm64')
+        grep -qw asimddp /proc/cpuinfo || fail "Linux arm64 requires dot product (asimddp)"
+        asset=blood-browser-linux-arm64.gz
+        sha=f3b0df5dc4b78b1e15170cfdef8dfdad90ca0632b6ed51c59e82dc6a634d992d
+        loader=/lib/ld-linux-aarch64.so.1 ;;
+    'Darwin arm64')
+        os=$(sw_vers -productVersion)
+        [ "${os%%.*}" -ge 15 ] || fail "requires macOS 15 or newer"
+        asset=blood-browser-macos-arm64.gz
+        sha=3b7034b0e16f6c9f7e8e8435f79a1896b282276b3d7fa11f0331a3e1addcfe70 ;;
+    *) fail "requires Linux x86-64, Linux arm64 or Apple Silicon macOS" ;;
+esac
+payload=blood-browser
+if [ "$system" = Linux ]; then
+    libc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || fail "requires glibc 2.28 or newer"
+    [ "$(printf '%s\n' "$libc" 'glibc 2.28' | sort -V | head -n 1)" = 'glibc 2.28' ] ||
+        fail "requires glibc 2.28 or newer, found $libc"
+    if [ -e /etc/NIXOS ]; then
+        # Use the current system loader even after switching NixOS generations.
+        loader=/run/current-system/sw/bin/ld.so
+        payload=.blood-browser-0.1.14
+    fi
+    [ -x "$loader" ] || fail "missing glibc loader $loader"
+fi
+
+notices=blood-browser-NOTICES.txt
+for name in blood-browser "$payload" "$notices"; do
+    if [ -e "$bin/$name" ] || [ -L "$bin/$name" ]; then fail "$bin/$name already exists"; fi
+done
+mkdir -p "$bin"
+stage=$(mktemp -d "$bin/.install-browser.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+fetch() {
+    if [ -n "$assets" ]; then
+        cat < "$assets/$1" > "$stage/$1" || fail "cannot read $assets/$1"
+    else
+        printf 'Downloading %s/%s\n' "$release" "$1"
+        env -i PATH="$PATH" curl -qfsSL --proto '=https' --proto-redir '=https' --max-time 300 \
+            -o "$stage/$1" "$release/$1" || fail "cannot download $1 with curl"
+    fi
+    if [ "$system" = Darwin ]; then
+        sum=$(shasum -a 256 < "$stage/$1")
+    else
+        sum=$(sha256sum < "$stage/$1")
+    fi
+    [ "${sum%% *}" = "$2" ] || fail "SHA-256 mismatch for $1"
+}
+fetch "$asset" "$sha"
+fetch NOTICES.txt 2ef435368d05f715096a22e47b72403b9463c4f77eb0a943deffbf5bb77ee3f6
+chmod 644 "$stage/NOTICES.txt"
+gzip -dc "$stage/$asset" > "$stage/$payload" || fail "cannot unpack $asset"
+chmod 755 "$stage/$payload"
+if [ "$payload" != blood-browser ]; then
+    cat > "$stage/blood-browser" <<'LAUNCHER'
+#!/bin/sh
+script=$0
+if [ -L "$script" ]; then
+    script=$(/run/current-system/sw/bin/readlink -f -- "$script") || exit 1
+fi
+exec /run/current-system/sw/bin/ld.so "${script%/*}/.blood-browser-0.1.14" "$@"
+LAUNCHER
+    chmod 755 "$stage/blood-browser"
+fi
+version=$(env -i HOME="$stage" BLOOD_BROWSER_NO_UPDATE_NOTIFIER=1 "$stage/blood-browser" --version) ||
+    fail "cannot start $asset on this host"
+[ "$version" = 'blood-browser 0.1.14' ] || fail "unexpected Blood Browser version"
+
+# Publish the command last. Never replace a file or follow a symlink.
+publish() {
+    if [ "$system" = Darwin ]; then
+        ln -h "$stage/$1" "$bin/$2"
+    else
+        ln -T "$stage/$1" "$bin/$2"
+    fi
+}
+publish NOTICES.txt "$notices"
+if [ "$payload" != blood-browser ]; then publish "$payload" "$payload"; fi
+publish blood-browser blood-browser
+printf 'Installed %s at %s/blood-browser\n' "$version" "$bin"

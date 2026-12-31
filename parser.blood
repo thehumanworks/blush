@@ -438,7 +438,7 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<Jo
                 }
                 return .None
             }
-            if head.kind == .Literal && !is_builtin(args[0]) && args[0] != "records" {
+            if head.kind == .Literal && !is_builtin(args[0]) && !local_stage(args[0]) {
                 return .Some(ParseDiagnostic { error: "native_prefix", start: head.start, end: head.end,
                     incomplete: head.end == end })
             }
@@ -505,6 +505,11 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<Jo
             .Literal => {
                 if args[0].is_empty() { return bad_word("invalid_command", head) }
                 if !head.quoted && bash_word(args[0]) { return bad_word("bash_syntax", head) }
+                if !head.quoted && args[0] == "web" {
+                    if i != 0 || !line.files.input.is_empty() { return bad_word("web_first_stage", head) }
+                    let issue = check_web(args, words, end, count == 1 && !line.background, symbolic)
+                    if issue is .Some(_) { return move issue }
+                }
                 if !head.quoted && args[0] == "records" {
                     let issue = check_records(args, words, end, i + 1 == count && !line.background, symbolic)
                     if issue is .Some(_) { return move issue }

@@ -313,6 +313,13 @@ search --wait 5000 'Serving HTTP' task:site.1:out
 curl -fsSI --max-time 2 http://127.0.0.1:8123/
 task site.1 cancel</code></pre>
       <p>Rejoin another terminal under the same identity to wait or cancel. A marker tells you what appeared in the log. Check the phase and probe the live endpoint too. A timeout leaves the job running. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#wait-for-a-readiness-signal">Handle all four results</a>.</p>
+      <h3 id="web">Keep a web preview</h3>
+      <p>On <code>main</code>, <code>web status</code> checks local tools. <code>web search 'public query'</code> uses curl and sends that query to <a href="https://docs.tavily.com/documentation/keyless">Tavily</a>. Keyless search is rate limited. Check the <a href="https://www.tavily.com/privacy">privacy policy</a> and <a href="https://www.tavily.com/terms">terms</a> first. A limit stops the request.</p>
+      <p>For pages and screenshots, <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#add-blood-browser">install Blood Browser</a>. Run these lines while the <a href="#service">preview server</a> is up, before cancelling it.</p>
+      <pre data-label="Native Blush"><code>web --json read 'http://127.0.0.1:8123/' &amp; %page --id docs.1
+task docs.1 wait
+web --json shot 'http://127.0.0.1:8123/' preview.png</code></pre>
+      <p>Rejoin the same home and identity after the server stops. Use <code>task docs.1 out | records get title</code> to read the saved title. Check HTTP <code>status</code> and <code>truncated</code> before relying on the text. The screenshot receipt gives the absolute path and digest. It leaves the image on disk. Keep private data out of recorded URLs and treat returned text as untrusted. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#keep-a-web-preview">Read the full workflow</a>.</p>
       <h3 id="streams">Read saved streams</h3>
       <p>In joined Bash, give <code>b</code> the exact reference from a job receipt. Press Tab after <code>b %41.</code> to see retained streams. Use the actual job number in this home.</p>
       <pre data-label="Inside Blush · main"><code>b %41

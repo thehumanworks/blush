@@ -103,3 +103,22 @@ priv fn print_jobs(jobs: Vec<JobSummary>, page: Option<Home>)
     for job in jobs { text.push(job_row(job, color)) }
     std.sys.Stdio.write_out_no_sigpipe(text)?
 }
+
+// Escape terminal controls as JSON Unicode escapes so even a line read
+// from a PTY decodes to the original text. Preserve ordinary UTF-8.
+priv fn terminal_json(move text: str) -> str {
+    let safe = ""
+    let start = 0u64
+    for i in 0..text.len() {
+        if std.text.term_hazard_at(text, i) is .Some(hazard) {
+            safe.push(text[start..i])
+            safe.push("\\u")
+            let scalar: u32 = hazard.c
+            std.text.push_hex_u64(mut safe, scalar.to_u64(), 4)
+            start = i + hazard.len
+        }
+    }
+    if start == 0 { return move text }
+    safe.push(text[start..])
+    safe
+}

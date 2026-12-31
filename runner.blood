@@ -236,6 +236,6 @@ priv fn history_filter(first: Vec<str>) -> bool {
 
 priv fn stage_program(first: Vec<str>) -> str {
     if private_filter(first) || history_filter(first) { return "records" }
-    if first[0] == "/proc/self/exe" && first.len() > 1 && first[1] == "records" { return "records" }
+    if first[0] == "/proc/self/exe" && first.len() > 1 && local_stage(first[1]) { return first[1].clone() }
     program_name(first[0])
 }

@@ -18,8 +18,7 @@ priv fn direct_terminal(parsed: LineInspection, extra: Vec<str>) -> bool {
        line.job_binding is .Some(_) || line.request is .Some(_) || line.bridge is .Some(_) { return false }
     let head = line.words[0][0]
     let program = line.stages[0][0]
-    // records is a built-in filter, outside the catalog's builtin group.
-    if head.kind != .Literal || (!head.quoted && (program == "records" || is_builtin(program))) { return false }
+    if head.kind != .Literal || (!head.quoted && (local_stage(program) || is_builtin(program))) { return false }
     let .Some(name) = std.path.file_name_view(program) else { return false }
     TERMINAL_APPS.contains(name) || extra.contains(name)
 }

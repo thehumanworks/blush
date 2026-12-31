@@ -8,7 +8,6 @@ python3 tests/bash_session.py $shell
 python3 tests/cells.py $shell
 python3 tests/cell_fit.py $shell
 python3 tests/cell_check.py $shell
-python3 tests/wrapping.py $shell
 python3 tests/discovery.py $shell
 python3 tests/skills.py $shell
 python3 tests/inputs.py $shell
@@ -26,6 +25,7 @@ python3 tests/keyed_launches.py $shell
 python3 tests/tasks.py $shell
 python3 tests/search.py $shell
 python3 tests/search_wait.py $shell
+python3 tests/web.py $shell
 python3 tests/batches.py $shell
 python3 tests/recover_names.py $shell
 python3 tests/queue_wait.py $shell

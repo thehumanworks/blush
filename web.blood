@@ -1,0 +1,107 @@
+namespace blush
+
+priv const WEB_ACTIONS: Vec<str> = ["search", "read", "shot", "status"]
+
+priv fn web_action(args: Vec<str>) -> u64 {
+    if args.len() > 1 && args[1] == "--json" { 2 } else { 1 }
+}
+
+priv fn web_arity(action: str) -> u64 {
+    match action {
+        "status" => 1,
+        "search" | "read" => 2,
+        "shot" => 3,
+        _ => 0,
+    }
+}
+
+priv fn web_argument(action: str, index: u64, value: str) fails { Problem } {
+    if action == "search" {
+        if !web_query(value) { fail Problem { error: "web_search_query" } }
+    } else if index == 1 {
+        if !web_url(value) { fail Problem { error: "web_url" } }
+    } else if !web_file(value) { fail Problem { error: "web_file" } }
+}
+
+// A script can reject an invalid later operation before its first effect.
+// Editor templates retain variables. Only the resolved line validates them.
+priv fn check_web(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool, symbolic: bool) -> Option<ParseDiagnostic> {
+    let op = web_action(args)
+    let arity = if args.len() > op { web_arity(args[op]) } else { 1u64 }
+    if arity == 0 {
+        let partial = last && words[op].end == end &&
+            (matching_prefix(WEB_ACTIONS, args[op]) || (op == 1 && "--json".starts_with(args[op])))
+        return .Some(ParseDiagnostic { error: "web_usage", start: words[op].start, end: words[op].end, incomplete: partial })
+    }
+    if args.len() > op + arity { return bad_word("web_usage", words[op + arity]) }
+    if args.len() < op + arity {
+        let at = if last { end } else { words[words.len() - 1].end }
+        return .Some(ParseDiagnostic { error: "web_usage", start: at, end: at, incomplete: last })
+    }
+    for i in 1..arity {
+        if symbolic && variable_word(words[op + i]) { continue }
+        web_argument(args[op], i, args[op + i]) catch {
+            Problem { error } => return bad_word(error, words[op + i]),
+        }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct WebStatus {
+    provider: str = "tavily", client: str = "curl", search: str,
+    renderer: str = "blood-browser 0.1.14", browser: str,
+}
+
+// Direct argv and the supervised native stage share this entry. Never open
+// a nested session or record the helper as a second job.
+priv fn web_command(opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { std.sys.IoError, Problem } {
+    if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+    let op = web_action(args)
+    if args.len() <= op || args.len() != op + web_arity(args[op]) { fail Problem { error: "web_usage" } }
+    for i in op + 1..args.len() { web_argument(args[op], i - op, args[i])? }
+    let json = opts.json || op == 2
+    match args[op] {
+        "search" => web_search(args[op + 1], json)?,
+        "read" => web_browser(args[op + 1], .None, json)?,
+        "shot" => web_browser(args[op + 1], .Some(args[op + 2].clone()), json)?,
+        _ => {
+            let info = WebStatus { search: web_search_status(), browser: web_browser_status() }
+            if json { emit(std.json.encode(info), true)? }
+            else {
+                std.sys.Stdio.write_out_no_sigpipe("search     Tavily keyless (${info.client})  ${info.search}\nread/shot  ${info.renderer}  ${info.browser}\n")?
+            }
+            0
+        }
+    }
+}
+
+priv const BROWSER_INSTALL: str = "Install blood-browser 0.1.14 with ./scripts/install-browser --prefix DIR from the Blush source. Add DIR/bin to PATH and check web status."
+
+priv fn web_guidance(error: str) -> str {
+    match error {
+        "web_usage" => "Try web status, web search 'query', web read URL or web shot URL FILE. For structured output put --json immediately after web.",
+        "web_first_stage" => "Web takes explicit arguments. Put web first without an input redirect, or quote 'web' to run a program on PATH.",
+        "web_search_query" => "Pass a single nonempty query up to 400 bytes without control characters. Tavily receives it.",
+        "web_curl_missing" => "Install a current HTTPS-enabled curl on PATH and check web status.",
+        "web_search_network" => "Check connectivity to api.tavily.com and local CA certificates. Search uses a direct HTTPS connection.",
+        "web_search_limited" => "Tavily limited keyless search. No automatic retries. Wait for the limit to reset or use web read with a known URL.",
+        "web_search_rejected" => "Tavily rejected the request. Check the query and keyless search terms.",
+        "web_search_unavailable" => "Tavily keyless search is unavailable. Check provider status before trying again.",
+        "web_search_invalid" => "Tavily returned an unexpected response. No links can be verified.",
+        "web_timeout" => "The web request timed out. Check connectivity or the local server.",
+        "web_too_large" => "The response exceeded the capture limit. Try a smaller page or a narrower query.",
+        "web_url" => "Use an HTTP or HTTPS URL up to 8192 bytes without credentials, whitespace or controls.",
+        "web_file" => "Give a new PNG file path up to 4096 bytes without control characters. Use ./- for a file named -.",
+        "web_file_exists" => "Choose a fresh PNG file name. Existing files are never replaced.",
+        "web_file_write" => "Check the destination directory, permissions and free space. Use a new file name.",
+        "web_browser_missing" => "Missing browser. $BROWSER_INSTALL",
+        "web_browser_version" => "Incompatible browser. Check the copy beside blush first. $BROWSER_INSTALL",
+        "web_browser_invalid" => "Unexpected browser output. Check web status and the blood-browser installation.",
+        "web_browser_load" => "Check the URL and server. Use a public HTTP(S) address or an explicit loopback origin for local previews.",
+        "web_browser_failed" => "The browser could not render the page. Check web status and try a simpler page.",
+        _ => "",
+    }
+}

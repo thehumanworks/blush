@@ -1,0 +1,239 @@
+namespace blush
+
+// Validate the literal argument, before any URL normalization. Only an
+// explicitly named loopback preview may opt in to an exact local origin.
+priv fn web_origin(url: str) -> str fails { Problem } {
+    if url.len() > 8192 || url.contains("\\") { fail Problem { error: "web_url" } }
+    for c in std.text.chars(url) {
+        if std.text.is_term_hazard(c) || std.text.is_whitespace(c) { fail Problem { error: "web_url" } }
+    }
+    let u = std.url.parse_view(url) catch { _ => fail Problem { error: "web_url" } }
+    let folded = std.text.ascii_lower_str(url)
+    let scheme = folded[..u.scheme.len()]
+    if (scheme != "https" && scheme != "http") || u.host.is_empty() ||
+       !u.userinfo.is_empty() || u.host.contains("%") || u.port == .Some(0) {
+        fail Problem { error: "web_url" }
+    }
+    let start = u.scheme.len() + 3
+    let end = start + u.host.len()
+    if !url[start..].starts_with(u.host) || (u.port.is_none() && url[end..].starts_with(":")) {
+        fail Problem { error: "web_url" }
+    }
+    let host = folded[start..end]
+    if host != "localhost" && host != "127.0.0.1" && host != "[::1]" { return "" }
+    let origin = "$scheme://$host"
+    if u.port is .Some(port) { origin.push(":$port") }
+    move origin
+}
+
+priv fn web_url(url: str) -> bool { (try web_origin(url)).is_ok() }
+
+priv fn web_file(file: str) -> bool {
+    if file.is_empty() || file.len() > 4096 || file == "-" || file.ends_with("/") { return false }
+    for c in std.text.chars(file) {
+        if std.text.is_term_hazard(c) { return false }
+    }
+    true
+}
+
+// Prefer a private installation alongside the running shell. Skip shared
+// writable directories (for example a standalone blush under /tmp).
+// std.sys.which ignores empty and relative PATH entries.
+priv fn browser_path() -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let dir = std.path.parent(std.sys.Process.self_path() ?? "") ?? ""
+    if dir.starts_with("/") {
+        if (try std.sys.Fs.stat(dir)) is .Ok(entry) && (entry.mode & 0o022) == 0 {
+            let sibling = std.sys.which(std.path.join(dir, "blood-browser"), .BinaryOnly)
+            if sibling.is_some() { return sibling }
+        }
+    }
+    std.sys.which("blood-browser", .BinaryOnly)
+}
+
+priv fn browser_command(path: str, move args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(path)
+    cmd.args = move args
+    cmd.cwd = "/"
+    cmd.env = .Some(["BLOOD_BROWSER_NO_UPDATE_NOTIFIER=1"])
+    cmd
+}
+
+priv fn checked_browser() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock }
+    fails { Problem } {
+    let .Some(path) = browser_path() else { fail Problem { error: "web_browser_missing" } }
+    let (status, out) = web_capture(browser_command(path, ["--version"]), "", 256, 2000) catch {
+        _ => fail Problem { error: "web_browser_version" },
+    }
+    if status != (std.sys.Exit.Code { code: 0 }) || !std.bytes.eq(out.view_of(), "blood-browser 0.1.14\n") {
+        fail Problem { error: "web_browser_version" }
+    }
+    move path
+}
+
+priv fn web_browser_status() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let _ = checked_browser() catch { Problem { error } => return web_guidance(error) }
+    "ready"
+}
+
+@derive(std.Json)
+priv struct BrowserPage {
+    url: str, title: str, status: u64, content_type: str,
+    content: Option<str> = .None, base64: Option<str> = .None, width: u64 = 0, height: u64 = 0,
+}
+
+priv fn browser_page(url: str, shot: bool) -> BrowserPage
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Problem } {
+    let origin = web_origin(url)?
+    let args: Vec<str> = if shot { ["screenshot", "--viewport", "1280x720", "--format", "png"] }
+                         else { ["markdown", "--no-images"] }
+    if origin.is_empty() {
+        args.push("--block-private-networks")
+    } else {
+        args.push("--allow-origin")
+        args.push(move origin)
+    }
+    args.push("--timeout-ms")
+    args.push("10000")
+    args.push("--json")
+    args.push(url.clone())
+    let cmd = browser_command(checked_browser()?, move args)
+    let (status, out) = web_capture(cmd, "", STREAM_LIMIT, 12000) catch {
+        std.sys.IoError { .. } => fail Problem { error: "web_browser_failed" },
+        _ => ?,
+    }
+    match status {
+        .Code { code: 0 } => (),
+        .Code { code: 4 } => fail Problem { error: "web_browser_load" },
+        .Code { code: 5 } => fail Problem { error: "web_timeout" },
+        _ => fail Problem { error: "web_browser_failed" },
+    }
+    let page = std.json.decode_bytes<BrowserPage>(out.view_of()) catch {
+        _ => fail Problem { error: "web_browser_invalid" },
+    }
+    if !web_url(page.url) || page.status < 100 || page.status > 599 {
+        fail Problem { error: "web_browser_invalid" }
+    }
+    move page
+}
+
+@derive(std.Json)
+priv struct WebRead {
+    requested_url: str, url: str, title: str, status: u64, text: str = "", truncated: bool = false,
+    title_truncated: bool,
+}
+
+@derive(std.Json)
+priv struct WebShot {
+    requested_url: str, url: str, title: str, status: u64,
+    file: str, width: u64, height: u64, bytes: u64, blake3: str,
+    title_truncated: bool,
+}
+
+// Measure the serialized record (including escapes and final LF) so even
+// a clipped page can travel intact via team send-output.
+priv fn web_read_text(mut row: WebRead, content: str) -> str fails { Problem } {
+    let low = 0u64
+    let high = std.num.min(content.len(), 10000u64)
+    let bound = high
+    loop {
+        let end = content.floor_char_boundary(bound)
+        row.text = content[..end].clone()
+        row.truncated = end < content.len()
+        let encoded = terminal_json(std.json.encode(row))
+        if encoded.len() < TEAM_BYTES {
+            if bound == high { return encoded }
+            low = bound
+        } else {
+            if end == 0 { fail Problem { error: "web_too_large" } }
+            high = end - 1
+        }
+        bound = (low + high + 1) / 2
+    }
+}
+
+// The browser never sees a destination path. Write a private complete
+// sibling, then link it into place without replacing any directory entry.
+priv fn web_save_png(path: str, png: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    file.write_all(png) catch { err => { file.abort(); fail err } }
+    let (tmp, fd) = file.into_parts()
+    defer { std.sys.Fs.remove_os(tmp) ?? () }
+    std.sys.Fs.sync(fd, .Stable) catch {
+        err => { std.sys.Fs.close_quiet(move fd); fail err }
+    }
+    std.sys.Fs.close(move fd)?
+    std.sys.Fs.link_os(tmp, std.path.OsPath.from_str(path))?
+}
+
+priv fn browser_png(page: BrowserPage) -> Vec<u8> fails { Problem } {
+    let .Some(data) = page.base64 else { fail Problem { error: "web_browser_invalid" } }
+    let png = std.enc.base64_decode_vec(data, .Standard) catch {
+        _ => fail Problem { error: "web_browser_invalid" },
+    }
+    // PNG signature, IHDR with 1280x720 dimensions and complete IEND.
+    if page.content_type != "image/png" || page.width != 1280 || page.height != 720 ||
+       png.len() < 45 || !std.bytes.eq(png.view_of()[..24], b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x05\x00\x00\x00\x02\xd0") ||
+       !std.bytes.eq(png.view_of()[png.len() - 12..], b"\x00\x00\x00\x00IEND\xae\x42\x60\x82") {
+        fail Problem { error: "web_browser_invalid" }
+    }
+    move png
+}
+
+// Resolve only the parent. The receipt must work from a teammate's cwd,
+// and following a dangling final symlink would create its target.
+priv fn web_destination(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    if std.sys.Fs.exists(path) ?? false { fail Problem { error: "web_file_exists" } }
+    let name = std.path.file_name(path) catch { _ => fail Problem { error: "web_file" } }
+    let parent = std.path.parent(path) ?? ""
+    let dir = std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent }) catch {
+        _ => fail Problem { error: "web_file_write" },
+    }
+    let file = std.path.join(dir, name)
+    if file.len() > 4096 { fail Problem { error: "web_file" } }
+    move file
+}
+
+priv fn web_browser(url: str, requested: Option<str>, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, Problem } {
+    let file: Option<str> = match requested {
+        .Some(path) => .Some(web_destination(path)?),
+        .None => .None,
+    }
+    let page = browser_page(url, file.is_some())?
+    let status = page.status
+    let title_truncated = page.title.len() > 1024
+    let title = if title_truncated { page.title[..page.title.floor_char_boundary(1024)].clone() }
+                else { page.title.clone() }
+    let header = "HTTP $status  $url"
+    if page.url != url { header.push(" -> ${page.url}") }
+    if !title.is_empty() { header.push("  ${std.text.escape_term_hazards(title)}") }
+    if title_truncated { header.push(" [title truncated]") }
+    if file is .Some(path) {
+        let png = browser_png(page)?
+        let shot = WebShot {
+            requested_url: url.clone(), url: move page.url, title, status, title_truncated,
+            file: path.clone(), width: page.width, height: page.height, bytes: png.len(),
+            blake3: std.enc.hex_str(std.hash.blake3(png)),
+        }
+        let encoded = terminal_json(std.json.encode(shot))
+        if encoded.len() >= TEAM_BYTES { fail Problem { error: "web_too_large" } }
+        web_save_png(path, png) catch {
+            std.sys.IoError { kind: .Exists, .. } => fail Problem { error: "web_file_exists" },
+            _ => fail Problem { error: "web_file_write" },
+        }
+        if json { emit(encoded, true)? } else {
+            emit("$header\nPNG  ${shot.width}x${shot.height}  ${shot.bytes} bytes  ${std.text.escape_term_hazards(path)}\nBLAKE3  ${shot.blake3}", true)?
+        }
+    } else {
+        let .Some(content) = move page.content else { fail Problem { error: "web_browser_invalid" } }
+        let row = WebRead { requested_url: url.clone(), url: move page.url, title, status, title_truncated }
+        let encoded = web_read_text(mut row, content)?
+        if json { emit(encoded, true)? } else {
+            if row.truncated { header.push(" [truncated]") }
+            emit(header, true)?
+            std.sys.Stdio.write_out_no_sigpipe(diagnostic_text(row.text))?
+        }
+    }
+    if status >= 400 { 1 } else { 0 }
+}

@@ -122,6 +122,35 @@ previous archive for rollback. The same installer supports `--replace`
 and `--remove`. See the [included guide](portable.md) for details.
 The existing 0.1.0-rc.1 tag predates this packaging option.
 
+## Add Blood Browser
+
+In a checkout of Blush `main`, install the optional renderer separately.
+Keep this prefix on `PATH` when starting Blush.
+
+```sh
+./scripts/install-browser --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+./blush web status
+```
+
+The installer checks the SHA-256 digests of the compressed executable
+and notices from [Blood Browser 0.1.14](https://github.com/context-dot-dev/blood-browser/releases/tag/v0.1.14).
+It checks the version before installing and refuses to replace existing
+files. For an offline install pass a directory containing the release
+`.gz` for your host and `NOTICES.txt` as the final argument.
+The renderer requires Apple Silicon on macOS 15 or newer, or glibc 2.28+
+on Linux with x86-64 AVX2 or ARM64 dot product. On NixOS the launcher
+uses the system loader and a sibling `.blood-browser-0.1.14` file.
+Keep `blood-browser-NOTICES.txt` beside the executable.
+
+Blush checks first for a companion beside its own binary if the directory
+is not group or world writable, then checks absolute directories on
+`PATH`. Use trusted executables. `web status` runs local version checks.
+It does not test network connectivity or search quota. For the separate,
+keyless `web search` command, install HTTPS-enabled curl.
+See [web previews and search](../README.md#keep-a-web-preview) for how
+queries and page content are handled.
+
 ## Probe a build from an agent
 
 Run these from either extracted directory. They work without an

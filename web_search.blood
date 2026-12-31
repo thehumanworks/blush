@@ -1,0 +1,217 @@
+namespace blush
+
+// Both web tools are single children in the caller's process group. Drain
+// only stdout, with one deadline for the whole stream and final exit. Never
+// publish partial data or let arbitrary child diagnostics reach the terminal.
+priv fn web_capture(cmd: std.sys.Command, input: str, limit: u64, timeout_ms: u64)
+    -> (std.sys.Exit, std.bytes.Bytes) needs { std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, Problem } {
+    let start = std.sys.Clock.now()
+    let opts = std.sys.SpawnOptions.piped()
+    opts.own_group = false
+    opts.stderr = .Null
+    let child = std.sys.spawn_io(cmd, opts)?
+    let out = std.bytes.Bytes.new()
+    try {
+        // At most one small, bounded JSON request. No inherited stdin.
+        if !input.is_empty() { child.write_all(input)? }
+        child.close_stdin()
+        let chunk = std.bytes.Bytes.new()
+        loop {
+            let left = wait_remaining(start, timeout_ms)
+            if left == 0 { fail Problem { error: "web_timeout" } }
+            chunk.clear()
+            let n = child.read_stdout_within(mut chunk, left * 1_000_000)?
+            if n == 0 { break }
+            if n > limit - out.len() { fail Problem { error: "web_too_large" } }
+            out.push_bytes(chunk.view_of())
+        }
+        let left = wait_remaining(start, timeout_ms)
+        if left == 0 || child.wait_within(left * 1_000_000)? is .None {
+            fail Problem { error: "web_timeout" }
+        }
+    } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => {
+            child.abort()
+            fail Problem { error: "web_timeout" }
+        }
+        err => { child.abort(); fail err }
+    }
+    (child.wait()?, move out)
+}
+
+// Tavily's direct API, https://docs.tavily.com/documentation/keyless.
+// Authorization would take precedence over the keyless header.
+priv const TAVILY_LIMIT: u64 = 5
+priv const TAVILY_BYTES: u64 = 131_072
+
+@derive(std.Json)
+priv struct TavilyRequest {
+    query: str, search_depth: str = "basic", max_results: u64 = TAVILY_LIMIT,
+    include_answer: bool = false, include_raw_content: bool = false,
+    auto_parameters: bool = false, safe_search: bool = true,
+}
+
+@derive(std.Json)
+priv struct WebLink { rank: u64, title: str, url: str, snippet: str }
+
+@derive(std.Json)
+priv struct WebSearch { provider: str = "tavily", query: str, results: Vec<WebLink> }
+
+@derive(std.Json)
+priv struct SearchFailure {
+    error: str, hint: str, provider: str = "tavily", status: u64,
+    retry_after_seconds: Option<u64> = .None,
+}
+
+// A limited keyless response may include suggested instructions and
+// account links. Return the observed status and numeric delay only.
+priv fn search_failure(error: str, status: u64, bytes: [u8]) -> SearchFailure {
+    let result = SearchFailure { error: error.clone(), hint: web_guidance(error), status }
+    if error == "web_search_limited" && (try record_value(bytes)) is .Ok(doc) &&
+       doc.get_view("error") is .Some(envelope) && envelope.get_view("retry_after_seconds") is .Some(delay) {
+        if (try number(std.json.encode(delay))) is .Ok(seconds) { result.retry_after_seconds = .Some(seconds) }
+    }
+    move result
+}
+
+priv fn web_query(query: str) -> bool {
+    if query.len() > 400 { return false }
+    let visible = false
+    for c in std.text.chars(query) {
+        if std.text.is_term_hazard(c) { return false }
+        if !std.text.is_whitespace(c) { visible = true }
+    }
+    visible
+}
+
+// Collapse line breaks and terminal controls, never cutting a UTF-8 scalar.
+priv fn web_snippet(text: str, limit: u64) -> str requires limit >= 3 {
+    let out = ""
+    let space = false
+    for c in std.text.chars(text) {
+        if std.text.is_whitespace(c) || std.text.is_term_hazard(c) {
+            space = !out.is_empty()
+            continue
+        }
+        if space { out.push(" "); space = false }
+        std.text.push_char(mut out, c)
+        if out.len() > limit {
+            let end = std.bytes.utf8_safe_prefix_len(out, limit - 3)
+            return "${out[..end]}…"
+        }
+    }
+    move out
+}
+
+priv fn web_links(body: [u8], status: str) -> Vec<WebLink> fails { Problem } {
+    if status == "429" || status == "432" || status == "433" {
+        fail Problem { error: "web_search_limited" }
+    }
+    let rejected = status.starts_with("4") && status != "434"
+    if !rejected && status != "200" { fail Problem { error: "web_search_unavailable" } }
+    let invalid = Problem { error: "web_search_invalid" }
+    let doc = record_value(body) catch {
+        Problem { .. } if rejected => fail Problem { error: "web_search_rejected" },
+        _ => fail invalid,
+    }
+    // Match the Tavily Python SDK's keyless limit envelope. Never forward
+    // the service's natural-language instructions or suggested actions.
+    if doc.get_view("error") is .Some(err) && err.get_view("code") is .Some(.Str { .. }) {
+        fail Problem { error: "web_search_limited" }
+    }
+    if rejected { fail Problem { error: "web_search_rejected" } }
+    if doc.get_view("error") is .Some(_) || doc.get_view("detail") is .Some(_) {
+        fail Problem { error: "web_search_unavailable" }
+    }
+    let .Some(.List { items }) = doc.get_view("results") else { fail invalid }
+    if items.len() > TAVILY_LIMIT { fail invalid }
+    let links: Vec<WebLink> = []
+    for i in 0..items.len() {
+        let row = items.get(i)
+        let .Some(.Str { value: url }) = row.get_view("url") else { fail invalid }
+        let .Some(.Str { value: title }) = row.get_view("title") else { fail invalid }
+        let .Some(.Str { value: text }) = row.get_view("content") else { fail invalid }
+        if url.len() > 2048 { fail Problem { error: "web_too_large" } }
+        if !web_url(url) { fail invalid }
+        links.push(WebLink { rank: i + 1, title: web_snippet(title, 192),
+                             url: url.clone(), snippet: web_snippet(text, 480) })
+    }
+    move links
+}
+
+priv fn web_curl() -> std.sys.Command needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let .Some(path) = std.sys.which("curl", .BinaryOnly) else { fail Problem { error: "web_curl_missing" } }
+    let cmd = std.sys.command(path)
+    cmd.cwd = "/"
+    cmd.env = .Some([])
+    // -q must come first. Ignore user curl config, credentials and proxies.
+    cmd.args = ["-q", "--silent", "--no-netrc", "--no-location", "--proto", "=https"]
+    move cmd
+}
+
+priv fn web_search_status() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try {
+        let cmd = web_curl()?
+        cmd.args.push("--version")
+        let (status, data) = web_capture(cmd, "", 8192, 2000)?
+        let version = data.into_str()?
+        if status == (std.sys.Exit.Code { code: 0 }) && version.starts_with("curl ") &&
+           version.replace("\n", " ").contains(" https ") { "ready" }
+        else { "install HTTPS-enabled curl on PATH" }
+    } catch {
+        Problem { .. } | std.sys.IoError { .. } | std.Malformed { .. } => "install HTTPS-enabled curl on PATH",
+    }
+}
+
+priv fn web_search(query: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, Problem } {
+    let input = std.json.encode(TavilyRequest { query: query.clone() })
+    let cmd = web_curl()?
+    for arg in ["--connect-timeout", "4", "--max-time", "10", "--max-filesize", "$TAVILY_BYTES",
+                "--header", "Content-Type: application/json", "--header", "Authorization:",
+                "--header", "X-Tavily-Access-Mode: keyless", "--user-agent",
+                "Blush/$VERSION (https://github.com/thehumanworks/blush)",
+                "--data-binary", "@-", "--write-out", "\n%{http_code}", "https://api.tavily.com/search"] {
+        cmd.args.push(arg.clone())
+    }
+    let (exit, data) = web_capture(cmd, input, TAVILY_BYTES + 4, 12_000) catch {
+        std.sys.IoError { .. } => fail Problem { error: "web_curl_missing" },
+        _ => ?,
+    }
+    match exit {
+        .Code { code: 0 } => (),
+        .Code { code: 28 } => fail Problem { error: "web_timeout" },
+        .Code { code: 63 } => fail Problem { error: "web_too_large" },
+        .Code { code } if code <= 4 => fail Problem { error: "web_curl_missing" },
+        _ => fail Problem { error: "web_search_network" },
+    }
+    // Only curl's own final trailer determines the HTTP status.
+    let bytes = data.view_of()
+    if bytes.len < 4 || bytes[bytes.len - 4] != '\n' { fail Problem { error: "web_search_invalid" } }
+    let status = data.to_str_range(bytes.len - 3, bytes.len) catch {
+        _ => fail Problem { error: "web_search_invalid" },
+    }
+    let body = bytes[..bytes.len - 4]
+    let links = web_links(body, status) catch {
+        Problem { error } => {
+            std.sys.Stdio.eprintln(std.json.encode(search_failure(error, number(status)?, body)))
+            return 1
+        }
+    }
+    let output = if json {
+        let report = WebSearch { query: query.clone(), results: move links }
+        std.json.encode(report)
+    } else {
+        let text = "Tavily · ${links.len()} results"
+        for link in links {
+            text.push("\n${link.rank}. ${link.title}\n   ${link.url}\n   ${link.snippet}")
+        }
+        move text
+    }
+    // Include the trailing newline in the handoff budget.
+    if output.len() >= TEAM_BYTES { fail Problem { error: "web_too_large" } }
+    emit(output, true)?
+    0
+}
