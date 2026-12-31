@@ -13,6 +13,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Interactive Bash and attached agents | [session](../session.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
+| Peer presence and wakeups | [peers](../peers.blood), [await](../await.blood), [wait set](../job_wait.blood) | [selection property](../job_wait_tests.blood), [process tests](../tests/wait_any.py), [concurrent readers](../scripts/bench-peers) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
 | Receipt recovery | [history](../history.blood), [requests](../jobs.blood) | [numeric range checks](../history_tests.blood), [concurrent traversal](../tests/job_history.py), [key lookup](../tests/request_lookup.py) |
@@ -44,6 +45,22 @@ closes on startup. No persistent proxy reads keystrokes or records prompts.
 The Bash functions call Blush through its absolute path, which may point
 to a newer binary after an upgrade. Scripts supplied explicitly to
 `blush bash` receive their original argument bytes and Bash startup rules.
+
+Each join holds a [process-owned read lock](https://man7.org/linux/man-pages/man2/fcntl_locking.2.html)
+on an empty file under `peers-v1`. The label is hex encoded for case-folding
+volumes. A lock survives exec and ends when the process exits, even if
+children retain a copy of the descriptor. An exec into `peers` checks its
+own descriptor because lock queries exclude the caller. Closing a descriptor
+for that file can remove presence early. No PID file, heartbeat or cleanup
+sweep determines liveness. Mail, receipts and permission to read the home
+are independent of presence.
+
+The wait set observes all sources under one store lock. It remembers the
+first ready source but still checks the remaining inputs. A result refers
+to a job or a message. It grants no claim on either. The reader arms its
+watch before releasing the lock, then uses the original timeout budget
+for every wake. When the set includes a job, lease checks also detect a
+worker that died without appending an event.
 
 Blood owns the shared plan, job lifecycle, capture limits and mailbox
 protocol. The [Unix adapter](../native/pipeline.c) launches literal

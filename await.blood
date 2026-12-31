@@ -1,0 +1,99 @@
+namespace blush
+
+// One observation covers mail, keyed tasks and numbered jobs. Tags keep
+// jobs and request keys distinct even when both are spelled with digits.
+priv enum Target {
+    Job { id: u64, request: str },
+    Task { request: str },
+    Mail { who: str, id: str },
+}
+
+priv enum Arrival {
+    Finished { job: Job },
+    Letter { message: str, pending: bool },
+}
+
+priv struct Selection { index: u64, arrival: Arrival }
+
+priv fn finished(move job: Job) -> Option<Arrival> {
+    if !terminal(job.phase) { return .None }
+    .Some(.Finished { job: move job })
+}
+
+priv fn observe_target(mut db: kv.KvDb, home: str, target: Target) -> Option<Arrival>
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    match target {
+        .Job { id, request } => finished(reconcile(mut db, home, id, request)?),
+        .Task { request } => {
+            let .Some(job) = indexed_request(mut db, home, request)? else {
+                fail Problem { error: "request_not_found" }
+            }
+            finished(move job)
+        }
+        .Mail { who, id } => {
+            if id.is_empty() {
+                let page = home_page(db, who)?
+                if page.pending.is_empty() { return .None }
+                return .Some(.Letter { message: page.pending[0].clone(), pending: true })
+            }
+            // A specific ID is a durable delivery. A recipient that lost
+            // its acknowledgement can still learn that the mail arrived.
+            let .Some(record) = lookup(mut db, id)? else { return .None }
+            if record.message.to != who { return .None }
+            .Some(.Letter { message: id.clone(), pending: db.contains(pending(record))? })
+        }
+    }
+}
+
+priv fn target_of(who: str, word: str) -> Target fails { Problem } {
+    if word == "mail" { return .Mail { who: who.clone(), id: "" } }
+    if word.starts_with("mail:") { return .Mail { who: who.clone(), id: label(word[5..].clone())? } }
+    if word.starts_with("task:") { return .Task { request: request_path(who, label(word[5..].clone())?) } }
+    if word.starts_with("job:") { return .Job { id: job_number(word[4..])?, request: "" } }
+    fail Problem { error: "await_usage" }
+}
+
+@derive(std.Json)
+priv struct Wake {
+    state: str = "timeout",
+    source: Option<str> = .None,
+    message: Option<str> = .None, pending: Option<bool> = .None,
+    job: Option<u64> = .None, phase: Option<Phase> = .None, code: Option<u8> = .None,
+}
+
+priv fn await_command(opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    if opts.ephemeral { fail Problem { error: "private_job_only" } }
+    if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+    if args.len() < 2 || args.len() > MAX_LIVE_JOBS + 2 { fail Problem { error: "await_usage" } }
+    let timeout = number(args[1])?
+    let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
+    let targets: Vec<Target> = []
+    for i in 2..args.len() { targets.push(target_of(who, args[i])?) }
+    if targets.is_empty() { targets.push(target_of(who, "mail")?) }
+    let home = state_path()?
+    ensure_home(home)?
+    let selected = wait_targets(home, targets, .Some(timeout)) catch {
+        Problem { error: "wait_timeout" } => {
+            emit(std.json.encode(Wake {}), opts.json)?
+            return 124
+        }
+        _ => ?,
+    }
+    let word = if args.len() == 2 { "mail" } else { args[2 + selected.index].clone() }
+    let result = Wake { state: "ready", source: .Some(move word) }
+    match selected.arrival {
+        .Letter { message, pending } => {
+            result.message = .Some(message.clone())
+            result.pending = .Some(pending)
+        }
+        .Finished { job } => {
+            result.job = .Some(job.id)
+            result.phase = .Some(job.phase)
+            result.code = .Some(exit_status(job))
+        }
+    }
+    emit(std.json.encode(result), opts.json)?
+    0
+}

@@ -1,7 +1,9 @@
 namespace blush
 
-priv fn consider_job(mut ready: Option<Job>, move job: Job) {
-    if ready is .None && terminal(job.phase) { ready = .Some(move job) }
+priv fn consider(mut ready: Option<Selection>, index: u64, move candidate: Option<Arrival>) {
+    if ready is .None && move candidate is .Some(arrival) {
+        ready = .Some(Selection { index, arrival: move arrival })
+    }
 }
 
 // Leave room for the dispatch and lease probes, plus one round of new
@@ -17,26 +19,35 @@ priv fn watch_job(mut reader: ChangeReader, path: str) -> i32 needs { std.sys.Fs
     watch_reader(mut reader, path)
 }
 
-// A wake is only a hint. Observe all requested jobs under one lock, even
-// after finding a result, so a missing ID cannot silently shrink the set.
 priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None, request: str = "") -> Job
     needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let targets: Vec<Target> = []
+    for id in ids { targets.push(.Job { id, request: request.clone() }) }
+    let selected = wait_targets(home, targets, budget)?
+    let .Finished { job } = move selected.arrival else { fail kv.Error.Corrupt }
+    move job
+}
+
+// A wake is only a hint. Observe every target under the same lock, even
+// after finding a result, so a missing ID cannot silently shrink the set.
+priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Selection
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let timeout_ms = budget ?? std.u64.MAX
+    let jobs = false
+    for target in targets { if !(target is .Mail { .. }) { jobs = true } }
     let start = std.sys.Clock.now()
     let path = std.path.join(home, "mail-v1")
     let reader = ChangeReader {}
     let polling = false
     defer release_reader(move reader)
     loop {
-        let ready: Option<Job> = .None
+        let ready: Option<Selection> = .None
         {
             let store = wait_store(mut reader, path, "", start, timeout_ms)?
             defer release_store(move store)
-            for id in ids {
-                // A keyed wait must keep checking the same owner and key
-                // whenever storage reopens, including the polling fallback.
-                let current = reconcile(mut store.db, home, id, request)?
-                consider_job(mut ready, move current)
+            for i in 0..targets.len() {
+                let candidate = observe_target(mut store.db, home, targets[i])?
+                consider(mut ready, i, move candidate)
             }
             if ready is .None && reader.fd < 0 && !polling && timeout_ms > 0 {
                 reader.fd = watch_job(mut reader, path)
@@ -44,10 +55,10 @@ priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None, reques
             }
         }
         if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
-        match wait_decision(ready is .Some(_), true, wait_remaining(start, timeout_ms)) {
+        match wait_decision(ready is .Some(_), jobs, wait_remaining(start, timeout_ms)) {
             .Deliver => {
-                let .Some(job) = move ready else { fail kv.Error.Corrupt }
-                return move job
+                let .Some(selected) = move ready else { fail kv.Error.Corrupt }
+                return move selected
             }
             .Timeout => fail Problem { error: "wait_timeout" },
             .Sleep { ms } => {

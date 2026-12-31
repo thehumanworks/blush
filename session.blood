@@ -41,6 +41,12 @@ __blush_complete() {
         while IFS= read -r word; do
             if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
         done < <("$BLUSH" __commands)
+    elif [[ ( $COMP_CWORD == 2 || ( $COMP_CWORD == 3 && ${COMP_WORDS[2]} == @ ) ) &&
+            ( ${COMP_WORDS[1]} == send || ${COMP_WORDS[1]} == send-stderr ) ]]; then
+        while IFS= read -r word; do
+            if [[ $cur == @* ]]; then word=@$word; fi
+            if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
+        done < <("$BLUSH" __peers)
     elif [[ ${COMP_WORDS[1]} == task && $COMP_CWORD == 3 ]]; then
         for word in -- wait out err cancel; do
             if [[ $word == "$cur"* ]]; then COMPREPLY[${#COMPREPLY[@]}]=$word; fi
@@ -50,7 +56,7 @@ __blush_complete() {
 builtin complete -o default -F __blush_complete b blush 2>/dev/null || :
 PROMPT_COMMAND=__blush_prompt
 PS2='  … '
-printf '%s\n' 'Blush  ·  b task NAME -- PROGRAM  ·  b tasks  ·  b inbox  ·  b help' >&2
+printf '%s\n' 'Blush  ·  b task NAME -- PROGRAM  ·  b tasks  ·  b peers  ·  b inbox  ·  b help' >&2
 "##
 
 priv fn session_words(args: Vec<str>, binary: str, home: str, who: str, raw: Option<u64>) -> std.bytes.Bytes
@@ -89,6 +95,7 @@ priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None) -> u8
         home = std.sys.Fs.resolve(path)?
     }
     let data = session_words(args, std.sys.Process.self_path()?, home, who, raw)?
+    if !who.is_empty() { register_peer(home, who)? }
     let startup = if raw is .None { BASH_STARTUP } else { "" }
     let status = Native.replace(data.view_of(), args.len(), startup)
     if status == std.os.ENOENT {

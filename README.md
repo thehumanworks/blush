@@ -63,6 +63,26 @@ It inherits the terminal, exported environment, `BLUSH_AS`, the resolved
 `"$BLUSH" --json tasks` even outside the installation directory. The `b`
 and `blush` functions live only in the interactive Bash session.
 
+Run `b peers` to find live labels and press Tab after `b send @` to
+complete one. A label can have several terminals. Joining a program
+gives it a presence descriptor. Closing that descriptor can make it
+disappear early. Labels route mail in a trusted home. Anyone with
+access can adopt one, and you can send to an offline peer.
+
+```bash
+b task lint.1 -- make lint
+b await 30000 mail task:lint.1
+```
+
+`b await` returns the first ready source in argument order. Give it a
+timeout in milliseconds and up to 20 sources. With no sources it waits
+for the oldest pending message. Use `mail:review.1` for one delivery,
+including a previously acknowledged one, or `job:41` for a numbered job.
+An existing failure is also ready. Read its `code` in the result.
+The wait exits 0 for readiness and 124 for timeout. An unknown job or
+task is an error even if another source is ready. Neither waiting nor
+reading acknowledges mail. Zero milliseconds requests a single check.
+
 Blush uses the Bash on `PATH`. Its interactive startup file comes from
 the Blush executable. It leaves your personal Bash setup alone and keeps
 line history in memory. Explicit `blush bash` arguments use Bash's own

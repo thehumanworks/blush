@@ -10,6 +10,8 @@ Blush  •  a shell for coding agents
 
   blush                                     interactive Bash with Blush commands via b
   blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
+  blush peers                               show active labels in this home
+  blush await MS [mail|mail:ID|task:KEY|job:ID]...   wait for the first ready source
   blush bash [ARG...]                       pass a script or -c program to Bash
   blush --native                            native editor, %names and live notices
   blush [options] run -- PROGRAM ARG...     literal arguments
@@ -162,6 +164,7 @@ priv fn guidance(error: str) -> str {
         "invalid_job_name" => "Use a literal name like %build after &. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores.",
         "unknown_job_name" => "Declare the job first with make test & %tests in this script or prompt. Across shells use the numeric ID or inspect --id KEY.",
         "task_usage" => "Start with task KEY -- PROGRAM [ARG...]. Inspect with task KEY or use task KEY wait, out, err or cancel. List names with tasks.",
+        "await_usage" => "Use await TIMEOUT_MS [mail|mail:ID|task:KEY|job:ID]... with up to 20 sources. For example, await 30000 mail task:build.",
         "no_attachment" => "This message has no attached stderr. Use read ID for the message body.",
         "invalid_label" => "Use 1 to 96 ASCII letters, digits, dots, underscores or hyphens. A peer address may start with @.",
         "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
@@ -269,7 +272,18 @@ priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let opts = options(mut args)?
+    if !args.is_empty() && args[0] == "await" { return await_command(opts, args)? }
     if args.len() == 1 && args[0] == "__commands" { return session_commands()? }
+    if !args.is_empty() && (args[0] == "peers" || args[0] == "__peers") {
+        if args.len() != 1 { fail Problem { error: "usage" } }
+        if opts.ephemeral { fail Problem { error: "private_job_only" } }
+        if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+        let session = open_session(opts, false)?
+        if args[0] == "__peers" {
+            for name in live_peers(session.home)? { std.sys.Stdio.write_out_no_sigpipe("$name\n")? }
+        } else { show_peers(session, opts.json)? }
+        return 0
+    }
     let terminal = (args.is_empty() || args[0] == "--native" || args[0] == "join" || args[0] == "bash") &&
                    std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
     if (args.is_empty() && terminal && !opts.json && !opts.ephemeral) ||

@@ -14,6 +14,7 @@ priv extern service Native {
     fn end_script_input() -> i32 = "blush_end_script_input"
     fn enter_directory(words: [u8]) -> i32 = "blush_enter"
     fn replace(words: [u8], argc: u64, init: [u8]) -> i32 = "blush_replace"
+    fn presence(path: [u8], join: i32) -> i32 = "blush_presence"
     fn attach_terminal(words: [u8], argc: u64) -> i32 = "blush_interact"
     fn resume_terminal() -> i32 = "blush_fg"
     fn stopped() -> i32 = "blush_stopped"

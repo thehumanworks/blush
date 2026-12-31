@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Discover joined processes, then deliver one distinct wake to each."""
+import argparse
+from contextlib import ExitStack
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+tests = Path(__file__).resolve().parents[1] / "tests"
+sys.path.insert(0, str(tests))
+from waiting import registered
+
+
+def terminate(number, frame):
+    raise SystemExit(128 + number)
+
+
+def run(*args):
+    command = [binary, "--json", *args]
+    return json.loads(subprocess.check_output(command, env=env, timeout=15))
+
+
+def close(p):
+    if p.poll() is None:
+        p.kill()
+    p.wait()
+    p.stdout.close()
+
+
+def memory(p):
+    # Count shared pages proportionally. ps RSS sums overcount the
+    # executable and libraries when many processes map the same files.
+    path = Path(f"/proc/{p.pid}/smaps_rollup")
+    if not path.exists():
+        return None
+    return next(int(line.split()[1]) for line in path.read_text().splitlines() if line.startswith("Pss:"))
+
+
+def samples(values):
+    return {"samples_ns": values, "p50_ns": statistics.median(values),
+            "p95_ns": sorted(values)[math.ceil(.95 * len(values)) - 1]}
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--sessions", type=int, default=100)
+parser.add_argument("--samples", type=int, default=30)
+opts = parser.parse_args()
+if min(opts.sessions, opts.samples) < 1:
+    parser.error("positive session and sample counts required")
+binary = opts.binary.resolve(strict=True)
+for sig in (signal.SIGHUP, signal.SIGTERM):
+    signal.signal(sig, terminate)
+with tempfile.TemporaryDirectory() as home, ExitStack() as children:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="sender")
+    if sys.platform == "darwin":
+        probe = Path(home) / "test-process"
+        subprocess.run(["clang", tests / "macos_process.c", "-o", probe], check=True)
+        os.environ["BLUSH_TEST_PROCESS"] = str(probe)
+    labels = [f"reader.{i:06}" for i in range(opts.sessions)]
+    result = dict(version=run("--version")["version"], platform=platform.platform(), sessions=len(labels))
+    started = time.perf_counter_ns()
+    readers = {}
+    for label in labels:
+        reader = subprocess.Popen([binary, "join", label, "--", binary, "--json", "await",
+                                   "120000", f"mail:{label}"], env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        children.callback(close, reader)
+        readers[label] = reader
+    while run("peers")["peers"] != labels:
+        if any(p.poll() is not None for p in readers.values()) or time.perf_counter_ns() - started > 20e9:
+            raise RuntimeError("incomplete presence")
+        time.sleep(.01)
+    result["launch_to_discovery_ns"] = time.perf_counter_ns() - started
+    for p in readers.values():
+        registered(p, Path(home))
+    result["launch_to_armed_ns"] = time.perf_counter_ns() - started
+    discovery = []
+    for _ in range(opts.samples):
+        begin = time.perf_counter_ns()
+        observed = run("peers")
+        discovery.append(time.perf_counter_ns() - begin)
+        if observed["peers"] != labels:
+            raise RuntimeError("unstable presence")
+    result["discovery"] = samples(discovery)
+    pss = [memory(p) for p in readers.values()]
+    result["total_waiter_pss_kib"] = sum(pss) if None not in pss else None
+    deliveries = []
+    for label, p in readers.items():
+        begin = time.perf_counter_ns()
+        run("send", label, label, "null")
+        text, _ = p.communicate(timeout=15)
+        deliveries.append(time.perf_counter_ns() - begin)
+        wake = json.loads(text)
+        if p.returncode or wake["message"] != label or wake["source"] != f"mail:{label}" or not wake["pending"]:
+            raise RuntimeError(f"wrong wake for {label}")
+    result["send_to_exit"] = samples(deliveries)
+    if run("peers")["peers"]:
+        raise RuntimeError("expired peers still visible")
+    print(json.dumps(result))

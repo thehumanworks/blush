@@ -99,6 +99,16 @@ priv const LAUNCH_ARGS: Vec<ArgumentSpec> = [
 // This is also the parser's builtin table. Keep it static so recognition during
 // a redraw needs neither allocation nor a probe of the filesystem or PATH.
 priv const COMMANDS: Vec<CommandSpec> = [
+    CommandSpec { name: "await", kind: "cli",
+        summary: "Wait for mail or completion of an existing task or job. mail selects the oldest pending message. mail:ID also matches acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
+        arguments: [ArgumentSpec { name: "timeout_ms" }, ArgumentSpec { name: "source", required: false, variadic: true }],
+        forms: ["await TIMEOUT_MS [mail|mail:ID|task:KEY|job:ID]..."],
+        output: "Exit 0 with state ready and source. Read message and pending, or job, phase and code. Exit 124 with state timeout. Reading never acknowledges mail.",
+        effects: ["read mail", "reconcile jobs"], example: "blush await 30000 mail task:build" },
+    CommandSpec { name: "peers", kind: "cli",
+        summary: "List live Bash sessions and joined agents in this home, grouped by mailbox. Labels are advisory. Anyone with home access can use any label. You can send mail to offline peers.",
+        output: "Current identity and a sorted peers array of active labels, including yours when present.",
+        effects: ["read session presence"], example: "blush peers" },
     CommandSpec { name: "join", kind: "cli",
         summary: "Start a Bash session or an existing agent as NAME. The child inherits BLUSH_AS, a resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
         arguments: [ArgumentSpec { name: "name" }, ArgumentSpec { name: "separator", required: false, choices: ["--"] }, EXTRA_ARGS],

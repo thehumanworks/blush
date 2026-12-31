@@ -56,6 +56,21 @@ Use the raw per-session samples when comparing revisions. This measures
 terminal editing and prompt overhead. The [launch tests](#separating-storage-waits-from-launch-time)
 cover the cost of saving durable work.
 
+## Concurrent mail readers
+
+```sh
+./scripts/bench-peers ./blush --sessions 100 --samples 30 > peers.json
+```
+
+Each joined process waits for one distinct message. The benchmark checks
+every label on every discovery query, sends mail one recipient at a time
+and checks both the wake and the empty final presence list. Each delivery
+includes starting the sender and collecting the recipient process. The
+pool shrinks from the requested size to one. Linux reports the sum of
+proportional set sizes (PSS) across the waiting shells. These are real
+Blush processes, with no model clients in the measurement. For larger
+runs check your open-file, process and kernel watch limits.
+
 ## Reading source in the terminal
 
 The [optional source viewer](../README.md#read-highlighted-source) uses

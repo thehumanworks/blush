@@ -90,11 +90,36 @@ with tempfile.TemporaryDirectory() as directory:
                 time.sleep(.01)
             live = call("inspect", "--id", "busy")
             assert live["phase"] == "Running"
-            with watching(*request) as retry, watching("wait", live["id"]) as reader:
+            # Two independent agents can observe the same delivery. A
+            # notification from another mailbox cannot select a winner.
+            with watching("await", 10000, "mail", "task:busy") as inbox, \
+                    watching("await", 10000, "mail:rescue") as specific:
+                call("send", "@other", "unrelated", "null", who="helper")
+                call("send", "@lin", "rescue", '"private body"', who="helper")
+                mail = dict(state="ready", source="mail", message="rescue", pending=True,
+                            job=None, phase=None, code=None)
+                assert finish(inbox) == mail
+                assert finish(specific) == dict(mail, source="mail:rescue")
+            assert call("await", 0) == mail and call("read", "rescue")["pending"]
+            problem(start("await", 0, "mail", "task:absent"), "request_not_found")
+            problem(start("await", 0, "mail", "job:999"), "job_not_found")
+            problem(start("await", 0, *(["mail"] * 21)), "await_usage")
+            assert call("await", 0, *(["mail"] * 20)) == mail
+            call("ack", "rescue")
+            assert call("await", 20, "mail", "mail:unrelated", code=124)["state"] == "timeout"
+            assert call("await", 0, "mail:rescue") == dict(mail, source="mail:rescue", pending=False)
+            with watching(*request) as retry, watching("wait", live["id"]) as reader, \
+                    watching("await", 10000, "mail", "task:busy") as agent:
                 assert retry.poll() is None and reader.poll() is None
                 gate.close()
                 repeated = finish(retry, code=23)
                 waited = finish(reader, code=23)
+                wake = finish(agent)
+                assert wake == dict(state="ready", source="task:busy", job=live["id"], phase="Done",
+                                    code=23, message=None, pending=None)
+                numbered = "job:" + str(live["id"])
+                assert call("await", 0, numbered, "mail:rescue") == dict(wake, source=numbered)
+                assert call("await", 0, "mail:rescue", numbered)["message"] == "rescue"
         finally:
             gate.close()
             first = finish(original, code=23)

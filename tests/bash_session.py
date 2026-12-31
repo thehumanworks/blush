@@ -186,13 +186,19 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"request_not_found" in sh.command("b task check")
         with session("join", "ada") as sender:
             sender.until()
+            assert json.loads(run(binary, "--json", "peers").stdout)["peers"] == ["ada", "west"]
+            with session("join", "ada") as other:
+                other.until()
+                assert json.loads(run(binary, "--json", "peers").stdout)["peers"] == ["ada", "west"]
+                other.finish(0)
+            assert b"@ada" in sh.command("b peers")
             assert b"queued" in sender.command(
                 r"""b task report -- bash -c 'printf "bad\\033[2J\\nline two\\n" >&2; exit 9'""")
             assert b"exit 9" in sender.command("b task report wait")
             report = json.loads(
                 run(binary, "--json", "task", "report", env=dict(environment, BLUSH_AS="ada")).stdout)
             assert b"trace" in sender.command(f"b send-stderr @west trace {report['id']} 1")
-            assert b"note" in sender.command("b send @west note 'true'")
+            assert b"note" in sender.command("b send @wes\tnote 'true'")
             index = sh.command("b inbox")
             assert b"blush read trace stderr" in index and b"base64" not in index and b"note" in index
             view = sh.command("b read trace")
@@ -200,7 +206,29 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
             assert b"trace" in sh.command("b ack trace")
             assert b"acknowledged" in sh.command("b read trace")
             sender.finish(0)
+        assert json.loads(run(binary, "--json", "peers").stdout)["peers"] == ["west"]
         sh.finish(0)
+    # A final command may replace the joined shell. POSIX lock queries
+    # alone omit the querying process itself.
+    for command in ([binary, "peers"], ["bash", "-c", 'exec "$BLUSH" peers']):
+        me = run(binary, "join", "lin", "--", *command)
+        assert json.loads(me.stdout) == {"identity": "lin", "peers": ["lin"]}, me
+    # The joined process dies while a child is still running. A child
+    # inheriting the descriptor must not inherit the parent's presence.
+    with subprocess.Popen([binary, "join", "old", "--", binary, "join", "Lin", "--", "bash", "-c",
+                           "sleep 2 & echo alive; wait"], cwd=root, env=environment,
+                          stdout=subprocess.PIPE, start_new_session=True) as live:
+        try:
+            assert select.select([live.stdout], [], [], 5)[0] and live.stdout.readline() == b"alive\n"
+            assert json.loads(run(binary, "--json", "peers").stdout)["peers"] == ["Lin"]
+            live.kill()
+            live.wait(timeout=5)
+            assert json.loads(run(binary, "--json", "peers").stdout)["peers"] == []
+        finally:
+            try:
+                os.killpg(live.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
     # Command mode is a normal process with literal argv and regular pipes.
     child = run(binary, "join", "west", "--", sys.executable, "-c",
                 "import os, sys, json; print(json.dumps([os.getenv(k) for k in "

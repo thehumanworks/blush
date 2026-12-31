@@ -8,20 +8,27 @@ test "bounded waits always prefer the first terminal argument even at expiry" {
         let phases: Vec<Phase> = [.Queued, .Running, .Cancelling, .Done, .Cancelled, .Unknown]
         let plan = Invocation { stages: [["check"]], cwd: "/", source: .None, timeout_ms: 0, background: true }
         let input: Vec<Phase> = []
-        let ready: Option<Job> = .None
+        let ready: Option<Selection> = .None
         let correct = true
         let size = 1 + t.pick(MAX_LIVE_JOBS)
         for i in 0..size {
             let phase = phases[t.pick(phases.len())]
             input.push(phase)
             let job = Job { id: size - i, key: "", owner: "agent", plan: plan.clone(), phase, outcome: .None }
-            consider_job(mut ready, move job)
+            consider(mut ready, i, finished(move job))
             let expected: Option<u64> = .None
             for j in 0..input.len() {
                 let index = i - j
                 if input[index] is .Done | .Cancelled | .Unknown { expected = .Some(size - index) }
             }
-            let actual: Option<u64> = match ready { .Some(pick) => .Some(pick.id), .None => .None }
+            let actual: Option<u64> = match ready {
+                .Some(pick) => {
+                    let .Finished { job: selected } = pick.arrival else { return false }
+                    if selected.id != size - pick.index { return false }
+                    .Some(selected.id)
+                }
+                .None => .None,
+            }
             let available = ready is .Some(_)
             let at_deadline = wait_decision(available, true, 0)
             let waiting = wait_decision(available, true, 1000)

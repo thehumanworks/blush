@@ -217,6 +217,10 @@ b task demo.two wait
 b task demo.two out | tr a-z A-Z</code></pre>
       <p>Leave with <code>exit</code>. Join as <code>ada</code> again in the same home and run <code>b task demo.two out</code> to recover the result. To repeat the work after an edit, choose a new key. Ordinary Bash commands and Bash background jobs stay outside Blush’s job store.</p>
       <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. It can run <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush bash -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
+      <h3 id="peers">Wait for a peer or a task</h3>
+      <p>Run <code>b peers</code> to discover joined labels. Tab completes recipients after <code>b send @</code>. Labels are shared by trusted processes in one home. An agent can receive mail offline.</p>
+      <pre><code>b await 30000 mail task:demo.two</code></pre>
+      <p>The first ready argument wins, including an earlier delivery or a failed job. Read <code>message</code> or <code>job</code> and <code>code</code> in the result. A timeout exits 124 after 30 seconds. Use <code>mail:review.1</code> for an exact message ID. Waiting leaves the inbox untouched.</p>
       <h3 id="native">Native editor</h3>
       <p>On main run <code>./blush --native</code>. On the pinned rc.6 build run <code>./blush</code>. Examples labeled “Blush prompt” use this editor. Try these lines one at a time. The first line names a job that deliberately exits 17. The name <code>%tests</code> still identifies that job if another terminal starts work.</p>
       <pre data-label="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp; %tests

@@ -1,0 +1,61 @@
+namespace blush
+
+// A mailbox can receive work offline. Presence only describes a live
+// join, with no history, PID, arguments or project paths in the result.
+// Hex keeps distinct case-sensitive labels distinct on folding volumes.
+priv fn peer_dir(home: str) -> str { std.path.join(home, "peers-v1") }
+
+priv fn register_peer(home: str, who: str) needs { std.sys.Fs, std.sys.Env, Native }
+    fails { std.sys.IoError, Problem } {
+    let dir = peer_dir(home)
+    ensure_home(dir)?
+    if std.sys.Env.var("_BLUSH_SESSION_FD") is .Some(_) {
+        let prior = std.sys.Env.var("BLUSH_AS") ?? ""
+        let root = std.sys.Env.var("BLUSH_HOME") ?? ""
+        if valid_label(prior) && std.path.is_abs(root) {
+            let _ = Native.presence("${peer_dir(root)}/${std.enc.hex_str(prior)}\x00", -1)
+        }
+    }
+    if Native.presence("$dir/${std.enc.hex_str(who)}\x00", 1) != 1 {
+        fail Problem { error: "presence_unavailable" }
+    }
+}
+
+priv fn live_peers(home: str) -> Vec<str> needs { std.sys.Fs, Native }
+    fails { std.sys.IoError, Problem } {
+    let names: Vec<str> = []
+    let dir = peer_dir(home)
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return [],
+        _ => ?,
+    }
+    for entry in entries {
+        if entry.kind != .File || entry.name.len() > 192 { continue }
+        let bytes = std.enc.hex_decode_vec(entry.name) catch { std.Malformed { .. } => continue }
+        let name = std.text.from_utf8(bytes) catch { std.Malformed { .. } => continue }
+        if !valid_label(name) || std.enc.hex_str(name) != entry.name { continue }
+        let active = Native.presence("$dir/${entry.name}\x00", 0)
+        if active < 0 { fail Problem { error: "presence_unavailable" } }
+        if active == 1 { names.push(move name) }
+    }
+    names.sort()
+    names
+}
+
+@derive(std.Json)
+priv struct PeerPage { identity: str, peers: Vec<str> }
+
+priv fn show_peers(session: Session, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, Native } fails { std.sys.IoError, Problem } {
+    let peers = live_peers(session.home)?
+    if json || !std.sys.Stdio.is_tty(1) {
+        return emit(std.json.encode(PeerPage { identity: session.who.clone(), peers }), json)?
+    }
+    let text = ""
+    if peers.is_empty() { text.push("  No active peers. Mail can be delivered offline.\n") }
+    for name in peers {
+        let here = if name == session.who { "  ·  you" } else { "" }
+        text.push("  @$name$here\n")
+    }
+    std.sys.Stdio.write_out_no_sigpipe(text)?
+}

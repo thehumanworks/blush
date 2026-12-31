@@ -1,3 +1,65 @@
+// F_GETLK omits the calling process. If a shell replaces itself with
+// "blush peers", recognize that process's own descriptor. A forked
+// child, a closed FD and a reused FD must all fall through to F_GETLK.
+static int presence_descriptor(int fd, const struct stat *entry) {
+    const char *value = getenv("_BLUSH_SESSION_FD");
+    if (!value) return -1;
+    char prefix[48];
+    int size = snprintf(prefix, sizeof prefix, "%ld:", (long)getpid());
+    if (size <= 0 || (size_t)size >= sizeof prefix ||
+        strncmp(value, prefix, (size_t)size)) return -1;
+    char *end;
+    long held = strtol(value + size, &end, 10);
+    struct stat st;
+    if (*end || held < 10 || held > INT_MAX || held == fd ||
+        fstat((int)held, &st) || st.st_dev != entry->st_dev || st.st_ino != entry->st_ino)
+        return -1;
+    return (int)held;
+}
+
+// POSIX record locks belong to a process. A lock survives exec but is
+// never inherited by fork, so detached work cannot keep a dead session
+// visible. Multiple terminals may share the same read lock. The listing
+// process only probes for a conflicting writer and never acquires one.
+int32_t blush_presence(const uint8_t *path, size_t len, int32_t join) {
+    if (!path || len < 2 || path[len - 1] || memchr(path, 0, len - 1)) return -1;
+    struct stat st;
+    if (join < 0) {
+        // An exec into another join changes the same process's label.
+        // A fork into a nested session must leave the parent registered.
+        if (lstat((const char *)path, &st) || !S_ISREG(st.st_mode)) return 0;
+        int previous = presence_descriptor(-1, &st);
+        if (previous >= 0) close(previous);
+        return 0;
+    }
+    int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (join ? O_RDONLY | O_CREAT : O_RDWR);
+    int fd = TEMP_FAILURE_RETRY(open((const char *)path, flags, 0600));
+    if (fd < 0) return !join && errno == ENOENT ? 0 : -1;
+    int active = -1;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) goto done;
+    if (join) {
+        // Leave common redirection numbers available. Closing any FD for
+        // the same file releases this process's locks, so duplicate first.
+        int kept = fcntl(fd, F_DUPFD, 64);
+        if (kept < 0) kept = fcntl(fd, F_DUPFD, 10);
+        close(fd);
+        fd = kept;
+        if (fd < 0) return -1;
+    }
+    struct flock lock = {.l_type = join ? F_RDLCK : F_WRLCK, .l_whence = SEEK_SET};
+    if (TEMP_FAILURE_RETRY(fcntl(fd, join ? F_SETLK : F_GETLK, &lock))) goto done;
+    if (join) {
+        char value[64];
+        int n = snprintf(value, sizeof value, "%ld:%d", (long)getpid(), fd);
+        if (n < 0 || (size_t)n >= sizeof value || setenv("_BLUSH_SESSION_FD", value, 1)) goto done;
+        return 1;  // The session now holds this FD through exec.
+    }
+    active = lock.l_type == F_RDLCK || presence_descriptor(fd, &st) >= 0;
+done:
+    close(fd);
+    return active;
+}
+
 // Hand the controlling terminal directly to the session program. No
 // proxy, monitor process or interception of terminal input and output.
 // The optional Bash initialization is a bounded, built-in program. It
