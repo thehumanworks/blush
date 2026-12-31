@@ -652,13 +652,13 @@ uninterruptible sleep can extend elapsed time.
 explores three finite models. Tests require an exhaustive verdict and compare
 each reachable decision with production code.
 
-- The mailbox model covers 25 states and 275 transitions. It replays each
+- The mailbox model covers 49 states and 735 transitions. It replays each
   transition against the dispatcher and KV engine on a memory filesystem.
   Rejected actions and duplicate receipts must leave the write sequence
   unchanged, including invalid Unicode in a send or reply.
-  An ordinary send and three cell origins share the same message ID
-  and bytes. Both the early receipt check and the insert must distinguish
-  a different cell or a new instance of the same one.
+  Eight send variants use the same message ID and body. Both the early
+  receipt check and the insert distinguish ordinary mail, a stage,
+  each stream, a different cell and a new instance of the same cell.
   Removing the pending check must allow two replies to win.
 - The job model covers 137 states and 1,396 transitions for one key, two
   callers, two workers, lost responses, conflicts, cancellation and recovery.

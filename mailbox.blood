@@ -1,10 +1,12 @@
 namespace blush
 
 // Keep the origin outside the caller-controlled body. Ordinary send cannot
-// claim the identity of a stage delivery by copying its preview JSON.
+// claim the identity of an attachment by copying its preview JSON.
 @derive(std.Json, Eq)
-priv struct StageSource {
-    job: u64, stage: u64,
+priv struct MailSource {
+    job: u64,
+    @std.Json(omit_empty) stage: Option<u64> = .None,
+    @std.Json(omit_empty) stream: str = "",
     @std.Json(omit_empty) cell: str = "",
     @std.Json(omit_empty) base: str = "",
     @std.Json(omit_empty) instance: str = "",
@@ -19,7 +21,8 @@ priv struct Message {
     to: str,
     reply_to: Option<str>,
     body: std.json.Value,
-    stage_stderr: Option<StageSource> = .None,
+    stage_stderr: Option<MailSource> = .None,
+    @std.Json(omit_empty) output: Option<MailSource> = .None,
 }
 
 @derive(std.Json)
@@ -71,14 +74,18 @@ priv fn addressed(mut db: kv.KvDb, who: str, id: str) -> Stored
 }
 
 priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Value, parent: Option<Stored>,
-             home: str, stage_stderr: Option<StageSource> = .None)
+             home: str, origin: Option<MailSource> = .None)
     -> Receipt needs { std.sys.Fs } fails { kv.Error, Problem } {
     let reply_to: Option<str> = match parent {
         .Some(p) => .Some(p.message.id.clone()),
         .None => .None,
     }
     let message = Message { id: id.clone(), sender: sender.clone(), to: to.clone(),
-                            reply_to, body: body.clone(), stage_stderr: stage_stderr.clone() }
+                            reply_to, body: body.clone() }
+    if origin is .Some(source) {
+        if source.stream.is_empty() { message.stage_stderr = origin.clone() }
+        else { message.output = origin.clone() }
+    }
     // Check the receipt before the parent. After a successful reply the parent
     // has left the inbox, but repeating that same reply must still succeed.
     if lookup(mut db, id)? is .Some(previous) {

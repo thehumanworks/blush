@@ -457,6 +457,14 @@ b team await 30000 mail:case.1
 b team read case.1
 b team reply case.1 confirmed.1 '{"confirmed":true}'</code></pre>
       <p>Back in the first cell, use <code>b team read confirmed.1</code> and <code>b team ack confirmed.1</code>. Check <code>b task verify out</code> for the original stdout. You can leave and re-enter either cell by name.</p>
+      <h3 id="team-output">Pass a result across cells</h3>
+      <p>A native reference like <code>%1.out | @review</code> stays in the current home. For another cell, send a complete stream of up to 12,000 bytes. Its copy survives the original log’s expiry. A larger or incomplete stream fails before delivery.</p>
+      <pre data-label="Inside build"><code>b task price -- printf '90\n'
+b task price wait
+b team send-output @review price.1 task:price out</code></pre>
+      <pre data-label="Inside review"><code>b team await 30000 mail:price.1
+b team read price.1 out &gt; price.txt
+b team ack price.1</code></pre>
       <h3 id="run-in-cell">Start an installed agent</h3>
       <pre data-label="From your usual shell"><code>./blush cell enter build -- codex</code></pre>
       <p>The client inherits <code>BLUSH</code>, <code>BLUSH_AS</code>, the cell home and the team home. It can call <code>"$BLUSH" --json team inbox</code> from any directory. Use <code>b cell show build</code> and <code>b cell diff build</code> to review changes. Stage new files first. Exported patches are checked against the base. Your source stays untouched.</p>

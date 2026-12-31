@@ -61,6 +61,36 @@ a duplicate receipt. Another cell using the same message ID conflicts,
 even if it ran an identical job with the same local number. The starting
 commit identifies the base. It does not describe later working-tree edits.
 
+## Share a result with another cell
+
+A native reference such as `%1.out | @review` sends a pointer inside
+the **current home**. Another cell can have an unrelated job 1. To copy a
+small result across that boundary, run this in the build cell.
+
+```bash
+b task price -- printf '90\n'
+b task price wait
+b team send-output @review price.1 task:price out
+```
+
+The reviewer can read the result even after the builder exits.
+
+```bash
+b team await 30000 mail:price.1
+b team read price.1 out > price.txt
+b team ack price.1
+```
+
+Use `out` for stdout and `err` for combined stderr. The sender must own
+the job. A finished command can have a nonzero exit code. Blush copies
+the complete stream up to 12,000 bytes, leaving room for base64 and
+metadata in a 16 KiB message. Live, interrupted, missing, redirected,
+incomplete and oversized streams fail without delivery. A retry of the same delivery
+still works after the sender's original log expires. The recipient gets
+an escaped preview in a terminal, exact bytes through a pipe or redirect,
+and an output record with `--json`. For a single stage use `send-stderr`
+and `read ID stderr`.
+
 ## Bring an agent
 
 ```bash
@@ -80,7 +110,7 @@ deciding on new work.
 
 - Use `b task`, `b await`, `b peers` and `b inbox` for the current home.
   A missing local key never searches another home.
-- Use `b team peers`, `b team inbox`, `b team send`, `b team send-stderr`,
+- Use `b team peers`, `b team inbox`, `b team send`, `b team send-output`, `b team send-stderr`,
   `b team await`, `b team read`, `b team reply` and `b team ack` for the
   shared mailbox. Outside a cell these use the current home. A team
   wait accepts mail sources. A team stage delivery selects one of the

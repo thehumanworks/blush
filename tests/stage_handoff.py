@@ -137,12 +137,28 @@ with tempfile.TemporaryDirectory() as directory:
     live = call("start", "--", "sleep", "10")["id"]
     try:
         assert call("send-stderr", "dev", "live", live, 1, reject=True) == "stream_unavailable"
+        assert call("team", "send-output", "dev", "live", live, "out", reject=True) == "incomplete_stream"
     finally:
         call("cancel", live)
         call("wait", live, code=130)
     timeout = call("--timeout-ms", 100, "-c", "sleep 10", code=124)["id"]
     assert call("send-stderr", "dev", "timeout", timeout, 1, reject=True) == "stage_incomplete"
+    assert call("team", "send-output", "dev", "timeout", timeout, "err", reject=True) == "incomplete_stream"
     assert call("inbox", who="dev") == dict(messages=expected, more=False)
+
+    # Copy only stdout to a third identity. The producer can recover
+    # the exact receipt after both acknowledgement and log eviction.
+    copy = ("team", "send-output", "docs", "example", job, "out")
+    assert call(*copy, reject=True) == "job_not_found"
+    assert not call(*copy, who="dev")["duplicate"]
+    assert not call("team", "ack", "example", who="docs")["duplicate"]
+    # Redirected output never entered the capture. An actual empty
+    # stderr on the same job is a valid result.
+    redirected = call("-c", "echo secret > private")["id"]
+    forward_file = ("team", "send-output", "docs", "file", redirected)
+    assert call(*forward_file, "out", reject=True) == "redirected_source"
+    assert not call(*forward_file, "err")["duplicate"]
+    assert call("team", "read", "file", "err", who="docs")["total"] == 0
 
     call("ack", "report", who="dev")
     assert call(*send) == dict(id="report", duplicate=True)
@@ -173,6 +189,11 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "fill.blush").write_text("true\n" * (len(retained) - 1))
     call("script", "fill.blush", discard=True)
     assert call("stderr", sizes, 2, reject=True) == "expired"
+    assert call(*copy, who="dev")["duplicate"]
+    assert call("team", "send-output", "docs", "another", job, "out", who="dev", reject=True) == "expired"
+    stored = call("team", "read", "example", "out", who="docs")
+    assert base64.b64decode(stored["base64"]) == b"private-output\n"
+    assert not call("team", "read", "example", who="docs")["pending"]
     assert call("read", "report", "stderr", who="dev") == body
     for args in (["read", "report", "stderr"], ["-c", "read report stderr"]):
         attached = subprocess.check_output([binary, *args], cwd=root,

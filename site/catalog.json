@@ -53,7 +53,7 @@
     "schema_version": 1,
     "name": "team",
     "kind": "cli",
-    "summary": "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Inside a cell, send-stderr copies one of your local stages with its cell, base, job and stage. Keys and jobs stay local.",
+    "summary": "Coordinate across cells in the parent home. Use team peers to find labels and team await to wait for mail. Copy one complete out or err stream up to 12000 bytes with send-output, or one stage diagnostic with send-stderr. Only your own jobs can be copied. The cell, base and job travel with the bytes. Keys stay local.",
     "options": [],
     "arguments": [
       {
@@ -73,7 +73,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "Uses the ordinary mail and presence interfaces in the team home. With no action, list the pending inbox.",
+    "output": "Use team read ID out or err for the copied stream, or stderr for a single stage. Pipes receive exact bytes. With no action, list the team inbox.",
     "effects": [
       "read team presence",
       "read mail",
@@ -86,8 +86,10 @@
       "team peers",
       "team inbox",
       "team await TIMEOUT_MS [mail|mail:ID]...",
-      "team read ID [stderr]",
+      "team read ID [out|err|stderr]",
       "team send PEER ID JSON",
+      "team send-output PEER ID JOB out|err",
+      "team send-output PEER ID task:KEY out|err",
       "team send-stderr PEER ID JOB STAGE",
       "team send-stderr PEER ID task:KEY STAGE",
       "team reply PARENT ID JSON",
@@ -1274,7 +1276,7 @@
     "schema_version": 1,
     "name": "read",
     "kind": "builtin",
-    "summary": "Read a message without acknowledging it. Add stderr to read a diagnostic copied by send-stderr, even after the original log expires. Terminals show escaped text.",
+    "summary": "Read a message without acknowledging it. Use out or err for a copied stream and stderr for a single stage diagnostic, even after the original log expires. Terminals show escaped text.",
     "options": [],
     "arguments": [
       {
@@ -1288,7 +1290,9 @@
         "name": "attachment",
         "required": false,
         "choices": [
-          "stderr"
+          "stderr",
+          "out",
+          "err"
         ],
         "hints": [],
         "variadic": false
@@ -1296,7 +1300,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "Message and pending state. With stderr, exact attached bytes in a pipe or the stage object with --json.",
+    "output": "Message and pending state. With an attachment, exact bytes in a pipe or a stage or output record with --json.",
     "effects": [
       "read mail"
     ],

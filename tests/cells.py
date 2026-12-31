@@ -142,6 +142,29 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
     assert blush(*send, cell="Lin")["duplicate"]
     assert run(binary, "cell", "enter", "lin", "--", binary, "team", "read", "failure", "stderr") == b"failed-Lin\0\xff"
     assert blush("team", "read", "confirmed", cell="Lin")["message"]["reply_to"] == "failure"
+    # Two local job 1s and a shared ID. Only the requested bytes cross
+    # homes and a retry cannot substitute another stream, stage or cell.
+    copied = ("team", "send-output", "@lin", "result", "task:check", "err")
+    assert not blush(*copied, cell="Lin")["duplicate"]
+    assert blush("team", "await", 0, "mail:result", cell="lin")["pending"]
+    message = blush("team", "read", "result", cell="lin")["message"]
+    assert message["output"] == dict(job=1, stream="err", cell="Lin", base=head, instance=cells["Lin"]["instance"])
+    assert message["stage_stderr"] is None and message["body"]["state"] == "eof"
+    assert run(binary, "cell", "enter", "lin", "--", binary, "team", "read", "result", "err") == b"failed-Lin\0\xff"
+    blush("team", "read", "result", "stderr", cell="lin", error="no_attachment")
+    blush("team", "send-output", "lin", "result", 1, "out", cell="Lin", error="id_conflict")
+    blush("team", "send-stderr", "lin", "result", 1, 1, cell="Lin", error="id_conflict")
+    blush("team", "send-output", "lin", "result", 1, "err", cell="lin", who="Lin", error="id_conflict")
+    blush("team", "ack", "result", cell="lin")
+    assert blush("team", "send-output", "lin", "result", 1, "err", cell="Lin")["duplicate"]
+    assert not blush("team", "read", "result", cell="lin")["pending"]
+
+    raw = bytes(range(256)) * 46 + bytes(range(224))
+    for size, expected in [(12000, None), (12001, "body_too_large")]:
+        program = f"import sys; sys.stdout.buffer.write((bytes(range(256))*47)[:{size}])"
+        report = blush("run", "--", sys.executable, "-c", program, cell="Lin")
+        blush("team", "send-output", "@lin", f"file{size}", report["id"], "out", cell="Lin", error=expected)
+    assert run(binary, "cell", "enter", "lin", "--", binary, "team", "read", "file12000", "out") == raw
     host = blush("task", "check", "--", "sh", "-c", "echo host >&2")["id"]
     blush("task", "check", "wait")
     blush("team", "send-stderr", "@lin", "hosted", host, 1, who="other", error="job_not_found")

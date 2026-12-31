@@ -1,15 +1,32 @@
 namespace blush
 
-// Print the stored copy, never re-open the sender's capture. Only the
-// separate origin marker written by send-stderr identifies an attachment.
-priv fn attachment(message: Message) -> (StageError, Vec<u8>) fails { Problem, kv.Error } {
-    let .Some(origin) = message.stage_stderr else { fail Problem { error: "no_attachment" } }
-    let page = std.json.decode<StageError>(std.json.encode(message.body)) catch { _ => fail kv.Error.Corrupt }
-    if page.id != origin.job || page.stage != origin.stage || page.offset != 0 ||
-        page.truncated || page.total > STAGE_TAIL { fail kv.Error.Corrupt }
-    let bytes = std.enc.base64_decode_vec(page.base64, .Standard) catch { _ => fail kv.Error.Corrupt }
-    if bytes.len() != page.total { fail kv.Error.Corrupt }
-    (move page, move bytes)
+// Decode only the stored copy, never the sender's capture. An arbitrary
+// JSON body lacks the separate marker that establishes its source.
+priv fn attachment(message: Message) -> (MailSource, Vec<u8>) fails { Problem, kv.Error } {
+    let body = std.json.encode(message.body)
+    let total = 0u64
+    let encoded = ""
+    let source = if message.stage_stderr is .Some(origin) {
+        let page = std.json.decode<StageError>(body) catch { _ => fail kv.Error.Corrupt }
+        if message.output is .Some(_) || !origin.stream.is_empty() || page.id != origin.job ||
+            origin.stage != .Some(page.stage) || page.offset != 0 || page.truncated ||
+            page.total > STAGE_TAIL { fail kv.Error.Corrupt }
+        total = page.total
+        encoded = move page.base64
+        origin.clone()
+    } else if message.output is .Some(origin) {
+        let page = std.json.decode<Window>(body) catch { _ => fail kv.Error.Corrupt }
+        if origin.stage is .Some(_) || !STREAMS.contains(origin.stream) || page.id != origin.job ||
+            page.stream != origin.stream || page.offset != 0 || page.state != "eof" ||
+            page.total != .Some(page.next) || page.retained != page.next || page.next > TEAM_BYTES ||
+            page.tail_offset is .Some(_) { fail kv.Error.Corrupt }
+        total = page.next
+        encoded = move page.base64
+        origin.clone()
+    } else { fail Problem { error: "no_attachment" } }
+    let bytes = std.enc.base64_decode_vec(encoded, .Standard) catch { _ => fail kv.Error.Corrupt }
+    if bytes.len() != total { fail kv.Error.Corrupt }
+    (move source, move bytes)
 }
 
 // Preserve actual line breaks. Escape terminal controls on each line,
@@ -31,7 +48,7 @@ priv fn diagnostic_text(bytes: [u8]) -> str {
     text
 }
 
-priv fn origin_text(origin: StageSource, team: bool) -> str {
+priv fn origin_text(origin: MailSource, team: bool) -> str {
     if origin.cell.is_empty() && team { return "team job ${origin.job}" }
     if origin.cell.is_empty() { return "%${origin.job}" }
     "cell @${std.text.escape_term_hazards(origin.cell)} job ${origin.job}"
@@ -43,8 +60,10 @@ priv fn mail_index(page: Inbox, native: bool, team: bool) -> str {
     for message in page.messages {
         let id = std.text.escape_term_hazards(message.id)
         text.push("  @${std.text.escape_term_hazards(message.sender)}  $id")
-        if message.stage_stderr is .Some(source) {
-            text.push("  stderr  ${origin_text(source, team)}  stage ${source.stage}  ·  $command $id stderr")
+        if message.stage_stderr is .Some(source) && source.stage is .Some(stage) {
+            text.push("  stderr  ${origin_text(source, team)}  stage $stage  ·  $command $id stderr")
+        } else if message.output is .Some(source) && STREAMS.contains(source.stream) {
+            text.push("  ${source.stream}  ${origin_text(source, team)}  ·  $command $id ${source.stream}")
         } else {
             let body = std.json.encode(message.body)
             if body.len() > 160 { text.push("  ·  $command $id") }
@@ -68,30 +87,34 @@ priv fn show_mail(session: Session, json: bool, args: Vec<str>, team: bool = fal
         }
         if tty {
             for message in page.messages {
-                if message.stage_stderr is .Some(_) {
+                if message.stage_stderr is .Some(_) || message.output is .Some(_) {
                     return std.sys.Stdio.write_out_no_sigpipe(mail_index(page, session.interactive, team))?
                 }
             }
         }
         return emit(std.json.encode(page), json)?
     }
-    if args.len() != 2 && !(args.len() == 3 && args[2] == "stderr") { fail Problem { error: "usage" } }
+    if args.len() != 2 && !(args.len() == 3 && (args[2] == "stderr" || STREAMS.contains(args[2]))) {
+        fail Problem { error: "usage" }
+    }
     let letter = {
         let store = connect_store(session.home)?
         defer release_store(move store)
         read_message(mut store.db, session.who, label(args[1])?)?
     }
-    if args.len() == 2 && (!tty || letter.message.stage_stderr is .None) {
+    if args.len() == 2 && (!tty || (letter.message.stage_stderr is .None && letter.message.output is .None)) {
         return emit(std.json.encode(letter), json)?
     }
-    let (page, bytes) = attachment(letter.message)?
-    if json { return emit(std.json.encode(page), true)? }
+    let (source, bytes) = attachment(letter.message)?
+    let kind = if source.stage is .Some(_) { "stderr" } else { source.stream.clone() }
+    if args.len() == 3 && args[2] != kind { fail Problem { error: "no_attachment" } }
+    if json { return emit(std.json.encode(letter.message.body), true)? }
     if !tty { return std.sys.Stdio.write_out_no_sigpipe(bytes)? }
     if args.len() == 2 {
         let state = if letter.pending { "pending" } else { "acknowledged" }
         let header = "@${letter.message.sender} → @${letter.message.to}  ${letter.message.id}"
-        let .Some(source) = letter.message.stage_stderr else { fail kv.Error.Corrupt }
-        std.sys.Stdio.write_out_no_sigpipe("  ${std.text.escape_term_hazards(header)}  ·  $state  ·  ${origin_text(source, team)} stage ${page.stage}  ·  ${page.total} bytes\n")?
+        let detail = if source.stage is .Some(stage) { "stage $stage" } else { kind.clone() }
+        std.sys.Stdio.write_out_no_sigpipe("  ${std.text.escape_term_hazards(header)}  ·  $state  ·  ${origin_text(source, team)} $detail  ·  ${bytes.len()} bytes\n")?
     }
     std.sys.Stdio.write_out_no_sigpipe(diagnostic_text(bytes))?
 }

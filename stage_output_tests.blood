@@ -104,10 +104,10 @@ priv fn check_stage_retry(mut t: std.Tape) -> bool needs { std.sys.Fs }
     fails { kv.Error, std.sys.IoError, Problem } {
     let db = kv.KvDb.open("/mail")?
     defer kv.KvDb.close_quiet(move db)
-    let origin = StageSource { job: 1, stage: 2 }
+    let origin = MailSource { job: 1, stage: .Some(2) }
     let body = payload("{}")?
     let literal = t.pick(2) == 0
-    let source: Option<StageSource> = if literal { .None } else { .Some(origin) }
+    let source: Option<MailSource> = if literal { .None } else { .Some(origin) }
     let _ = post(mut db, "a", "b", "delivery", body, .None, "/", source)?
     if t.pick(2) == 0 {
         let _ = acknowledge(mut db, "b", "delivery")?
@@ -138,8 +138,8 @@ test "retry identity is independent of capture availability and acknowledgement"
 priv fn attachment_trial(mut t: std.Tape) -> bool fails { kv.Error, Problem } {
     let data: Vec<u8> = []
     for _ in 0..t.pick(200) { data.push(t.pick(256).to_u8()) }
-    let origin = StageSource { job: 1 + t.pick(1000), stage: 1 + t.pick(MAX_STAGES) }
-    let page = StageError { id: origin.job, stage: origin.stage, offset: 0, total: data.len(),
+    let origin = MailSource { job: 1 + t.pick(1000), stage: .Some(1 + t.pick(MAX_STAGES)) }
+    let page = StageError { id: origin.job, stage: origin.stage ?? 0, offset: 0, total: data.len(),
                             truncated: false, base64: std.enc.base64_str(data, .Standard) }
     let message = Message { id: "check", sender: "a", to: "b", reply_to: .None,
                             body: payload(std.json.encode(page))?, stage_stderr: .Some(origin) }

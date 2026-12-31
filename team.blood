@@ -1,18 +1,45 @@
 namespace blush
 
+// Leave room for the base64 envelope and even 20-digit job numbers
+// within MAX_BODY. A result either fits in full or it stays local.
+priv const TEAM_BYTES: u64 = 12_000
+
+priv fn output_payload(home: str, job: Job, stream: str) -> std.json.Value
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    if !(job.outcome is .Some(outcome) && outcome.reason == "finished") {
+        fail Problem { error: "incomplete_stream" }
+    }
+    if stream == "out" && !job.plan.files.output.is_empty() {
+        fail Problem { error: "redirected_source" }
+    }
+    let buf = std.bytes.Bytes.new()
+    let page = window(home, job, stream, 0, TEAM_BYTES, false, mut buf)?
+    if page.state == "expired" { fail Problem { error: "expired" } }
+    if page.total is .Some(size) && size > TEAM_BYTES { fail Problem { error: "body_too_large" } }
+    if page.state != "eof" || page.total != .Some(buf.len()) { fail Problem { error: "incomplete_stream" } }
+    page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
+    payload(std.json.encode(page))?
+}
+
 // Keep team deduplication and the evidence snapshot independent. Never
 // wait on one home while holding a lock in the other. A concurrent winner
 // is checked again by post in the same batch that would insert the mail.
-priv fn send_team_stage(team: str, session: Session, cell: Option<Cell>, args: Vec<str>) -> Receipt
+priv fn send_team_copy(team: str, session: Session, cell: Option<Cell>, args: Vec<str>) -> Receipt
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     if args.len() != 5 { fail Problem { error: "team_usage" } }
     let to = peer_label(args[1])?
     let id = label(args[2])?
-    let stage = stage_number(args[4])?
+    let stage: Option<u64> = .None
+    let stream = ""
+    if args[0] == "send-stderr" { stage = .Some(stage_number(args[4])?) }
+    else {
+        check_stream(args[4])?
+        stream = args[4].clone()
+    }
     let number = if args[3].starts_with("task:") {
         inspect_request(session.home, session.who, label(args[3][5..].clone())?)?.id
     } else { job_number(args[3])? }
-    let origin = StageSource { job: number, stage }
+    let origin = MailSource { job: number, stage, stream }
     if cell is .Some(member) {
         origin.cell = member.name.clone()
         origin.base = member.base.clone()
@@ -21,7 +48,7 @@ priv fn send_team_stage(team: str, session: Session, cell: Option<Cell>, args: V
     {
         let shared = connect_store(team)?
         defer release_store(move shared)
-        if prior_stage(mut shared.db, session.who, to, id, origin)? {
+        if prior_attachment(mut shared.db, session.who, to, id, origin)? {
             return Receipt { id, duplicate: true }
         }
     }
@@ -30,7 +57,8 @@ priv fn send_team_stage(team: str, session: Session, cell: Option<Cell>, args: V
         defer release_store(move local)
         let job = reconcile(mut local.db, session.home, number)?
         if job.owner != session.who { fail Problem { error: "job_not_found" } }
-        stage_payload(session.home, job, stage)?
+        if stage is .Some(n) { stage_payload(session.home, job, n)? }
+        else { output_payload(session.home, job, origin.stream)? }
     }
     let shared = connect_store(team)?
     defer release_store(move shared)
@@ -50,10 +78,10 @@ priv fn team_command(opts: Options, move args: Vec<str>) -> u8
     let team = team_home()?
     ensure_home(team)?
     if args[0] == "await" { return await_command(opts, args, team)? }
-    if args[0] == "send-stderr" {
+    if args[0] == "send-stderr" || args[0] == "send-output" {
         let cell: Option<Cell> = if team == std.sys.Fs.resolve(session.home)? { .None }
             else { .Some(load_cell(team, std.sys.Env.var("BLUSH_CELL") ?? "")?) }
-        emit(std.json.encode(send_team_stage(team, session, cell, args)?), opts.json)?
+        emit(std.json.encode(send_team_copy(team, session, cell, args)?), opts.json)?
         return 0
     }
     session.home = move team

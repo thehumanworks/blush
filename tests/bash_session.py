@@ -281,7 +281,13 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"cell @builder job 1" in index and b"blush team read sample stderr" in index, index
         assert b"cell-test" in right.command("b team read sample")
         assert b"sample" in right.command("b team ack sample")
+        assert b"queued" in left.command("b task price -- printf '90\\n'")
+        assert b"done" in left.command("b task price wait")
+        assert b"example" in left.command("b team send-output @checker example task:price out")
         left.finish(0)
         assert b"@builder" not in right.command("b team peers")
+        assert b"blush team read example out" in right.command("b team inbox")
+        assert b"90\r\n" in right.command("b team read example out")
+        assert b"example" in right.command("b team ack example")
         right.finish(0)
 print("Bash differential corpus, interactive state, completion, history, task recovery and named agents passed.")

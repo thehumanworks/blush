@@ -72,11 +72,14 @@ priv fn stage_document(move page: StageError, buf: std.bytes.Bytes) -> str {
     std.json.encode(page)
 }
 
-priv fn prior_stage(mut db: kv.KvDb, who: str, to: str, id: str, source: StageSource) -> bool
+priv fn prior_attachment(mut db: kv.KvDb, who: str, to: str, id: str, source: MailSource) -> bool
     needs { std.sys.Fs } fails { kv.Error, Problem } {
     let .Some(previous) = lookup(mut db, id)? else { return false }
     let msg = previous.message
-    if msg.sender != who || msg.to != to || msg.stage_stderr != .Some(source.clone()) || msg.reply_to is .Some(_) {
+    let same = if source.stream.is_empty() {
+        msg.stage_stderr == .Some(source.clone()) && msg.output is .None
+    } else { msg.output == .Some(source.clone()) && msg.stage_stderr is .None }
+    if msg.sender != who || msg.to != to || !same || msg.reply_to is .Some(_) {
         fail Problem { error: "id_conflict" }
     }
     true
@@ -102,10 +105,11 @@ priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Rec
     if args.len() != 5 { fail Problem { error: "usage" } }
     let to = peer_label(args[1])?
     let id = label(args[2])?
-    let source = StageSource { job: job_number(args[3])?, stage: stage_number(args[4])? }
-    if prior_stage(mut db, who, to, id, source)? { return Receipt { id, duplicate: true } }
+    let stage = stage_number(args[4])?
+    let source = MailSource { job: job_number(args[3])?, stage: .Some(stage) }
+    if prior_attachment(mut db, who, to, id, source)? { return Receipt { id, duplicate: true } }
     let job = reconcile(mut db, home, source.job)?
-    let body = stage_payload(home, job, source.stage)?
+    let body = stage_payload(home, job, stage)?
     post(mut db, who, to, id, body, .None, home, .Some(move source))?
 }
 

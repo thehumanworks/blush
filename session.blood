@@ -58,12 +58,12 @@ __blush_complete() {
         elif (( n == 3 )); then choices='-- wait out err cancel'
         fi
     elif [[ $cmd == team && $n == 2 ]]; then
-        choices='peers inbox await read send send-stderr reply ack'
+        choices='peers inbox await read send send-output send-stderr reply ack'
     else
         if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${COMP_WORDS[3]}; ((n--))
         else mode=__peers
         fi
-        [[ ( $n == 2 || ( $n == 3 && $op == @ ) ) && ( $cmd == send || $cmd == send-stderr ) ]] || return 0
+        [[ ( $n == 2 || ( $n == 3 && $op == @ ) ) && ( $cmd == send || $cmd == send-stderr || $cmd == send-output ) ]] || return 0
     fi
     if [[ -n $mode ]]; then
         while IFS= read -r word; do

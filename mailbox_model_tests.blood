@@ -5,16 +5,22 @@ namespace blush
 @derive(Copy, Eq, Hash, Show)
 priv enum Delivery { Absent, Pending, Acknowledged }
 
-// Hold sender, recipient, job, stage, bytes and commit constant. A
-// second cell (or a new instance of the same cell) is a distinct origin.
+// Keep the sender, recipient, job, body and base constant. A stream or
+// stage, the producing cell and its instance all affect retry identity.
 @derive(Copy, Eq, Hash, Show)
-priv enum MailOrigin { Plain, FirstCell, OtherCell, Recreated }
+priv enum MailOrigin { Plain, FirstCell, OtherCell, Recreated, Out, Err, OtherOut, RecreatedOut }
 
-priv fn stage_origin(origin: MailOrigin) -> Option<StageSource> {
+priv fn mail_origin(origin: MailOrigin) -> Option<MailSource> {
     if origin == .Plain { return .None }
-    .Some(StageSource { job: 1, stage: 1, base: "base",
-                        cell: if origin == .OtherCell { "right" } else { "left" },
-                        instance: if origin == .Recreated { "2" } else { "1" } })
+    let stream = match origin {
+        .Out | .OtherOut | .RecreatedOut => "out",
+        .Err => "err",
+        _ => "",
+    }
+    let stage: Option<u64> = if stream.is_empty() { .Some(1) } else { .None }
+    .Some(MailSource { job: 1, stage, stream, base: "base",
+        cell: if origin == .OtherCell || origin == .OtherOut { "right" } else { "left" },
+        instance: if origin == .Recreated || origin == .RecreatedOut { "2" } else { "1" } })
 }
 
 @derive(Copy, Eq, Hash, Show)
@@ -30,7 +36,8 @@ priv enum MailAction { Send { origin: MailOrigin }, Ack, ReplyA, ReplyB, AckA, A
 
 priv fn mail_actions() -> Vec<MailAction> {
     [.Send { origin: .Plain }, .Send { origin: .FirstCell }, .Send { origin: .OtherCell },
-     .Send { origin: .Recreated }, .Ack, .ReplyA, .ReplyB, .AckA, .AckB, .InvalidSend, .InvalidReply]
+     .Send { origin: .Recreated }, .Send { origin: .Out }, .Send { origin: .Err },
+     .Send { origin: .OtherOut }, .Send { origin: .RecreatedOut }, .Ack, .ReplyA, .ReplyB, .AckA, .AckB, .InvalidSend, .InvalidReply]
 }
 
 @derive(Copy)
@@ -97,11 +104,11 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
         _ => "reader",
     }
     let body = std.json.encode(StageError { id: 1, stage: 1, offset: 0, total: 0, truncated: false })
-    if action is .Send { origin } && stage_origin(origin) is .Some(source) {
+    if action is .Send { origin } && mail_origin(origin) is .Some(source) {
         // The initial receipt check and a racing publisher's final
         // insert must agree, including after acknowledgement.
         let prior: Option<bool> = try {
-            .Some(prior_stage(mut db, who, "reader", "request", source)?)
+            .Some(prior_attachment(mut db, who, "reader", "request", source)?)
         } catch {
             Problem { error: "id_conflict" } => .None,
             Problem { .. } => return "unexpected_failure",
@@ -160,9 +167,9 @@ priv fn expected_result(s: MailState, action: MailAction) -> str {
 test "every mailbox transition agrees with the exhaustive delivery model" {
     let model = MailModel {}
     let graph = verify.spec<MailModel, MailState, MailAction>(model).explore(.{ name: "mail" })
-    // Unsent, then six delivery/reply states for each of four origins.
-    assert graph.states_len() == 25
-    assert graph.generated_edges() == 275
+    // Unsent, then six delivery/reply states for each of eight origins.
+    assert graph.states_len() == 49
+    assert graph.generated_edges() == 735
     for i in 0..graph.states_len() {
         let id: verify.StateId = std.arena.Ordinal.of(i)
         let path = graph.trace(id)
@@ -178,7 +185,14 @@ test "every mailbox transition agrees with the exhaustive delivery model" {
                 if actual != "accepted" { assert db.stats().next_seq == seq }
                 let expected = advance(model, before, action)
                 if lookup(mut db, "request")? is .Some(stored) {
-                    assert stored.message.stage_stderr == stage_origin(expected.origin)
+                    let source = mail_origin(expected.origin)
+                    if source is .Some(origin) && !origin.stream.is_empty() {
+                        assert stored.message.output == source
+                        assert stored.message.stage_stderr is .None
+                    } else {
+                        assert stored.message.stage_stderr == source
+                        assert stored.message.output is .None
+                    }
                 }
                 let state = MailState {
                     origin: expected.origin,
