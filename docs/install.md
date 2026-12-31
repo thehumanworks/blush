@@ -3,8 +3,8 @@
 Install only from a repository or revision you trust. Run Blush alongside
 your usual shell. The installer leaves your login shell and startup files
 alone. The published 0.1.0-rc.1 prerelease is Linux-only. The following
-macOS and portable Linux instructions use the development branch
-`main`. The [release record](release.md) distinguishes tested builds
+macOS and portable Linux instructions apply to the reviewed source
+revision below. The [release record](release.md) distinguishes tested builds
 from published downloads.
 
 **Use a build with the [directory fixes](release.md#directory-fixes) for
@@ -12,10 +12,23 @@ scripts that write files.** On rc.1 and rc.5, an empty `cd` can leave a
 script writing in the previous directory. On Linux a redirect can also
 truncate a file after the working directory loses search permission.
 
+### Build the reviewed source
+
+For the 0.1.0-rc.6 source candidate, start in a parent directory with no
+`blush-rc6` checkout. This creates a separate clone and leaves any existing
+working tree alone. Use this checkout for either platform’s build or archive
+commands below.
+
+```sh
+git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc6 &&
+cd blush-rc6 &&
+git checkout --detach 2a3d410564499d4d9d25297fa660f8df5aa5b690
+```
+
 ## Apple Silicon on macOS
 
-Use macOS 15 or newer and Xcode Command Line Tools. From a checkout,
-run the following commands.
+Use macOS 15 or newer and Xcode Command Line Tools. From the
+[reviewed checkout](#build-the-reviewed-source), run the following commands.
 
 ```sh
 ./scripts/build-macos
@@ -56,7 +69,8 @@ choosing a fresh key.
 
 ## Move a tested Mac build to another machine
 
-On a trusted Apple Silicon checkout with Python 3.11 or newer, run
+On Apple Silicon with Python 3.11 or newer, use the
+[reviewed checkout](#build-the-reviewed-source) and run
 `./scripts/build-macos --package "$PWD/blush-dist"`. Use a new output
 directory. This runs the native checks and creates a `macos-arm64`
 archive and SHA-256 file. Copy both to an empty directory on another
@@ -76,12 +90,12 @@ included notices when moving the archive.
 
 ## Run on a machine without Nix
 
-The development branch can build a portable archive on an x86-64 Linux
-machine with Nix. The target needs x86-64 Linux, glibc 2.39 or newer,
+Build the portable archive on an x86-64 Linux machine with Nix.
+The target needs x86-64 Linux, glibc 2.39 or newer,
 `/lib64/ld-linux-x86-64.so.2` and `/proc`. Use the Nix profile below on
 NixOS. Alpine's default musl runtime and ARM are outside this build.
 
-From a trusted checkout of `main`, create a directory containing the
+From the [reviewed checkout](#build-the-reviewed-source), create a directory containing the
 archive and its checksum.
 
 ```sh
@@ -165,12 +179,12 @@ These commands leave your login shell and startup files alone.
 
 ### Pin a tested revision
 
-This pin includes the directory fixes and recovery from a deleted directory.
-Earlier builds can also report `0.1.0-rc.6-dev`. On x86-64 Linux with Nix and flakes enabled, the
-following probe uses a separate profile and leaves the job store alone.
+This pin is the [0.1.0-rc.6 source candidate](release.md#source-candidate-for-010-rc6).
+On x86-64 Linux with Nix and flakes enabled, the following probe uses a
+separate profile and leaves the job store alone.
 
 ```sh
-rev=03f15d549553efcd4d42840003c9baa1fdd6580b
+rev=2a3d410564499d4d9d25297fa660f8df5aa5b690
 pin="$HOME/.local/state/nix/profiles/blush-$rev"
 mkdir -p "$(dirname "$pin")" &&
 nix profile add --profile "$pin" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&

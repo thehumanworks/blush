@@ -164,8 +164,8 @@ BLUSH_AS=lin ./blush reply review result '{"ok":true}'
       <p>These examples use <code>./blush</code> from a <a href="#quickstart">source checkout</a>. Substitute the installed path if you use one of the options below.</p>
 
       <h3 id="public">Try a pinned Linux build</h3>
-      <p>On x86-64 Linux with Nix and flakes enabled, launch this development revision. Enter <code>exit</code> to leave. It includes the <a href="#directory">directory fixes</a> and reports <code>0.1.0-rc.6-dev</code>. On rc.1 and rc.5 an empty <code>cd</code> can leave a script writing in the previous directory, and an absolute redirect can truncate a file after the directory loses search permission.</p>
-      <pre><code>nix run 'github:thehumanworks/blush/03f15d549553efcd4d42840003c9baa1fdd6580b#blush'</code></pre>
+      <p>On x86-64 Linux with Nix and flakes enabled, launch the 0.1.0-rc.6 source candidate. Enter <code>exit</code> to leave. It includes the <a href="#directory">directory fixes</a>. On rc.1 and rc.5 an empty <code>cd</code> can leave a script writing in the previous directory, and an absolute redirect can truncate a file after the directory loses search permission.</p>
+      <pre><code>nix run 'github:thehumanworks/blush/2a3d410564499d4d9d25297fa660f8df5aa5b690#blush'</code></pre>
 
       <h3 id="profile">Install a Linux profile</h3>
       <p>A dedicated Nix profile keeps the binary and its dependencies together. This one tracks <code>main</code>. Add the profile to your current shell’s path after checking the version.</p>
@@ -177,8 +177,11 @@ export PATH="$profile/bin:$PATH"</code></pre>
       <p>Use <code>nix profile upgrade --refresh --profile "$profile" blush</code> to update and <code>nix profile rollback --profile "$profile"</code> to restore the previous generation. Back up your Blush home first. Rollback only switches the executable.</p>
 
       <h3 id="install-mac">Install on Apple Silicon</h3>
-      <p>With macOS 15 or later and Xcode Command Line Tools, <a href="#macos">build from source</a> first. The build checks the pinned Blood compiler’s digest and removes the temporary toolchain afterward. From that checkout, run</p>
-      <pre><code>./scripts/install
+      <p>Use the <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#build-the-reviewed-source">reviewed rc.6 checkout</a> to build the same source revision tested on macOS and Linux.</p>
+      <p>Use macOS 15 or later and Xcode Command Line Tools. Run these commands in that checkout. The build checks the pinned Blood compiler’s digest and removes the temporary toolchain afterward.</p>
+      <pre><code>./scripts/build-macos &amp;&amp;
+./blush --version &amp;&amp;
+./scripts/install &amp;&amp;
 "$HOME/.local/bin/blush" --private -c 'printf hello'</code></pre>
       <p>To upgrade, build the next revision and run <code>./scripts/install --replace</code>. Use <code>./scripts/install --remove</code> to remove the executable and checksum receipt. Jobs and mail stay in your home.</p>
 

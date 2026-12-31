@@ -7,9 +7,12 @@ evidence. Agents own their reasoning.
 
 ## Source candidate for 0.1.0-rc.6
 
-This candidate targets x86-64 Linux and Apple Silicon on macOS 15 or
-newer. The [candidate record](https://github.com/thehumanworks/blush/issues/51)
-tracks the exact revision, hosted results and publication decision.
+The [reviewed revision](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690)
+passed [native and packaged checks](https://github.com/thehumanworks/blush/actions/runs/52943240611)
+on x86-64 Linux and Apple Silicon on macOS 15. Each platform ran 115
+Blood tests and 44 integration suites. The [install guide](install.md#build-the-reviewed-source)
+pins the checkout. The [candidate record](https://github.com/thehumanworks/blush/issues/51)
+tracks the measured timings, rehearsal checksums and publication decision.
 The only public prerelease is still rc.1 for Linux.
 
 An agent returning to an interrupted build can [recover jobs by key inside a script](../README.md#resume-a-script-from-request-keys).
