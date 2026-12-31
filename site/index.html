@@ -395,6 +395,11 @@ END</code></pre>
       <p>Names belong to one script or prompt. Declare each once before use. Start with an ASCII letter or underscore and use up to 96 letters, digits or underscores. Save the numeric <code>id</code> to resume in a new shell. Use <a href="#request-key">request keys</a> when retrying a launch. Rerunning a script can repeat its effects.</p>
       <p>Check support with <code>./blush --json parse 'true &amp; %probe'</code>. Look for <code>line.job_binding.name</code>. The parser checks syntax without starting the job.</p>
 
+      <h3 id="review-script">Run the script you reviewed</h3>
+      <p>Use <code>show</code> to read the source without executing it. Check the directory and review each line. Only then replace <code>FULL_DIGEST</code> with all 64 digits from that review.</p>
+      <pre data-label="Native Blush"><code>b scripts show ../project/checks.blush --cwd ../project
+b scripts run ../project/checks.blush --expect FULL_DIGEST --cwd ../project -- 'input file'</code></pre>
+      <p>Both paths start at the current prompt. <code>--cwd</code> sets the script’s working directory. Blush runs the exact bytes it checked. A change stops the run with <code>script_changed</code>. Dependencies and arguments can still change. Use <code>b --json scripts show FILE</code> for the source and digest as data.</p>
       <h3 id="retry-launch">Retry a script launch</h3>
       <p>Choose a unique run ID and save it before sending the script. Pass it as <code>$1</code>. Here <code>review42</code> identifies one review in a Git checkout. Use a new ID to check a new revision.</p>
       <pre><code>./blush --json --script-errors script - review42 &lt;&lt;'END'

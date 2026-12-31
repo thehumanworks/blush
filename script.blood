@@ -50,18 +50,35 @@ priv fn waited_status(mut session: Session, opts: Options, job: Job) -> u8 {
     exit_status(job)
 }
 
-priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut position: u64) -> u8
+priv fn script_text(data: [u8]) -> str fails { Problem } {
+    std.text.from_utf8_slice(data) catch { _ => fail Problem { error: "invalid_utf8" } }
+}
+
+priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: ScriptsForm, mut position: u64) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
-    if args.len() < 2 { fail Problem { error: "usage" } }
+    if args[0] == "script" && args.len() < 2 { fail Problem { error: "usage" } }
     if !opts.key.is_empty() { fail Problem { error: "script_request_id" } }
-    let from_stdin = args[1] == "-"
-    let script = if from_stdin { read_script_input(SCRIPT_LIMIT)? }
-                 else { std.sys.Fs.read_regular_bounded(args[1], SCRIPT_LIMIT)? }
-    let text = std.text.from_utf8_slice(script.view_of()) catch {
-        _ => fail Problem { error: "invalid_utf8" },
+    let from_stdin = args[0] == "script" && args[1] == "-"
+    let directory = ""
+    let text = if args[0] == "scripts" {
+        let preview = script_preview(args[2], form.cwd)? catch {
+            std.sys.IoError { kind: .NotFound, .. } => fail Problem { error: "script_not_found" },
+            _ => ?,
+        }
+        if args[1] == "show" {
+            show_script(preview, opts.json)?
+            return 0
+        }
+        if preview.digest != args[4] { fail Problem { error: "script_changed" } }
+        if form.cwd != "." { directory = move preview.cwd }
+        move preview.source
+    } else {
+        let data = if from_stdin { read_script_input(SCRIPT_LIMIT)? }
+                   else { std.sys.Fs.read_regular_bounded(args[1], SCRIPT_LIMIT)? }
+        script_text(data.view_of())?
     }
-    let lines = script_lines(text, arguments(args), mut position)?
+    let lines = script_lines(text, arguments(args, form.first), mut position)?
     if lines.is_empty() { return 0 }
     for step in lines {
         position = step.number
@@ -71,6 +88,7 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut posit
     position = 0
     if from_stdin && Native.end_script_input() != 0 { fail Problem { error: "script_input_error" } }
     session = open_session(opts, false)?
+    if !directory.is_empty() { let _ = builtin(mut session, opts, ["cd", move directory])? }
     for step in lines {
         position = step.number
         let status = execute_chain(mut session, opts, step.parsed)?
@@ -82,10 +100,13 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut posit
 priv fn run_script(opts: Options, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
+    // Match the native CLI bridge. Invocation syntax is checked before
+    // --script-errors starts reporting file, preflight and execution errors.
+    let form = if args[0] == "scripts" { scripts_form(opts, args)? } else { ScriptsForm { first: 2 } }
     let session = Session { home: "", who: "", cwd: .None, interactive: false, locals: empty_bindings() }
     let position = 0u64
-    if !opts.script_errors { return run_steps(mut session, opts, args, mut position)? }
-    let code = run_steps(mut session, opts, args, mut position) catch {
+    if !opts.script_errors { return run_steps(mut session, opts, args, form, mut position)? }
+    let code = run_steps(mut session, opts, args, form, mut position) catch {
         Problem { error } => { session.failure.error = move error; 1u8 }
         std.sys.IoError { .. } => { session.failure.error = "io_error"; 1u8 }
         other => {

@@ -518,9 +518,54 @@
   },
   {
     "schema_version": 1,
+    "name": "scripts",
+    "kind": "cli",
+    "summary": "At the native prompt use b scripts show FILE to review a script without running it. Run with --expect and its full lowercase BLAKE3 digest. Only the script bytes are checked. The working directory, dependencies and environment can change.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "action",
+        "required": true,
+        "choices": [
+          "show",
+          "run"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "file",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "Regular UTF-8 file up to 1 MiB, no final symlink. Resolve both paths from your current directory. --cwd changes where the script runs, never where Blush looks for FILE. Pass literal arguments after --. The first is $1.",
+    "output": "Show quotes source with controls as a JSON string. Use --json before scripts show for path, cwd, bytes, digest and exact source. Use --json --script-errors before scripts run for file errors and the stopping line and stage on stderr.",
+    "effects": [
+      "read file",
+      "run only after digest match and preflight"
+    ],
+    "example": "blush scripts show checks.blush --cwd 'build dir'",
+    "forms": [
+      "scripts show FILE [--cwd DIR]",
+      "scripts run FILE --expect FULL_DIGEST [--cwd DIR] [-- ARG...]"
+    ]
+  },
+  {
+    "schema_version": 1,
     "name": "script",
     "kind": "cli",
-    "summary": "Preflight b script FILE at the native prompt. From Bash or an agent, pipe the document to blush script -. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $1.tests or read just the failed stage with stderr --id $1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    "summary": "Run b script FILE at the native prompt. To review it first, use b scripts show FILE and see help scripts. From Bash or an agent, pipe a complete document to blush script -. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $1.tests or read just the failed stage with stderr --id $1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
     "options": [],
     "arguments": [
       {

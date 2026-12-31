@@ -83,6 +83,8 @@ Blush  •  a shell for coding agents
   blush help refs                           read, filter and share saved streams
   blush complete [--local] LINE             ask for native editor Tab suggestions
   blush parse LINE [ARG...]                 inspect syntax without execution
+  blush scripts show FILE [--cwd DIR]        review source and its BLAKE3 digest
+  blush scripts run FILE --expect FULL_DIGEST [--cwd DIR] [-- ARG...]
   blush script FILE [ARG...]                preflight a file or use - for non-terminal stdin
     make test & %tests                      name a job in a script or native prompt
     make test & %tests --id ci42.tests      retry one launch by key
@@ -114,7 +116,7 @@ Options before the command
   --json            return records instead of echoing command output
   --rows            with --json, include up to 16 KiB of complete JSON Lines as out.rows
                     for run, one foreground -c pipeline, inspect, wait, task KEY or task KEY wait
-  --script-errors   with --json script, report the stopping line and stage on stderr
+  --script-errors   with --json script or scripts run, report the stopping line and stage on stderr
   --id KEY          retry a request without launching it twice
   --timeout-ms N    stop the pipeline after N milliseconds
   --private         foreground only, keep no record
@@ -307,6 +309,11 @@ priv fn guidance(error: str) -> str {
         "commit_unknown" => "The write may have landed. Inspect the original key, batch or message ID before retrying. Never submit replacement work automatically.",
         "request_not_found" => "Task names belong to one identity in one home. Rejoin with the same BLUSH_HOME and BLUSH_AS, or inspect the job number in that home. A concurrent submission may still arrive.",
         "missing_request_key" => "Use make test & %tests --id ci42.tests with a distinct key for each intended launch.",
+        "scripts_usage" => "Use b scripts show FILE [--cwd DIR] or b scripts run FILE --expect FULL_DIGEST [--cwd DIR] [-- ARG...]. For stdin use b script -.",
+        "invalid_digest" => "Use the full 64 lowercase hexadecimal digits from b scripts show FILE.",
+        "script_changed" => "Review the file again with b scripts show FILE before running it.",
+        "script_not_found" => "Check FILE from the caller’s directory or use an absolute path. --cwd only changes where the script runs.",
+        "script_not_regular" => "Choose a regular file. A final symlink is not allowed.",
         "script_request_id" => "A script can have several effects. Put --id on each retryable launch inside it, as in make test & %tests --id $$1.tests. See help --id.",
         "keyed_file_input" => "A file can change across retries. Pipe a saved stream into the keyed command instead.",
         "request_conflict" => "This key already identifies different work. Use invocation --id KEY to compare your saved arguments and directory. Keep sensitive details private. Check inspect --id KEY for the outcome.",
@@ -375,7 +382,8 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
         }
         let _ = args.try_remove(0)
     }
-    if opts.script_errors && (!opts.json || args.is_empty() || args[0] != "script") {
+    let scripts_run = args.len() >= 2 && args[0] == "scripts" && args[1] == "run"
+    if opts.script_errors && (!opts.json || args.is_empty() || (args[0] != "script" && !scripts_run)) {
         fail Problem { error: "script_errors_require_json_script" }
     }
     if opts.rows && (!opts.json || opts.ephemeral || !rows_command(args)) {
@@ -524,7 +532,7 @@ priv fn cli(move args: Vec<str>) -> u8
         return attached(current_directory(), false, opts, args)?.status
     }
     if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
-    if !interactive && args[0] == "script" { return run_script(opts, args)? }
+    if !interactive && (args[0] == "script" || args[0] == "scripts") { return run_script(opts, args)? }
     if !interactive && (args[0] == "task" || args[0] == "tasks") {
         check_task_mode(args, opts)?
         check_task_args(args)?

@@ -635,6 +635,23 @@ arguments. A retry reads the original receipt even after output
 expiry. The existing lease rules apply if the supervisor disappears.
 Background queries would require transferring the input to another process.
 
+## Reviewing a script before execution
+
+[`scripts show`](../scripts.blood) resolves the file’s parent separately
+from the working directory. It reads a bounded regular file without
+following a final symlink. Terminal output quotes control-bearing source
+as a JSON string so a literal escape sequence and the character it
+represents remain distinguishable. The JSON form preserves exact bytes
+when decoded as UTF-8, including line endings.
+
+[`scripts run`](../script.blood) compares the digest of one owned
+buffer with the caller’s expected value, then uses that same buffer for
+the normal file-script preflight and execution. It never reopens the
+path between comparison and parsing. A valid digest grants no additional
+permissions. The script can change its own file, tools and environment.
+The [review workflow](../tests/scripts.py) checks a same-size replacement,
+an invalid final line and a script that overwrites itself mid-run.
+
 ## Locating a script failure
 
 Only `script -` reads source from stdin. Each read requests at most the

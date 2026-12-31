@@ -788,6 +788,36 @@ its own `--id` or submit it separately with `blush --id KEY start -- …`.
 A script has no single retry key. Running the whole file again can
 repeat earlier effects.
 
+## Run a reviewed script
+
+Another agent has updated `checks.blush` in a shared checkout. At the
+native prompt, inspect the file without executing it.
+
+```text
+b scripts show ../project/checks.blush --cwd ../project
+```
+
+Review the source, working directory and arguments. Copy all 64 lowercase
+digits of the BLAKE3 digest into the next command in place of `FULL_DIGEST`.
+You can send the digest and path to a second agent for the same check.
+
+```text
+b scripts run ../project/checks.blush --expect FULL_DIGEST --cwd ../project -- 'input file'
+```
+
+Both paths start from your current directory. `--cwd` sets the script’s
+starting directory. The argument after `--` arrives as `$1`. A run reads
+the file once, checks the digest, then preflights and executes those same
+bytes. If the source changed, `script_changed` stops the run before any
+script command. Review the new source before accepting a new digest.
+
+Use `b --json scripts show FILE` for `path`, `cwd`, `bytes`, `digest`
+and exact UTF-8 `source`. The file must be regular, at most 1 MiB, and the
+final path component cannot be a symlink. The digest covers only the
+script. A tool, a file it reads or a directory can still change. Running
+the script again can repeat effects. Use [request keys](#retry-a-script-launch)
+for commands that need retry protection.
+
 ## Send a script from an agent
 
 Use a file or pipe for source. On `main`, `script -` and `batch NAME -`

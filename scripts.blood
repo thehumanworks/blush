@@ -1,0 +1,78 @@
+namespace blush
+
+priv struct ScriptsForm { cwd: str = ".", first: u64 }
+
+priv fn scripts_form(opts: Options, args: Vec<str>) -> ScriptsForm fails { Problem } {
+    if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
+    if args.len() < 3 || args[2].is_empty() || args[2] == "-" { fail Problem { error: "scripts_usage" } }
+    let run = args[1] == "run"
+    let next = 3u64
+    if run {
+        if args.len() < 5 || args[3] != "--expect" { fail Problem { error: "scripts_usage" } }
+        let digest = args[4]
+        if digest.len() != 64 { fail Problem { error: "invalid_digest" } }
+        for i in 0..digest.len() {
+            let b = digest.byte(i)
+            if !std.text.is_ascii_hexdigit(b) || std.text.is_ascii_upper(b) { fail Problem { error: "invalid_digest" } }
+        }
+        next = 5
+    } else {
+        if args[1] != "show" { fail Problem { error: "scripts_usage" } }
+        if opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+    }
+    let form = ScriptsForm { first: args.len() }
+    if next + 1 < args.len() && args[next] == "--cwd" {
+        check_directory_arg(args[next + 1])?
+        form.cwd = args[next + 1].clone()
+        next += 2
+    }
+    if next < args.len() {
+        if !run || args[next] != "--" { fail Problem { error: "scripts_usage" } }
+        form.first = next + 1
+    }
+    form
+}
+
+@derive(std.Json)
+priv struct ScriptPreview { path: str, cwd: str, bytes: u64, digest: str, source: str }
+
+// Resolve only the parent. Following the last component here would defeat
+// the no-follow open. The bounded reader also checks its own descriptor.
+priv fn script_preview(file: str, directory: str) -> ScriptPreview
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let cwd = std.sys.Fs.resolve(directory) catch { _ => fail Problem { error: "directory_unavailable" } }
+    let target = std.sys.Fs.stat(cwd) catch { _ => fail Problem { error: "directory_unavailable" } }
+    if !(target.kind is .Dir) { fail Problem { error: "not_directory" } }
+    if file.ends_with("/") { fail Problem { error: "script_not_regular" } }
+    let name = std.path.file_name(file) catch { _ => fail Problem { error: "script_not_regular" } }
+    let parent = std.path.parent(file) ?? "."
+    let path = std.path.join(std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent })?, name)
+    let stat = std.sys.Fs.lstat(path)?
+    if !(stat.kind is .File) { fail Problem { error: "script_not_regular" } }
+    if stat.len > SCRIPT_LIMIT { fail Problem { error: "script_too_large" } }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, SCRIPT_LIMIT)?
+    let source = script_text(data.view_of())?
+    let digest = std.enc.hex_str(std.hash.blake3(data.view_of()))
+    ScriptPreview { path, cwd, bytes: data.len(), digest, source }
+}
+
+priv fn show_script(preview: ScriptPreview, json: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json {
+        let line = terminal_json(std.json.encode(preview))
+        return std.sys.Stdio.write_out_no_sigpipe("$line\n")?
+    }
+    let path = terminal_json(std.json.encode(preview.path))
+    let cwd = terminal_json(std.json.encode(preview.cwd))
+    std.sys.Stdio.write_out_no_sigpipe("File    $path\nCwd     $cwd\nBytes   ${preview.bytes}\nBLAKE3  ${preview.digest}\n\n")?
+    // Never present a real control and its literal escape as the same source.
+    let source = preview.source
+    for i in 0..source.len() {
+        if source.byte(i) != '\n' && std.text.term_hazard_at(source, i) is .Some(_) {
+            let quoted = terminal_json(std.json.encode(source))
+            return std.sys.Stdio.write_out_no_sigpipe("Source (JSON string)\n$quoted\n")?
+        }
+    }
+    std.sys.Stdio.write_out_no_sigpipe("Source\n")?
+    std.sys.Stdio.write_out_no_sigpipe(source)?
+    if !source.is_empty() && !source.ends_with("\n") { std.sys.Stdio.write_out_no_sigpipe("\n")? }
+}

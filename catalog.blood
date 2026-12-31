@@ -196,7 +196,14 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "-c", kind: "cli", summary: "Run a native Blush line. At the native prompt use b -c or type the line directly. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
         arguments: [ArgumentSpec { name: "line" }, EXTRA_ARGS], input: "depends on command", output: "command result. Row reports require one durable foreground pipeline. $ROW_OUTPUT",
         effects: ["execute line"], example: "blush -c 'printf hello | wc -c'" },
-    CommandSpec { name: "script", kind: "cli", summary: "Preflight b script FILE at the native prompt. From Bash or an agent, pipe the document to blush script -. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $$1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $$1.tests or read just the failed stage with stderr --id $$1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
+    CommandSpec { name: "scripts", kind: "cli",
+        summary: "At the native prompt use b scripts show FILE to review a script without running it. Run with --expect and its full lowercase BLAKE3 digest. Only the script bytes are checked. The working directory, dependencies and environment can change.",
+        forms: ["scripts show FILE [--cwd DIR]", "scripts run FILE --expect FULL_DIGEST [--cwd DIR] [-- ARG...]"],
+        arguments: [ArgumentSpec { name: "action", choices: ["show", "run"] }, ArgumentSpec { name: "file" }, EXTRA_ARGS],
+        input: "Regular UTF-8 file up to 1 MiB, no final symlink. Resolve both paths from your current directory. --cwd changes where the script runs, never where Blush looks for FILE. Pass literal arguments after --. The first is $$1.",
+        output: "Show quotes source with controls as a JSON string. Use --json before scripts show for path, cwd, bytes, digest and exact source. Use --json --script-errors before scripts run for file errors and the stopping line and stage on stderr.",
+        effects: ["read file", "run only after digest match and preflight"], example: "blush scripts show checks.blush --cwd 'build dir'" },
+    CommandSpec { name: "script", kind: "cli", summary: "Run b script FILE at the native prompt. To review it first, use b scripts show FILE and see help scripts. From Bash or an agent, pipe a complete document to blush script -. Stop on failure. Use make test & %tests to start a job and wait %tests later. For retries use make test & %tests --id $$1.tests with a unique first argument. Other effects can repeat. Recover with let --id %tests $$1.tests or read just the failed stage with stderr --id $$1.tests failure. Use --json --script-errors before script for one stderr diagnostic with line, branch, job, stage and code.",
         arguments: [ArgumentSpec { name: "file", hints: ["-"] }, EXTRA_ARGS], input: "UTF-8, up to 1 MiB. With - close the writer to start execution. Terminal stdin is refused. Children receive EOF unless redirected or piped. The terminal commands interact and fg require a file script. Use ./- for a file named -. Bind the first argument with let src $$1 and use $$src on a later line.", output: "command results, JSON Lines with --json",
         effects: ["read file or stdin", "execute lines"], example: "blush script checks.blush" },
     CommandSpec { name: "parse", kind: "cli", summary: "Inspect syntax without executing the line. At the native prompt use b parse LINE.",
@@ -419,6 +426,11 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("absolute value of BLUSH as argv[0]. Rejoin the same home and name to recover work.\n")
         text.push("Ordinary Bash input is unrecorded. Use task KEY -- bash -c 'COMMAND' for a saved job.\n")
         text.push("Native pipelines take the rightmost failure, except upstream SIGPIPE. Bash uses its own settings.\n")
+    }
+    if spec.name == "scripts" {
+        text.push("\nAfter reviewing the source, replace FULL_DIGEST with all 64 digits shown.\n")
+        text.push("  b scripts show ../project/checks.blush --cwd '../build dir'\n  b --json --script-errors scripts run ../project/checks.blush --expect FULL_DIGEST --cwd '../build dir' -- 'input file'\n")
+        text.push("The script starts in build dir and receives input file as one argument, $$1.\n")
     }
     if spec.name == "web" {
         text.push("\n  web search 'Blood programming language'\n")

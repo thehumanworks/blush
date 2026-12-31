@@ -88,6 +88,14 @@ priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
             let .Some(path) = batch_form(rest)?.file else { fail Problem { error: "batch_usage" } }
             call.reads_source = path == "-"
         }
+        "scripts" => {
+            let form = scripts_form(opts, rest)?
+            // Action, options and separator are syntax. File, directory,
+            // digest and all arguments after -- may be bound values.
+            for i in 1..form.first {
+                if i % 2 == 1 && variable_word(words[before + i]) { fail Problem { error: "dynamic_command" } }
+            }
+        }
         "-c" | "script" if n >= 2 => call.reads_source = name == "script" && rest[1] == "-",
         _ if opts.timeout > 0 => fail Problem { error: "job_options_only" },
         "--native" if n == 1 && !opts.json => call.prompt = true,
