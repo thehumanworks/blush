@@ -36,6 +36,30 @@ with tempfile.TemporaryDirectory() as directory:
             error="io_error", line=None, branch=None, stage=None, job=None, code=1, hint=None)
     assert not home.exists()
 
+    # A canonical terminal may silently cut off a long source line.
+    # No EOF here. Refuse before reading, including in skipped branches.
+    master, slave = os.openpty()
+    with os.fdopen(master, "wb", 0) as writer, os.fdopen(slave, "rb", 0) as terminal:
+        writer.write(b"queued input\n")
+        source = root / "commands"
+        source.write_text("touch ran\nlet plan -\ntrue || batch check --jobs 2 $plan\n")
+        for args in [(*flags, "script", "-"), ("batch", "check", "-"),
+                     ("-c", "batch check -"), ("-c", "touch ran && b script -"),
+                     ("-c", "touch ran && b --timeout-ms 1000 batch check -"),
+                     (*flags, "script", source)]:
+            failed = run(*args, data=terminal, code=1)
+            issue = json.loads(failed.stderr)
+            assert not failed.stdout and issue["error"] == "terminal_source", (args, issue)
+            assert "pipe" in issue["hint"] and "FILE" in issue["hint"]
+            if "--script-errors" in args:
+                assert issue["line"] == (3 if args[-1] == source else None)
+                assert issue["branch"] is issue["job"] is issue["stage"] is None
+        assert not home.exists() and not (root / "ran").exists()
+        # File scripts still pass the original terminal to foreground jobs.
+        source.write_text("head -n 1\n")
+        assert run("--private", "script", source, data=terminal).stdout == b"queued input\n"
+    assert run("-c", "b --private script -", data=b"printf piped").stdout == b"piped"
+
     # The bytes are already in the reader. No line may run before EOF,
     # even when a UTF-8 scalar and the final bad line span writes.
     read, write = os.pipe()
@@ -63,10 +87,13 @@ with tempfile.TemporaryDirectory() as directory:
 
     limit = 1 << 20
     for suffix, error in [(b"\xff", "invalid_utf8"), (b"true || printf $2", "missing_argument"),
+                          (b"batch check -", "batch_input"),
                           (b"true || interact vi", "terminal_options"),
                           (b"#" + b"x" * limit, "script_too_large")]:
         bad = run(*flags, "script", "-", data=b"touch ran\n" + suffix, code=1)
         assert not bad.stdout and json.loads(bad.stderr)["error"] == error
+    nested = run("script", "-", data=b"touch ran\nb script -", code=1)
+    assert not nested.stdout and json.loads(nested.stderr)["error"] == "script_input_error"
     for suffix in (b"interact test", b"true || fg"):
         bad = run("script", "-", data=b"touch ran\n" + suffix, code=1)
         assert not bad.stdout and b"terminal_required" in bad.stderr

@@ -276,7 +276,9 @@ def queue_capacity(gate):
         stopped = validate(run("--rows", "inspect", queued))
         assert stopped["err"]["state"] == "unavailable" and stopped["out"]["state"] == "unavailable"
         assert stopped["out"]["rows_state"] == "failed" and stopped["out"]["rows"] is None
-        assert validate(run("await", 0, f"job:{queued}"), "wake")["code"] == 130
+        # The four live workers can briefly own the store. A zero budget
+        # permits store_busy before await can observe the cancellation.
+        assert validate(run("await", 3000, f"job:{queued}"), "wake")["code"] == 130
         assert page(queued)[0]["state"] == "unavailable"
         assert run("output", "--wait", 3000, queued)["state"] == "unavailable"
         for _ in range(16):

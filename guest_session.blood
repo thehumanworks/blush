@@ -31,7 +31,10 @@ priv fn check_transport(call: CliCall, opts: Options, from_stdin: bool) needs { 
     if call.prompt && (from_stdin || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) {
         fail Problem { error: "terminal_required" }
     }
-    if call.reads_source && from_stdin { fail Problem { error: "script_input_error" } }
+    if call.reads_source {
+        if from_stdin { fail Problem { error: "script_input_error" } }
+        check_source_input()?
+    }
 }
 
 // The bridge must never turn a value into a verb, a launch separator or

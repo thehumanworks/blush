@@ -277,6 +277,32 @@ resize, the editor can only repaint the rows still on screen.
 
 ## Terminal ownership
 
+The [editor](../editor.blood) distinguishes a paste frame from typing.
+Only a complete, valid payload can change a draft. One final CR, LF or
+CRLF is removable only for a nonblank line at an empty prompt. While
+guarded, the decoder keeps tracking incomplete keys, UTF-8 and paste
+markers across reads. It discards the rest of a burst before showing an
+editable draft. Cancellation inside a frame must still consume its end.
+At raw submission the shell checks for queued bytes and hangup again
+before handing over stdin. This observes the queue at a point in time.
+It cannot infer a writer’s intent or wait for every future arrival.
+On detecting malformed or multiline raw input, the editor stays in raw
+mode and pauses. It ignores text, Return and recovery keys already in the
+rejected input. After displaying the pause it accepts Ctrl-C to resume
+or Ctrl-D to exit outside a frame. It drains the buffered and queued
+suffix before a new prompt or parent shell can read stdin. Neither a
+resize, a notification nor a signal can implicitly resume input. The
+writer must finish sending the rejected input before issuing either key.
+See the [split-input tests](../editor_tests.blood) and
+[live terminal checks](../tests/notices.py).
+
+The kernel can discard a suffix in canonical terminal mode. Source
+documents for scripts and batches therefore require non-terminal input.
+Preflight checks a known native use before earlier effects. The shared
+reader checks again before the first byte. A script read from a file can
+still pass terminal input to a foreground program. Pipes need a complete
+writer since EOF alone cannot prove that a producer succeeded.
+
 `interact.blood` selects an explicit foreground-only path. On Linux the
 spawn actions put the child in a fresh process group and give it the
 controlling terminal before exec. The parent waits with stop reporting,

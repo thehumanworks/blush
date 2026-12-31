@@ -3,7 +3,6 @@ namespace blush
 priv fn keys(mut edit: Editor, history: Vec<str>, sequence: str) -> EditAction {
     let input = std.bytes.Bytes.new()
     input.push_str(sequence)
-    edit.pasted = false
     feed(mut edit, history, mut input)
 }
 
@@ -38,31 +37,125 @@ test "browsing history restores the draft and its cursor without submitting" {
     assert keys(mut edit, [], "\x15\x04") == .Eof
 }
 
-test "a bracketed paste is text until a separate Enter and rejects unsafe content" {
-    for text in ["echo é", "echo a\nexit", "x\r", "x\x03", "\x1b[A", "x\x00"] {
-        let edit = Editor {}
-        let input = std.bytes.Bytes.new()
-        let sequence = "\x1b[200~$text\x1b[201~"
-        for i in 0..sequence.len() - 1 {
-            input.push_byte(sequence.byte(i))
-            assert feed(mut edit, [], mut input) == .Editing
-            assert edit.text.is_empty()
-        }
-        input.push_byte('~')
-        let action = feed(mut edit, [], mut input)
-        if text == "echo é" {
-            assert action == .Editing && edit.text == text
-            assert keys(mut edit, [], "\r") == .Submit
-        } else {
-            assert action == .RejectPaste && edit.text.is_empty()
+test "a copied line loses only its final ending and waits for Enter at every byte split" {
+    let line = "  echo '雪 é'  "
+    for ending in ["", "\r", "\n", "\r\n"] {
+        let sequence = "\x1b[200~$line$ending\x1b[201~\t\x1b[D\rnext\r"
+        for split in 0..sequence.len() + 1 {
+            let edit = Editor {}
+            let input = std.bytes.Bytes.new()
+            for i in 0..split { input.push_byte(sequence.byte(i)) }
+            let action = feed(mut edit, [], mut input)
+            assert action == .Editing || action == .Pasted
+            if action == .Editing { assert edit.text.is_empty() }
+            for i in split..sequence.len() { input.push_byte(sequence.byte(i)) }
+            assert feed(mut edit, [], mut input, action) == .Pasted
+            assert input.is_empty() && !edit.paste && edit.text == line && edit.cursor == line.len()
+            assert keys(mut edit, [], "!\r") == .Submit && edit.text == "$line!"
         }
     }
+}
+
+test "interrupting even a partial paste marker keeps the tail inert through a split close" {
+    let frame = "\x1b[200~exit\r\x03touch bad\r\x1b[201~"
+    for split in 1..frame.len() {
+        let edit = Editor { text: "echo before", cursor: 5 }
+        let input = std.bytes.Bytes.new()
+        input.push_str(frame[..split])
+        assert feed(mut edit, [], mut input) == .Editing
+        assert feed(mut edit, [], mut input, .Cancel) == .Cancel
+        for i in split..frame.len() {
+            assert edit.paste || !input.is_empty()
+            input.push_byte(frame.byte(i))
+            assert feed(mut edit, [], mut input, .Cancel) == .Cancel
+        }
+        assert input.is_empty() && !edit.paste && edit.text == "echo before" && edit.cursor == 5
+    }
+}
+
+test "invalid or multiline paste preserves the entire draft and cursor" {
+    for text in ["echo a\nexit", "x\n\n", "x\r\r\n", "x\n\r", "\r", "  \r\n", "x\t", "x\x03", "\x1b[A", "x\x00", std.text.from_scalar(0x202e)] {
+        let edit = Editor {}
+        assert keys(mut edit, [], "\x1b[200~$text\x1b[201~\r") == .RejectPaste
+        assert edit.text.is_empty() && edit.cursor == 0
+    }
+    for space in [0xa0u32, 0x2003u32, 0x202fu32, 0x3000u32] {
+        let edit = Editor {}
+        let blank = std.text.from_scalar(space)
+        assert keys(mut edit, [], "\x1b[200~ $blank\n\x1b[201~") == .RejectPaste
+        assert edit.text.is_empty()
+    }
+    let edit = Editor { text: "ac", cursor: 1 }
+    for ending in ["\r", "\n", "\r\n"] {
+        assert keys(mut edit, [], "\x1b[200~b$ending\x1b[201~\t\r") == .RejectPaste
+        assert edit.text == "ac" && edit.cursor == 1
+    }
+    let input = std.bytes.Bytes.new()
+    input.push_str("\x1b[200~b")
+    input.push_byte(255)
+    input.push_str("\n\x1b[201~\r")
+    assert feed(mut edit, [], mut input) == .RejectPaste
+    assert input.is_empty() && edit.text == "ac" && edit.cursor == 1
+    assert keys(mut edit, [], "\x1b[200~b\x1b[201~") == .Pasted
+    assert edit.text == "abc" && edit.cursor == 2
+}
+
+test "the paste limit counts the ending and discards oversized frames through a split terminator" {
+    let line = std.text.repeat("x", 65_534)
     let edit = Editor {}
-    assert keys(mut edit, [], "ls\nexit\n") == .Reject
+    assert keys(mut edit, [], "\x1b[200~${line}y\r\n\x1b[201~") == .RejectPaste
+    let input = std.bytes.Bytes.new()
+    input.push_str("\x1b[200~${line}yyyyyyyy\x1b[201")
+    assert feed(mut edit, [], mut input) == .Editing && input.len() <= 5
+    input.push_str("~exit\r")
+    assert feed(mut edit, [], mut input) == .RejectPaste && edit.text.is_empty()
+    assert keys(mut edit, [], "\x1b[200~$line\r\n\x1b[201~") == .Pasted && edit.text == line
+}
+
+test "raw submission rechecks the ending against queued bytes without duplicating the draft" {
+    for ending in ["\r", "\n", "\r\n"] {
+        let edit = Editor {}
+        let input = std.bytes.Bytes.new()
+        input.push_str("echo first$ending")
+        assert feed(mut edit, [], mut input) == .Submit
+        if ending == "\r" {
+            input.push_byte('\n')
+            assert feed(mut edit, [], mut input) == .Submit
+        }
+        input.push_str("exit\r\x1b[200~")
+        assert feed(mut edit, [], mut input) == .Reject && edit.paste
+        input.push_str("exit\r\x1b[201~\r")
+        assert feed(mut edit, [], mut input, .Reject) == .Reject
+        assert !edit.paste && input.is_empty() && edit.text == "echo first"
+    }
+    let edit = Editor {}
     let invalid = std.bytes.Bytes.new()
     invalid.push_byte(255)
     assert feed(mut edit, [], mut invalid) == .Reject
     assert keys(mut edit, [], std.text.from_scalar(0x202e)) == .Reject
+}
+
+test "only a fresh unframed recovery key releases paused input, even across split markers" {
+    let tail = "late\r\n\t\x1b[A\x1b[200~\x03\x04exit\r\x1b[201~echo later\r"
+    for split in 0..tail.len() + 1 {
+        for key in ["\x03", "\x04"] {
+            let edit = Editor {}
+            let input = std.bytes.Bytes.new()
+            input.push_str("first\rsecond\r\x03\x04")
+            assert feed(mut edit, [], mut input) == .Reject
+            input.push_str(tail[..split])
+            assert feed(mut edit, [], mut input, .Paused) == .Paused
+            input.push_str(tail[split..])
+            assert feed(mut edit, [], mut input, .Paused) == .Paused
+            assert !edit.paste && input.is_empty()
+            input.push_str("${key}exit\r\x03\x04\x1b[200~")
+            let outcome = if key == "\x03" { EditAction.Resume } else { EditAction.Leave }
+            assert feed(mut edit, [], mut input, .Paused) == outcome && edit.paste
+            input.push_str("\x03\x1b[201~exit\r")
+            assert feed(mut edit, [], mut input, outcome) == outcome
+            assert edit.text == "first" && !edit.paste && input.is_empty()
+        }
+    }
 }
 
 test "highlighting follows the parser and wraps at display cell boundaries" {
@@ -79,18 +172,6 @@ test "highlighting follows the parser and wraps at display cell boundaries" {
     let plain = redraw(edit, "/long/path", 0, false, true, 8, 20, .Editing, mut previous)
     assert plain == "\r❯ abcde\r\n雪\r"
     assert previous.widths.len() == 2 && previous.row == 1
-}
-
-test "paste confirmation needs a fresh input read, including after a Tab" {
-    for suffix in ["\r", " \r", "\x1b[F\r", "\t\r"] {
-        let edit = Editor {}
-        let input = std.bytes.Bytes.new()
-        input.push_str("\x1b[200~printf hello\x1b[201~$suffix")
-        let action = feed(mut edit, [], mut input)
-        if action == .Suggest { action = feed(mut edit, [], mut input) }
-        assert action == .Editing && edit.text.starts_with("printf hello")
-        assert keys(mut edit, [], "\r") == .Submit
-    }
 }
 
 test "a margin cursor gets its own row until Enter" {

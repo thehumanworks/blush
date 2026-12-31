@@ -336,7 +336,9 @@ int32_t blush_watch(const uint8_t *store, size_t len, int32_t existing,
 // part of the burst, even if it follows the end marker in a later read.
 int32_t blush_input_queued(void) {
     struct pollfd input = {STDIN_FILENO, POLLIN, 0};
-    return TEMP_FAILURE_RETRY(poll(&input, 1, 0)) != 0;
+    int n = TEMP_FAILURE_RETRY(poll(&input, 1, 0));
+    if (n < 0 || (input.revents & (POLLERR | POLLHUP | POLLNVAL))) return -1;
+    return n;
 }
 
 // Wait for a committed-work hint, never terminal input. Block SIGINT
@@ -366,19 +368,21 @@ int32_t blush_change_wait(int32_t fd, int32_t other, uint64_t ms) {
     return changed ? changed : 4; // Only unrequested streams changed.
 }
 
-// Block SIGWINCH between testing the flag and sleeping. A pending resize
-// still polls with zero timeout so the editor can handle queued keys first.
+// Block both signals between testing their flags and sleeping. Return zero
+// on SIGINT so the editor can cancel, retaining any open paste frame.
 int32_t blush_prompt_wait(int32_t fd, int32_t retry) {
     struct pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {fd, POLLIN, 0}};
     const struct timespec delay = {.tv_nsec = 50000000}, zero = {0};
-    sigset_t winch, prior;
-    sigemptyset(&winch);
-    sigaddset(&winch, SIGWINCH);
-    if (sigprocmask(SIG_BLOCK, &winch, &prior)) return -1;
+    sigset_t block, prior;
+    sigemptyset(&block);
+    sigaddset(&block, SIGWINCH);
+    sigaddset(&block, SIGINT);
+    if (sigprocmask(SIG_BLOCK, &block, &prior)) return -1;
     sigset_t waiting = prior;
     sigdelset(&waiting, SIGWINCH);
+    sigdelset(&waiting, SIGINT);
     int result = 0;
-    while (!result) {
+    while (!result && !waiting_interrupt) {
         int n = wait_readable(fds, 2, resized ? &zero : retry ? &delay : NULL, resized ? NULL : &waiting);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) { result = -1; break; }

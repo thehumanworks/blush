@@ -8,11 +8,10 @@ priv struct Editor {
     draft_cursor: u64 = 0,
     paste: bool = false,
     discarded: bool = false,
-    pasted: bool = false,
 }
 
 @derive(Copy, Eq)
-priv enum EditAction { Editing, Submit, Cancel, Eof, Reject, RejectPaste, Suggest }
+priv enum EditAction { Editing, Submit, Cancel, Eof, RejectPaste, Pasted, Suggest, Reject, Paused, Resume, Leave }
 
 priv fn splice(mut edit: Editor, from: u64, to: u64, value: str) {
     if from == edit.text.len() {
@@ -30,7 +29,6 @@ priv fn edit_key(mut edit: Editor, history: Vec<str>, key: str) -> EditAction {
     let at = edit.cursor
     let end = edit.text.len()
     match key {
-        "\x03" => return .Cancel,
         "\x04" if end == 0 => return .Eof,
         "\x01" | "\x1b[H" | "\x1bOH" | "\x1b[1~" => edit.cursor = 0,
         "\x05" | "\x1b[F" | "\x1bOF" | "\x1b[4~" => edit.cursor = end,
@@ -65,15 +63,39 @@ priv fn edit_key(mut edit: Editor, history: Vec<str>, key: str) -> EditAction {
                 edit.cursor = edit.text.len()
             }
         }
-        "\x1b[200~" => edit.paste = true,
         _ => (),
     }
     .Editing
 }
 
-// A read can split a key, a UTF-8 scalar or a bracketed paste. Leave the
-// unfinished suffix in the input buffer and never interpret pasted controls.
-priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes) -> EditAction {
+// Count the wire bytes before removing one copied line ending. Removing
+// it in the middle of a draft could join commands on opposite sides.
+priv fn paste_text(mut edit: Editor, bytes: [u8]) -> EditAction {
+    if bytes.len() > 65_536 { return .RejectPaste }
+    let end = bytes.len()
+    if end > 0 && (bytes[end - 1] == '\r' || bytes[end - 1] == '\n') {
+        if !edit.text.is_empty() { return .RejectPaste }
+        end -= 1
+        if end > 0 && bytes[end] == '\n' && bytes[end - 1] == '\r' { end -= 1 }
+    }
+    let text = std.text.from_utf8_slice(bytes[..end]) catch { std.Malformed { .. } => return .RejectPaste }
+    if end < bytes.len() {
+        let nonblank = for c in std.text.chars(text) {
+            if !std.text.is_whitespace(c) { break true }
+        } else { false }
+        if !nonblank { return .RejectPaste }
+    }
+    if text != std.text.escape_term_hazards(text) { return .RejectPaste }
+    let at = edit.cursor
+    splice(mut edit, at, at, text)
+    .Pasted
+}
+
+// A read can split a key, a UTF-8 scalar or a bracketed paste. After a
+// paste, rejection or cancellation keep decoding the tail without editing
+// or submitting. In particular a new frame must be skipped to its end.
+priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes, pending: EditAction = .Editing) -> EditAction {
+    let action = pending
     let bytes = input.view_of()
     let n = bytes.len()
     let i: u64 = 0
@@ -88,28 +110,27 @@ priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes) ->
                 }
                 break
             }
+            if action == .Editing {
+                action = if edit.discarded { .RejectPaste } else { paste_text(mut edit, bytes[i..end]) }
+            }
             edit.paste = false
-            if edit.discarded || end - i > 65_536 { return .RejectPaste }
-            let pasted = std.text.from_utf8_slice(bytes[i..end]) catch { std.Malformed { .. } => return .RejectPaste }
-            if pasted != std.text.escape_term_hazards(pasted) { return .RejectPaste }
-            let at = edit.cursor
-            splice(mut edit, at, at, pasted)
+            edit.discarded = false
             i = end + 6
-            // Keep the guard through any intervening navigation or Tab in
-            // the same burst. Only a subsequent Enter can confirm the paste.
-            edit.pasted = true
             continue
         }
         let b = bytes[i]
-        if b == '\t' {
+        if b == '\t' && action == .Editing {
             input.consume(i + 1)
             return .Suggest
         }
         let start = i
-        if b == '\r' || b == '\n' {
-            if edit.pasted { input.clear(); return .Editing }
-            if i + 1 < n && !(b == '\r' && i + 2 == n && bytes[i + 1] == '\n') { return .Reject }
-            return .Submit
+        if (b == '\r' || b == '\n') && action == .Editing {
+            if i + 1 == n || (b == '\r' && i + 2 == n && bytes[i + 1] == '\n') {
+                // Retain the ending in case more bytes are already queued.
+                input.consume(i)
+                return .Submit
+            }
+            action = .Reject
         }
         if b == 27 {
             if i + 1 == n { break }
@@ -119,7 +140,11 @@ priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes) ->
             }
             let final = i + 2
             while final < n && bytes[final] >= 32 && bytes[final] < 64 { final += 1 }
-            if final - i > 32 { return .Reject }
+            if final - i > 32 {
+                if action == .Editing { action = .Reject }
+                i = final
+                continue
+            }
             if final == n { break }
             if bytes[final] < 64 || bytes[final] > 126 {
                 i = final
@@ -132,17 +157,29 @@ priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes) ->
             while i < n && bytes[i] >= 32 && bytes[i] != 127 { i += 1 }
             if i == n { i = std.bytes.utf8_safe_prefix_len(bytes, n) }
             if i == start { break }
-            let run = std.text.from_utf8_slice(bytes[start..i]) catch { std.Malformed { .. } => return .Reject }
-            if run != std.text.escape_term_hazards(run) { return .Reject }
+            if action != .Editing { continue }
+            let run = std.text.from_utf8_slice(bytes[start..i]) catch {
+                std.Malformed { .. } => { action = .Reject; continue }
+            }
+            if run != std.text.escape_term_hazards(run) { action = .Reject; continue }
             let at = edit.cursor
             splice(mut edit, at, at, run)
             continue
         }
-        let action = edit_key(mut edit, history, std.text.from_utf8_lossy(bytes[start..i]))
-        if action != .Editing { return action }
+        let key = std.text.from_utf8_lossy(bytes[start..i])
+        if key == "\x1b[200~" { edit.paste = true }
+        // Only a key read after the pause was shown can release it. Once
+        // chosen, resume or exit also discards the rest of the burst.
+        else if action == .Paused && key == "\x03" { action = .Resume }
+        else if action == .Paused && key == "\x04" { action = .Leave }
+        else if key == "\x03" && action is .Editing | .Pasted | .RejectPaste { action = .Cancel }
+        else if action == .Editing {
+            action = edit_key(mut edit, history, key)
+            if action == .Eof { return action }
+        }
     }
     input.consume(i)
-    .Editing
+    action
 }
 
 // The parser reports byte spans, including nested escapes and unfinished
@@ -252,6 +289,10 @@ priv fn complete_edit(mut edit: Editor, session: Session, color: bool) -> str ne
     list
 }
 
+priv fn show_pause() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Input paused.\r\nNew text ignored.\r\nUse b script FILE.\r\nCtrl-C to resume")?
+}
+
 priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str>, status: u8, color: bool, ansi: bool, mut notices: ChangeReader) -> Option<str>
     needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
     let edit = Editor {}
@@ -268,51 +309,80 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
         let cols = if size.cols == 0 { 80u64 } else { size.cols.to_u64() }
         let rows = if size.rows == 0 { 24u64 } else { size.rows.to_u64() }
         if tmux { reflow_tmux(mut previous, cols, counts_padding) }
-        let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous,
-                            badge, session.who, session.receipt is .Some(_), session.terminal_apps)
-        std.sys.Stdio.write_out(screen)?
-        match action {
-            .Submit => return .Some(move edit.text),
-            .Cancel => {
-                std.sys.Stdio.write_out("^C")?
-                return .Some("")
+        let paused = action is .Reject | .Paused | .Resume | .Leave
+        if Native.interrupted() != 0 && !paused { action = feed(mut edit, history, mut input, .Cancel) }
+        // Show an editable draft only once Enter can confirm it. A pending
+        // key still needs its final bytes even when the tty queue is empty.
+        let guarded = action is .Pasted | .RejectPaste | .Cancel | .Resume | .Leave | .Reject
+        let tail = if guarded { Native.input_queued() } else { 0 }
+        if tail < 0 { return .None }
+        let draining = tail > 0 || (guarded && action != .Reject && (edit.paste || !input.is_empty()))
+        if !draining {
+            if !paused {
+                let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous,
+                                    badge, session.who, session.receipt is .Some(_), session.terminal_apps)
+                std.sys.Stdio.write_out(screen)?
             }
-            .Reject => {
-                std.sys.Stdio.write_out("\r\nBlush discarded unsafe or multiline input. Send one line per prompt, use && or run b script FILE.")?
-                return .Some("")
-            }
-            .RejectPaste => {
-                edit.discarded = false
-                edit.paste = false
-                edit.pasted = true
-                input.clear()
-                let clear = erase_prompt(mut previous, ansi, cols)
-                std.sys.Stdio.write_out("${clear}Blush discarded unsafe or multiline input. Send one line per prompt, use && or run b script FILE.\r\n")?
-                action = .Editing
-                continue
-            }
-            .Suggest => {
-                let display = complete_edit(mut edit, session, color)
-                if !display.is_empty() {
-                    let clear = erase_prompt(mut previous, ansi, cols)
-                    std.sys.Stdio.write_out("$clear$display")?
+            match action {
+                .Submit => {
+                    // A read can end exactly at CR, LF or CRLF. Recheck the
+                    // ending with any bytes already waiting before handoff.
+                    let queued = Native.input_queued()
+                    if queued < 0 { return .None }
+                    if queued == 0 {
+                        if Native.interrupted() == 0 { return .Some(move edit.text) }
+                        action = .Cancel
+                        continue
+                    }
+                    action = .Editing
                 }
-                action = if input.is_empty() { .Editing } else { feed(mut edit, history, mut input) }
-                continue
+                .Cancel | .Resume => {
+                    std.sys.Stdio.write_out(if paused { "  ^C" } else { "^C" })?
+                    return .Some("")
+                }
+                .Reject => {
+                    // A writer can outlast an empty queue. Keep reading raw
+                    // bytes without dispatching until an explicit reset.
+                    std.sys.Stdio.write_out(erase_prompt(mut previous, ansi, cols))?
+                    show_pause()?
+                    action = .Paused
+                }
+                .Paused => (),
+                .RejectPaste => {
+                    let clear = erase_prompt(mut previous, ansi, cols)
+                    std.sys.Stdio.write_out("${clear}Paste discarded.\r\nOne line per prompt\r\nor b script FILE.\r\n")?
+                    action = .Editing
+                    continue
+                }
+                .Suggest => {
+                    let display = complete_edit(mut edit, session, color)
+                    if !display.is_empty() {
+                        let clear = erase_prompt(mut previous, ansi, cols)
+                        std.sys.Stdio.write_out("$clear$display")?
+                    }
+                    action = if input.is_empty() { .Editing } else { feed(mut edit, history, mut input) }
+                    continue
+                }
+                .Eof | .Leave => return .None,
+                .Editing | .Pasted => action = .Editing,
             }
-            .Eof => return .None,
-            .Editing => (),
         }
-        if edit.pasted && Native.input_queued() == 0 { edit.pasted = false }
         loop {
             let ready = Native.prompt_wait(notices.fd, if notices.retry { 1 } else { 0 })
             if ready < 0 { fail std.sys.io_of(std.os.EIO, "prompt") }
+            if ready == 0 { break }
+            // Resize and input can wake the same wait. Ordinary edits
+            // repaint on every read, but paused input normally stays quiet.
+            if action == .Paused && ready & 4 != 0 {
+                std.sys.Stdio.write_out("\r\n")?
+                show_pause()?
+            }
             let lost = ready & 8 != 0
             if lost { close_notices(mut notices) }
             else if ready & 2 != 0 { notices.retry = true }
             if ready & 1 != 0 && !lost {
                 if std.sys.Stdio.read_in(mut input)? == 0 { return .None }
-                action = feed(mut edit, history, mut input)
+                action = feed(mut edit, history, mut input, action)
                 break
             }
             let current = std.sys.Tty.winsize(fd)?
@@ -322,9 +392,10 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                 if !notice.is_empty() {
                     let width = if current.cols == 0 { 80u64 } else { current.cols.to_u64() }
                     if tmux { reflow_tmux(mut previous, width, counts_padding) }
-                    let clear = erase_prompt(mut previous, ansi, width)
+                    let clear = if action == .Paused { "\r\n" } else { erase_prompt(mut previous, ansi, width) }
                     let badge = if color { "$RED•$RESET" } else { "•" }
                     std.sys.Stdio.write_out("$clear$badge $notice\r\n")?
+                    if action == .Paused { show_pause()? }
                     break
                 }
             }

@@ -6,10 +6,17 @@ priv struct ScriptLine { number: u64, parsed: LineInspection }
 
 priv const SCRIPT_LIMIT: u64 = 1_048_576
 
+// A terminal can silently discard the end of a long line before we read
+// it. Check both during native preflight and at the shared stdin reader.
+priv fn check_source_input() needs { std.sys.Stdio } fails { Problem } {
+    if std.sys.Stdio.is_tty(0) { fail Problem { error: "terminal_source" } }
+}
+
 // Input is one complete source document. Do not execute an early line
 // until EOF distinguishes an exact fit from a truncated prefix.
 priv fn read_script_input(limit: u64) -> std.bytes.Bytes
     needs { std.sys.Stdio } fails { Problem, std.sys.IoError } requires limit <= SCRIPT_LIMIT {
+    check_source_input()?
     let bytes = std.bytes.Bytes.new()
     loop {
         let remaining = limit - bytes.len()

@@ -15,6 +15,7 @@ from pathlib import Path
 binary = str(Path(sys.argv[1]).resolve(strict=True))
 enable, disable = b"\x1b[?2004h", b"\x1b[?2004l"
 mark = "❯ ".encode()
+begin, end = b"\x1b[200~", b"\x1b[201~"
 
 
 def request(who, *args):
@@ -29,7 +30,7 @@ def claim_terminal():
 
 
 class Prompt:
-    def __init__(self):
+    def __init__(self, args=None):
         self.output = b""
         self.offset = 0
         self.fd, slave = os.openpty()
@@ -37,7 +38,7 @@ class Prompt:
         termios.tcsetwinsize(slave, (24, 120))
         try:
             self.child = subprocess.Popen(
-                [binary, "--native"], cwd=home, env=env, stdin=slave, stdout=slave, stderr=slave,
+                args or [binary, "--native"], cwd=home, env=env, stdin=slave, stdout=slave, stderr=slave,
                 start_new_session=True, preexec_fn=claim_terminal,
             )
         finally:
@@ -61,6 +62,10 @@ class Prompt:
         self.until(mark)
         assert os.tcgetpgrp(self.fd) == self.child.pid
         return result
+
+    def paused(self):
+        notice = self.until(b"Input paused.") + self.until(b"Ctrl-C to resume")
+        assert disable not in notice and b"b script FILE" in notice, notice
 
     def submit(self, keys):
         self.send(keys + b"\r")
@@ -130,10 +135,11 @@ with tempfile.TemporaryDirectory() as home:
         # the same write must remain editable until a separate Enter.
         term.send(b"echo az\x1b[D")
         term.until(mark + b"echo az\b")
-        term.send(b"\x1b[200~oops\nexit\x1b[201~")
-        rejection = term.until(b"discarded") + term.until(mark + b"echo az\b")
-        assert disable not in rejection, rejection
-        term.send(b"\x1b[200~bc\x1b[201~\r")
+        for body in (b"oops\nexit", b"bc\r\n", b"bc\xff"):
+            term.send(begin + body + end + b"\r")
+            rejection = term.until(b"discarded") + term.until(mark + b"echo az\b")
+            assert disable not in rejection, rejection
+        term.send(begin + b"bc" + end + b"\r")
         term.until(mark + b"echo abcz\b")
         # Only the reader's detached completion should reach this prompt.
         other = request("other", "start", "--", "true")
@@ -146,9 +152,8 @@ with tempfile.TemporaryDirectory() as home:
         # A terminal can split a single batch immediately after the paste
         # terminator. An already queued Return must not submit the draft.
         long_draft = b"echo " + b"x" * (4083 - len(b"echo "))
-        term.send(b"\x1b[200~" + long_draft + b"\x1b[201~\r")
+        term.send(begin + long_draft + end + b"\r")
         term.until(b"x" * 20)
-        time.sleep(.05)
         term.send(b"\x03")
         assert disable not in term.until(b"^C")
         term.until(disable)
@@ -175,6 +180,117 @@ with tempfile.TemporaryDirectory() as home:
         assert re.findall(rb"%(\d+) +done\b", term.output) == [str(job["id"]).encode()], term.output
         for hidden in (b"old-mail", b"wrong-inbox", b"@visitor", b"mail-secret", b"job-secret"):
             assert hidden not in term.output, term.output
+    finally:
+        term.close()
+
+# A copied line stays editable. Confirm immediately after the draft appears.
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="reader", NO_COLOR="1", TERM="xterm")
+    term = Prompt()
+    try:
+        term.prompt()
+        draft = "echo 雪 ".encode()
+        for ending in (b"\r", b"\n", b"\r\n"):
+            term.send(begin + draft + ending + end + b"\t\r")
+            assert disable not in term.until(mark + draft)
+            term.send(b"edited" + ending)
+            term.until(disable)
+            assert "雪 edited\r\n".encode() in term.prompt()
+
+        # A notice proves the editor had a chance to process the partial
+        # End key before its final byte and a coalesced Return arrive.
+        term.send(begin + b"echo guard" + end + b"\x1b[")
+        request("sender", "send", "reader", "split-key", "null")
+        term.until(b"split-key")
+        term.send(b"F\r")
+        assert disable not in term.until(mark + b"echo guard")
+        assert b"guarded\r\n" in term.submit(b"ed")
+
+        # No paste tail may reach a direct terminal program. A fresh CRLF
+        # hands over the terminal and input after handoff reaches the child.
+        reader = b"interact sh -c 'echo armed; read line; echo saw-$line'"
+        term.send(begin + reader + b"\n" + end + b"\rqueued\r")
+        term.until(mark + reader)
+        term.send(b"\r\n")
+        term.until(disable)
+        term.until(b"armed\r\n")
+        assert os.tcgetpgrp(term.fd) != term.child.pid
+        term.send(b"live\r")
+        assert b"saw-live\r\n" in term.prompt()
+
+        # Interrupt a pending builtin, then an open frame. Its remaining
+        # bytes, including a command and Return, are still paste payload.
+        term.send(b"let pending changed")
+        term.until(mark + b"let pending changed")
+        term.child.send_signal(signal.SIGINT)
+        term.until(b"^C")
+        term.prompt()
+        assert b"undefined_variable" in term.submit(b"echo $pending")
+        term.send(b"echo before" + begin + b"unfinished")
+        term.until(mark + b"echo before")
+        term.child.send_signal(signal.SIGINT)
+        request("sender", "send", "reader", "still-open", "null")
+        assert disable not in term.until(b"still-open")
+        term.send(b"touch leaked\r" + end + b"\r")
+        term.until(b"^C")
+        term.prompt()
+
+        # A Ctrl-C in the rejecting read cannot clear the pause. Send a
+        # later line after the refusal, then split a frame across a notice.
+        term.send(b"touch first\rtouch last\r\x03")
+        term.paused()
+        start = term.offset
+        termios.tcsetwinsize(term.fd, (4, 20))
+        term.paused()
+        term.send(b"touch delayed\r" + begin[:3])
+        request("sender", "send", "reader", "split-frame", "null")
+        term.until(b"split-frame")
+        term.send(begin[3:] + b"\x03\x04" + end + b"touch tail\r")
+        term.child.send_signal(signal.SIGINT)
+        request("sender", "send", "reader", "still-paused", "null")
+        term.until(b"still-paused")
+        term.paused()
+        paused = term.output[start:term.offset]
+        assert mark not in paused and disable not in paused, paused
+        term.send(b"\x03touch queued\r")
+        term.prompt()
+        assert b"ready\r\n" in term.submit(b"echo ready")
+        for name in ("first", "last", "delayed", "tail", "queued", "leaked"):
+            assert not (Path(home) / name).exists(), name
+    finally:
+        term.close()
+
+# A private prompt has no live notices. On Ctrl-D the enclosing shell
+# must read only the line sent after it reports that it is ready.
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="reader", NO_COLOR="1", TERM="xterm")
+    parent = '"$1" --private --native && echo outer-ready && read line && echo saw-$line'
+    term = Prompt(["sh", "-c", parent, "outer", binary])
+    try:
+        term.prompt()
+        term.send(b"\xfftouch unsafe\r")
+        term.paused()
+        term.send(b"touch late\r\x03")
+        term.prompt()
+        assert b"resumed\r\n" in term.submit(b"echo resumed")
+        assert not (Path(home) / "unsafe").exists() and not (Path(home) / "late").exists()
+        term.send(b"echo a\recho b\r")
+        term.paused()
+        # Queue the tail before Blush can exit. Allow a short write so
+        # a smaller PTY cannot block on a stopped foreground group.
+        os.killpg(term.child.pid, signal.SIGSTOP)
+        try:
+            assert os.WIFSTOPPED(os.waitpid(term.child.pid, os.WUNTRACED)[1])
+            os.set_blocking(term.fd, False)
+            assert os.write(term.fd, b"\x04" + b"queued\n" * 600) > 1
+        finally:
+            os.set_blocking(term.fd, True)
+            os.killpg(term.child.pid, signal.SIGCONT)
+        term.until(b"outer-ready\r\n")
+        assert termios.tcgetattr(term.fd) == term.modes
+        term.send(b"fresh\r")
+        term.until(b"saw-fresh\r\n")
+        assert term.child.wait(timeout=5) == 0
     finally:
         term.close()
 

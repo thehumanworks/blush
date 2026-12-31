@@ -307,13 +307,6 @@ with tempfile.TemporaryDirectory() as home:
         os.write(tty.fd, b"\x1b[200~touch bad\nexit\x1b[201~")
         tty.until(b"discarded")
         tty.until(mark)
-        # A redraw can reach us before the editor has checked for a queued
-        # Return from the paste. Cancel this draft and wait for a new editor
-        # before sending the unrelated background command.
-        os.write(tty.fd, b"\x03")
-        assert disable not in tty.until(b"^C")
-        tty.until(disable)
-        tty.prompt()
         tty.command(b"sleep 8 & %nap")
         assert b"unterminated_single_quote" in tty.command(b"cancel '%na\t")
         assert b"wait_timeout" in tty.command(b"let --any %next 50 %nap")

@@ -53,7 +53,8 @@ task tests.1 err | tail -n 20
 **Recording is on by default.** Ordinary foreground jobs and pipelines
 save arguments and output in plaintext. Look for the
 job number and exit code in the next prompt, for example `%41` and `[23]`.
-The prompt shortens on narrow screens. Use `jobs` to find older receipts.
+The prompt shortens on narrow screens. Job numbers can skip as other
+events enter the same log. Use `jobs` to find older receipts.
 Remember an error but lost the job number? Try [`search 'failed'`](#find-a-diagnostic-by-text).
 To look up a public source or inspect a local preview, use [`help web`](#keep-a-web-preview).
 Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
@@ -617,7 +618,7 @@ codes, expand tabs or change line breaks. See the [viewer comparison](docs/bench
 | `./blush -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the native editor. Append `&` for background work. |
 | `./blush --json parse LINE` | Inspect arguments, UTF-8 byte spans, diagnostics and completion position without opening state or executing anything. |
 | `./blush script FILE [ARG...]` | Parse the whole UTF-8 file first, then run one line at a time. Stop at the first foreground failure. |
-| `./blush script - [ARG...]` | Send trusted script source on stdin. Close the writer to start execution. |
+| `./blush script - [ARG...]` | Pipe in trusted source or redirect from a file. Close the writer to start execution. |
 | `./blush --private run -- PROGRAM` | Run in the foreground without creating or accessing Blush state. |
 | `./blush --json --id tests --timeout-ms 30000 start -- make test` | Submit a retryable request with a 30-second execution deadline. |
 
@@ -696,10 +697,26 @@ compile failed at src/app.c:17
 acknowledge mail. Use `home` to catch up after a gap or a lost notification
 watch. Private prompts skip workspace notifications.
 
-Bracketed paste accepts one line up to 64 KiB. A queued Return is ignored.
-Press Enter separately to submit. Rejected multiline pastes leave your
-draft intact. This protection depends on terminal support for bracketed
-paste. `TERM=dumb` disables that protocol.
+With bracketed paste, copy a single command to an empty prompt. A final
+LF, CR or CRLF is fine. Wait for the editable draft and press Enter to
+submit it. Blush ignores Return queued with the paste. You can insert a
+fragment into an existing draft if it has no line ending. Multiline input,
+controls and pastes over 64 KiB including the ending leave the draft intact.
+
+**Driving a terminal from an agent?** Use one writer. Send one line
+and wait for the next prompt or `Input paused.` If Blush detects raw
+multiline or unsafe input it pauses. Ordinary text and Return cannot
+resume it. Finish the pending write, send Ctrl-C (byte `03`) alone and
+wait for a fresh prompt. Ctrl-D (byte `04`) exits instead. These keys
+are inert inside a paste frame. `TERM=dumb` disables bracketed paste.
+
+A raw terminal stream has no message boundaries. The first line can
+already have run if more bytes arrived after submission. A literal
+Ctrl-C arriving later can look like a deliberate reset. Check jobs and
+effects before retrying. For multiple commands use `b script FILE` at
+the prompt or [pipe a whole script](#send-a-script-from-an-agent) to
+`blush script -` from the calling process. A script has its own directory
+and bindings. Use the prompt directly to keep those changes.
 
 ## Pass arguments without building command strings
 
@@ -772,6 +789,12 @@ A script has no single retry key. Running the whole file again can
 repeat earlier effects.
 
 ## Send a script from an agent
+
+Use a file or pipe for source. On `main`, `script -` and `batch NAME -`
+refuse terminal stdin with `terminal_source` before reading a byte.
+Terminal line editing can silently truncate a long line before a program
+reads it. At the native prompt, run `b script FILE` or `batch NAME FILE`.
+From Bash, a here-document or a pipe works too.
 
 An executor with only argv and stdin can submit several checks in one
 request. Keep the source fixed and pass data as separate arguments.

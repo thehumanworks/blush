@@ -259,6 +259,7 @@ jobs
 wait %tests
 %tests.err | tail -n 10</code></pre>
       <p>Tab completes commands, paths, local task keys and job references. Use the arrow keys to edit or revisit up to 100 in-memory entries. Ctrl-C interrupts a foreground command. Ctrl-D on an empty line or <code>exit</code> leaves the prompt. Background jobs continue.</p>
+      <p>Paste one command at an empty prompt, even with its final newline. When the editable draft appears, press Enter to run it. This requires bracketed paste. For raw terminal automation use one writer. Send one line and wait for the next prompt or <code>Input paused.</code> On pause, finish the write, send Ctrl-C alone and wait for a fresh prompt. Check for earlier effects before retrying. A write can arrive in pieces. For multiple lines, use <code>b script FILE</code> in a separate script session.</p>
 
       <h3 id="pipes">Pipes and conditions</h3>
       <p>A pipeline connects up to 32 programs with byte pipes. Blush saves the last stage’s stdout and the combined stderr. The rightmost failure determines the status, ignoring an upstream SIGPIPE from an early reader. Foreground SIGINT takes priority.</p>
@@ -438,7 +439,7 @@ END</code></pre>
       <p>The timeout in milliseconds covers the entire list of up to 20 jobs. The first ready argument wins ties. Exclude up to 20 IDs, all drawn from the candidate list. Keep declarations on their own lines. Check <code>./blush --json describe let</code> for the <code>--any</code> option.</p>
 
       <h3 id="stdin">Send a script over stdin</h3>
-      <p>Use <code>script FILE</code> or pass UTF-8 source to <code>script -</code> and close the writer. Blush checks the entire script, up to 1 MiB, before running any line. With stdin source, children receive EOF unless given another input.</p>
+      <p>Use <code>b script FILE</code> at the prompt. From Bash or an agent, pipe UTF-8 source to <code>blush script -</code> and close the writer. Both <code>script -</code> and <code>batch NAME -</code> reject terminal input because long lines can be cut short. Blush checks the entire script, up to 1 MiB, before running any line. With stdin source, children receive EOF unless given another input.</p>
       <p>Before sending source to an unfamiliar version, check <code>./blush --json describe script</code> for <code>"-"</code> in <code>arguments[0].hints</code>. Older versions treat the dash as a filename. Use <code>./-</code> to select that file explicitly.</p>
       <pre><code>./blush --json --script-errors script - 'two words' &lt;&lt;'END'
 let title $1

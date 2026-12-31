@@ -83,7 +83,7 @@ Blush  •  a shell for coding agents
   blush help refs                           read, filter and share saved streams
   blush complete [--local] LINE             ask for native editor Tab suggestions
   blush parse LINE [ARG...]                 inspect syntax without execution
-  blush script FILE [ARG...]                preflight a file or use - for stdin
+  blush script FILE [ARG...]                preflight a file or use - for non-terminal stdin
     make test & %tests                      name a job in a script or native prompt
     make test & %tests --id ci42.tests      retry one launch by key
     let --id %tests ci42.tests              recover it in a new script or prompt
@@ -263,7 +263,8 @@ priv fn guidance(error: str) -> str {
         "batch_conflict" => "This name already identifies a different batch. Check the working directory, item order, keys, arguments, limit and timeout. Inspect with batch NAME.",
         "invalid_batch" => "Supply a JSON array of objects with exactly key and argv. Each argv must be an array of strings.",
         "batch_too_large" => "Keep the entire plan within 262144 bytes.",
-        "batch_input" => "Pass a regular plan file or - for stdin.",
+        "batch_input" => "Pass a regular plan file or pipe a plan to batch NAME -.",
+        "terminal_source" => "A terminal can truncate source. In Blush use b script FILE or batch NAME FILE. From Bash or an agent pipe the document to blush script - or blush batch NAME -.",
         "batch_size" => "Use between 1 and 128 items.",
         "batch_limit" => "Use --jobs 1 through --jobs 4.",
         "duplicate_batch_item" => "Each item needs a distinct key within this batch.",
@@ -503,7 +504,7 @@ priv fn cli(move args: Vec<str>) -> u8
         }
         let line = move parsed.line
         if line.stages.is_empty() { return 0 }
-        check_path_output(line, opts)?
+        check_terminal_io(line, opts)?
         if cli_entry(line) {
             let session = Session { home: "", who: "", cwd: current_directory(), interactive: false, locals: empty_bindings() }
             return execute_line(mut session, opts, line)?

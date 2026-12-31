@@ -120,10 +120,17 @@ priv fn variable_word(word: WordSpan) -> bool {
     false
 }
 
-// A supervised filter sees a pipe even when the shell echoes its bytes
-// to a terminal. Check the actual destination before any earlier effect.
-priv fn check_path_output(line: CommandLine, opts: Options) needs { std.sys.Stdio } fails { Problem } {
-    if opts.json || line.background || !line.files.output.is_empty() || line.stages.is_empty() { return }
+priv fn check_terminal_io(line: CommandLine, opts: Options, source_on_stdin: bool = false)
+    needs { std.sys.Stdio } fails { Problem } {
+    if line.stages.is_empty() { return }
+    let first = line.stages[0]
+    if !line.words[0][0].quoted && first[0] == "batch" && first.len() > 2 && first[first.len() - 1] == "-" {
+        if source_on_stdin { fail Problem { error: "batch_input" } }
+        check_source_input()?
+    }
+    // A supervised filter sees a pipe even when the shell echoes its bytes
+    // to a terminal. Check the actual destination before any earlier effect.
+    if opts.json || line.background || !line.files.output.is_empty() { return }
     let last = line.stages.len() - 1
     let stage = line.stages[last]
     if stage.len() == 2 && stage[0] == "records" && stage[1] == "paths0" &&
@@ -138,7 +145,7 @@ priv fn check_script_mode(line: CommandLine, defaults: Options, source_on_stdin:
     if line.stages.is_empty() { return }
     if cli_entry(line) { return check_transport(cli_arguments(line)?, defaults, source_on_stdin)? }
     let opts = line_options(defaults, line)
-    check_path_output(line, opts)?
+    check_terminal_io(line, opts, source_on_stdin)?
     if opts.ephemeral && line.background { fail Problem { error: "private_background" } }
     let head = line.words[0][0]
     if head.quoted { return }
@@ -153,8 +160,6 @@ priv fn check_script_mode(line: CommandLine, defaults: Options, source_on_stdin:
             fail Problem { error: "job_options_only" }
         }
     }
-    if source_on_stdin && name == "batch" && line.stages[0].len() > 2 &&
-        line.stages[0][line.stages[0].len() - 1] == "-" { fail Problem { error: "batch_input" } }
     if guest_command(line.stages[0]) {
         check_guest(opts, line.stages[0])?
         return

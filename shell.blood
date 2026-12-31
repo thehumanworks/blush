@@ -218,10 +218,11 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         status = try {
             session.locals.remaining = EXPANSION_LIMIT
             let parsed = parse_bound(line, mut session.locals)?
+            if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
             if !parsed.line.stages.is_empty() && parsed.line.stages[0][0] == "exit" &&
                 !parsed.line.words[0][0].quoted { return status }
             if !parsed.following.is_empty() { check_modes(parsed, opts, false)? }
-            else { check_path_output(parsed.line, opts)? }
+            else { check_terminal_io(parsed.line, opts)? }
             if direct_terminal(parsed, session.terminal_apps) {
                 if opts.timeout != 0 { fail Problem { error: "terminal_options" } }
                 std.sys.Stdio.eprintln(if opts.ephemeral { "  terminal · unsaved" }
