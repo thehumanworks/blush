@@ -21,8 +21,9 @@ test "a complete row view requires a successful final job and the entire bounded
             stages: [], stdout_bytes: size, stderr_bytes: 0,
         }
         let job = Job { id: 1, owner: "a", key: "", plan, phase, outcome: .Some(move result) }
-        let expected = phase == .Done && success && finished && !redirected && state == "eof" && size <= ROW_BYTES
-        (row_state(job, state) == "complete") == expected
+        let completed = phase == .Done && success && finished
+        let expected = completed && !redirected && state == "eof" && size <= ROW_BYTES
+        (exit_status(job) == 0) == completed && (row_state(job, state) == "complete") == expected
     }
 }
 

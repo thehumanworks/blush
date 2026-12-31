@@ -34,7 +34,7 @@ priv fn row_state(job: Job, state: str) -> str {
     if job.phase == .Unknown { return "unknown" }
     if !terminal(job.phase) { return "live" }
     let .Some(result) = job.outcome else { return "failed" }
-    if job.phase != .Done || result.reason != "finished" || result.code != 0 { return "failed" }
+    if exit_status(job) != 0 { return "failed" }
     if !job.plan.files.output.is_empty() { return "redirected" }
     if state != "eof" { return state.clone() }
     if result.stdout_bytes > ROW_BYTES { return "too_large" }

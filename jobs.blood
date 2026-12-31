@@ -41,6 +41,16 @@ priv struct JobSummary {
     id: u64, owner: str, program: str, phase: Phase, code: Option<u8>, reason: Option<str>,
 }
 
+// Foreground commands, wait and row selection share one success rule.
+// Background admission and inspection acknowledge the request independently.
+priv fn exit_status(job: Job) -> u8 {
+    if job.phase == .Cancelled { return 130 }
+    if job.phase == .Done && job.outcome is .Some(result) {
+        if result.code != 0 || result.reason == "finished" { return result.code }
+    }
+    125
+}
+
 priv fn summary(job: Job) -> JobSummary {
     let code: Option<u8> = match job.outcome {
         .Some(result) => .Some(result.code),

@@ -156,6 +156,15 @@ The [process test](../tests/query_races.py) takes the store lock while a
 foreground child runs, checks that the three other locks remain held,
 then kills the supervisor and verifies a single launch after a keyed retry.
 
+For foreground execution and `wait`, a cancelled job returns 130. A
+`Done` job preserves any recorded nonzero code. Zero requires both
+`Done` and a recorded zero with the reason `finished`. All other
+combinations return 125. The row reader uses the same success rule.
+The [status test](../runner_tests.blood)
+checks all six phases with no outcome and with each possible exit code.
+Successful background admission and inspection acknowledge the request
+independently of the job's eventual status.
+
 ## Job queries
 
 In `jobs | records each`, the dashboard supplies input and the first

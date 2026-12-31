@@ -1,10 +1,5 @@
 namespace blush
 
-priv fn exit_status(job: Job) -> u8 {
-    if job.outcome is .Some(result) { return result.code }
-    match job.phase { .Cancelled => 130, .Unknown => 125, _ => 0 }
-}
-
 priv fn check_stages(stages: Vec<Vec<str>>) fails { Problem } {
     if stages.is_empty() || stages.len() > MAX_STAGES { fail Problem { error: "invalid_pipeline" } }
     for stage in stages {

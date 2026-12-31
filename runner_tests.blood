@@ -144,9 +144,24 @@ test "stage attribution preserves the native status rule across generated pipeli
     }
 }
 
-test "a missing outcome never identifies a stage" {
+test "foreground success requires a finished job with a recorded zero exit code" {
     let phases: Vec<Phase> = [.Queued, .Running, .Cancelling, .Cancelled, .Unknown, .Done]
     for phase in phases {
         assert report_failure_stage(phase, 1, .None) is .None
+        let plan = Invocation { stages: [["check"]], cwd: "/", source: .None, timeout_ms: 0, background: false }
+        let job = Job { id: 1, key: "", owner: "agent", plan, phase, outcome: .None }
+        let fallback = if phase == .Cancelled { 130u8 } else { 125u8 }
+        assert exit_status(job) == fallback
+        for reason in ["timeout", "io_error", "unrecognized"] {
+            job.outcome = .Some(Outcome { reason: reason.clone(), code: 0, stages: [],
+                                          stdout_bytes: 0, stderr_bytes: 0 })
+            assert exit_status(job) == fallback
+        }
+        for raw in 0..256u64 {
+            let code = raw.to_u8()
+            job.outcome = .Some(Outcome { reason: "finished", code, stages: [stage_result(raw.to_i32())],
+                                          stdout_bytes: 0, stderr_bytes: 0 })
+            assert exit_status(job) == (if phase == .Done { code } else { fallback })
+        }
     }
 }
