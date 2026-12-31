@@ -18,8 +18,8 @@ import termios
 import time
 
 
-def receive(fd, needle):
-    data = bytearray()
+def receive(fd, needle, prefix=b""):
+    data = bytearray(prefix)
     deadline = time.monotonic() + 8
     while needle not in data:
         if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
@@ -50,8 +50,8 @@ def run(argv, env, marker, command, result, lines):
             start = time.perf_counter_ns()
             os.write(fd, command + b"\r")
             data = receive(fd, result)
-            if marker not in data.split(result, 1)[1]:
-                receive(fd, marker)
+            # A PTY read may contain only the beginning of the prompt.
+            receive(fd, marker, data.split(result, 1)[1])
             rounds.append(time.perf_counter_ns() - start)
         rss = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)]))
         os.write(fd, b"exit\r")
@@ -97,20 +97,21 @@ def main():
     bash = shutil.which("bash")
     if not bash:
         parser.error("bash is required")
-    mark = "@bench ~ ❯ ".encode()
+    managed = "bash @bench ~ ❯ ".encode()
+    native = "native·rec @bench ~ ❯ ".encode()
     if args.workload == "builtin":
         command, result = b"printf 'round%d\\n' 42", b"round42\r\n"
         controls = {
             "bash": ([bash, "--noprofile", "--norc", "-i"], b"ready> ", command),
-            "blush": ([binary, "bash"], mark, command),
+            "blush": ([binary, "bash"], managed, command),
         }
     else:
         command = args.workload.encode()
         result = ("  @bench  ·  you\r\n" if command == b"peers" else
-                  "  probe  %1  done  @bench  true\r\n").encode()
+                  "  probe  %1  done 0  @bench  true\r\n").encode()
         controls = {
-            "bash_bridge": ([binary, "bash"], mark, b"b " + command),
-            "native": ([binary, "--native"], mark, command),
+            "bash_bridge": ([binary, "bash"], managed, b"b " + command),
+            "native": ([binary, "--native"], native, command),
         }
     output = {"platform": platform.platform(), "bash": subprocess.check_output(
         [bash, "--version"], text=True).splitlines()[0],

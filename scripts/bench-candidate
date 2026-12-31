@@ -18,6 +18,10 @@ else
 fi
 python3 scripts/bench "$binary" >/dev/null
 python3 scripts/bench "$binary" --redraw-only --samples 500 --warmup 20 >/dev/null
+# A prompt repaint must never stand in for a verified response.
+for workload in builtin peers tasks; do
+    python3 scripts/bench-session "$binary" --workload "$workload" --sessions 1 --lines 1 >/dev/null
+done
 python3 scripts/bench-rows "$binary"
 python3 scripts/bench-git-status "$binary"
 ./scripts/with-source python3 "$PWD/scripts/bench-history" --jobs 1000 "$binary"

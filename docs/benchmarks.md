@@ -35,6 +35,11 @@ on macOS. History memory measurements use KiB on both platforms.
 ./scripts/bench-session ./blush --sessions 40 --lines 20 > session.json
 ```
 
+The archive checks exercise all three workloads with one measured session
+per shell and one measured line. They require the expected output and next
+prompt. For `tasks`, this includes the completed job’s `done 0` status.
+Use larger samples for timings.
+
 The [session benchmark](../scripts/bench-session) pairs `blush bash`
 with the Bash on PATH using `--noprofile --norc -i`. It alternates
 order, discards two warmup pairs and starts each in a fresh home. Startup
