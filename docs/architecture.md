@@ -48,6 +48,14 @@ The Bash functions call Blush through its absolute path, which may point
 to a newer binary after an upgrade. Scripts supplied explicitly to
 `blush bash` receive their original argument bytes and Bash startup rules.
 
+The joined session passes a fixed `b` function in Bash's exported-function
+format. This also works through a non-shell agent launching a new Bash for
+each tool call. It reserves the name `b` in those Bash sessions. Profiles
+can override it, and some programs filter functions from the environment.
+The absolute `BLUSH` variable supports a direct argv call in either case.
+Blush leaves `PATH`, `SHELL`, `BASH_ENV` and shell profiles alone.
+Standalone `blush bash -c` and script calls preserve the caller's functions.
+
 Each join holds a [process-owned read lock](https://man7.org/linux/man-pages/man2/fcntl_locking.2.html)
 on an empty file under `peers-v1`. The label is hex encoded for case-folding
 volumes. A lock survives exec and ends when the process exits, even if

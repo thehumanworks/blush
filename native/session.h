@@ -125,7 +125,14 @@ int32_t blush_replace(const uint8_t *words, size_t len, uint64_t argc, const uin
     for (size_t i = 0; i < argc; i++)
         if (!(argv[i] = word(&words, end))) goto done;
     if (words != end || !*argv[0]) goto done;
+    // A joined agent often starts its own noninteractive Bash for each
+    // tool call. Use Bash's exported function format, even if exec goes
+    // through a non-shell process. All values cross as data, never as
+    // source. Programs that filter functions can exec BLUSH directly.
+    static const char binding[] =
+        "() { if (( $# )); then \"$BLUSH\" \"$@\"; else \"$BLUSH\" home; fi; }";
     if (setenv("BLUSH", binary, 1) ||
+        (*who && setenv("BASH_FUNC_b%%", binding, 1)) ||
         (*home && setenv("BLUSH_HOME", home, 1)) ||
         (*who && setenv("BLUSH_AS", who, 1))) goto failed;
     if (size) {

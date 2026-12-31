@@ -148,10 +148,31 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert rejected.returncode == 126 and not (root / "ran").exists(), rejected
     raw = run(binary, "join", "review", "--", "bash", "-c", 'printf "%s" "$1"', "example", b"\xfe")
     assert raw.returncode == 0 and raw.stdout == b"\xfe", raw
+    # A non-shell agent starts a new Bash per request. A login profile
+    # may reset PATH and another parent may have exported its own b.
+    tool = root / "tools $(touch ran) '"
+    tool.mkdir()
+    saved = tool / "blush"
+    shutil.copy2(binary, saved)
+    child = run(saved, "join", "review", "--", sys.executable, "-c",
+                'import subprocess; subprocess.run(["bash", "-c", "PATH=/missing; b --json peers"], check=True)',
+                env={**environment, "BASH_FUNC_b%%": "() { echo wrong; }"})
+    assert not child.stderr and child.returncode == 0 and not (root / "ran").exists(), child
+    assert json.loads(child.stdout) == {"identity": "review", "peers": ["review"]}, child
+    # Tools which discard exported functions can still call the binary.
+    child = run(saved, "join", "review", "--", "bash", "-c",
+                'unset -f b; PATH=/missing; "$BLUSH" --json peers')
+    assert json.loads(child.stdout)["identity"] == "review" and not child.stderr, child
+    # An explicit standalone Bash script retains its own exported
+    # functions. Bash verbose mode would reveal any extra imports.
+    same("-vc", "exit 27")
+    child = run(saved, "bash", "-c", "b", env={**environment, "BASH_FUNC_b%%": "() { echo original; }"})
+    assert child.stdout == b"original\n" and not child.stderr, child
     with session() as sh:
         intro = sh.until()
         assert b"b task" in intro and b"@ada ~ " in intro and b"\x1b[38;" not in intro, intro
         assert os.tcgetpgrp(sh.fd) == sh.pid
+        assert b'"identity":"ada"' in sh.command("bash -c 'b --json peers'")
         assert b"unrelated-session" not in sh.command("history")
         sh.command("source ./env.sh; f() { printf 'from function %s\\n' \"$ACTUAL\"; }")
         sh.command("a=('a b' c)")
@@ -251,6 +272,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         assert b"@checker cell/checker" in right.until()
         assert b"@checker" not in left.command("b peers")
         assert b"@checker" in left.command("b team peers")
+        assert b"@checker" in left.command("bash -c 'b team peers'")
         assert b"checker" in left.command("b cell show chec\t")
         assert b"queued" in left.command("b task first -- bash -c 'echo cell-test >&2; exit 17'")
         assert b"exit 17" in left.command("b task fir\twait")

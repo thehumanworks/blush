@@ -147,7 +147,7 @@
     "schema_version": 1,
     "name": "join",
     "kind": "cli",
-    "summary": "Start a Bash session or an existing agent as NAME. The child inherits BLUSH_AS, a resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
+    "summary": "Start a Bash session or an existing agent as NAME. Bash tools inherit the b function. The child receives BLUSH_AS, the resolved BLUSH_HOME and the absolute BLUSH executable. Names route mail in a trusted home.",
     "options": [],
     "arguments": [
       {
@@ -204,7 +204,7 @@
     ],
     "arguments_with_option": [],
     "input": "Terminal, stdin, script or arguments for Bash. Use blush bash -c 'COMMAND' for Bash syntax.",
-    "output": "Bash stdout, stderr and status. Use the BLUSH executable variable for explicit durable commands in scripts.",
+    "output": "Bash stdout, stderr and status. In a joined session use b for durable commands. Standalone scripts can invoke the absolute BLUSH executable.",
     "effects": [
       "replace the calling process",
       "execute Bash input"

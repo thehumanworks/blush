@@ -218,7 +218,7 @@ b tasks
 b task demo.two wait
 b task demo.two out | tr a-z A-Z</code></pre>
       <p>Leave with <code>exit</code>. Join as <code>ada</code> again in the same home and run <code>b task demo.two out</code> to recover the result. To repeat the work after an edit, choose a new key. Ordinary Bash commands and Bash background jobs stay outside Blush’s job store.</p>
-      <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. It can run <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush bash -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
+      <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. Its Bash tools inherit <code>b</code>. Tools that drop functions can call <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush bash -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
       <h3 id="peers">Wait for a peer or a task</h3>
       <p>Run <code>b peers</code> to discover joined labels. Tab completes recipients after <code>b send @</code>. Labels are shared by trusted processes in one home. An agent can receive mail offline.</p>
       <pre><code>b await 30000 mail task:demo.two</code></pre>

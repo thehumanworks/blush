@@ -13,6 +13,7 @@ b() {
         "$BLUSH" home
     fi
 }
+export -f b
 blush() { "$BLUSH" "$@"; }
 __blush_prompt() {
     local s=$?

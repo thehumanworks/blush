@@ -69,8 +69,9 @@ b cell enter build -- codex
 
 An explicit program takes the terminal directly. It inherits an absolute
 `BLUSH` path, `BLUSH_AS`, `BLUSH_CELL`, `BLUSH_CELL_ROOT`, its own
-`BLUSH_HOME` and the shared `BLUSH_TEAM_HOME`. It can run
-`"$BLUSH" --json tasks` and `"$BLUSH" --json team inbox` from any directory.
+`BLUSH_HOME` and the shared `BLUSH_TEAM_HOME`. Its Bash calls can use
+`b --json tasks` and `b --json team inbox` from any directory. A tool
+that drops exported functions can call `"$BLUSH" --json team inbox`.
 A command tool with a PTY can run `"$BLUSH"` to open the interactive
 shell and send subsequent input there. Keep that tool session open while
 its workers are needed. Some sandboxes terminate all remaining processes

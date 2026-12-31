@@ -68,6 +68,7 @@ Options before the command
   --private         foreground only, keep no record
 
 In Bash, try b task tests -- make test, b task tests wait and b task tests err.
+Joined Bash tools inherit b. If functions are filtered, use "$$BLUSH" tasks.
 Ordinary Bash commands are unrecorded. Use b --json run -- PROGRAM for a receipt.
 In the native editor or with -c, %41 inspects job 41. Pipe out.ref (%41.out)
 or err.ref (%41.err) to a command or directly to @lin.

@@ -61,9 +61,11 @@ run `b task check.1 -- bash -o pipefail -c 'make test | tail'`.
 An existing agent can join without an interactive prompt. For example,
 `./blush join lin -- codex` replaces the launcher with the installed program.
 It inherits the terminal, exported environment, `BLUSH_AS`, the resolved
-`BLUSH_HOME` and the absolute path `BLUSH`. A child can run
-`"$BLUSH" --json tasks` even outside the installation directory. The `b`
-and `blush` functions live only in the interactive Bash session.
+`BLUSH_HOME` and the absolute path `BLUSH`. When the agent opens a new
+Bash for a tool call it can still use `b --json tasks`. Blush exports
+`b` to child Bash processes. Other shells and tools that filter functions
+can run `"$BLUSH" --json tasks` from any directory. Only the interactive
+prompt defines the longer `blush` function.
 
 Run `b peers` to find live labels and press Tab after `b send @` to
 complete one. A label can have several terminals. Joining a program
