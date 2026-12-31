@@ -59,6 +59,46 @@ priv fn stage_result(code: i32) -> Stage {
     Stage { kind: "exit", value: code }
 }
 
+// The rightmost failure sets the status. An upstream SIGPIPE is normal
+// for a short reader, but a final SIGPIPE still counts.
+priv fn finished_status(stages: Vec<Stage>) -> (u8, Option<u64>) {
+    let status: u8 = 0
+    let selected: Option<u64> = .None
+    for i in 0..stages.len() {
+        let stage = stages[i]
+        if stage.kind == "exit" && stage.value >= 0 && stage.value <= 255 {
+            if stage.value == 0 { continue }
+            status = stage.value.to_u8()
+        } else if stage.kind == "signal" && stage.value > 0 && stage.value <= 127 {
+            if stage.value == 13 && i + 1 < stages.len() { continue }
+            status = (128 + stage.value).to_u8()
+        } else { return (0, .None) }
+        selected = .Some(i + 1)
+    }
+    (status, selected)
+}
+
+priv fn failure_stage(outcome: Outcome) -> Option<u64> {
+    if outcome.code == 0 { return .None }
+    if outcome.reason == "finished" {
+        let (code, selected) = finished_status(outcome.stages)
+        return if code == outcome.code { selected } else { .None }
+    }
+    // A supervisor failure can leave cleanup signals in the stage list.
+    // Attribute only the event that explains the recorded reason.
+    let interrupted: Option<u64> = .None
+    for i in 0..outcome.stages.len() {
+        let stage = outcome.stages[i]
+        if outcome.reason == "launch_error" && outcome.code == 127 && stage.kind == "launch_error" {
+            return .Some(i + 1)
+        }
+        if outcome.reason == "interrupted" && outcome.code == 130 && stage.kind == "signal" && stage.value == 2 {
+            interrupted = .Some(i + 1)
+        }
+    }
+    interrupted
+}
+
 priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit: bool) -> Outcome needs { Native } {
     let data = std.bytes.Bytes.new()
     for field in [plan.cwd.clone(), source.clone(), dir.clone(), plan.files.input.clone(),
@@ -82,15 +122,8 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
     let rc = Native.pipeline(data.view_of(), sizes, mut codes.view_of_mut(), mut totals.view_of_mut(),
                              plan.timeout_ms, STREAM_LIMIT, mode)
     let stages: Vec<Stage> = []
-    let status: u8 = 0
-    for code in codes {
-        stages.push(stage_result(code))
-        // Rightmost failure wins. An upstream SIGPIPE is normal for a short reader.
-        if code > 0 && code != 269 {
-            status = if code >= 256 { (code - 128).to_u8() } else { code.to_u8() }
-        }
-    }
-    if !codes.is_empty() && codes[codes.len() - 1] == 269 { status = 141 }
+    for code in codes { stages.push(stage_result(code)) }
+    let (status, _) = finished_status(stages)
     let reason = match rc {
         // A later stage may trap Ctrl-C and exit 1. Do not run a recovery
         // branch if any foreground stage was actually killed by SIGINT.

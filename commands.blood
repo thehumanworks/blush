@@ -17,7 +17,7 @@ priv fn check_stages(stages: Vec<Vec<str>>) fails { Problem } {
     }
 }
 
-priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>, files: Redirects, background: bool) -> u8
+priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>, files: Redirects, background: bool) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     check_stages(stages)?
@@ -32,9 +32,11 @@ priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, sourc
         else if setup_failed(result.reason) {
             std.sys.Stdio.eprintln(launch_message(plan, result))
         }
+        if opts.script_errors { session.failure.stage = failure_stage(result) }
         return result.code
     }
     let (job, guard) = submit(session.home, session.who, opts.key, plan)?
+    if opts.script_errors { session.failure.job = .Some(job.id) }
     let .Some(dispatch_lock) = move guard else {
         if !background && !terminal(job.phase) { job = wait_job(session.home, job.id)? }
         emit_report(session.home, job, true, opts.json)?
@@ -65,6 +67,7 @@ priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, sourc
             std.sys.Stdio.eprintln("%${job.id}  ${result.reason}")
         }
     }
+    if opts.script_errors && job.outcome is .Some(outcome) { session.failure.stage = failure_stage(outcome) }
     exit_status(job)
 }
 
@@ -190,7 +193,12 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
                 _ => cancel_job(home, id)?,
             }
             emit_report(session.home, job, false, opts.json)?
-            return if args[0] == "wait" { exit_status(job) } else { 0 }
+            if args[0] != "wait" { return 0 }
+            if opts.script_errors {
+                session.failure.job = .Some(id)
+                if job.outcome is .Some(outcome) { session.failure.stage = failure_stage(outcome) }
+            }
+            return exit_status(job)
         }
         "stderr" if args.len() == 3 => {
             show_stage_error(session, args, opts.json)?

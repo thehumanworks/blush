@@ -8,7 +8,7 @@ lets a second shell inspect, read or send a result without launching it again.
 
 | Concern | Entry points | Check |
 | --- | --- | --- |
-| Scripts and builtins | [main](../main.blood), [shell](../shell.blood), [commands](../commands.blood) | [shell tests](../tests/shell.py) |
+| Scripts and builtins | [main](../main.blood), [script](../script.blood), [shell](../shell.blood), [commands](../commands.blood) | [script errors](../tests/script_errors.py), [shell tests](../tests/shell.py) |
 | Local arguments and control flow | [bindings](../bindings.blood), [conditions](../conditionals.blood), [redirects](../redirect.blood) | [argument tests](../tests/bindings.py), [file tests](../tests/redirection.py), [chains](../tests/conditionals.py) |
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
@@ -84,6 +84,23 @@ A worker may disappear just before or just after an external effect. These
 histories look identical to a recovering shell. Replaying the request could
 repeat a file write or a deployment. A new launch needs a new intent.
 Slot counts apply to supervised jobs. Orphaned children are outside that guarantee.
+
+## Locating a script failure
+
+Script compilation numbers physical lines before removing comments, blanks
+and bindings. The compiled step keeps the line number with the parsed chain.
+Every step is checked before session setup. A failure during preflight has
+no executing branch. At runtime a skipped branch preserves the previous
+status and location. Entering another branch resets both job and stage.
+The diagnostic is emitted only after the chain stops, so a recovered
+builtin failure cannot be mistaken for the terminal error.
+
+`finished_status` computes the status and responsible stage together.
+[Generated pipeline tests](../runner_tests.blood) compare it against the
+raw adapter rule. Launch failures use the stage that failed to start.
+For foreground interruption, the last stage reporting SIGINT is used when
+available. Supervisor deadlines, cancellation and file errors have no
+responsible stage. These coordinates never change stored jobs or retry keys.
 
 ## Storage and observation
 

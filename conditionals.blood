@@ -78,6 +78,11 @@ priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -
     } catch {
         Problem { error: "interrupted" } => 130,
         Problem { error: "terminal_io_error" } => fail Problem { error: "terminal_io_error" },
+        Problem { error } if opts.script_errors => {
+            // Defer output until the chain has had a chance to recover.
+            session.failure.error = move error
+            1
+        }
         Problem { error } => report(Problem { error }),
         _ => ?,
     }
@@ -90,14 +95,18 @@ priv fn stop_chain(status: u8, suspended: bool) -> bool {
 priv fn execute_chain(mut session: Session, opts: Options, parsed: LineInspection) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
+    if opts.script_errors { session.failure = ScriptFailure { branch: .Some(1) } }
     if parsed.following.is_empty() { return execute_line(mut session, opts, parsed.line)? }
     session.suspended = false
     let status = execute_branch(mut session, opts, parsed.line)?
     if stop_chain(status, session.suspended) { return status }
+    let branch = 1u64
     for part in parsed.following {
+        branch += 1
         // A skipped branch preserves the previous status for the next condition.
         if session.interactive && Native.interrupted() != 0 { return 130 }
         if should_run(part.operator.kind, status) {
+            if opts.script_errors { session.failure = ScriptFailure { branch: .Some(branch) } }
             status = execute_branch(mut session, opts, part.line)?
             if stop_chain(status, session.suspended) { break }
         }

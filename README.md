@@ -224,6 +224,39 @@ Store and transport failures abort the chain.
 Blush uses the same language to [build a checkout](scripts/build.blush) and
 [run its integration suites](scripts/integration.blush).
 
+## Locate a script failure
+
+On `main`, use `./blush --json --script-errors script check.blush` to
+keep results as JSON Lines on stdout and receive one JSON diagnostic on
+stderr if the script stops on a failure. Put the flag before `script`.
+Blush treats everything after the filename as literal script arguments.
+
+For example, save these three lines as `check.blush`.
+
+```text
+# Simulate a compiler failure
+let input src
+true || echo skipped && printf %s $input | sh -c 'cat >&2; exit 17' | cat
+```
+
+With an empty home the first command gets job 1. The failure has its own
+job ID. A typical diagnostic looks like this.
+
+```json
+{"error":"script_failed","line":3,"branch":3,"job":14,"stage":2,"code":17,"hint":null}
+```
+
+Use the returned job and stage with `stderr 14 2`. For a launch failure,
+inspect the job and read its `err.ref`. The command's exit code is unchanged.
+
+Lines, conditional branches and pipeline stages start at 1. Blank lines,
+comments, local bindings and skipped branches count in their source positions.
+A saved input is not a program stage. A recovered error produces no stopping
+diagnostic. Preflight failures have no branch or job. A file read failure
+has no line. Builtins and timeouts can have no attributable stage.
+`--private` keeps the job ID null. The diagnostic omits script text, paths
+and arguments. Normal durable jobs still store arguments in plaintext.
+
 ## Redirect a pipeline
 
 ```text

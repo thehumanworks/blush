@@ -33,6 +33,7 @@ Blush  •  a shell for coding agents
 
 Options before the command
   --json            return records instead of echoing command output
+  --script-errors   with --json script, report the stopping line and stage on stderr
   --id KEY          retry a request without launching it twice
   --timeout-ms N    stop the pipeline after N milliseconds
   --private         foreground only, keep no record
@@ -124,12 +125,16 @@ priv fn mail(home: str, who: str, args: Vec<str>) -> str
 @derive(std.Json)
 priv struct Guidance { error: str, hint: str }
 
-priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
-    let hint = match problem.error {
+priv fn guidance(error: str) -> str {
+    match error {
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
         _ => "",
     }
+}
+
+priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
+    let hint = guidance(problem.error)
     if hint.is_empty() { std.sys.Stdio.eprintln(std.json.encode(problem)) }
     else { std.sys.Stdio.eprintln(std.json.encode(Guidance { error: problem.error.clone(), hint })) }
     1
@@ -142,18 +147,23 @@ priv fn emit(output: str, plain: bool) needs { std.sys.Stdio, std.sys.Env } fail
 
 priv struct Options {
     json: bool = false,
+    script_errors: bool = false,
     key: str = "",
     timeout: u64 = 0,
     ephemeral: bool = false,
 }
 
-priv struct Session { home: str, who: str, cwd: str, interactive: bool, locals: Bindings, suspended: bool = false }
+priv struct Session {
+    home: str, who: str, cwd: str, interactive: bool, locals: Bindings,
+    suspended: bool = false, failure: ScriptFailure = ScriptFailure {},
+}
 
 priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
     let opts = Options {}
     while !args.is_empty() {
         match args[0] {
             "--json" => opts.json = true,
+            "--script-errors" => opts.script_errors = true,
             "--private" => opts.ephemeral = true,
             "--id" if args.len() > 1 => {
                 opts.key = label(args[1])?
@@ -167,6 +177,9 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
             _ => break,
         }
         let _ = args.try_remove(0)
+    }
+    if opts.script_errors && (!opts.json || args.is_empty() || args[0] != "script") {
+        fail Problem { error: "script_errors_require_json_script" }
     }
     if opts.ephemeral && !opts.key.is_empty() { fail Problem { error: "private_request_id" } }
     opts
@@ -239,22 +252,7 @@ priv fn cli(move args: Vec<str>) -> u8
         return attached(std.sys.Fs.resolve(".")?, false, opts, args)?.status
     }
     if !interactive && discovery_command(args[0]) { return discover_cli(opts, args)? }
-    if !interactive && args[0] == "script" {
-        if args.len() < 2 || !opts.key.is_empty() { fail Problem { error: "usage" } }
-        let script = std.sys.Fs.read_regular_bounded(args[1], 1_048_576)?
-        let text = std.text.from_utf8_slice(script.view_of()) catch {
-            _ => fail Problem { error: "invalid_utf8" },
-        }
-        let lines = script_lines(text, arguments(args))?
-        if lines.is_empty() { return 0 }
-        for line in lines { check_modes(line, opts)? }
-        let session = open_session(opts, false)?
-        for line in lines {
-            let status = execute_chain(mut session, opts, line)?
-            if status != 0 { return status }
-        }
-        return 0
-    }
+    if !interactive && args[0] == "script" { return run_script(opts, args)? }
     let session = open_session(opts, interactive)?
     if interactive { return repl(mut session, opts)? }
     match args[0] {
@@ -266,7 +264,7 @@ priv fn cli(move args: Vec<str>) -> u8
             let background = args[0] == "start"
             let _ = args.try_remove(0)
             let _ = args.try_remove(0)
-            launch_job(session, opts, [move args], .None, Redirects {}, background)?
+            launch_job(mut session, opts, [move args], .None, Redirects {}, background)?
         }
         _ => builtin(mut session, opts, args)?,
     }

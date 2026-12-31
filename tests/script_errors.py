@@ -1,0 +1,100 @@
+"""Check opt-in script diagnostics against real job receipts and side effects."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary = str(Path(sys.argv[1]).resolve(strict=True))
+
+
+def run(*args, code=0):
+    p = subprocess.run([binary, *args], cwd=root, env=env, input=b"",
+                       capture_output=True, timeout=12)
+    assert p.returncode == code, (args, p.returncode, p.stdout[:200], p.stderr[:200])
+    return p
+
+
+def check(text, *args, code=0, line=None, branch=None, stage=None, error="script_failed", private=False):
+    if text is not None:
+        source.write_text(text)
+    flags = ["--private"] if private else []
+    p = run("--json", "--script-errors", *flags, "script", source.name, *args, code=code)
+    rows = [json.loads(row) for row in p.stdout.splitlines()]
+    assert b"secret" not in p.stdout + p.stderr
+    if code:
+        job = rows[-1]["id"] if error == "script_failed" and not private else None
+        expected = dict(error=error, line=line, branch=branch, code=code, job=job, stage=stage, hint=None)
+        assert len(p.stderr.splitlines()) == 1 and json.loads(p.stderr) == expected, (p.stderr, expected)
+    else:
+        assert not p.stderr, p.stderr
+    return rows
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    env = dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS="dev")
+    source = root / "source-secret.blush"
+    assert not check(None, code=1, error="io_error")
+    source.write_text("touch ran\n")
+    for args in [("script", source.name), ("--json", "-c", "touch ran")]:
+        p = run("--script-errors", *args, code=1)
+        assert not p.stdout and json.loads(p.stderr) == {"error": "script_errors_require_json_script"}
+
+    # Even an invalid branch that would be skipped must prevent all effects.
+    for bad, error in [
+        ("true &&", "trailing_condition"), ("let bad-name $1", "invalid_variable"),
+        ("true || printf $missing", "undefined_variable"), ("true || interact vi", "terminal_options"),
+    ]:
+        text = "touch ran\n  # comment\n\nlet value $1\n" + bad
+        assert not check(text, "arg-secret", code=1, line=5, error=error)
+    assert not home.exists() and not (root / "ran").exists()
+    source.write_text("touch ran\n%1.err | cat | @peer\n")
+    problem = json.loads(run("--json", "--script-errors", "script", source.name, code=1).stderr)
+    assert problem["error"] == "invalid_reference" and problem["line"] == 2 and "out.ref" in problem["hint"]
+    assert not home.exists() and not (root / "ran").exists()
+
+    assert [r["code"] for r in check("true\ntrue | cat\n", private=True)] == [0, 0]
+    private, = check("sh -c 'exit 7' | sh -c 'exit 17' | cat\n", private=True,
+                     code=17, line=1, branch=1, stage=2)
+    assert private["code"] == 17 and "id" not in private and not home.exists()
+
+    # Both skipped branches count in the source. Neither gets a receipt.
+    first, failed = check("# build\n\nlet value $1\ncd .\ntrue || touch ran && printf %s $value | "
+                          "sh -c 'echo x >> starts; cat; exit 17' | cat > $2 && touch ran\ntouch ran\n",
+                          "arg-secret", "path-secret", code=17, line=5, branch=3, stage=2)
+    assert first["outcome"]["code"] == 0 and failed["stdout_redirected"]
+    assert [stage["value"] for stage in failed["outcome"]["stages"]] == [0, 17, 0]
+    assert (root / "path-secret").read_text() == "arg-secret"
+    waited, = check(f"wait {failed['id']}\n", code=17, line=1, branch=1, stage=2)
+    assert waited["id"] == failed["id"] and (root / "starts").read_text() == "x\n"
+
+    derived, = check(f"# 雪\r\n\r\n%{first['id']}.out | sh -c 'exit 7' | cat\r\n",
+                     code=7, line=3, branch=1, stage=1)
+    assert derived["source"] == first["out"]["ref"]
+
+    missing, = check("true | ./missing $1 | cat\n", "arg-secret", code=127, line=1, branch=1, stage=2)
+    assert missing["outcome"]["reason"] == "launch_error"
+    unopened, = check("cat < $1\n", "input-secret", code=1, line=1, branch=1)
+    assert unopened["outcome"]["reason"] == "input_error"
+
+    # A builtin failure must not inherit the preceding job or leak a recovered diagnostic.
+    assert not check("cd $1\n", "dir-secret", code=1, line=1, branch=1, error="directory_unavailable")
+    prior, = check("false || cd $1 && touch ran\n", "dir-secret", code=1, line=1, branch=2,
+                   error="directory_unavailable")
+    assert prior["outcome"]["code"] == 1
+    rows = check("cd $1 || true\nfalse && touch ran || true\ntrue\n", "dir-secret")
+    assert [r["outcome"]["code"] for r in rows] == [0, 1, 0, 0]
+    assert not (root / "ran").exists()
+
+    # The same spelling after the command is still a filename or an argument.
+    (root / "--script-errors").write_text("printf %s $1 > literal\nfalse\n")
+    old = run("--json", "script", "--script-errors", "--script-errors", code=1)
+    assert not old.stderr and (root / "literal").read_text() == "--script-errors"
+    assert [json.loads(row)["outcome"]["code"] for row in old.stdout.splitlines()] == [0, 1]
+    source.write_text("cd nowhere || true\n")
+    assert json.loads(run("--json", "script", source.name).stderr) == {"error": "directory_unavailable"}
+
+print("Script errors, branch and stage attribution, preflight, privacy and legacy behavior passed.")

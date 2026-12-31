@@ -11,10 +11,46 @@ test "direct pipeline preserves stage status and closes unused pipe ends" {
         }
         let result = run_native(plan, "", "", false, false)
         assert result.code == 0
+        assert failure_stage(result) is .None
         assert result.stdout_bytes == 1
         assert result.stages[0].kind == "signal"
         assert result.stages[0].value == 13
     }
+}
+
+priv fn attributed_stage(reason: str, code: u8, raw: Vec<i32>) -> Option<u64> {
+    let stages: Vec<Stage> = []
+    for value in raw { stages.push(stage_result(value)) }
+    failure_stage(Outcome { reason: reason.clone(), code, stages, stdout_bytes: 0, stderr_bytes: 0 })
+}
+
+test "finished pipelines name the rightmost failure including a final SIGPIPE" {
+    assert attributed_stage("finished", 17, [17, 17, 0]) == .Some(2)
+    assert attributed_stage("finished", 143, [1, 271, 0]) == .Some(2)
+    assert attributed_stage("finished", 4, [4, 269, 0]) == .Some(1)
+    assert attributed_stage("finished", 141, [4, 269]) == .Some(2)
+    assert attributed_stage("finished", 141, [141, 0]) == .Some(1)
+    assert attributed_stage("finished", 127, [127]) == .Some(1)
+}
+
+test "launch and interrupt attribution ignores cleanup and later exits" {
+    assert attributed_stage("launch_error", 127, [265, -std.os.ENOENT, -4096]) == .Some(2)
+    assert attributed_stage("interrupted", 130, [258, 1]) == .Some(1)
+    assert attributed_stage("interrupted", 130, [258, 258, 265]) == .Some(2)
+    assert attributed_stage("interrupted", 130, [265, 130]) is .None
+    assert attributed_stage("launch_error", 127, [127, -4096]) is .None
+}
+
+test "supervisor failures and inconsistent records have no program stage" {
+    assert attributed_stage("timeout", 124, [124, 265]) is .None
+    assert attributed_stage("cancelled", 130, [258]) is .None
+    assert attributed_stage("io_error", 125, [125]) is .None
+    assert attributed_stage("input_error", 1, [-4096]) is .None
+    assert attributed_stage("output_error", 1, [-4096]) is .None
+    assert attributed_stage("finished", 0, [1]) is .None
+    assert attributed_stage("finished", 1, []) is .None
+    assert attributed_stage("finished", 1, [1, 2]) is .None
+    assert attributed_stage("finished", 1, [1, -4096]) is .None
 }
 
 test "legacy launch failures repair retained stderr once without reviving expired output" {
@@ -43,5 +79,26 @@ test "legacy launch failures repair retained stderr once without reviving expire
         let again = load_job(mut db, "/home", 15)?
         assert db.stats().next_seq == seq
         assert std.json.encode(again) == std.json.encode(repaired)
+    }
+}
+
+test "stage attribution preserves the native status rule across generated pipelines" {
+    verify.property(seed: 38, trials: 512) { mut t =>
+        // The raw adapter encodes signals as 256 + signal number.
+        let codes: Vec<i32> = [0, 1, 2, 17, 124, 127, 130, 141, 255, 257, 258, 265, 269, 271]
+        let stages: Vec<Stage> = []
+        let expected = 0u8
+        let winner: Option<u64> = .None
+        let n = 1 + t.pick(MAX_STAGES)
+        for i in 0..n {
+            let raw = codes[t.pick(codes.len())]
+            stages.push(stage_result(raw))
+            if raw > 0 && (raw != 269 || i + 1 == n) {
+                expected = if raw < 256 { raw.to_u8() } else { (raw - 128).to_u8() }
+                winner = .Some(i + 1)
+            }
+        }
+        let (status, selected) = finished_status(stages)
+        status == expected && selected == winner
     }
 }

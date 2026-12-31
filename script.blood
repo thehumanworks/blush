@@ -1,0 +1,65 @@
+namespace blush
+
+// Script coordinates are invocation-local. A diagnostic carries no source
+// text, paths or expanded arguments. Durable jobs keep their usual plans.
+priv struct ScriptLine { number: u64, parsed: LineInspection }
+
+@derive(std.Json)
+priv struct ScriptFailure {
+    error: str = "script_failed",
+    line: Option<u64> = .None,
+    branch: Option<u64> = .None,
+    job: Option<u64> = .None,
+    stage: Option<u64> = .None,
+    code: u8 = 1,
+    hint: Option<str> = .None,
+}
+
+priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, mut position: u64) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    if args.len() < 2 || !opts.key.is_empty() { fail Problem { error: "usage" } }
+    let script = std.sys.Fs.read_regular_bounded(args[1], 1_048_576)?
+    let text = std.text.from_utf8_slice(script.view_of()) catch {
+        _ => fail Problem { error: "invalid_utf8" },
+    }
+    let lines = script_lines(text, arguments(args), mut position)?
+    if lines.is_empty() { return 0 }
+    for step in lines {
+        position = step.number
+        check_modes(step.parsed, opts)?
+    }
+    // Session setup errors have no causal source line.
+    position = 0
+    session = open_session(opts, false)?
+    for step in lines {
+        position = step.number
+        let status = execute_chain(mut session, opts, step.parsed)?
+        if status != 0 { return status }
+    }
+    0
+}
+
+priv fn run_script(opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    let session = Session { home: "", who: "", cwd: "", interactive: false, locals: empty_bindings() }
+    let position = 0u64
+    if !opts.script_errors { return run_steps(mut session, opts, args, mut position)? }
+    let code = run_steps(mut session, opts, args, mut position) catch {
+        Problem { error } => { session.failure.error = move error; 1u8 }
+        std.sys.IoError { .. } => { session.failure.error = "io_error"; 1u8 }
+        other => {
+            session.failure.error = if other is kv.Error.CommitUnknown { "commit_unknown" } else { "store_error" }
+            1u8
+        }
+    }
+    if code != 0 {
+        if position > 0 { session.failure.line = .Some(position) }
+        session.failure.code = code
+        let hint = guidance(session.failure.error)
+        if !hint.is_empty() { session.failure.hint = .Some(move hint) }
+        std.sys.Stdio.eprintln(std.json.encode(session.failure))
+    }
+    code
+}

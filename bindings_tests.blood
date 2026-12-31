@@ -19,8 +19,10 @@ test "local reassignment replaces the old bytes and preserves earlier script arg
     assert scope.local_bytes == 9
     bind(mut scope, ["let", "name", ""])?
     assert scope.local_bytes == 4
-    let lines = script_lines("let v old\necho $$v\nlet v new\necho $$v", move scope)?
-    assert lines.len() == 2 && lines[0].line.stages == [["echo", "old"]] && lines[1].line.stages == [["echo", "new"]]
+    let position = 0u64
+    let lines = script_lines("let v old\necho $$v\nlet v new\necho $$v", move scope, mut position)?
+    assert position == 4 && lines[0].number == 2 && lines[1].number == 4
+    assert lines.len() == 2 && lines[0].parsed.line.stages == [["echo", "old"]] && lines[1].parsed.line.stages == [["echo", "new"]]
 }
 
 test "Tab replaces a variable name in a quote without exposing its value or damaging adjacent source" {

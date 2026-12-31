@@ -78,9 +78,10 @@ priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
     }
 }
 
-priv fn script_lines(text: str, move scope: Bindings) -> Vec<LineInspection> fails { Problem } {
-    let lines: Vec<LineInspection> = []
+priv fn script_lines(text: str, move scope: Bindings, mut position: u64) -> Vec<ScriptLine> fails { Problem } {
+    let lines: Vec<ScriptLine> = []
     for line in std.text.lines(text) {
+        position += 1
         let clean = std.text.trim(line)
         if clean.is_empty() || clean.starts_with("#") { continue }
         let parsed = parse_bound(line, mut scope)?
@@ -92,7 +93,7 @@ priv fn script_lines(text: str, move scope: Bindings) -> Vec<LineInspection> fai
                 continue
             }
         }
-        lines.push(move parsed)
+        lines.push(ScriptLine { number: position, parsed: move parsed })
     }
     move lines
 }

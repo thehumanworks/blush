@@ -40,6 +40,9 @@ with tempfile.TemporaryDirectory() as directory:
     problem = call("-c", "%41.err | tail | @lin", code=1)
     assert problem["error"] == "invalid_reference" and "out.ref" in problem["hint"]
     assert call("--private", "-c", "%1.out | cat", code=1)["error"] == "private_job_only"
+    script_help = call("describe", "script")
+    assert "--script-errors" in intro["options"] and "--script-errors" in script_help["summary"]
+    assert "let src $1" in script_help["input"] and "$src" in script_help["input"]
     assert "err.ref" in call("describe", "inspect")["output"]
     assert "launch_error" in call("describe", "stderr")["summary"]
     assert values("%41.") == ["%41.out", "%41.err"]
