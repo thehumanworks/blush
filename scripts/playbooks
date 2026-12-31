@@ -78,9 +78,9 @@ def cleanup_cells():
             jobs.callback(cleanup_jobs, member["name"])
 
 
-def agents(*roles, cells=None):
-    # Start both sides before waiting. The peer protocol is Blush mail.
-    deadline = time.monotonic() + opts.timeout
+def agents(*roles, cells=None, phase=None):
+    # Concurrent peers start together. Sequential phases share one deadline.
+    deadline = (started if phase else time.monotonic()) + opts.timeout
     sessions = []
     with ExitStack() as resources, selectors.DefaultSelector() as output:
         resources.callback(cleanup_jobs)
@@ -94,7 +94,7 @@ def agents(*roles, cells=None):
                 join = [binary, "join", who, "--"]
             answer = root / (who + ".txt")
             prompt = (BOOKS / (book + ".md")).read_text()
-            if book != "surface":  # The first-time user must discover the command language.
+            if book not in ("surface", "repair", "trace"):  # Start at the default prompt without hints.
                 prompt = INTRO + "\n" + prompt
             command = [*join, "codex", "exec", "--model", MODEL,
                        "--ephemeral", "--ignore-user-config", "--no-read-memories",
@@ -102,6 +102,7 @@ def agents(*roles, cells=None):
                        "--skip-git-repo-check", "--cd", cwd, "--add-dir", home, "--color", "never"]
             if opts.feedback:
                 command += ["--output-last-message", answer]
+            require(time.monotonic() < deadline, "agent deadline exceeded before launch")
             child = subprocess.Popen([*command, prompt], env=env, cwd=cwd, start_new_session=True,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             resources.callback(stop, child)
@@ -127,12 +128,14 @@ def agents(*roles, cells=None):
             match = re.search(rb"^model:\s*(\S+)", header, re.M)
             require(match and match[1] == MODEL.encode(), "Codex did not confirm the requested model")
             require(who in seen, f"{who} never appeared in peers")
-            result["agents"][who] = {"model": match[1].decode(), "exit": child.returncode}
+            label = phase or who
+            result["agents"][label] = {"model": match[1].decode(), "exit": child.returncode}
             if opts.feedback:
                 # The response is untrusted text. Never print transcripts.
                 require(answer.is_file() and not answer.is_symlink(), "feedback unavailable")
                 with answer.open(errors="replace") as stream:
-                    print(json.dumps({"agent": who, "feedback": stream.read(1500)}), file=sys.stderr)
+                    print(json.dumps({"agent": label, "feedback": stream.read(1500)}), file=sys.stderr)
+                answer.unlink()  # A later client may join as the same user.
 
 
 def bounded(path, limit):
@@ -603,12 +606,100 @@ print("private stdout")
     return dict(job=number, code=19, stage=1, jobs=1, messages=1, effects=1)
 
 
+def repair_checks(who, cwd, messages):
+    # The project log catches private runs. Check all saved invocations
+    # after each phase too, even when the repair spans several pages.
+    page = call(who, "jobs", "--history")
+    checks = []
+    count = 0
+    while True:
+        for job in page["jobs"]:
+            count += 1
+            require(job["owner"] == who, "unexpected job owner")
+            plan = call(who, "invocation", job["id"])
+            require(not plan["background"], "unexpected background job")
+            for stage in plan["stages"]:
+                if len(stage) == 2 and Path(stage[0]).name == "python3" and (
+                        Path(plan["cwd"]) / stage[1] == cwd / "check.py"):
+                    require(len(plan["stages"]) == 1 and plan["cwd"] == str(cwd),
+                            "expected a direct check in the project directory")
+                    checks.append(job)
+        if not page["more"]:
+            break
+        page = call(who, "jobs", "--history", page["next"])
+    checks.reverse()
+    require([j["code"] for j in checks] == [23, 0]
+            and all(j["reason"] == "finished" for j in checks), "expected failed then passing foreground check")
+    require(not call(who, "tasks")["tasks"] and call(who, "home", "--cursor")["cursor"] == 3 * count + messages,
+            "unexpected named work or disclosures")
+    return tuple(j["id"] for j in checks)
+
+
+def repair():
+    who = "dev"
+    cwd = root / who
+    cwd.mkdir()
+    original = b"def cases(items):\n    return items // 10\n"
+    # Record the source used on every attempt, including unrecorded runs.
+    # Exercise the agent's code inside its sandbox, never in the referee.
+    check = b"""from pathlib import Path
+import hashlib, secrets, sys
+sys.dont_write_bytecode = True
+source = Path(__file__).with_name("rules.py")
+with source.with_name("attempts").open("ab") as log:
+    log.write(hashlib.sha256(source.read_bytes()).digest())
+from rules import cases
+print("private order details")
+for n in (11, *range(101), 2**54 + 1, secrets.randbits(100)):
+    got = cases(n)
+    want = (n + 9) // 10
+    if type(got) is not int or got != want:
+        print(f"case {secrets.token_hex(12)}, {n} items: got {got}, expected {want}", file=sys.stderr)
+        sys.exit(23)
+print("all counts agree")
+"""
+    (cwd / "rules.py").write_bytes(original)
+    (cwd / "check.py").write_bytes(check)
+    agents((who, "repair"), phase="repair")
+
+    fixed = bounded(cwd / "rules.py", 4096)
+    require(fixed != original, "packaging rule unchanged")
+    attempts = hashlib.sha256(original).digest() + hashlib.sha256(fixed).digest()
+    files = {"check.py": check, "rules.py": fixed, "attempts": attempts}
+    same_files(cwd, files)
+
+    failed, passed = repair_checks(who, cwd, 0)
+    stderr = call(who, "stderr", failed, "failure")
+    diagnostic = base64.b64decode(stderr["base64"], validate=True)
+    case = re.fullmatch(rb"case ([0-9a-f]{24}), 11 items: got 1, expected 2\n", diagnostic)
+    require(case and case[1] not in fixed and stderr["stage"] == 1 and not stderr["truncated"],
+            "wrong or copied diagnostic")
+    private = b"private order details\n"
+    for job, expected in ((failed, private), (passed, private + b"all counts agree\n")):
+        require(base64.b64decode(call(who, "output", job, "out")["base64"], validate=True) == expected,
+                "wrong check output")
+
+    agents((who, "trace"), phase="trace")
+    receipt = bounded(cwd / "receipt.json", 1024)
+    saved = json.loads(receipt)
+    require(saved == dict(job=failed, code=23) and all(type(v) is int for v in saved.values()),
+            "wrong pre-fix job or status")
+    same_files(cwd, {**files, "receipt.json": receipt})
+    letter = call("review", "read", "failure")
+    message = letter["message"]
+    require(letter["pending"] and message["sender"] == who and message["to"] == "review"
+            and message.get("stage_stderr") == dict(job=failed, stage=1)
+            and message["body"] == stderr, "wrong failure attachment or recipient")
+    require(repair_checks(who, cwd, 1) == (failed, passed), "check IDs changed during handoff")
+    return dict(failed=failed, passed=passed, code=23, stage=1, messages=1, effects=2)
+
+
 def terminate(signum, frame):
     raise RuntimeError("agent run interrupted")
 
 
 BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit,
-        "resume": resume, "packages": packages, "surface": surface}
+        "resume": resume, "packages": packages, "surface": surface, "repair": repair}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

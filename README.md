@@ -1738,10 +1738,13 @@ launches real `gpt-6.2-sol` sessions in disposable workspaces. It checks
 the resulting files, job history and deliveries independently. Only
 these opt-in runs consume model usage. `--feedback` prints the agents'
 comments on stderr. Stdout contains one JSON verdict per playbook.
+In `repair`, one agent fixes a real failing check. A second opens a fresh
+terminal and sends the original diagnostic to a reviewer without rerunning it.
 
 ```sh
 ./scripts/playbooks list
 ./scripts/playbooks surface --binary ./blush --feedback
+./scripts/playbooks repair --binary ./blush --feedback
 ./scripts/playbooks all --binary ./blush --feedback
 ```
 
