@@ -112,4 +112,6 @@ sys.exit(17)
     for n in range(30):
         call("run", "--", "true")
     call("task", "42", "err", raw=True, error="expired")
+    stale = call("await", "0", "task:42:err:0")
+    assert stale["output"]["state"] == "expired" and stale["next"] == []
     assert call(*launch)["id"] == job and (root / "count").read_bytes() == b"."

@@ -102,7 +102,7 @@
     "schema_version": 1,
     "name": "await",
     "kind": "cli",
-    "summary": "Wait for mail or completion of an existing task or job. mail selects the oldest pending message. mail:ID also matches acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
+    "summary": "Wait for output, mail or completion of an existing task or job. mail selects the oldest pending message. mail:ID also matches acknowledged deliveries. Default is mail. Up to 20 sources, first ready in caller order.",
     "options": [],
     "arguments": [
       {
@@ -122,14 +122,16 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "Exit 0 with state ready and source. Read message and pending, or job, phase and code. Exit 124 with state timeout. Reading never acknowledges mail.",
+    "output": "Exit 0 with the first ready source. Append :out:OFFSET or :err:OFFSET to a task or job for an output window up to 4096 bytes. Pass next as separate sources to resume. Stop at an empty list. Exit 124 preserves all sources. Reading never acknowledges mail.",
     "effects": [
       "read mail",
+      "read capture",
       "reconcile jobs"
     ],
-    "example": "blush await 30000 mail task:build",
+    "example": "blush await 30000 mail task:build:err:0 job:7",
     "forms": [
-      "await TIMEOUT_MS [mail|mail:ID|task:KEY|job:ID]..."
+      "await TIMEOUT_MS [mail|mail:ID|task:KEY|job:ID]...",
+      "await TIMEOUT_MS task:KEY:out:OFFSET job:ID:err:OFFSET [SOURCE...]"
     ]
   },
   {

@@ -13,8 +13,9 @@ from waiting import finish, registered
 binary = Path(sys.argv[1]).resolve(strict=True)
 producer = r"""
 import os, sys
-chunks = {b"a": (1, b"\x00A\xff"), b"b": (2, b"warning\n"), b"c": (1, b"done\n"), b".": (2, b".")}
-with open("gate", "rb", buffering=0) as gate:
+chunks = {b"a": (1, b"\x00A\xff"), b"b": (2, b"warning\n"), b"c": (1, b"done\n"), b".": (2, b"."),
+          b"x": (1, b"\xe2\x82"), b"y": (1, b"\xac")}
+with open(sys.argv[1] if len(sys.argv) > 1 else "gate", "rb", buffering=0) as gate:
     os.write(2, b"building\n")
     while command := gate.read(1):
         os.write(*chunks[command])
@@ -156,5 +157,89 @@ with tempfile.TemporaryDirectory() as directory:
     events = call("home", "--since", 0)["events"]
     assert [event["kind"] for event in events] == ["queued", "running", "done"]
     assert all(event["job"] == job for event in events)
+
+    # A single kernel reader covers two producers, mail, and a job exit.
+    # Re-open after each result using only the returned arguments.
+    os.mkfifo(root / "other")
+    with os.fdopen(os.open(root / "gate", os.O_RDWR), "wb", buffering=0) as a, \
+            os.fdopen(os.open(root / "other", os.O_RDWR), "wb", buffering=0) as b:
+        jobs = {}
+        for key, path in (("compile", "gate"), ("test", "other")):
+            ident = call("--timeout-ms", 30000, "task", key, "--", sys.executable, "-c", producer, path)["id"]
+            assert data(call("output", "--wait", 8000, ident, "err")) == b"building\n"
+            jobs[key] = ident
+        number = f"job:{jobs['test']}"
+        sources = ["task:compile:out:0", number + ":out:0", "mail", number]
+        assert call("await", 0, *sources, code=124)["next"] == sources
+        readers = [registered(start("await", 8000, *sources), home, watches=3) for _ in range(2)]
+        a.write(b"x")
+        part = finish(readers[0])
+        assert part == finish(readers[1]) and part["source"] == sources[0]
+        assert data(part["output"]) == b"\xe2\x82" and part["phase"] == "Running" and part["code"] is None
+        assert part["next"] == [*sources[1:], "task:compile:out:2"]
+        assert call("await", 0, *sources) == part
+        same = [f"job:{jobs['compile']}:err:0", "task:compile:out:0"]
+        aliases = call("await", 0, *same)
+        assert data(aliases["output"]) == b"building\n"
+        assert aliases["next"] == [same[1], f"job:{jobs['compile']}:err:9"]
+        assert data(call("await", 0, *aliases["next"])["output"]) == b"\xe2\x82"
+        both = part["next"]
+        opposite = ["task:compile:err:9", number + ":out:0"]
+        # A competing reader holding the lock at the deadline can legitimately
+        # cause store_busy. Test each quiet deadline with only the writer active.
+        for requested in (both, opposite):
+            quiet = registered(start("await", 300, *requested), home, watches=3)
+            started = time.monotonic()
+            while quiet.poll() is None and time.monotonic() - started < 2:
+                b.write(b".")
+                time.sleep(.02)
+            assert quiet.poll() is not None and finish(quiet, 124)["next"] == requested
+        with (home / ".mail-v1.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            assert call("await", 50, *both, code=1)["error"] == "store_busy"
+
+        reader = registered(start("await", 8000, *both), home, watches=3)
+        b.write(b"a")
+        second = finish(reader)
+        assert second["source"] == both[0] and data(second["output"]) == b"\x00A\xff"
+        assert second["next"] == ["mail", number, "task:compile:out:2", number + ":out:3"]
+        call("send", "builder", "note", "null")
+        a.write(b"y")
+        ready = call("await", 5000, *second["next"])
+        assert ready["message"] == "note" and ready["pending"]
+        assert call("await", 0, "mail", "task:missing:out:0", code=1)["error"] == "request_not_found"
+        call("ack", "note")
+        third = call("await", 8000, *ready["next"])
+        assert (data(part["output"]) + data(third["output"])).decode() == "€"
+        assert third["next"] == [number, number + ":out:3", "task:compile:out:3"]
+        moved = home / "swapped"
+        paused = registered(start("await", 8000, *third["next"]), home, watches=3)
+        victim = home / f"run-{jobs['test']}"
+        victim.rename(moved)
+        try:
+            assert finish(paused, 1)["error"] == "watch_unavailable"
+        finally:
+            moved.rename(victim)
+
+    for job in jobs.values():
+        call("wait", job, code=17)
+    done = call("await", 0, *third["next"])
+    assert done["source"] == number and done["code"] == 17
+    for expected in [jobs["test"], jobs["compile"]]:
+        done = call("await", 0, *done["next"])
+        assert done["job"] == expected and done["code"] == 17
+        assert done["output"]["state"] == "eof" and not data(done["output"])
+    assert done["next"] == []
+    # One busy stream must yield to a later completion. An exit status
+    # of 124 belongs to the child and cannot be mistaken for a timeout.
+    noisy = call("run", "--", sys.executable, "-c", "print('x'*5000);exit(124)", code=124)["id"]
+    word = f"job:{noisy}"
+    more = call("await", 0, word + ":out:0", word)
+    assert more["output"]["state"] == "more" and len(data(more["output"])) == 4096
+    assert more["next"] == [word, word + ":out:4096"]
+    status = call("await", 0, *more["next"])
+    assert status["source"] == word and status["code"] == 124
+    last = call("await", 0, *status["next"])
+    assert last["next"] == [] and data(last["output"]) == b"x" * 904 + b"\n"
 
 print("Independent output waits, live bytes, quiet deadlines, lock contention and EOF passed.")

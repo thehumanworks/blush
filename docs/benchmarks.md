@@ -678,6 +678,32 @@ median and a 0.086 ms p95. These are local measurements. The
 [live window tests](../tests/output_wait.py) gate byte and timeout
 semantics independently of the benchmark.
 
+### Following more than one producer
+
+Run `./scripts/bench-await ./blush --samples 50` against a development
+build. Four real producers wait at FIFO gates. The probe confirms kernel
+registration before releasing one byte, alternates the order of the
+scenarios and checks the job, byte and next offset on every reply.
+JSON keys `0`, `1` and `4` denote the original `output --wait`, `await`
+with one stdout and `await` with four. Each quiet observation measures
+the reader's user and system CPU time, including startup, for a single
+one-second timeout. Latencies run from release to reader exit.
+
+| Host | Wait | Quiet CPU ms | Median ms | p95 ms |
+| --- | --- | ---: | ---: | ---: |
+| Linux 6.18 x86-64 | output | 4.04 | 3.29 | 11.36 |
+| | await one | 4.85 | 3.44 | 7.72 |
+| | await four | 6.85 | 5.86 | 11.89 |
+| Mac Studio arm64 | output | 6.90 | 4.57 | 5.18 |
+| | await one | 14.28 | 4.66 | 5.19 |
+| | await four | 15.37 | 4.76 | 8.13 |
+
+These are local samples on 0.1.0-rc.7-dev. The Linux host was also
+running integration checks. More producers add work at each observation.
+All four share one deadline, one kernel queue and a 250 ms lease check.
+The [producer fixture](../tests/output_wait.py) also exercises mixed
+stdout and stderr, independent readers and concurrent writes.
+
 ## Traversing job history
 
 A local Nix build ran 1,000 scripted `true` jobs in an isolated home.

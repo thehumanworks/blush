@@ -17,10 +17,17 @@ test "bounded waits always prefer the first terminal argument even at expiry" {
             let job = Job { id: size - i, key: "", owner: "agent", plan: plan.clone(), phase, outcome: .None }
             consider(mut ready, i, finished(move job))
             let expected: Option<u64> = .None
+            let late: Option<Selection> = .None
             for j in 0..input.len() {
                 let index = i - j
-                if input[index] is .Done | .Cancelled | .Unknown { expected = .Some(size - index) }
+                if input[index] is .Done | .Cancelled | .Unknown {
+                    expected = .Some(size - index)
+                    // Capture reads can report earlier argument positions
+                    // after a later completion was selected under the lock.
+                    consider(mut late, index, .Some(.Letter { message: "ready", pending: true }))
+                }
             }
+            if late is .Some(first) && expected != .Some(size - first.index) { return false }
             let actual: Option<u64> = match ready {
                 .Some(pick) => {
                     let .Finished { job: selected } = pick.arrival else { return false }

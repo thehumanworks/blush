@@ -24,12 +24,12 @@ priv fn change_decision(page: ChangePage, live: bool, remaining: u64) -> ChangeD
     wait_decision(page.state != "ok" || !page.events.is_empty(), live, remaining)
 }
 
-priv fn wait_hint(fd: i32, ms: u64, stream: i32 = 0) needs { Native, std.sys.Clock } fails { Problem } {
+priv fn wait_hint(fd: i32, ms: u64) needs { Native, std.sys.Clock } fails { Problem } {
     if fd < 0 { fail Problem { error: "watch_unavailable" } }
     let start = std.sys.Clock.now()
     let left = ms
     while left > 0 {
-        let event = Native.change_wait(fd, left, stream)
+        let event = Native.change_wait(fd, left)
         if event < 0 { fail Problem { error: "watch_unavailable" } }
         if event != 2 { return }
         // Only the other stream changed. Preserve the original lease check.
@@ -49,7 +49,7 @@ priv fn observed_store(mut reader: ChangeReader, path: str, watched: str, move g
 }
 
 // An observation may sleep waiting for the lock, but never while holding it.
-// An optional second watch tracks one live capture alongside the store.
+// Extra watch roles track live captures alongside the store.
 priv fn wait_store(mut reader: ChangeReader, path: str, watched: str, start: u64, timeout_ms: u64) -> Store
     needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let retry = 1u64
@@ -58,7 +58,7 @@ priv fn wait_store(mut reader: ChangeReader, path: str, watched: str, start: u64
         let .Some(guard) = std.sys.Fs.try_lock_path(path)? else {
             let remaining = wait_remaining(start, timeout_ms)
             if remaining == 0 { fail Problem { error: "store_busy" } }
-            if Native.change_wait(-1, std.num.min(remaining, retry), 0) < 0 {
+            if Native.change_wait(-1, std.num.min(remaining, retry)) < 0 {
                 fail Problem { error: "watch_unavailable" }
             }
             retry = std.num.min(20u64, retry * 2)

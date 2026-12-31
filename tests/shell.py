@@ -296,10 +296,11 @@ def supervision():
     # Kill only the dedicated supervisor whose PID our fixture reported.
     pidfile = root / "supervisor"
     args = ("--id", "uncertain", "start", "--", sys.executable, "-c",
-            "import os,sys,time; parent=os.getppid(); print(parent,file=open(sys.argv[1],'a')); "
+            "import os,sys,time; parent=os.getppid(); os.write(1,b'x'*11000); print(parent,file=open(sys.argv[1],'a')); "
             "end=time.monotonic()+10\nwhile os.getppid()==parent and time.monotonic()<end: time.sleep(.02)", pidfile)
     job = run(*args)["id"]
     wait_for(lambda: pidfile.exists() and pidfile.read_text().strip())
+    wait_for(lambda: page(job)[0]["retained"] == 11000)
     pid = int(pidfile.read_text())
     assert pid > 1
     if sys.platform == "darwin":
@@ -314,7 +315,7 @@ def supervision():
                                 env=dict(os.environ, BLUSH_AS="lead", BLUSH_HOME=str(home)),
                                 stdout=subprocess.PIPE)
 
-    with listen("home", "--wait", cursor, 3000) as reader, listen("output", "--wait", 3000, job) as stream, \
+    with listen("home", "--wait", cursor, 3000) as reader, listen("output", "--wait", 3000, job, "out", 11000) as stream, \
             listen("wait", "--any", 3000, job) as selected:
         registered(reader, home)
         registered(stream, home, watches=2)
@@ -334,6 +335,17 @@ def supervision():
     assert lost["out"]["state"] == lost["err"]["state"] == "unknown"
     assert run("jobs", "--history")["jobs"][0]["phase"] == "Unknown"
     assert page(job)[0]["state"] == "unknown"
+    # Uncertain execution never turns into EOF, but a consumer must be
+    # able to drain all retained bytes, even across multiple windows.
+    pending = ["task:uncertain:out:0"]
+    seen = bytearray()
+    for offset in (0, 4096, 8192):
+        wake = run("await", 0, *pending)
+        assert wake["phase"] == "Unknown" and wake["code"] == 125
+        assert wake["output"]["state"] == "unknown" and wake["output"]["offset"] == offset
+        seen.extend(base64.b64decode(wake["output"]["base64"], validate=True))
+        pending = wake["next"]
+    assert seen == b"x" * 11000 and not pending
     again = run(*args)
     assert again["duplicate"] and again["id"] == job and again["phase"] == "Unknown"
     source = f"{shlex.quote(sys.executable)} -c $1 $2 & %saved --id uncertain\nwait %saved\n"

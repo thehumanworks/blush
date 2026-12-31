@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Measure CPU on a quiet wait and time from a producer release to reader exit."""
+import argparse
+import base64
+from contextlib import ExitStack
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import resource
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+tests = Path(__file__).resolve().parents[1] / "tests"
+sys.path.insert(0, str(tests))
+from waiting import registered
+
+producer = """
+import os, sys
+with open(sys.argv[1], 'rb', buffering=0) as gate:
+    os.write(2, b'+')
+    while gate.read(1):
+        os.write(1, b'x')
+"""
+
+
+def terminate(number, frame):
+    raise SystemExit(128 + number)
+
+
+def call(*args, code=0):
+    p = subprocess.run([binary, "--json", *map(str, args)], input=b"", capture_output=True,
+                       cwd=home, env=env, timeout=15)
+    if p.returncode != code or p.stderr:
+        raise RuntimeError((args[0], p.returncode, p.stderr[:128]))
+    return json.loads(p.stdout)
+
+
+def query(width, ms):
+    if not width:
+        return ["output", "--wait", ms, jobs[0], "out", offsets[0]]
+    return ["await", ms, *(f"job:{job}:out:{offset}" for job, offset in zip(jobs[:width], offsets))]
+
+
+def cpu():
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def sample(width, chosen):
+    args = [binary, "--json", *map(str, query(width, 8000))]
+    with subprocess.Popen(args, env=env, cwd=home, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        try:
+            registered(p, home, 1 + max(1, width))
+            before = time.monotonic_ns()
+            gates[chosen].write(b"x")
+            out, err = p.communicate(timeout=10)
+            elapsed = time.monotonic_ns() - before
+        finally:
+            if p.poll() is None:
+                p.kill()
+        answer = json.loads(out)
+        page = answer["output"] if width else answer
+        offsets[chosen] += 1
+        if (p.returncode or err or page["id"] != jobs[chosen] or page["next"] != offsets[chosen]
+                or base64.b64decode(page["base64"], validate=True) != b"x"):
+            raise RuntimeError("wrong job, offset or bytes")
+        return elapsed
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--samples", type=int, default=25)
+opts = parser.parse_args()
+if opts.samples < 1:
+    parser.error("use a positive sample count")
+binary = opts.binary.resolve(strict=True)
+for sig in (signal.SIGHUP, signal.SIGTERM):
+    signal.signal(sig, terminate)
+with tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+    home = Path(directory).resolve()
+    if sys.platform == "darwin":
+        probe = home / "test-process"
+        subprocess.run(["clang", tests / "macos_process.c", "-o", probe], check=True)
+        os.environ["BLUSH_TEST_PROCESS"] = str(probe)
+    env = dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS="bench")
+    gates, jobs, offsets = [], [], []
+    for i in range(4):
+        path = home / f"gate-{i}"
+        os.mkfifo(path)
+        gate = os.fdopen(os.open(path, os.O_RDWR), "wb", buffering=0)
+        gates.append(gate)
+        try:
+            job = call("--timeout-ms", 120000, "start", "--", sys.executable, "-c", producer, path)["id"]
+        except BaseException:
+            gate.close()
+            raise
+        resources.callback(call, "wait", job)
+        # Close this descriptor before waiting for its worker.
+        resources.callback(gate.close)
+        if call("output", "--wait", 5000, job, "err")["base64"] != "Kw==":
+            raise RuntimeError("producer did not start")
+        jobs.append(job)
+        offsets.append(0)
+    results = dict(platform=platform.platform(), version=call("--version")["version"])
+    samples = {0: [], 1: [], 4: []}
+    for width in samples:
+        before = cpu()
+        answer = call(*query(width, 1000), code=124 if width else 0)
+        used = cpu() - before
+        if answer["state"] != "timeout":
+            raise RuntimeError("expected a quiet wait")
+        results[str(width)] = dict(cpu_ms=round(used * 1000, 3))
+    for i in range(opts.samples + 1):
+        for width in [0, 1, 4][::1 if i % 2 else -1]:
+            elapsed = sample(width, i % max(1, width))
+            if i:
+                samples[width].append(elapsed)
+    for width, values in samples.items():
+        results[str(width)].update(samples_ns=values, p50_ns=statistics.median(values),
+                                   p95_ns=sorted(values)[math.ceil(.95 * len(values)) - 1])
+print(json.dumps(results))

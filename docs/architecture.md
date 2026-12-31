@@ -66,12 +66,21 @@ for that file can remove presence early. No PID file, heartbeat or cleanup
 sweep determines liveness. Mail, receipts and permission to read the home
 are independent of presence.
 
-The wait set observes all sources under one store lock. It remembers the
-first ready source but still checks the remaining inputs. A result refers
-to a job or a message. It grants no claim on either. The reader arms its
-watch before releasing the lock, then uses the original timeout budget
-for every wake. When the set includes a job, lease checks also detect a
-worker that died without appending an event.
+The wait set resolves local job identities, phases and mail under one
+store lock, including arguments after an already ready source. The
+reader releases the lock before sampling captures. A supervisor can
+append between observations. The lowest ready argument index wins, even
+if its byte window was sampled after a later job's phase. This ordering
+makes no claim about the relative time of events in different processes.
+The reader uses the original timeout budget for every wake. One shared
+lease check detects supervisors that died without appending an event.
+
+`await` returns one observation and a list of remaining arguments. It
+never takes a claim on a message or advances a shared cursor. An unfinished
+stream goes last at its exact next offset. This rotates priority across
+busy streams. A terminal window can be empty. An unknown outcome stays
+unknown across every page of its readable prefix. Gaps end that selection
+so readers cannot silently join noncontiguous evidence.
 
 For an all-mail wait, [mail hints](../mail_wait.blood) keep a burst of
 unrelated messages from sending every agent through the same store lock.
@@ -625,6 +634,16 @@ an empty live window can sleep. Writes to the opposite stream alone never
 force a store reopen or reset a deadline. Status commits wake quiet readers.
 The lease check covers supervisor death without a commit. No byte write
 adds an event to the workspace feed.
+
+`await` reuses this descriptor for up to 20 inputs. Each distinct live
+job adds one directory and a mask for stdout, stderr or both, including
+when a key and number address the same job. Linux filters inotify events
+by watch ID. Darwin subscribes to the selected files and refreshes file
+subscriptions on directory changes. Readers check the identities at
+registration, before reopening the store and before delivering from a
+watched set. If a watch fails, keep the original arguments. For a single
+nonblocking observation, use `await 0`. A terminal capture or an already
+ready job or delivery makes a new watch unnecessary.
 
 The runner keeps at most one pending echo chunk per stream. A slow terminal
 can apply backpressure to that stream. Other jobs have separate supervisors.

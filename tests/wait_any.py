@@ -97,14 +97,14 @@ with tempfile.TemporaryDirectory() as directory:
                 call("send", "@other", "unrelated", "null", who="helper")
                 call("send", "@lin", "rescue", '"private body"', who="helper")
                 mail = dict(state="ready", source="mail", message="rescue", pending=True,
-                            job=None, phase=None, code=None)
-                assert finish(inbox) == mail
+                            job=None, phase=None, code=None, next=[])
+                assert finish(inbox) == dict(mail, next=["task:busy"])
                 assert finish(specific) == dict(mail, source="mail:rescue")
             assert call("await", 0) == mail and call("read", "rescue")["pending"]
             problem(start("await", 0, "mail", "task:absent"), "request_not_found")
             problem(start("await", 0, "mail", "job:999"), "job_not_found")
             problem(start("await", 0, *(["mail"] * 21)), "await_usage")
-            assert call("await", 0, *(["mail"] * 20)) == mail
+            assert call("await", 0, *(["mail"] * 20)) == dict(mail, next=["mail"] * 19)
             call("ack", "rescue")
             assert call("await", 20, "mail", "mail:unrelated", code=124)["state"] == "timeout"
             assert call("await", 0, "mail:rescue") == dict(mail, source="mail:rescue", pending=False)
@@ -116,9 +116,9 @@ with tempfile.TemporaryDirectory() as directory:
                 waited = finish(reader, code=23)
                 wake = finish(agent)
                 assert wake == dict(state="ready", source="task:busy", job=live["id"], phase="Done",
-                                    code=23, message=None, pending=None)
+                                    code=23, message=None, pending=None, next=["mail"])
                 numbered = "job:" + str(live["id"])
-                assert call("await", 0, numbered, "mail:rescue") == dict(wake, source=numbered)
+                assert call("await", 0, numbered, "mail:rescue") == dict(wake, source=numbered, next=["mail:rescue"])
                 assert call("await", 0, "mail:rescue", numbered)["message"] == "rescue"
         finally:
             gate.close()
@@ -138,7 +138,12 @@ if sys.platform == "linux":
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         home = root / "state"
+        done = call("run", "--", "printf", "done")["id"]
         with held("limited", 0, "lin") as (job, complete):
+            # A terminal capture is ready even when there are no spare
+            # descriptors to watch a live sibling.
+            result = call("await", 3000, f"job:{done}:out:0", f"job:{job}:err:0", preexec_fn=limit_reader)
+            assert result["job"] == done and result["output"]["state"] == "eof"
             with start("wait", job, preexec_fn=limit_reader) as limited:
                 problem(start("wait", "--any", 3000, job, preexec_fn=limit_reader), "watch_unavailable")
                 # Keep the gate shut through repeated reads. Releasing it

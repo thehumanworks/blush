@@ -135,7 +135,7 @@ priv fn await_slot(home: str, id: u64, background: bool) -> (Job, Option<std.sys
         }
         let tick = std.sys.Clock.now()
         if !stop && reader.fd >= 0 {
-            if !queue_refresh(mut quiet, Native.change_wait(reader.fd, 40, 0))? { continue }
+            if !queue_refresh(mut quiet, Native.change_wait(reader.fd, 40))? { continue }
         }
         {
             let store = observed_store(mut reader, path, "", std.sys.Fs.lock_path(path)?)?

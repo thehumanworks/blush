@@ -55,6 +55,8 @@ with TemporaryDirectory() as home:
             first = call(*args, prefix - 10, 4096)
             assert base64.b64decode(first["base64"]) == expected[prefix - 10:prefix]
             assert first["state"] == "gap" and first["next"] == prefix
+            blocked = call("await", 0, f"job:{job}:{stream}:{prefix-10}", "mail")
+            assert blocked["output"] == first and blocked["next"] == ["mail"]
             hole = call(*args, prefix)
             assert hole["state"] == "gap" and hole["base64"] == ""
             start = hole["tail_offset"]

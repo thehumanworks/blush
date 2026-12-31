@@ -65,6 +65,12 @@ Empty stdout and wait_timeout on stderr mean no result was ready. On store_busy 
 4. Continue from next on more or live. A timeout leaves next unchanged and does not cancel the job. On eof, finish checking the last bytes before reporting a missing signal. For gap, expired, unavailable or unknown, report the evidence limit. Never join across missing bytes.
 5. Readiness does not establish final success. Use `blush --json wait JOB` for the outcome when needed. A nonzero exit can still carry a JSON report.
 
+## Follow several signals
+
+Use `blush --json await 30000 task:build:err:0 job:7:out:0 mail` to wait on up to 20 sources under one deadline. Use an existing task key or job number. The first ready source wins. Check the job's code separately from the wait status. Retain the whole result until you have processed it.
+
+On a stream result, decode output.base64 as bytes. A live stream or one with more data goes to the back of next with the new offset. A gap or missing capture needs your attention. Unknown jobs can have multiple retained pages. Keep their outcome unknown even after draining. Store next as an array of arguments in this same home and identity. Exit 124 preserves it. Stop on an empty array. A new await with no sources defaults to mail.
+
 ## Watch a workspace
 
 For mail and job transitions use a separate event cursor scoped to home and identity. Get `blush --json home --cursor` before starting work. Resume with `blush --json home --wait CURSOR 2000`. Process events before saving next, including on empty pages. Drain pages while more is true. On expired or future, bookmark a fresh cursor before reconciling home and inbox. Reading mail leaves it pending.

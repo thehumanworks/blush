@@ -6,29 +6,42 @@ priv enum Target {
     Job { id: u64, request: str },
     Task { request: str },
     Mail { who: str, id: str },
+    Stream { id: u64, request: str, stream: str, offset: u64 },
 }
 
 priv enum Arrival {
     Finished { job: Job },
     Letter { message: str, pending: bool },
+    Bytes { job: Job, page: Window },
 }
 
 priv struct Selection { index: u64, arrival: Arrival }
+priv struct PendingRead { index: u64, job: Job, stream: str, offset: u64 }
 
 priv fn finished(move job: Job) -> Option<Arrival> {
     if !terminal(job.phase) { return .None }
     .Some(.Finished { job: move job })
 }
 
-priv fn observe_target(mut db: kv.KvDb, home: str, target: Target) -> Option<Arrival>
+priv fn target_job(mut db: kv.KvDb, home: str, request: str) -> Job
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let .Some(job) = indexed_request(mut db, home, request)? else {
+        fail Problem { error: "request_not_found" }
+    }
+    move job
+}
+
+priv fn observe_target(mut db: kv.KvDb, home: str, target: Target, index: u64, mut reads: Vec<PendingRead>)
+    -> Option<Arrival>
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     match target {
         .Job { id, request } => finished(reconcile(mut db, home, id, request)?),
-        .Task { request } => {
-            let .Some(job) = indexed_request(mut db, home, request)? else {
-                fail Problem { error: "request_not_found" }
-            }
-            finished(move job)
+        .Task { request } => finished(target_job(mut db, home, request)?),
+        .Stream { id, request, stream, offset } => {
+            let job = if request.is_empty() { reconcile(mut db, home, id)? }
+                      else { target_job(mut db, home, request)? }
+            reads.push(PendingRead { index, job, stream: stream.clone(), offset })
+            .None
         }
         .Mail { who, id } => {
             if id.is_empty() {
@@ -48,8 +61,17 @@ priv fn observe_target(mut db: kv.KvDb, home: str, target: Target) -> Option<Arr
 priv fn target_of(who: str, word: str) -> Target fails { Problem } {
     if word == "mail" { return .Mail { who: who.clone(), id: "" } }
     if word.starts_with("mail:") { return .Mail { who: who.clone(), id: label(word[5..].clone())? } }
-    if word.starts_with("task:") { return .Task { request: request_path(who, label(word[5..].clone())?) } }
-    if word.starts_with("job:") { return .Job { id: job_number(word[4..])?, request: "" } }
+    let parts = std.text.split(word, ":")
+    if parts.len() == 2 {
+        if parts[0] == "task" { return .Task { request: request_path(who, label(parts[1].clone())?) } }
+        if parts[0] == "job" { return .Job { id: job_number(parts[1])?, request: "" } }
+    }
+    if parts.len() == 4 && (parts[0] == "task" || parts[0] == "job") {
+        check_stream(parts[2])?
+        let id = if parts[0] == "job" { job_number(parts[1])? } else { 0 }
+        let request = if parts[0] == "task" { request_path(who, label(parts[1].clone())?) } else { "" }
+        return .Stream { id, request, stream: parts[2].clone(), offset: number(parts[3])? }
+    }
     fail Problem { error: "await_usage" }
 }
 
@@ -59,6 +81,23 @@ priv struct Wake {
     source: Option<str> = .None,
     message: Option<str> = .None, pending: Option<bool> = .None,
     job: Option<u64> = .None, phase: Option<Phase> = .None, code: Option<u8> = .None,
+    @std.Json(omit_empty) output: Option<Window> = .None,
+    @std.Json(omit_empty) stdout_redirected: Option<bool> = .None,
+    next: Vec<str> = [],
+}
+
+// A continuation is data owned by the caller. A stream with more work
+// moves behind its siblings. Reusing the original arguments re-reads
+// the same offsets. Gaps require an explicit decision from the caller.
+priv fn resume_sources(move sources: Vec<str>, index: u64, page: Option<Window>) -> Vec<str> {
+    let word = sources[index].clone()
+    let _ = sources.try_remove(index)
+    if page is .Some(p) && (p.state == "more" || p.state == "live" ||
+        (p.state == "unknown" && p.offset < p.next && p.next < p.retained)) {
+        let parts = std.text.split(word, ":")
+        sources.push("${parts[0]}:${parts[1]}:${p.stream}:${p.next}")
+    }
+    move sources
 }
 
 priv fn await_command(opts: Options, args: Vec<str>, team: str = "") -> u8
@@ -70,23 +109,27 @@ priv fn await_command(opts: Options, args: Vec<str>, team: str = "") -> u8
     let timeout = number(args[1])?
     let who = label(std.sys.Env.var("BLUSH_AS") ?? "local")?
     let targets: Vec<Target> = []
+    let sources: Vec<str> = []
     for i in 2..args.len() {
         let target = target_of(who, args[i])?
         if !team.is_empty() && !(target is .Mail { .. }) { fail Problem { error: "team_usage" } }
         targets.push(move target)
+        sources.push(args[i].clone())
     }
-    if targets.is_empty() { targets.push(target_of(who, "mail")?) }
+    if targets.is_empty() {
+        targets.push(target_of(who, "mail")?)
+        sources.push("mail")
+    }
     let home = if team.is_empty() { state_path()? } else { team.clone() }
     ensure_home(home)?
     let selected = wait_targets(home, targets, .Some(timeout)) catch {
         Problem { error: "wait_timeout" } => {
-            emit(std.json.encode(Wake {}), opts.json)?
+            emit(std.json.encode(Wake { next: sources.clone() }), opts.json)?
             return 124
         }
         _ => ?,
     }
-    let word = if args.len() == 2 { "mail" } else { args[2 + selected.index].clone() }
-    let result = Wake { state: "ready", source: .Some(move word) }
+    let result = Wake { state: "ready", source: .Some(sources[selected.index].clone()) }
     match selected.arrival {
         .Letter { message, pending } => {
             result.message = .Some(message.clone())
@@ -97,7 +140,15 @@ priv fn await_command(opts: Options, args: Vec<str>, team: str = "") -> u8
             result.phase = .Some(job.phase)
             result.code = .Some(exit_status(job))
         }
+        .Bytes { job, page } => {
+            result.job = .Some(job.id)
+            result.phase = .Some(job.phase)
+            if terminal(job.phase) { result.code = .Some(exit_status(job)) }
+            result.stdout_redirected = .Some(!job.plan.files.output.is_empty())
+            result.output = .Some(page.clone())
+        }
     }
+    result.next = resume_sources(move sources, selected.index, result.output)
     emit(std.json.encode(result), opts.json)?
     0
 }

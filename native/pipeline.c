@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <dirent.h>
 #include "macos.h"
 #define spawn_command literal_command
 #include "pipe_writer.h"
@@ -183,43 +184,69 @@ static void drop(int *fd) {
 
 enum { INPUT_READY = 1, STORE_CHANGED = 2, RESIZED = 4, WATCH_LOST = 8 };
 
+// A prompt and a builtin can have independent readers on the main thread.
+// Pin the number and order of roles, including the store at index zero.
+enum { MAX_WATCH_DIRS = 1 + 20 };
+struct watch {
+    struct watch *next;
+    int fd;
+    size_t count;
+    int32_t ids[MAX_WATCH_DIRS];
+    int32_t streams[MAX_WATCH_DIRS]; // out = 1, err = 2, both = 3
+#ifdef __APPLE__
+    DIR *dirs[MAX_WATCH_DIRS];
+    struct watch_file *files;
+#else
+    struct { dev_t device; ino_t inode; } dirs[MAX_WATCH_DIRS];
+#endif
+};
+
+static struct watch **watch_slot(int fd) {
+    static struct watch *readers;
+    struct watch **slot = &readers;
+    while (*slot && (*slot)->fd != fd) slot = &(*slot)->next;
+    return slot;
+}
+
 #ifdef __APPLE__
 #include "macos_watch.h"
 #else
-// Watch the directory across WAL rotations. Even readers open the WAL for
-// writing, so IN_CLOSE_WRITE would make each refresh trigger another one.
-static int watch_dir(int fd, const uint8_t *bytes, size_t len) {
-    if (!bytes || !len || len > PTRDIFF_MAX || bytes[0] != '/' ||
-        memchr(bytes, 0, len) != bytes + len - 1) return -1;
-    return inotify_add_watch(fd, (const char *)bytes, IN_ONLYDIR | IN_MODIFY | IN_MOVE_SELF);
-}
-
-// Adding the same inode again returns its original watch descriptor. Keep
-// the roles distinct: the two paths can move, or even exchange names.
-// A failed recheck leaves the fd with the caller, who closes the instance.
-int32_t blush_watch(const uint8_t *store, size_t len, int32_t existing,
-                    const uint8_t *job, size_t job_len, int32_t *ids, size_t count) {
-    if (!ids || count != 2) return -1;
-    int fd = existing >= 0 ? existing : inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (fd < 0) return -1;
-    int db = watch_dir(fd, store, len);
-    int run = job_len ? watch_dir(fd, job, job_len) : -1;
-    if (db < 0 || (job_len && (run < 0 || run == db)) ||
-        (existing >= 0 && (ids[0] != db || ids[1] != run))) {
-        if (existing < 0) drop(&fd);
-        return -1;
+// Even readers open the WAL for writing, so IN_CLOSE_WRITE would make
+// each refresh trigger another one. Re-adding an inode returns its old ID.
+static int arm_watch(struct watch *w, const char **paths, int initial) {
+    if (initial) {
+        w->fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (w->fd < 0) return -1;
     }
-    ids[0] = db;
-    ids[1] = run;
-    return fd;
+    for (size_t i = 0; i < w->count; i++) {
+        if (initial) {
+            struct stat st;
+            if (stat(paths[i], &st)) return -1;
+            w->dirs[i].device = st.st_dev;
+            w->dirs[i].inode = st.st_ino;
+        }
+        int id = inotify_add_watch(w->fd, paths[i], IN_ONLYDIR | IN_MODIFY | IN_MOVE_SELF);
+        if (id < 0 || (!initial && id != w->ids[i])) return -1;
+        for (size_t j = 0; j < i; j++)
+            if (w->ids[j] == id) return -1;
+        w->ids[i] = id;
+    }
+    // A directory can move while the remaining roles are being armed.
+    // Validate the paths together before the caller reads leases or bytes.
+    for (size_t i = 0; i < w->count; i++) {
+        struct stat st;
+        if (stat(paths[i], &st) || w->dirs[i].device != st.st_dev ||
+            w->dirs[i].inode != st.st_ino) return -1;
+    }
+    return 0;
 }
-
-void blush_unwatch(int32_t fd) { drop(&fd); }
 
 // A single read coalesces bursts without starving input under continuous
 // writes. An overflow may hide a move or a lost watch. In that case
 // the descriptor can no longer be trusted to follow the store path.
-static int watch_events(int fd, int stream) {
+static int watch_events(int fd) {
+    struct watch *w = *watch_slot(fd);
+    if (!w) return WATCH_LOST;
     _Alignas(struct inotify_event) char events[4096];
     ssize_t n = TEMP_FAILURE_RETRY(read(fd, events, sizeof(events)));
     if (n < 0 && errno == EAGAIN) return 0;
@@ -230,14 +257,80 @@ static int watch_events(int fd, int stream) {
         if (event->mask & (IN_IGNORED | IN_MOVE_SELF | IN_Q_OVERFLOW)) return WATCH_LOST;
         // The other stream can be noisy. Skip its events without reopening
         // the database, but always honor store writes and identity changes.
-        if (!event->len || !((stream == STDOUT_FILENO && !strcmp(event->name, "err")) ||
-                             (stream == STDERR_FILENO && !strcmp(event->name, "out"))))
-            result |= STORE_CHANGED;
+        int channel = !event->len ? 0 : !strcmp(event->name, "out") ? 1 :
+                      !strcmp(event->name, "err") ? 2 : 0;
+        if (!channel || event->wd == w->ids[0]) result |= STORE_CHANGED;
+        else {
+            for (size_t j = 1; j < w->count; j++)
+                if (event->wd == w->ids[j] && (w->streams[j] & channel)) result |= STORE_CHANGED;
+        }
         i += sizeof(*event) + event->len;
     }
     return result;
 }
 #endif
+
+static void close_watch(struct watch *w) {
+    drop(&w->fd);
+#ifdef __APPLE__
+    clear_files(w);
+    for (size_t i = 0; i < w->count; i++)
+        if (w->dirs[i]) closedir(w->dirs[i]);
+#endif
+    free(w);
+}
+
+void blush_unwatch(int32_t fd) {
+    struct watch **slot = watch_slot(fd);
+    if (!*slot) return;
+    struct watch *w = *slot;
+    *slot = w->next;
+    close_watch(w);
+}
+
+// The job slice packs one NUL-terminated absolute path per additional
+// role. Store-only readers retain their original two slots (store, -1).
+int32_t blush_watch(const uint8_t *store, size_t len, int32_t existing,
+                    const uint8_t *job, size_t job_len, int32_t *ids, size_t count,
+                    const int32_t *streams, size_t masks) {
+    if (!ids || count < 2 || count > MAX_WATCH_DIRS || !store || !len || len > PATH_MAX ||
+        store[0] != '/' || memchr(store, 0, len) != store + len - 1 ||
+        (job_len && !job) || job_len > (count - 1) * PATH_MAX || (!job_len && count != 2)) return -1;
+    const char *paths[MAX_WATCH_DIRS] = {(const char *)store};
+    size_t roles = job_len ? count : 1;
+    if (masks != roles - 1 || (masks && !streams)) return -1;
+    for (size_t i = 1; i < roles; i++) {
+        if (streams[i - 1] < 1 || streams[i - 1] > 3) return -1;
+        const uint8_t *end = memchr(job, 0, job_len);
+        if (!end || *job != '/' || end - job >= PATH_MAX) return -1;
+        paths[i] = (const char *)job;
+        job_len -= end - job + 1;
+        job = end + 1;
+    }
+    if (job_len) return -1;
+
+    struct watch **slot = watch_slot(existing);
+    if (existing >= 0) {
+        // A failed recheck leaves ownership with the caller.
+        struct watch *w = *slot;
+        if (!w || w->count != roles || memcmp(w->ids, ids, count * sizeof(*ids)) ||
+            (masks && memcmp(w->streams + 1, streams, masks * sizeof(*streams))) ||
+            arm_watch(w, paths, 0)) return -1;
+        return existing;
+    }
+    struct watch *w = calloc(1, sizeof(*w));
+    if (!w) return -1;
+    w->count = roles;
+    w->ids[1] = -1;
+    if (masks) memcpy(w->streams + 1, streams, masks * sizeof(*streams));
+    if (arm_watch(w, paths, 1)) {
+        close_watch(w);
+        return -1;
+    }
+    memcpy(ids, w->ids, count * sizeof(*ids));
+    *slot = w;
+    return w->fd;
+}
 
 // A single paste can span multiple tty reads. A queued return is still
 // part of the burst, even if it follows the end marker in a later read.
@@ -249,7 +342,7 @@ int32_t blush_input_queued(void) {
 // Wait for a committed-work hint, never terminal input. Block SIGINT
 // across the flag check and let ppoll unmask it atomically for a prompt
 // builtin. Blood owns the absolute budget and rechecks state after a wake.
-int32_t blush_change_wait(int32_t fd, uint64_t ms, int32_t stream) {
+int32_t blush_change_wait(int32_t fd, uint64_t ms) {
     struct pollfd watch = {fd, POLLIN, 0};
     if (ms > INT32_MAX) ms = INT32_MAX;
     struct timespec delay = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000};
@@ -262,7 +355,7 @@ int32_t blush_change_wait(int32_t fd, uint64_t ms, int32_t stream) {
     if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
     if (n <= 0) return n;
     if (watch.revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
-    int event = watch_events(fd, stream);
+    int event = watch_events(fd);
     if (event & WATCH_LOST) return -1;
     return event ? 1 : 2; // 2 means only the unrequested stream changed.
 }
@@ -288,7 +381,7 @@ int32_t blush_prompt_wait(int32_t fd, int32_t retry) {
         if (resized) { resized = 0; result |= RESIZED; }
         else if (!n) result |= STORE_CHANGED;
         if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) result |= WATCH_LOST;
-        else if (fds[1].revents & POLLIN) result |= watch_events(fd, 0);
+        else if (fds[1].revents & POLLIN) result |= watch_events(fd);
     }
     if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
     return result;

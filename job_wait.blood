@@ -1,7 +1,8 @@
 namespace blush
 
 priv fn consider(mut ready: Option<Selection>, index: u64, move candidate: Option<Arrival>) {
-    if ready is .None && move candidate is .Some(arrival) {
+    if ready is .Some(prior) && prior.index <= index { return }
+    if move candidate is .Some(arrival) {
         ready = .Some(Selection { index, arrival: move arrival })
     }
 }
@@ -9,14 +10,14 @@ priv fn consider(mut ready: Option<Selection>, index: u64, move candidate: Optio
 // Leave room for the dispatch and lease probes, plus one round of new
 // level-zero tables before KV compacts. KV keeps a descriptor per table.
 // Check actual free slots once, including any inherited open descriptors.
-priv fn watch_job(mut reader: ChangeReader, path: str) -> i32 needs { std.sys.Fs, Native } {
+priv fn watch_job(mut reader: ChangeReader, path: str, watched: str = "") -> i32 needs { std.sys.Fs, Native } {
     let spare: Vec<std.os.Fd> = []
     defer { for fd in move spare { std.sys.Fs.close_quiet(move fd) } }
     for _ in 0..(2 + kv.DEFAULT_L0_TRIGGER.to_u64()) {
         let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { std.sys.IoError { .. } => return -1 }
         spare.push(move fd)
     }
-    watch_reader(mut reader, path)
+    watch_reader(mut reader, path, watched)
 }
 
 priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None, request: str = "") -> Job
@@ -28,8 +29,9 @@ priv fn await_jobs(home: str, ids: Vec<u64>, budget: Option<u64> = .None, reques
     move job
 }
 
-// A wake is only a hint. Observe every target under the same lock, even
-// after finding a result, so a missing ID cannot silently shrink the set.
+// Resolve all job and mailbox identities under the same lock. A producer
+// writes outside it. Arm live capture watches before sampling any bytes,
+// then release the store lock before reading from those captures.
 priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Selection
     needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
     let timeout_ms = budget ?? std.u64.MAX
@@ -40,27 +42,40 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
     let path = std.path.join(home, "mail-v1")
     let reader = ChangeReader {}
     let polling = false
+    let watched = ""
     defer release_reader(move reader)
     loop {
         let ready: Option<Selection> = .None
         let hint: Option<std.sys.Stat> = .None
+        let reads: Vec<PendingRead> = []
         {
-            let store = wait_store(mut reader, path, "", start, timeout_ms)?
+            let store = wait_store(mut reader, path, watched, start, timeout_ms)?
             defer release_store(move store)
             for i in 0..targets.len() {
-                let candidate = observe_target(mut store.db, home, targets[i])?
+                let candidate = observe_target(mut store.db, home, targets[i], i, mut reads)?
                 consider(mut ready, i, move candidate)
             }
-            if ready is .None && reader.fd < 0 && !polling && timeout_ms > 0 {
-                reader.fd = watch_job(mut reader, path)
+            // Every terminal capture yields a window, including empty EOF,
+            // a gap or missing bytes. This observation cannot need to sleep.
+            let final_window = for item in reads {
+                if terminal(item.job.phase) { break true }
+            } else { false }
+            if ready is .None && !final_window && reader.fd < 0 && !polling && timeout_ms > 0 {
+                if !reads.is_empty() { watched = capture_watches(home, reads, mut reader) }
+                reader.fd = watch_job(mut reader, path, watched)
+                if reader.fd < 0 && !watched.is_empty() { fail Problem { error: "watch_unavailable" } }
                 polling = reader.fd < 0 && budget is .None
             }
             if ready is .None && reader.fd >= 0 { hint = arm_mail(slot) ?? .None }
         }
+        if !reads.is_empty() { select_window(home, move reads, mut ready)? }
         if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
         match wait_decision(ready is .Some(_), jobs, wait_remaining(start, timeout_ms)) {
             .Deliver => {
                 let .Some(selected) = move ready else { fail kv.Error.Corrupt }
+                if !watched.is_empty() && reader.fd >= 0 && watch_reader(mut reader, path, watched) < 0 {
+                    fail Problem { error: "watch_unavailable" }
+                }
                 return move selected
             }
             .Timeout => fail Problem { error: "wait_timeout" },

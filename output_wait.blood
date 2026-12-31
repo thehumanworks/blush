@@ -4,6 +4,44 @@ priv fn output_decision(page: Window, remaining: u64) -> ChangeDecision {
     wait_decision(page.state != "live" || page.next != page.offset, true, remaining)
 }
 
+priv fn stream_mask(stream: str) -> i32 { if stream == "out" { 1 } else { 2 } }
+
+// A job contributes one pinned directory even when an agent watches
+// both its streams or addresses the same work by key and number.
+priv fn capture_watches(home: str, reads: Vec<PendingRead>, mut reader: ChangeReader) -> str {
+    let jobs: Vec<u64> = []
+    let paths = ""
+    for item in reads {
+        if terminal(item.job.phase) { continue }
+        let mask = stream_mask(item.stream)
+        let slot = 0u64
+        while slot < jobs.len() && jobs[slot] != item.job.id { slot += 1 }
+        if slot < jobs.len() {
+            if reader.streams[slot] != mask { reader.streams[slot] = 3 }
+        } else {
+            jobs.push(item.job.id)
+            reader.streams.push(mask)
+            paths.push("${job_dir(home, item.job.id)}\x00")
+            if jobs.len() > 1 { reader.watch_ids.push(-1) }
+        }
+    }
+    move paths
+}
+
+priv fn select_window(home: str, move reads: Vec<PendingRead>, mut ready: Option<Selection>)
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let buf = std.bytes.Bytes.new()
+    for item in move reads {
+        if ready is .Some(previous) && previous.index < item.index { break }
+        let page = window(home, item.job, item.stream, item.offset, 4096, false, mut buf)?
+        if output_decision(page, 0) == .Deliver {
+            page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
+            consider(mut ready, item.index, .Some(.Bytes { job: move item.job, page }))
+            return
+        }
+    }
+}
+
 // Unlike workspace changes, captures are appended outside the store lock.
 // Register before sampling the bytes. A write either appears in the window
 // or wakes the next wait, including while this process releases the store.
@@ -15,7 +53,7 @@ priv fn await_output(home: str, id: u64, stream: str, offset: u64, limit: u64, t
     let start = std.sys.Clock.now()
     let path = std.path.join(home, "mail-v1")
     let dir = "${job_dir(home, id)}\x00"
-    let reader = ChangeReader { cursor: offset }
+    let reader = ChangeReader { cursor: offset, streams: [stream_mask(stream)] }
     defer release_reader(move reader)
     loop {
         let job = {
@@ -24,18 +62,24 @@ priv fn await_output(home: str, id: u64, stream: str, offset: u64, limit: u64, t
             let current = reconcile(mut store.db, home, id)?
             if !terminal(current.phase) && reader.fd < 0 && timeout_ms > 0 {
                 reader.fd = watch_reader(mut reader, path, dir)
+                if reader.fd < 0 { fail Problem { error: "watch_unavailable" } }
             }
             move current
         }
         let page = window(home, job, stream, reader.cursor, limit, false, mut buf)?
         if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
         match output_decision(page, wait_remaining(start, timeout_ms)) {
-            .Deliver => return move page,
+            .Deliver => {
+                if reader.fd >= 0 && watch_reader(mut reader, path, dir) < 0 {
+                    fail Problem { error: "watch_unavailable" }
+                }
+                return move page
+            }
             .Timeout => {
                 page.state = "timeout"
                 return move page
             }
-            .Sleep { ms } => wait_hint(reader.fd, ms, if stream == "out" { 1 } else { 2 })?,
+            .Sleep { ms } => wait_hint(reader.fd, ms)?,
         }
     }
 }

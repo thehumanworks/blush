@@ -87,6 +87,30 @@ The wait exits 0 for readiness and 124 for timeout. An unknown job or
 task is an error even if another source is ready. Neither waiting nor
 reading acknowledges mail. Zero milliseconds requests a single check.
 
+An agent can also wake on the first diagnostic from a live task. Append
+`:out:OFFSET` or `:err:OFFSET` to a task key or job number. Offsets count
+bytes from zero.
+
+```bash
+b --json await 30000 task:lint.1:err:0 mail task:lint.1
+```
+
+If the first eight bytes of stderr arrive while lint is running, the
+result includes `source: "task:lint.1:err:0"`, `output.base64` and
+`next: ["mail", "task:lint.1", "task:lint.1:err:8"]`. Each read returns
+up to 4096 bytes. Save the **outer** `next` array after processing the
+result, then pass its elements as separate arguments after the next
+timeout in the same home and identity. Stop on `[]`. A quiet timeout
+preserves every argument. If another caller holds the lock at expiry,
+`store_busy` leaves you with your previous arguments.
+
+Unfinished streams move to the back of the list so a busy writer gives
+other sources a turn. A delivery, completion or final window retires its
+source. Check [window state](#jobs-and-saved-bytes) before using bytes. A gap
+requires a decision, and even a readable prefix from an unknown job
+cannot prove success. To wait for another message, add `mail` again after
+handling and acknowledging the first one.
+
 Blush uses the Bash on `PATH`. Its interactive startup file comes from
 the Blush executable. It leaves your personal Bash setup alone and keeps
 line history in memory. Explicit `blush bash` arguments use Bash's own

@@ -17,6 +17,18 @@ test "a byte wait can only sleep or time out on an empty live window" {
                 if count > 0 {
                     assert output_decision(page, 0) == .Deliver
                     assert output_decision(page, 1) == .Deliver
+                    let sources: Vec<str> = ["task:compile:out:$offset", "job:2:err:9", "mail"]
+                    let next = resume_sources(sources.clone(), 0, .Some(page.clone()))
+                    assert next == ["job:2:err:9", "mail", "task:compile:out:${page.next}"]
+                    let target = target_of("a", next[2])?
+                    let .Stream { request, stream, offset: cursor, .. } = target else { fail kv.Error.Corrupt }
+                    assert request == request_path("a", "compile") && stream == "out" && cursor == offset + count
+                    // The last partial window of an abandoned writer retires
+                    // the selector without ever upgrading unknown to eof.
+                    page.state = "unknown"
+                    let lost = resume_sources(sources.clone(), 0, .Some(page.clone()))
+                    if cursor < length { assert lost == next }
+                    else { assert lost == ["job:2:err:9", "mail"] }
                 } else {
                     assert output_decision(page, 0) == .Timeout
                     assert output_decision(page, 1) == .Sleep { ms: 1 }
