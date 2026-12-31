@@ -81,7 +81,7 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | Discover without execution | `tests/discovery.py`, `tests/skills.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
 | Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/notices.py`, `tests/interact.py`, `tests/release.py` | Repeat the [build](../scripts/build.blush) and [integration](../scripts/integration.blush) scripts on release candidates |
 | Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, `tests/stage_output.py`, crash fixtures in `tests/shell.py` | Repeat the live upgrade drill across each supported data format |
-| Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py`, `tests/records.py`, `tests/record_pipelines.py`, `tests/nested_records.py`, `grant_tests.blood`, `tests/grants.py` | Repeat the [Bubblewrap exercise](grants.md#check-the-recipient-boundary) where user namespaces are available |
+| Exchange evidence | `mailbox_model_tests.blood`, `tests/handoff.py`, `tests/stage_handoff.py`, `tests/records.py`, `tests/record_pipelines.py`, `tests/nested_records.py`, `grant_tests.blood`, `tests/grants.py` | Repeat the [Bubblewrap exercise](grants.md#check-the-recipient-boundary) where user namespaces are available |
 | Query recent and older work | `tests/job_queries.py`, `tests/history_queries.py`, `tests/query_races.py`, `tests/upgrade.py` | Check each supported upgrade pair for request conflicts with a plain filter pipeline |
 | Keep work responsive | [Local measurements](benchmarks.md), `scripts/bench` | Repeat the [history probe](benchmarks.md) on release hardware |
 

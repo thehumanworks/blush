@@ -37,3 +37,57 @@ test "old combined stderr cannot be attributed to one of several programs" {
         assert buf.is_empty()
     }
 }
+
+test "the encoded stage document fits exactly at the mailbox byte limit" {
+    for n in [12_231u64, 12_232u64] {
+        let buf = std.bytes.Bytes.new()
+        buf.push_str(std.text.repeat("a", n))
+        let page = StageError { id: 1000, stage: 1, offset: 0, total: n, truncated: false }
+        let text = stage_document(move page, buf)
+        if n == 12_231 {
+            assert text.len() == MAX_BODY
+            let _ = payload(text)?
+        } else {
+            assert text.len() == MAX_BODY + 4
+            assert (try { let _ = payload(text)?; false }
+                catch { Problem { error } => error == "body_too_large" })
+        }
+    }
+}
+
+// Exercise the actual mailbox and lookup path with no job or capture.
+// Only the receipt can answer. A retry must not advance the database.
+priv fn check_stage_retry(mut t: std.Tape) -> bool needs { std.sys.Fs }
+    fails { kv.Error, std.sys.IoError, Problem } {
+    let db = kv.KvDb.open("/mail")?
+    defer kv.KvDb.close_quiet(move db)
+    let origin = StageSource { job: 1, stage: 2 }
+    let body = payload("{}")?
+    let literal = t.pick(2) == 0
+    let source: Option<StageSource> = if literal { .None } else { .Some(origin) }
+    let _ = post(mut db, "a", "b", "delivery", body, .None, source)?
+    if t.pick(2) == 0 {
+        let _ = acknowledge(mut db, "b", "delivery")?
+    }
+    let same = t.pick(4) == 0
+    let who = if same || t.pick(2) == 0 { "a" } else { "c" }
+    let peer = if same || t.pick(2) == 0 { "b" } else { "c" }
+    let job = if same || t.pick(2) == 0 { "%1" } else { "3" }
+    let stage = if same || t.pick(2) == 0 { "2" } else { "1" }
+    let expect = !literal && who == "a" && peer == "b" && job == "%1" && stage == "2"
+    let seq = db.stats().next_seq
+    let outcome = try {
+        let receipt = send_stderr(mut db, "/missing", who, ["send-stderr", peer, "delivery", job, stage])?
+        expect && receipt.duplicate && receipt.id == "delivery"
+    } catch {
+        Problem { error } => !expect && error == "id_conflict",
+        _ => ?,
+    }
+    outcome && db.stats().next_seq == seq
+}
+
+test "retry identity is independent of capture availability and acknowledgement" {
+    verify.property(seed: 45, trials: 128) { mut t =>
+        provide { std.sys.MemFs } { check_stage_retry(mut t) ?? false }
+    }
+}

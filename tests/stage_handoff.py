@@ -1,0 +1,180 @@
+"""Forward exactly one completed stage's stderr through the durable mailbox."""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+
+
+def call(*args, who="reviewer", code=0, reject=False, discard=False, may_expire=False):
+    env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS=who)
+    proc = subprocess.run([binary, "--json", *map(str, args)], cwd=root, env=env,
+                          stdin=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL if discard else subprocess.PIPE, timeout=12)
+    if may_expire and proc.returncode == 1:
+        assert not proc.stdout and json.loads(proc.stderr)["error"] == "expired", proc
+        return None
+    assert proc.returncode == (1 if reject else code), (args[:3], proc.returncode, proc.stderr[:200])
+    if reject:
+        assert not proc.stdout and json.loads(proc.stderr)["error"], (args[:3], proc)
+        return json.loads(proc.stderr)["error"]
+    assert not proc.stderr, (args[:3], proc.stderr[:200])
+    if not discard:
+        return json.loads(proc.stdout)
+
+
+def compact(body):
+    return json.dumps(body, separators=(",", ":"))
+
+
+def stage(job, number, data):
+    page = call("stderr", job, number)
+    assert page == dict(id=job, stage=number, offset=0, total=len(data), truncated=False,
+                        base64=base64.b64encode(data).decode())
+    return page
+
+
+def letter(name, body, pending=True):
+    origin = None if name == "literal" else dict(job=body["id"], stage=body["stage"])
+    message = dict(id=name, sender="reviewer", to="dev", reply_to=None, body=body, stage_stderr=origin)
+    assert call("read", name, who="dev") == dict(message=message, pending=pending)
+    return message
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    call("--private", "send-stderr", "dev", "report", 1, 2, reject=True)
+    assert call("describe", "send-stderr")["effects"] == ["reconcile jobs", "read capture", "send mail"]
+    assert call("complete", "send-stderr dev report ")["expected"] == "job"
+    assert call("complete", "send-stderr dev report %1 ")["expected"] == "stage"
+    script = root / "forward.blush"
+    script.write_text("touch ran\ntrue || send-stderr dev report $1 $2\n")
+    for job, stage_no in [("1 | cat", "1"), ("1", "0"), ("1", "33"), ("1", "bad")]:
+        call("script", script, job, stage_no, reject=True)
+    for bad in ["send-stderr dev report 1", "send-stderr dev report 1 2 extra",
+                "send-stderr dev report 1 2 &", "send-stderr dev report 1 2 | cat"]:
+        assert call("parse", bad, code=1)["diagnostic"]
+    assert not (root / "ran").exists()
+    assert not home.exists()
+
+    # Neither the neighboring stages, stdout nor the command text belongs in the mail.
+    raw = bytes(range(256)) + b'\0\xff"\n'
+    (root / "failure").write_bytes(raw)
+    (root / "noise").write_bytes(b"x" * 16385)
+    pipeline = ("sh -c 'cat noise >&2; echo private-output' | "
+                "sh -c 'cat failure >&2; cat; exit 17' | sh -c 'echo unrelated >&2; cat'")
+    job = call("-c", pipeline, who="dev", code=17)["id"]
+    body = stage(job, 2, raw)
+    assert call("stderr", job, 1)["truncated"]
+
+    # One more byte forces the next base64 quartet past the 16 KiB JSON limit.
+    small = b"a" * 12231
+    (root / "fits").write_bytes(small)
+    (root / "over").write_bytes(small + b"b")
+    sizes = call("-c", "sh -c 'cat fits >&2' | cat | sh -c 'cat over >&2'")["id"]
+    fits = stage(sizes, 1, small)
+    over = stage(sizes, 3, small + b"b")
+    empty = stage(sizes, 2, b"")
+    assert len(compact(fits)) <= 16384 < len(compact(over))
+    missing = call("-c", "true | ./missing-stage | cat", code=127)["id"]
+    jobs = call("jobs")
+    cursor = call("home", "--cursor")
+    for source, number, reason in [
+        (missing, 2, "stage_not_started"), (missing, 3, "stage_not_started"),
+        (job, 1, "stage_truncated"), (sizes, 3, "body_too_large"), (job, 4, "invalid_stage"),
+    ]:
+        assert call("send-stderr", "dev", "report", source, number, reject=True) == reason
+    call("send-stderr", "@dev", "report", job, 2, reject=True)
+    call("send-stderr", "dev", "../report", job, 2, reject=True)
+    assert call("home", "--cursor") == cursor
+    assert call("inbox", who="dev") == dict(messages=[], more=False)
+
+    send = ("send-stderr", "dev", "report", job, 2)
+    call(*send, discard=True)  # The sender lost its confirmation.
+    assert call(*send) == dict(id="report", duplicate=True)
+    script.write_text("send-stderr dev report $1 2\n")
+    assert call("script", script, f"%{job}") == dict(id="report", duplicate=True)
+    report = letter("report", body)
+    assert call("read", "report", who="other", reject=True) == "not_found"
+    events = call("home", "--since", cursor["cursor"], who="dev")["events"]
+    assert len(events) == 1 and events[0]["message"] == "report" and events[0]["job"] == 0
+    assert body["base64"] not in compact(events)
+    assert not call("home", "--since", cursor["cursor"], who="other")["events"]
+    for peer, source, number in [("other", job, 2), ("dev", job, 3), ("dev", sizes, 2)]:
+        assert call("send-stderr", peer, "report", source, number, reject=True) == "id_conflict"
+    assert call(*send, who="other", reject=True) == "id_conflict"
+
+    # Identical JSON cannot convert a literal send into a stage request or vice versa.
+    assert call("send", "dev", "report", compact(body), reject=True) == "id_conflict"
+    literal = ("send", "dev", "literal", compact(body))
+    assert call(*literal) == dict(id="literal", duplicate=False)
+    assert call("send-stderr", "dev", "literal", job, 2, reject=True) == "id_conflict"
+    assert call(*literal) == dict(id="literal", duplicate=True)
+
+    assert call("send-stderr", "dev", "fits", sizes, 1) == dict(id="fits", duplicate=False)
+    race = ("send-stderr", "dev", "empty", sizes, 2)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda _: call(*race), range(6)))
+    assert results.count(dict(id="empty", duplicate=False)) == 1
+    assert results.count(dict(id="empty", duplicate=True)) == 5
+    expected = [report, letter("literal", body), letter("fits", fits), letter("empty", empty)]
+    assert call("inbox", who="dev") == dict(messages=expected, more=False)
+    assert call("jobs") == jobs
+
+    # A stopped job may have unread stderr even if the retained byte count
+    # looks complete. A live producer can still append more bytes.
+    live = call("start", "--", "sleep", "10")["id"]
+    try:
+        assert call("send-stderr", "dev", "live", live, 1, reject=True) == "stream_unavailable"
+    finally:
+        call("cancel", live)
+        call("wait", live, code=130)
+    timeout = call("--timeout-ms", 100, "-c", "sleep 10", code=124)["id"]
+    assert call("send-stderr", "dev", "timeout", timeout, 1, reject=True) == "stage_incomplete"
+    assert call("inbox", who="dev") == dict(messages=expected, more=False)
+
+    call("ack", "report", who="dev")
+    assert call(*send) == dict(id="report", duplicate=True)
+    letter("report", body, pending=False)
+    # Race the next admission against a preview and a fresh delivery. Each
+    # reader must observe either the exact stage or an expired capture.
+    retained = call("jobs")
+    assert retained[-1]["id"] == job
+    (root / "fill.blush").write_text("true\n" * (64 - len(retained)))
+    call("script", "fill.blush", discard=True)
+    stage(job, 2, raw)
+    forward = ("send-stderr", "other", "eviction", job, 2)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        reader = pool.submit(call, "stderr", job, 2, may_expire=True)
+        delivery = pool.submit(call, *forward, may_expire=True)
+        pool.submit(call, "-c", "true").result()
+    assert reader.result() in (body, None)
+    assert call("stderr", job, 2, reject=True) == "expired"
+    if delivery.result() is None:
+        assert call("inbox", who="other") == dict(messages=[], more=False)
+        assert call(*forward, reject=True) == "expired"
+    else:
+        assert delivery.result() == dict(id="eviction", duplicate=False)
+        assert call("read", "eviction", who="other")["message"]["body"] == body
+        assert call(*forward) == dict(id="eviction", duplicate=True)
+
+    # Evict the remaining original captures. Existing receipts survive.
+    (root / "fill.blush").write_text("true\n" * (len(retained) - 1))
+    call("script", "fill.blush", discard=True)
+    assert call("stderr", sizes, 2, reject=True) == "expired"
+    cursor = call("home", "--cursor")
+    assert call(*send) == dict(id="report", duplicate=True)
+    assert call(*race) == dict(id="empty", duplicate=True)
+    assert call("send-stderr", "dev", "report", job, 3, reject=True) == "id_conflict"
+    call("send-stderr", "dev", "fresh", job, 2, reject=True)
+    assert call("home", "--cursor") == cursor
+    letter("report", body, pending=False)
+    assert call("inbox", who="dev") == dict(messages=expected[1:], more=False)
+
+print("Stage stderr delivery, body limits, concurrent retries and eviction passed.")

@@ -23,6 +23,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Job queries | [admission](../jobs.blood), [input](../worker.blood) | [prompt and script](../tests/job_queries.py), [concurrent snapshots](../tests/query_races.py) |
 | Scoped reads | [grant](../grant.blood), [trust model](grants.md) | [bounds](../grant_tests.blood), [pipe client](../tests/grants.py) |
 | Mail and replies | [mailbox](../mailbox.blood) | [mailbox model](../mailbox_model_tests.blood), [handoff tests](../tests/handoff.py) |
+| Stage delivery | [stderr](../stage_output.blood), [mailbox](../mailbox.blood) | [delivery and retention](../tests/stage_handoff.py), [retry properties](../stage_output_tests.blood) |
 
 ## Notifications
 
@@ -247,6 +248,22 @@ Run `nix develop -c ./scripts/check` for the full check. During development,
 the job model. For a behavior change, add a counterexample or regression at
 the smallest boundary that exhibits it, then exercise the real shell. Use a
 temporary private home for manual tests.
+
+## Delivering a stage diagnostic
+
+`send-stderr` runs under the home lock. The immutable message carries a
+typed job and stage outside the caller-controlled JSON body. Check that
+origin and both participants before touching a capture. An identical retry
+returns the original receipt without a new event, pending entry or job.
+An ordinary `send` cannot supply an origin by copying the preview.
+
+For a new ID, the normal stage reader obtains at most 16 KiB from the
+requested stage. The same encoder produces the preview and mail body.
+Reject a forced stop, missing bytes or a body over the existing mail limit
+before writing. Capture eviction takes the same lock, so either the evidence
+has expired or the message, pending index and event commit as one stable
+batch. Acknowledgement only removes the pending index. Routing metadata
+identifies a delivery mechanism within the trusted home and grants no access.
 
 ## Receipt history
 

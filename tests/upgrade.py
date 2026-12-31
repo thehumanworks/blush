@@ -213,6 +213,17 @@ print("built")
                     assert cancelled["history"] == dict(before=boundary, next=page["next"], more=True)
                     assert call(*request[:-1], query, code=1)["error"] == "request_conflict"
 
+    # An old client can read and acknowledge the exact stage body without
+    # understanding the new origin field. The immutable receipt survives.
+    forward = ("send-stderr", "reader", "diagnostic", job, 1)
+    preview = call("stderr", job, 1)
+    assert call(*forward) == dict(id="diagnostic", duplicate=False)
+    assert call("read", "diagnostic", binary=old, who="reader")["message"]["body"] == preview
+    call("ack", "diagnostic", binary=old, who="reader")
+    assert call(*forward) == dict(id="diagnostic", duplicate=True)
+    delivered = call("read", "diagnostic")
+    assert not delivered["pending"] and delivered["message"]["stage_stderr"] == dict(job=job, stage=1)
+
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]
     print(f"Live upgrade {old_version} to {version} passed with distinct builds and no repeated effects.")

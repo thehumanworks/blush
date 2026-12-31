@@ -31,6 +31,7 @@ Blush  •  a shell for coding agents
   blush home --wait CURSOR TIMEOUT_MS       sleep until a visible change
   blush inbox | read ID | ack ID
   blush send TO ID JSON | reply ORIGINAL_ID NEW_ID JSON
+  blush send-stderr PEER NEW_ID JOB STAGE   copy one complete stage diagnostic into mail
 
 Options before the command
   --json            return records instead of echoing command output
@@ -120,6 +121,7 @@ priv fn mail(home: str, who: str, args: Vec<str>) -> str
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     let store = connect_store(home)?
     defer release_store(move store)
+    if args[0] == "send-stderr" { return std.json.encode(send_stderr(mut store.db, home, who, args)?) }
     dispatch(mut store.db, who, args)?
 }
 
@@ -130,6 +132,8 @@ priv fn guidance(error: str) -> str {
     match error {
         "invalid_reference" => "Inspect %41 by itself. Pipe %41.out or %41.err directly to a command or @peer. To share a filter result, send the new job's out.ref separately. See help refs.",
         "private_home_required" => "Choose an absolute BLUSH_HOME directory private to your user (mode 0700).",
+        "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
+        "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
         _ => "",
     }
 }

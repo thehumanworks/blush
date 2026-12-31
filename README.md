@@ -669,6 +669,41 @@ target and JSON, including member order and numeric spelling. Names, keys
 and IDs accept 1–96 ASCII letters, digits, dots, underscores or hyphens.
 Message bodies are limited to 16 KiB and 32 levels of nesting.
 
+### Send just one stage's stderr
+
+Suppose stage 2 failed and the other stages printed unrelated diagnostics.
+Preview the exact message body before sending it to a peer in this trusted
+home. Replace 41 with the actual job ID and choose a new message ID.
+
+```sh
+./blush --json inspect 41
+./blush --json stderr 41 2
+./blush --json send-stderr lin build-41-stage-2 41 2
+```
+
+At the prompt the same operation is `send-stderr lin build-41-stage-2 %41 2`.
+The recipient runs `blush --json read build-41-stage-2` and decodes
+`message.body.base64` as bytes. The body includes the job ID, stage number,
+offset, total and truncation flag from the preview. `message.stage_stderr`
+identifies the source as `{job, stage}` and is null on ordinary mail.
+
+**This creates a durable copy in plaintext mail.** It survives acknowledgement
+and capture expiry. There is no revocation. Use it only when the peer may
+receive the entire diagnostic and the home may retain it. Review the contents
+first. Base64 preserves binary bytes and provides no secrecy.
+
+Blush accepts a completed job with `outcome.reason` equal to `finished`,
+including a nonzero exit. It refuses missing, incomplete or truncated
+diagnostics and any encoded JSON body larger than 16 KiB. Empty stderr is
+valid. No log bytes enter the command arguments and the original job never
+runs again.
+
+If the confirmation is lost, repeat the same command as the same sender.
+The original ID returns a duplicate receipt even after eviction. Changing
+the sender, peer, job or stage conflicts. Use an updated sender for retries.
+Older builds can read and acknowledge this mail, but a manual `send` of
+identical JSON can appear to them as a duplicate.
+
 ## Development
 
 ```sh

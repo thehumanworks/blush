@@ -1,5 +1,10 @@
 namespace blush
 
+// Keep the origin outside the caller-controlled body. Ordinary send cannot
+// claim the identity of a stage delivery by copying its preview JSON.
+@derive(std.Json, Eq, Copy)
+priv struct StageSource { job: u64, stage: u64 }
+
 // The immutable record is also the deduplication receipt. Only the recipient's
 // pending index is removed on acknowledgement. All writes use one stable batch.
 @derive(std.Json, Eq)
@@ -9,6 +14,7 @@ priv struct Message {
     to: str,
     reply_to: Option<str>,
     body: std.json.Value,
+    stage_stderr: Option<StageSource> = .None,
 }
 
 @derive(std.Json)
@@ -59,13 +65,15 @@ priv fn addressed(mut db: kv.KvDb, who: str, id: str) -> Stored
     move record
 }
 
-priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Value, parent: Option<Stored>)
+priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Value, parent: Option<Stored>,
+             stage_stderr: Option<StageSource> = .None)
     -> Receipt needs { std.sys.Fs } fails { kv.Error, Problem } {
     let reply_to: Option<str> = match parent {
         .Some(p) => .Some(p.message.id.clone()),
         .None => .None,
     }
-    let message = Message { id: id.clone(), sender: sender.clone(), to: to.clone(), reply_to, body: body.clone() }
+    let message = Message { id: id.clone(), sender: sender.clone(), to: to.clone(),
+                            reply_to, body: body.clone(), stage_stderr }
     // Check the receipt before the parent. After a successful reply the parent
     // has left the inbox, but repeating that same reply must still succeed.
     if lookup(mut db, id)? is .Some(previous) {

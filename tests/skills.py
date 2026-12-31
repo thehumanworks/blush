@@ -86,11 +86,12 @@ with tempfile.TemporaryDirectory() as directory:
     raw = base64.b64decode(stage["base64"], validate=True)
     assert not stage["truncated"] and stage["offset"] == 0 and stage["total"] == len(raw)
     assert raw == b"failure\n"
-    send = ("send", "builder", "stage-2", json.dumps(raw.decode()))
+    send = ("send-stderr", "builder", "stage-2", build["id"], 2)
     receipt = record(*send, who="reviewer")
     assert receipt["duplicate"] is False
     assert record(*send, who="reviewer") == dict(receipt, duplicate=True)
-    assert record("read", receipt["id"], who="builder")["message"]["body"] == "failure\n"
+    delivered = record("read", receipt["id"], who="builder")["message"]
+    assert delivered["body"] == stage and delivered["stage_stderr"] == dict(job=build["id"], stage=2)
     assert (root / "launches").read_text() == "x\n"
 
 print("Single-binary skill discovery, portable export and scoped handoff passed.")

@@ -67,6 +67,39 @@ priv fn stage_error(home: str, job: Job, stage: u64, mut buf: std.bytes.Bytes) -
     StageError { id: job.id, stage, offset: total - buf.len(), total, truncated: total > buf.len() }
 }
 
+priv fn stage_document(move page: StageError, buf: std.bytes.Bytes) -> str {
+    page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
+    std.json.encode(page)
+}
+
+// The caller holds the home lock through lookup, bounded read and commit.
+// Once delivered, a retry depends only on immutable message identity.
+priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Receipt
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    if args.len() != 5 { fail Problem { error: "usage" } }
+    let to = label(args[1])?
+    let id = label(args[2])?
+    let source = StageSource { job: job_number(args[3])?, stage: stage_number(args[4])? }
+    if lookup(mut db, id)? is .Some(previous) {
+        let msg = previous.message
+        if msg.sender != who || msg.to != to || msg.stage_stderr != .Some(source) || msg.reply_to is .Some(_) {
+            fail Problem { error: "id_conflict" }
+        }
+        return Receipt { id, duplicate: true }
+    }
+    let job = reconcile(mut db, home, source.job)?
+    let buf = std.bytes.Bytes.new()
+    let page = stage_error(home, job, source.stage, mut buf)?
+    // A forced stop can leave unread bytes in the pipes, even if the
+    // retained suffix happens to cover every byte the runner counted.
+    if !(job.outcome is .Some(outcome) && outcome.reason == "finished") {
+        fail Problem { error: "stage_incomplete" }
+    }
+    if page.truncated { fail Problem { error: "stage_truncated" } }
+    let body = payload(stage_document(move page, buf))?
+    post(mut db, who, to, id, body, .None, .Some(source))?
+}
+
 priv fn show_stage_error(session: Session, args: Vec<str>, json: bool)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, std.sys.IoError, Problem } {
     let stage = stage_number(args[2])?
@@ -74,8 +107,7 @@ priv fn show_stage_error(session: Session, args: Vec<str>, json: bool)
     let buf = std.bytes.Bytes.new()
     let page = stage_error(session.home, job, stage, mut buf)?
     if json {
-        page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
-        emit(std.json.encode(page), true)?
+        emit(stage_document(move page, buf), true)?
     } else {
         if session.interactive && page.truncated {
             std.sys.Stdio.eprintln("  stage $stage · last ${buf.len()} of ${page.total} bytes")
