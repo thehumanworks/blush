@@ -146,6 +146,12 @@ with tempfile.TemporaryDirectory() as home:
         tty.until(mark)
         tty.command(b"sleep 8 &")
         active = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))[0]
+        os.write(tty.fd, f"output --wait 10000 {active['id']} err 0 && touch stale\r".encode())
+        tty.until(disable)
+        time.sleep(.06)
+        os.write(tty.fd, b"\x03")
+        tty.prompt()
+        assert not (Path(home) / "stale").exists()
         os.write(tty.fd, f"wait {active['id']}\r".encode())
         tty.until(disable)
         time.sleep(.06)

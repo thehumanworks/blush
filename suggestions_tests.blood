@@ -31,6 +31,25 @@ test "quoted words never turn into special shell operations on Tab" {
     }
 }
 
+test "output wait completion follows the argument positions without expanding bindings" {
+    provide { std.sys.MemFs } {
+        let session = no_state()
+        let edit = Editor { text: "jobs && output --w", cursor: "jobs && output --w".len() }
+        let flags = suggest(session, edit.text, edit.cursor, false)?
+        assert accept_suggestion(mut edit, flags)
+        assert edit.text == "jobs && output --wait "
+        let text = "output --wait $$ms $$job e"
+        let streams = suggest(session, text, text.len(), false)?
+        assert streams.argument == 4 && streams.expected == "stream"
+        assert streams.items.len() == 1 && streams.items[0].value == "err"
+        let offset = "output --wait 0 1 out "
+        let next = suggest(session, offset, offset.len(), true)?
+        assert next.expected == "offset" && next.items.is_empty()
+        let tail = "output 1 out t"
+        assert suggest(session, tail, tail.len(), false)?.items[0].value == "tail"
+    }
+}
+
 test "reported stream references round trip through completion and the parser without a home" {
     provide { std.sys.MemFs } {
         for id in [1u64, 42, std.u64.MAX] {

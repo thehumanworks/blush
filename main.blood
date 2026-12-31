@@ -22,6 +22,7 @@ Blush  •  a shell for coding agents
   blush script FILE [ARG...]                one command per line
   blush jobs | inspect ID | wait ID | cancel ID
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
+  blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
   blush stderr JOB STAGE                    last 16 KiB from one stage
   blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
   blush home [--cursor | --since N]         catch up from your own bookmark

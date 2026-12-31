@@ -360,6 +360,40 @@ shell source. Pass arbitrary data as arguments.
   a job is running or when the outcome is unknown. Private runs return
   only the outcome. `jobs` remains a compact array of summaries.
 
+## Wait for a readiness signal
+
+On `main`, `output --wait TIMEOUT_MS JOB [STREAM [OFFSET [LIMIT]]]` waits
+for one window at a numeric byte offset. It returns as soon as the selected
+bytes are available or the job reaches a final state. With `--json`, a quiet
+timeout returns `state: "timeout"` and leaves `next` unchanged. Raw mode
+writes no bytes on timeout. Both succeed. Use `wait JOB` for the exit code.
+
+A program can split a signal across writes. This example uses the Python
+helper above and requests just three bytes per call to force a split.
+
+```python
+import base64
+
+job = blush("start", "--", "sh", "-c", "sleep .1; echo READY; sleep 1")
+cursor, pending = 0, b""
+while True:
+    page = blush("output", "--wait", "2000", str(job["id"]), "out", str(cursor), "3")
+    if page["state"] not in ("live", "more", "eof"):
+        raise RuntimeError(page["state"])
+    cursor = page["next"]
+    pending += base64.b64decode(page["base64"], validate=True)
+    if b"READY\n" in pending:
+        break
+    if page["state"] == "eof":
+        raise RuntimeError("Job exited before becoming ready")
+    pending = pending[-5:]
+```
+
+Each reader owns its cursor. An agent can now run a dependent command or
+read the next window. A timeout ends that read and leaves the job running.
+A retention gap requires an explicit decision about the missing bytes.
+The `tail` keyword is for completed output and cannot be used with `--wait`.
+
 ## Jobs and saved bytes
 
 - `home` shows your pending message IDs, the newest 16 jobs and any other

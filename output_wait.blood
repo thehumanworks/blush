@@ -1,0 +1,41 @@
+namespace blush
+
+priv fn output_decision(page: Window, remaining: u64) -> ChangeDecision {
+    wait_decision(page.state != "live" || page.next != page.offset, true, remaining)
+}
+
+// Unlike workspace changes, captures are appended outside the store lock.
+// Register before sampling the bytes. A write either appears in the window
+// or wakes the next wait, including while this process releases the store.
+priv fn await_output(home: str, id: u64, stream: str, offset: u64, limit: u64, timeout_ms: u64,
+                     mut buf: std.bytes.Bytes) -> Window
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, Problem, std.sys.IoError } {
+    check_limit(limit)?
+    check_stream(stream)?
+    let start = std.sys.Clock.now()
+    let path = std.path.join(home, "mail-v1")
+    let dir = "${job_dir(home, id)}\x00"
+    let reader = ChangeReader { cursor: offset }
+    defer release_reader(move reader)
+    loop {
+        let job = {
+            let store = wait_store(mut reader, path, dir, start, timeout_ms)?
+            defer release_store(move store)
+            let current = reconcile(mut store.db, home, id)?
+            if !terminal(current.phase) && reader.fd < 0 && timeout_ms > 0 {
+                reader.fd = watch_reader(mut reader, path, dir)
+            }
+            move current
+        }
+        let page = window(home, job, stream, reader.cursor, limit, false, mut buf)?
+        if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
+        match output_decision(page, wait_remaining(start, timeout_ms)) {
+            .Deliver => return move page,
+            .Timeout => {
+                page.state = "timeout"
+                return move page
+            }
+            .Sleep { ms } => wait_hint(reader.fd, ms, if stream == "out" { 1 } else { 2 })?,
+        }
+    }
+}

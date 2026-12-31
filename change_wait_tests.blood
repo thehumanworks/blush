@@ -1,10 +1,11 @@
 namespace blush
 
 // One visible publication, arbitrary unrelated wakeups, and a deadline.
-// A publisher can acquire the home lock between any two model actions.
+// A publisher can write between any two model actions. For an output
+// stream, model registration before checking since writers need no lock.
 // The mutation splits the reader's initial check from watch registration.
 @derive(Copy, Eq, Hash, Show)
-priv enum ReaderPhase { Checking, Gap, Parked, Delivered, TimedOut }
+priv enum ReaderPhase { Arming, Checking, Gap, Parked, Delivered, TimedOut }
 
 @derive(Copy, Eq, Hash, Show)
 priv struct ReaderState {
@@ -18,15 +19,17 @@ priv struct ReaderState {
 priv enum ReaderAction { Check, Arm, Publish, Hidden, Wake, Expire }
 
 @derive(Copy)
-priv struct ReaderModel { split: bool = false }
+priv struct ReaderModel { split: bool = false, output: bool = false }
 
 impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
-    fn init(_m: Self, mut out: Vec<ReaderState>) { out.push(ReaderState {}) }
+    fn init(m: Self, mut out: Vec<ReaderState>) {
+        out.push(ReaderState { phase: if m.output && !m.split { .Arming } else { .Checking } })
+    }
 
     fn actions(_m: Self, s: ReaderState, mut out: Vec<ReaderAction>) {
         match s.phase {
             .Checking => out.push(.Check),
-            .Gap => out.push(.Arm),
+            .Arming | .Gap => out.push(.Arm),
             .Parked => {
                 if s.notified || s.elapsed { out.push(.Wake) }
                 if !s.notified { out.push(.Hidden) }
@@ -41,18 +44,27 @@ impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
         let next = s
         match a {
             .Check => {
-                let page = ChangePage { next: 0, oldest: 0, latest: 0 }
-                if s.visible {
-                    page.events.push(Change { sequence: 1, kind: "sent", job: 0, message: "hi",
-                                              sender: "a", recipient: "b", reply_to: .None })
+                let remaining: u64 = if s.elapsed { 0 } else { 1 }
+                let decision = if m.output {
+                    let n: u64 = if s.visible { 1 } else { 0 }
+                    let page = Window { id: 1, stream: "out", offset: 0, next: n, retained: n,
+                                        total: .None, tail_offset: .None, state: "live", base64: "" }
+                    output_decision(page, remaining)
+                } else {
+                    let page = ChangePage { next: 0, oldest: 0, latest: 0 }
+                    if s.visible {
+                        page.events.push(Change { sequence: 1, kind: "sent", job: 0, message: "hi",
+                                                  sender: "a", recipient: "b", reply_to: .None })
+                    }
+                    change_decision(page, false, remaining)
                 }
-                next.phase = match change_decision(page, false, if s.elapsed { 0 } else { 1 }) {
+                next.phase = match decision {
                     .Deliver => .Delivered,
                     .Timeout => .TimedOut,
                     .Sleep { .. } => if m.split { .Gap } else { .Parked },
                 }
             }
-            .Arm => next.phase = .Parked,
+            .Arm => next.phase = if s.phase == .Arming { .Checking } else { .Parked },
             .Publish => {
                 next.visible = true
                 if s.phase == .Parked { next.notified = true }
@@ -74,11 +86,12 @@ impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
     }
 }
 
-test "atomic check and registration prevent a visible publication from being slept through" {
-    let spec = verify.spec<ReaderModel, ReaderState, ReaderAction>(ReaderModel {})
+priv fn verify_reader(output: bool) needs { std.test.Asserts } {
+    let spec = verify.spec<ReaderModel, ReaderState, ReaderAction>(ReaderModel { output })
     let result = spec.try_explore(.{ name: "reader" })
     let assert .Proved { stats: .Graph { states, edges, .. } } = result.verdict
-    assert states == 13 && edges == 22
+    if output { assert states == 17 && edges == 30 }
+    else { assert states == 13 && edges == 22 }
     let reach = verify.ReachTracker.new()
     for name in ["delivered", "timeout", "hidden", "at deadline"] { reach.expect(.Sometimes, name) }
     for i in 0..states {
@@ -89,11 +102,19 @@ test "atomic check and registration prevent a visible publication from being sle
         let _ = reach.sometimes("at deadline", s.elapsed && s.phase == .Delivered)
     }
     reach.assert_all()
-    let split = verify.spec<ReaderModel, ReaderState, ReaderAction>(ReaderModel { split: true })
+    let split = verify.spec<ReaderModel, ReaderState, ReaderAction>(ReaderModel { output, split: true })
     let bad = split.try_explore(.{ name: "reader" }).verdict
     verify.breaks("split observation", bad, op: .Some("reader"), kind: .Some(.Custom("lost_wakeup"))).assert_caught()
     let assert .Violated { witness: .Trace { steps, .. }, .. } = bad
     assert steps == [.Check, .Publish, .Arm]
+}
+
+test "atomic check and registration never sleep through a visible workspace change" {
+    verify_reader(false)
+}
+
+test "arming before a byte read never sleeps through a concurrent append" {
+    verify_reader(true)
 }
 
 test "change waits preserve their budget across wakes and prioritize gaps at the deadline" {

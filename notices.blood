@@ -36,7 +36,7 @@ priv fn next_notices(mut feed: ChangeReader, session: Session) -> str
     if feed.fd < 0 {
         feed.cursor = change_cursor(mut store.db)?
         // The lock stays held until the watch and baseline are both ready.
-        feed.fd = Native.watch("$path\x00", -1)
+        feed.fd = watch_reader(mut feed, path)
         if feed.fd < 0 { return "notifications unavailable · run home" }
         if delayed && feed.cursor > 0 { return "changes may have been missed · run home" }
         return ""

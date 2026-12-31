@@ -72,8 +72,13 @@ priv fn change_page(mut db: kv.KvDb, who: str, cursor: u64, scanned: u64 = 0) ->
 // reader establishes order and visibility, including across WAL rotation.
 priv linear struct ChangeReader {
     fd: i32 = -1,
+    watch_ids: Vec<i32> = [-1, -1],
     cursor: u64 = 0,
     retry: bool = false,
+}
+
+priv fn watch_reader(mut reader: ChangeReader, path: str, job: str = "") -> i32 needs { Native } {
+    Native.watch("$path\x00", reader.fd, job, mut reader.watch_ids.view_of_mut())
 }
 
 priv fn release_reader(move feed: ChangeReader) needs { Native } {

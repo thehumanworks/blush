@@ -52,7 +52,22 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("-c", "help git") == call("describe", "git")
     assert values("git st") == ["status"]
     assert values("output %1 e") == ["err"]
-    assert values("output %1 ") == call("describe", "output")["arguments"][1]["choices"]
+    output = call("describe", "output")
+    assert values("output %1 ") == output["arguments"][1]["choices"]
+    assert values("output --w") == output["options"] == ["--wait"]
+    waiting = output["arguments_with_option"]
+    assert [arg["name"] for arg in waiting] == ["timeout_ms", "job", "stream", "offset", "limit"]
+    assert [arg["required"] for arg in waiting] == [True, True, False, False, False]
+    assert not waiting[3]["hints"] and output["arguments"][2]["hints"] == ["tail"]
+    assert b"output --wait TIMEOUT_MS JOB [out|err [OFFSET [LIMIT]]]" in call("help", "output", plain=True)
+    assert call("complete", "output --wait ")["expected"] == "timeout_ms"
+    assert call("complete", "output --wait 10 ")["expected"] == "job"
+    assert values("output --wait 10 %1 ") == values("output %1 ")
+    assert values("output %1 out ") == ["tail"] and not values("output --wait 10 %1 out ")
+    assert call("complete", "output --wait 0 1 out 0 ")["expected"] == "limit"
+    assert call("complete", "output --wait 0 1 out 0 1 ")["expected"] == "end of command"
+    assert call("parse", "output $1 1 %1", "--wait", code=1)["diagnostic"]["error"] == "dynamic_command"
+    assert call("parse", "output --wait $1 $2 $3 $4 $5", "0", "%1", "err", "4", "2")["diagnostic"] is None
     assert values("jo") == ["jobs"]
     assert values("'ex'") == [] and values("'git' st") == []
     assert call("complete", "complete --local ")["expected"] == "line"
@@ -88,6 +103,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert not (root / "injected").exists()
     job = call("jobs")[0]["id"]
     assert values("inspect %", local=True) == [f"%{job}"]
+    assert values("output --wait 0 %", local=True) == values("output %", local=True) == [f"%{job}"]
+    assert not values("output --wait 0 %")
     assert values(f"%{job}.e", local=True) == [f"%{job}.err"]
     assert values(f"\\%{job}.e", local=True) == []
     assert values(f"%{job}.e") == [f"%{job}.err"]

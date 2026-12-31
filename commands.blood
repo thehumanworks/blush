@@ -90,14 +90,23 @@ priv fn dashboard(session: Session, include_mail: bool, json: bool)
 }
 
 priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { kv.Error, Problem, std.sys.IoError } {
-    let job = find_job(home, job_number(args[1])?)?
-    let stream = if args.len() > 2 { args[2].clone() } else { "out" }
-    let from_tail = args.len() > 3 && args[3] == "tail"
-    let offset = if args.len() > 3 && !from_tail { number(args[3])? } else { 0 }
-    let limit = if args.len() > 4 { number(args[4])? } else { 4096 }
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
+    let waiting = args.len() > 1 && args[1] == "--wait"
+    let first = if waiting { 3u64 } else { 1u64 }
+    if args.len() <= first || args.len() > first + 4 { fail Problem { error: "usage" } }
+    let id = job_number(args[first])?
+    let stream = if args.len() > first + 1 { args[first + 1].clone() } else { "out" }
+    let from_tail = !waiting && args.len() > first + 2 && args[first + 2] == "tail"
+    let offset = if args.len() > first + 2 && !from_tail { number(args[first + 2])? } else { 0 }
+    let limit = if args.len() > first + 3 { number(args[first + 3])? } else { 4096 }
     let buf = std.bytes.Bytes.new()
-    let page = window(home, job, stream, offset, limit, from_tail, mut buf)?
+    let page = if waiting {
+        await_output(home, id, stream, offset, limit, number(args[2])?, mut buf)?
+    } else {
+        let job = find_job(home, id)?
+        window(home, job, stream, offset, limit, from_tail, mut buf)?
+    }
     if json {
         page.base64 = std.enc.base64_str(buf.view_of(), .Standard)
         emit(std.json.encode(page), true)?
@@ -115,7 +124,8 @@ priv fn output_page(home: str, args: Vec<str>, json: bool, interactive: bool)
 // Reading a saved stream must not allocate a new job or depend on cat.
 // Raw reads stream the entire capture. JSON readers get a resumable window.
 priv fn show_saved(session: Session, opts: Options, id: u64, stream: str)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { kv.Error, Problem, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, Native }
+    fails { kv.Error, Problem, std.sys.IoError } {
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
     if opts.json {
         return output_page(session.home, ["output", "$id", stream.clone()], true, false)?
@@ -182,7 +192,7 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             show_stage_error(session, args, opts.json)?
             return 0
         }
-        "output" if args.len() >= 2 && args.len() <= 5 => {
+        "output" => {
             output_page(home, args, opts.json, session.interactive)?
             return 0
         }

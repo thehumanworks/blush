@@ -1,0 +1,33 @@
+namespace blush
+
+// Exercise the real window reader, including offsets beyond the current
+// prefix. Empty reads must never consume a future byte or skip a gap.
+test "a byte wait can only sleep or time out on an empty live window" {
+    provide { std.sys.MemFs } {
+        let plan = Invocation { stages: [["build"]], cwd: "/", source: .None, background: true, timeout_ms: 0 }
+        let job = Job { id: 1, owner: "a", key: "", plan, phase: .Running, outcome: .None }
+        std.sys.Fs.make_dir_all("/home/run-1")?
+        for length in 0..9u64 {
+            std.sys.Fs.write_atomic("/home/run-1/out", std.text.repeat("x", length))?
+            for offset in [0u64, 1, 3, 8, 9, std.u64.MAX] {
+                let buf = std.bytes.Bytes.new()
+                let page = window("/home", job, "out", offset, 3, false, mut buf)?
+                let count = std.num.min(3u64, length - std.num.min(offset, length))
+                assert page.offset == offset && page.next == offset + count && buf.len() == count
+                if count > 0 {
+                    assert output_decision(page, 0) == .Deliver
+                    assert output_decision(page, 1) == .Deliver
+                } else {
+                    assert output_decision(page, 0) == .Timeout
+                    assert output_decision(page, 1) == .Sleep { ms: 1 }
+                    assert output_decision(page, std.u64.MAX) == .Sleep { ms: 250 }
+                    for state in ["eof", "expired", "unavailable", "gap", "unknown"] {
+                        page.state = state.clone()
+                        assert output_decision(page, 0) == .Deliver
+                        assert output_decision(page, 1000) == .Deliver
+                    }
+                }
+            }
+        }
+    }
+}

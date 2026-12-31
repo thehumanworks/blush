@@ -231,10 +231,24 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         }
         let option = slot.argument > 1 && spec.options.contains(line.stages[slot.stage][1])
         let index = slot.argument - (if option { 2u64 } else { 1u64 })
-        if spec.arguments.is_empty() { return result }
-        let last = spec.arguments.len() - 1
-        if index > last && !spec.arguments[last].variadic { return result }
-        let arg = spec.arguments[std.num.min(index, last)]
+        let alternate = option && !spec.arguments_with_option.is_empty()
+        let positional = if alternate { spec.arguments_with_option } else { spec.arguments }
+        if positional.is_empty() { return result }
+        let last = positional.len() - 1
+        if index > last && !positional[last].variadic {
+            if alternate { result.expected = "end of command" }
+            return result
+        }
+        let arg = positional[std.num.min(index, last)]
+        if slot.argument == 1 && name == "output" {
+            for flag in spec.options {
+                if flag.starts_with(prefix) { offer(mut result, flag, "option", "wait for output") }
+            }
+            if prefix.starts_with("-") {
+                result.expected = "option"
+                return result
+            }
+        }
         result.expected = arg.name.clone()
         if arg.name == "name" {
             if REFERENCES.name.starts_with(prefix) {

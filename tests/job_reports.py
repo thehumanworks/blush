@@ -74,6 +74,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert missing["outcome"]["stages"][1]["kind"] == "launch_error"
     assert missing["outcome"]["stages"][2]["kind"] == "not_started"
     diagnostic = data(run("-c", missing["err"]["ref"]))
+    assert data(run("output", "--wait", 3000, missing["id"], "err")) == diagnostic
     assert b"stage 2: ./missing-tool:" in diagnostic and b"arg-secret" not in diagnostic
 
     stopped = run("-c", "printf hi | sh -c 'cat; kill -TERM $$' | cat", code=143)

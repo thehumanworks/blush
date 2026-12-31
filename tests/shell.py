@@ -11,6 +11,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from waiting import registered
+
 BIN = str(Path(sys.argv[1]).resolve())
 
 
@@ -225,6 +227,7 @@ sys.exit(17)
         assert record["state"] == ("eof" if offset + expect == size else "more")
     big = run("run", "--", "head", "-c", 9 << 20, "/dev/zero")
     assert big["out"]["state"] == "gap" and big["err"]["state"] == "eof"
+    assert run("output", "--wait", 3000, big["id"], "out", 8 << 20)["state"] == "gap"
     cap = 8 << 20
     last, data = page(big["id"], cap - 8)
     assert last["state"] == "gap" and data == bytes(8) and last["total"] == 9 << 20
@@ -263,6 +266,7 @@ def supervision():
         assert run("wait", queued, code=130)["outcome"] is None
         assert run("inspect", queued)["err"]["state"] == "unavailable"
         assert page(queued)[0]["state"] == "unavailable"
+        assert run("output", "--wait", 3000, queued)["state"] == "unavailable"
         for _ in range(16):
             jobs.append(run("start", "--", "touch", marker)["id"])
         assert set(jobs) <= {item["id"] for item in run("jobs")}
@@ -276,21 +280,26 @@ def supervision():
     # Kill only the dedicated supervisor whose PID our fixture reported.
     pidfile = root / "supervisor"
     args = ("--id", "uncertain", "start", "--", sys.executable, "-c",
-            "import os,sys,time; print(os.getppid(),file=open(sys.argv[1],'a')); time.sleep(.45)", pidfile)
+            "import os,sys,time; parent=os.getppid(); print(parent,file=open(sys.argv[1],'a')); "
+            "end=time.monotonic()+10\nwhile os.getppid()==parent and time.monotonic()<end: time.sleep(.02)", pidfile)
     job = run(*args)["id"]
     wait_for(lambda: pidfile.exists() and pidfile.read_text().strip())
     pid = int(pidfile.read_text())
     assert pid > 1 and Path(f"/proc/{pid}/exe").resolve() == Path(BIN)
     cursor = run("home", "--cursor")["cursor"]
     # A lost lease has no corresponding WAL write to wake a sleeping reader.
-    with subprocess.Popen([BIN, "--json", "home", "--wait", str(cursor), "3000"],
-                          env=dict(os.environ, BLUSH_AS="lead", BLUSH_HOME=str(home)),
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as reader:
-        wait_for(lambda: any(p.resolve().name == "anon_inode:inotify"
-                             for p in Path(f"/proc/{reader.pid}/fd").glob("*")))
+    def listen(*args):
+        return subprocess.Popen([BIN, "--json", *map(str, args)], stdin=subprocess.DEVNULL,
+                                env=dict(os.environ, BLUSH_AS="lead", BLUSH_HOME=str(home)),
+                                stdout=subprocess.PIPE)
+
+    with listen("home", "--wait", cursor, 3000) as reader, listen("output", "--wait", 3000, job) as stream:
+        registered(reader)
+        registered(stream, watches=2)
         os.kill(pid, signal.SIGKILL)
         page_data = json.loads(reader.communicate(timeout=5)[0])
-        assert reader.returncode == 0
+        assert json.loads(stream.communicate(timeout=5)[0])["state"] == "unknown"
+        assert reader.returncode == stream.returncode == 0
         assert any(e["job"] == job and e["kind"] == "unknown" and e["sequence"] > cursor
                    for e in page_data["events"]), page_data
     lost = run("wait", job, code=125)
@@ -324,6 +333,7 @@ def retention():
     assert page(first)[0]["state"] == "expired"
     assert run("inspect", first)["out"] == {"ref": f"%{first}.out", "state": "expired"}
     assert not run("complete", "--local", f"%{first}.")["items"]
+    assert run("output", "--wait", 3000, first)["state"] == "expired"
     assert run(*derived)["duplicate"]
     assert run("-c", f"%{first}.out | cat", code=1)["error"] == "expired"
     assert run("--id", "first", "run", "--", "printf", "first")["duplicate"]

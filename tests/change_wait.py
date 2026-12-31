@@ -1,12 +1,13 @@
 """A sleeping reader never owns the store, consumes stdin or acknowledges mail."""
 import fcntl
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+
+from waiting import finish, registered
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 
@@ -17,34 +18,12 @@ def start(*args, who="lin", stdin=subprocess.DEVNULL):
                             env=dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS=who))
 
 
-def finish(child, code=0):
-    with child:
-        try:
-            out, err = child.communicate(timeout=6)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            raise
-    assert child.returncode == code, (child.args, child.returncode, out[:200], err[:200])
-    return json.loads(out or err)
-
-
 def call(*args, code=0, who="lin"):
     return finish(start(*args, who=who), code)
 
 
 def listen(cursor, ms=4000, **options):
-    child = start("home", "--wait", cursor, ms, **options)
-    # Observe actual registration rather than guessing when the reader is ready.
-    deadline = time.monotonic() + 3
-    while child.poll() is None and time.monotonic() < deadline:
-        for fd in Path(f"/proc/{child.pid}/fd").glob("*"):
-            try:
-                if os.readlink(fd) == "anon_inode:inotify":
-                    return child
-            except FileNotFoundError:
-                pass
-        time.sleep(.002)
-    raise AssertionError(("watch not armed", finish(child)))
+    return registered(start("home", "--wait", cursor, ms, **options))
 
 
 with tempfile.TemporaryDirectory() as directory:

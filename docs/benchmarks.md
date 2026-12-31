@@ -163,3 +163,24 @@ During a separate one-second pause after registration, all counters in
 `/proc/PID/io` stayed unchanged, including six read calls since startup.
 Live jobs can require periodic lease checks. These timings describe one
 machine and do not impose a CI threshold.
+
+## Live output on main
+
+A local producer wrote one byte to stderr roughly every 0.5 ms. Three
+sequential one-second waits for stdout returned empty timeouts with the
+same byte offset. CPU time for the reader came from the caller's reaped
+child usage. In a second fixture the producer waited on a file, then exited
+without writing stdout. Each of six readers armed 50 ms before release.
+The table shows medians. Time to EOF includes process exit, the durable
+outcome commit and reader shutdown.
+
+| Build | Reader CPU per second of stderr traffic | Release to EOF |
+| --- | ---: | ---: |
+| Development build watching the job directory alone | 197.43 ms | 210.45 ms |
+| Development build watching both directories and filtering the other stream | 31.34 ms | 46.55 ms |
+| Final Nix package with directory identity checks | 31.56 ms | 43.71 ms |
+
+The package also completed 50 key-to-redraw samples with a 0.066 ms
+median and a 0.086 ms p95. These are local measurements. The
+[live window tests](../tests/output_wait.py) gate byte and timeout
+semantics independently of the benchmark.

@@ -145,19 +145,29 @@ static void drop(int *fd) {
 
 // Watch the directory across WAL rotations. Even readers open the WAL for
 // writing, so IN_CLOSE_WRITE would make each refresh trigger another one.
-int32_t blush_watch(const uint8_t *bytes, size_t len, int32_t existing) {
+static int watch_dir(int fd, const uint8_t *bytes, size_t len) {
     if (!bytes || !len || len > PTRDIFF_MAX || bytes[0] != '/' ||
         memchr(bytes, 0, len) != bytes + len - 1) return -1;
-    uint32_t mask = IN_ONLYDIR | IN_MODIFY | IN_MOVE_SELF;
-    if (existing >= 0) {
-        // EEXIST proves that the path still names the watched directory.
-        // A parent rename need not signal IN_MOVE_SELF on this directory.
-        // On mismatch the caller closes the entire inotify instance.
-        int wd = inotify_add_watch(existing, (const char *)bytes, mask | IN_MASK_CREATE);
-        return wd < 0 && errno == EEXIST ? existing : -1;
+    return inotify_add_watch(fd, (const char *)bytes, IN_ONLYDIR | IN_MODIFY | IN_MOVE_SELF);
+}
+
+// Adding the same inode again returns its original watch descriptor. Keep
+// the roles distinct: the two paths can move, or even exchange names.
+// A failed recheck leaves the fd with the caller, who closes the instance.
+int32_t blush_watch(const uint8_t *store, size_t len, int32_t existing,
+                    const uint8_t *job, size_t job_len, int32_t *ids, size_t count) {
+    if (!ids || count != 2) return -1;
+    int fd = existing >= 0 ? existing : inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd < 0) return -1;
+    int db = watch_dir(fd, store, len);
+    int run = job_len ? watch_dir(fd, job, job_len) : -1;
+    if (db < 0 || (job_len && (run < 0 || run == db)) ||
+        (existing >= 0 && (ids[0] != db || ids[1] != run))) {
+        if (existing < 0) drop(&fd);
+        return -1;
     }
-    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (fd >= 0 && inotify_add_watch(fd, (const char *)bytes, mask) < 0) drop(&fd);
+    ids[0] = db;
+    ids[1] = run;
     return fd;
 }
 
@@ -175,7 +185,7 @@ enum { INPUT_READY = 1, STORE_CHANGED = 2, RESIZED = 4, WATCH_LOST = 8 };
 // A single read coalesces bursts without starving input under continuous
 // writes. An overflow may hide a move or a lost watch. In that case
 // the descriptor can no longer be trusted to follow the store path.
-static int watch_events(int fd) {
+static int watch_events(int fd, int stream) {
     _Alignas(struct inotify_event) char events[4096];
     ssize_t n = TEMP_FAILURE_RETRY(read(fd, events, sizeof(events)));
     if (n < 0 && errno == EAGAIN) return 0;
@@ -183,7 +193,12 @@ static int watch_events(int fd) {
     int result = 0;
     for (ssize_t i = 0; i < n;) {
         struct inotify_event *event = (struct inotify_event *)(events + i);
-        result |= event->mask & (IN_IGNORED | IN_MOVE_SELF | IN_Q_OVERFLOW) ? WATCH_LOST : STORE_CHANGED;
+        if (event->mask & (IN_IGNORED | IN_MOVE_SELF | IN_Q_OVERFLOW)) return WATCH_LOST;
+        // The other stream can be noisy. Skip its events without reopening
+        // the database, but always honor store writes and identity changes.
+        if (!event->len || !((stream == STDOUT_FILENO && !strcmp(event->name, "err")) ||
+                             (stream == STDERR_FILENO && !strcmp(event->name, "out"))))
+            result |= STORE_CHANGED;
         i += sizeof(*event) + event->len;
     }
     return result;
@@ -192,7 +207,7 @@ static int watch_events(int fd) {
 // Wait for a committed-work hint, never terminal input. Block SIGINT
 // across the flag check and let ppoll unmask it atomically for a prompt
 // builtin. Blood owns the absolute budget and rechecks state after a wake.
-int32_t blush_change_wait(int32_t fd, uint64_t ms) {
+int32_t blush_change_wait(int32_t fd, uint64_t ms, int32_t stream) {
     struct pollfd watch = {fd, POLLIN, 0};
     if (ms > INT32_MAX) ms = INT32_MAX;
     struct timespec delay = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000};
@@ -205,7 +220,9 @@ int32_t blush_change_wait(int32_t fd, uint64_t ms) {
     if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
     if (n <= 0) return n;
     if (watch.revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
-    return (watch_events(fd) & WATCH_LOST) ? -1 : 1;
+    int event = watch_events(fd, stream);
+    if (event & WATCH_LOST) return -1;
+    return event ? 1 : 2; // 2 means only the unrequested stream changed.
 }
 
 // Block SIGWINCH between testing the flag and sleeping. A pending resize
@@ -229,7 +246,7 @@ int32_t blush_prompt_wait(int32_t fd, int32_t retry) {
         if (resized) { resized = 0; result |= RESIZED; }
         else if (!n) result |= STORE_CHANGED;
         if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) result |= WATCH_LOST;
-        else if (fds[1].revents & POLLIN) result |= watch_events(fd);
+        else if (fds[1].revents & POLLIN) result |= watch_events(fd, 0);
     }
     if (sigprocmask(SIG_SETMASK, &prior, NULL)) return -1;
     return result;

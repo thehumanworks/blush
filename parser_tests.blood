@@ -116,7 +116,7 @@ test "preflight counts only programs and rejects empty executable names" {
 
 test "job numbers fit in u64 wherever execution decodes them" {
     let too_big = "18446744073709551616"
-    for prefix in ["", "inspect ", "cancel ", "wait ", "output "] {
+    for prefix in ["", "inspect ", "cancel ", "wait ", "output ", "output --wait 0 "] {
         let text = "$prefix%$too_big"
         expect_diagnostic(text, "invalid_number", prefix.len(), text.len(), false)
         assert inspect_line("$prefix%18446744073709551615").diagnostic is .None
@@ -129,7 +129,7 @@ test "job numbers fit in u64 wherever execution decodes them" {
 }
 
 test "standalone builtins use catalog arity and preserve missing argument slots" {
-    for text in ["cd", "inspect", "wait", "cancel", "output", "read", "ack", "send lin id",
+    for text in ["cd", "inspect", "wait", "cancel", "output", "output --wait", "output --wait 0", "read", "ack", "send lin id",
                  "reply id", "complete", "complete --local"] {
         let end = text.len() + 1
         expect_diagnostic("$text ", "usage", end, end, true)
@@ -137,7 +137,7 @@ test "standalone builtins use catalog arity and preserve missing argument slots"
         assert result.completion == .Some(Completion { stage: 0, argument: result.line.stages[0].len(), start: end })
     }
     for text in ["cd /", "home", "jobs", "inspect %1", "wait 1", "cancel 1", "output 1 err 0 10",
-                 "inbox", "read id", "ack id", "send lin id 1", "reply id id2 1", "help git",
+                 "output --wait 100 %1 err 0 10", "inbox", "read id", "ack id", "send lin id 1", "reply id id2 1", "help git",
                  "describe jobs", "complete ''", "complete --local 'git '", "exit"] {
         assert inspect_line(text).diagnostic is .None
         expect_diagnostic("$text x", "usage", text.len() + 1, text.len() + 2, false)
@@ -149,6 +149,17 @@ test "standalone builtins use catalog arity and preserve missing argument slots"
     assert inspect_line("echo | 'jobs' x").diagnostic is .None
     assert inspect_line("\\cd").diagnostic is .None
     assert inspect_line("git arbitrary argv").diagnostic is .None
+}
+
+test "output waits require numeric offsets and allow a full width timeout" {
+    assert inspect_line("output --wait 0 %1").diagnostic is .None
+    assert inspect_line("output --wait 18446744073709551615 %1 err 0 65536").diagnostic is .None
+    assert inspect_line("output %1 out tail 1").diagnostic is .None
+    expect_diagnostic("output --wait 18446744073709551616 1", "invalid_number", 14, 34, false)
+    expect_diagnostic("output --wait 0 1 out tail", "invalid_number", 22, 26, false)
+    expect_diagnostic("output --wait 0 1 err 0 0", "invalid_limit", 24, 25, false)
+    expect_diagnostic("output --wait 0 1 bad", "invalid_stream", 18, 21, false)
+    expect_diagnostic("output --wait 0 1 | cat", "standalone_builtin", 0, 6, false)
 }
 
 test "incomplete input retains words and the replacement position" {

@@ -9,6 +9,7 @@ test "the catalog is unambiguous and builtin recognition allocates nothing" {
         assert seen.insert(spec.name.clone())
         assert quick_lookup(spec.name) == (spec.kind == "builtin")
         assert spec.schema_version == 1
+        if !spec.arguments_with_option.is_empty() { assert spec.options.len() == 1 }
         assert !spec.input.is_empty() && !spec.output.is_empty()
         assert std.json.encode(describe_command(spec.name)?) == std.json.encode(spec)
     }
@@ -49,7 +50,9 @@ test "each help example parses and agrees with its positional arguments" {
 }
 
 test "help and structured discovery share choices and optional arguments" {
-    assert command_usage(describe_command("output")?) == "output JOB [out|err [OFFSET|tail [LIMIT]]]"
+    let output = describe_command("output")?
+    assert output.options == ["--wait"]
+    assert command_usage(output) == "output JOB [out|err [OFFSET|tail [LIMIT]]]\noutput --wait TIMEOUT_MS JOB [out|err [OFFSET [LIMIT]]]"
     assert command_usage(describe_command("run")?) == "run -- PROGRAM [ARG...]"
     assert command_usage(describe_command("complete")?) == "complete [--local] LINE"
     let git = describe_command("git")?

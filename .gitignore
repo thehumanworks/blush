@@ -8,3 +8,4 @@
 *.obj
 /blush
 /result
+__pycache__/
