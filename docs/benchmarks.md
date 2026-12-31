@@ -48,7 +48,9 @@ The probe compares `cat` and `bbat -p`, then `less -R` with and without
 highlighting. All four read the same 1,146,917-byte Blood file. After two
 warmups, eight rounds alternate case order. Each pair of raw nanosecond
 values measures time from before fork to the first source marker and
-to process exit. Direct views drain the entire file. Paged views resize
+to process exit. Direct views disable terminal output translation and
+drain the entire file, checking every byte after removing color codes.
+Paged views keep the usual terminal modes. They resize
 from 80 to 40 columns, search for the last line and quit. Compare cases
 within each pair of viewers. Terminal emulator rendering is excluded.
 
