@@ -71,7 +71,17 @@ def probe(case, index):
         if private:
             command.append("--private")
         command.extend(["script", "batch.blush"] if script else ["run", "--", "./tick"])
-    runs = [invoke(command, env) for _ in range(1 if script else count)]
+    observe = args.observe_wal and index >= 2 and case in ("durable-loop", "durable-script")
+    if observe:
+        before = wal_names(home)
+        if index == 2:
+            wal[case] = [before]
+        require(wal[case][-1] == before, "log names between rounds")
+    runs = []
+    for _ in range(1 if script else count):
+        runs.append(invoke(command, env))
+        if observe:
+            wal[case].append(wal_names(home))
     stamps = [item[0] for item in struct.iter_unpack("=Q", effects.read_bytes())]
     require(len(stamps) == count and stamps == sorted(stamps), case)
     for i, (_, start, end) in enumerate(runs):
@@ -114,6 +124,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", nargs="?", default="./blush")
 parser.add_argument("--samples", type=int, default=20)
 parser.add_argument("--batch", type=int, default=4)
+parser.add_argument("--observe-wal", action="store_true", help="record log names in reused durable homes")
 parser.add_argument("--state-dir", type=Path, help="parent for disposable Blush homes")
 args = parser.parse_args()
 if args.samples < 1 or not 2 <= args.batch <= 16:
@@ -123,6 +134,9 @@ signal.signal(signal.SIGALRM, expired)
 cases = ["startup", "cursor-fresh", "cursor-warm", "direct", "private-loop",
          "private-script", "durable-fresh", "durable-empty", "durable-loop", "durable-script"]
 measurements = {case: [] for case in cases}
+wal = {}
+if args.observe_wal:
+    from bench_store import wal_names
 rng = random.Random(55)
 with tempfile.TemporaryDirectory(prefix="blush launch ") as directory, \
      tempfile.TemporaryDirectory(dir=args.state_dir) as homes:
@@ -151,4 +165,7 @@ with tempfile.TemporaryDirectory(prefix="blush launch ") as directory, \
             values = sorted(sum(s[key]) / divisor for s in samples)
             summary[key] = [round(values[math.ceil(len(values) * p) - 1] / 1e6, 3) for p in (.50, .95)]
         print(case, "batch means p50/p95 ms", json.dumps(summary), file=sys.stderr)
-    print(json.dumps(dict(meta=meta, measurements=measurements), separators=(",", ":")))
+    report = dict(meta=meta, measurements=measurements)
+    if wal:
+        report["wal"] = wal
+    print(json.dumps(report, separators=(",", ":")))

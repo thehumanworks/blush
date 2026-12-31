@@ -1,0 +1,17 @@
+#!/bin/sh
+# Build the two historical inputs with their locked toolchains. Never replace
+# the checkout's ./blush or use it as either side of the comparison.
+set -eu
+cd "$(dirname "$0")/.."
+a=ce1fab4c8ddca561ef74bac752f0cae2b91d3299
+b=454e284f2b87a20b5f14d2808a7a71e32a958b70
+work=$(mktemp -d)
+trap 'rm -r "$work"' EXIT
+for revision in "$a" "$b"; do
+    echo "Building $revision" >&2
+    git archive --format=tar -o "$work/src.tar" "$revision"
+    mkdir "$work/$revision"
+    tar -xf "$work/src.tar" -C "$work/$revision"
+    (cd "$work/$revision" && ./scripts/build-macos) >&2
+done
+python3 scripts/bench-pair "$work/$a/blush" "$work/$b/blush"

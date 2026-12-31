@@ -109,6 +109,44 @@ and final receipt. Reuse an existing home for related work. Creating
 a different home for every command also prevents agents from recovering
 prior jobs by request key. Use separate homes for distinct trust boundaries.
 
+### Comparing two builds on one machine
+
+To reproduce [the rc.5 investigation](https://github.com/thehumanworks/blush/issues/77)
+on Apple Silicon, use a checkout with history through both pinned commits.
+The wrapper builds `ce1fab4` (A) and `454e284` (B) in temporary directories
+with the same pinned Blood 0.0.28 compiler. The `toolchain` field describes
+Blood on the benchmark process's PATH after the builds, which can differ
+or be absent. On Linux, pass two native binaries to the same driver.
+
+```sh
+./scripts/bench-pair-macos > pair.jsonl
+nix develop -c python3 scripts/bench-pair /path/to/A /path/to/B > pair.jsonl
+```
+
+The driver runs `bench` in order `ABBA BAAB ABBA`. Each slot has a fresh
+home, four warmups and 30 observations per case. This keeps the same
+number of sends and pending messages before `durable true` in each run.
+Then `bench-launch` runs in order `BAAB`, each with two warmups and 20
+shuffled rounds. Compare the direct child, private commands, fresh stores
+and reused stores in the same round.
+
+Each JSON line contains slot metadata, raw data for one case in that slot,
+or a summary. Within each adjacent pair, match the same sample or round
+index. Summaries report nearest-rank p50 and p95 for each build and the
+median of individual B minus A differences in milliseconds. There are
+180 pairs per standalone case and 40 pairs of round means per launch case.
+Four-command loop and script results are milliseconds per command.
+Observations within a slot share a host and store history. Inspect slot
+order and variation before interpreting a pooled median.
+
+The driver enables `--observe-wal` on both probes. For `durable true`,
+`durable-loop` and `durable-script`, the `wal` list starts with the
+write-ahead log filenames before measurement and adds one snapshot per
+process after exit. A loop adds four snapshots per round, a script adds
+one. The directory reads are outside the timed intervals and may affect
+later samples. A change locates a log transition within that process.
+It cannot attribute the elapsed time to a particular write or sync.
+
 ## Reusing the store for an immediate reservation
 
 The [admission change](architecture.md#foreground-admission) avoids

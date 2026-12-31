@@ -20,6 +20,7 @@ parser.add_argument("binary", nargs="?", default="./blush")
 parser.add_argument("--samples", type=int, default=30)
 parser.add_argument("--warmup", type=int, default=4)
 parser.add_argument("--mode", default="release")
+parser.add_argument("--observe-wal", action="store_true", help="record log names around durable true")
 parser.add_argument("--redraw-only", action="store_true", help="measure only the live PTY editor")
 args = parser.parse_args()
 binary = Path(args.binary).resolve()
@@ -28,11 +29,17 @@ if not binary.is_file() or not os.access(binary, os.X_OK):
 if args.samples < 1 or args.warmup < 0:
     parser.error("use a positive sample count and a nonnegative warmup")
 results = {}
+wal = {}
+if args.observe_wal:
+    from bench_store import wal_names
 
 
 def measure(name, operation):
     samples = []
+    observe = args.observe_wal and name == "durable true"
     for index in range(args.warmup + args.samples):
+        if observe and index == args.warmup:
+            wal[name] = [wal_names(root)]
         start = time.perf_counter_ns()
         validate = operation(index)
         elapsed = time.perf_counter_ns() - start
@@ -40,6 +47,8 @@ def measure(name, operation):
             raise RuntimeError(f"{name} failed validation at invocation {index}")
         if index >= args.warmup:
             samples.append(elapsed)
+            if observe:
+                wal[name].append(wal_names(root))
     ordered = sorted(samples)
     stats = {f"p{p}": ordered[math.ceil(len(samples) * p / 100) - 1] for p in (50, 95, 99)}
     results[name] = dict(samples_ns=samples, **stats)
@@ -138,4 +147,7 @@ with tempfile.TemporaryDirectory() as root:
         "toolchain": subprocess.check_output(["blood", "--version"], text=True).strip() if shutil.which("blood") else None,
         "samples": args.samples, "warmup": args.warmup, "unit": "ns",
     }
-    print(json.dumps({"meta": meta, "results": results}))
+    report = dict(meta=meta, results=results)
+    if wal:
+        report["wal"] = wal
+    print(json.dumps(report))

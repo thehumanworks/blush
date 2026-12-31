@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Compare adjacent runs of both existing probes, using the same sample counts."""
+import argparse
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+
+
+def observe(tool, binary, side, slot):
+    # Both probes already validate the child results outside the timed path.
+    # Keep their original warmups, store seeding, control runs and raw timings.
+    p = subprocess.run([sys.executable, here / tool, binary, "--observe-wal"], cwd=here.parent,
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+    if p.returncode:
+        sys.stderr.buffer.write(p.stderr)
+        p.check_returncode()
+    run = json.loads(p.stdout)
+    meta = run["meta"]
+    if meta["unit"] != "ns" or meta.get("version", versions[side]) != versions[side]:
+        raise RuntimeError("changed binary version or time unit")
+    print(json.dumps(dict(probe=tool, slot=slot, side=side, version=versions[side], meta=meta)))
+    if tool == "bench":
+        samples = {name: row["samples_ns"] for name, row in run["results"].items()}
+        means = samples
+    else:
+        samples = run["measurements"]
+        # One process runs the entire script. The loop pays startup per command.
+        means = {name: [sum(row["elapsed"]) / (meta["batch"] if name.endswith("script")
+                        else len(row["elapsed"])) for row in rounds]
+                 for name, rounds in samples.items()}
+    for name, rows in samples.items():
+        if len(rows) != meta["samples"] or not rows:
+            raise RuntimeError(f"missing samples for {name}")
+        record = dict(probe=tool, slot=slot, side=side, case=name, raw=rows)
+        if name in ("durable true", "durable-loop", "durable-script"):
+            record["wal"] = run["wal"][name]
+            calls = meta["batch"] if name == "durable-loop" else 1
+            if len(record["wal"]) != len(rows) * calls + 1:
+                raise RuntimeError(f"unmatched log observations for {name}")
+        print(json.dumps(record, separators=(",", ":")))
+    sys.stdout.flush()
+    return means
+
+
+def rank_ms(values, percentile):
+    return round(sorted(values)[math.ceil(len(values) * percentile / 100) - 1] / 1e6, 3)
+
+
+def compare(tool, order):
+    # Every adjacent pair starts on fresh state and contains one of each
+    # version. Match the same invocation index or shuffled round within it.
+    runs = [observe(tool, binaries[side], side, slot) for slot, side in enumerate(order)]
+    for name in runs[0]:
+        left, right = [], []
+        for slot in range(0, len(order), 2):
+            a, b = runs[slot][name], runs[slot + 1][name]
+            if order[slot] == "B":
+                a, b = b, a
+            if len(a) != len(b):
+                raise RuntimeError(f"unmatched samples for {name}")
+            left.extend(a)
+            right.extend(b)
+        changes = [b - a for a, b in zip(left, right)]
+        print(json.dumps(dict(probe=tool, case=name, pairs=len(left), unit="ms",
+                              a_p50=rank_ms(left, 50), a_p95=rank_ms(left, 95),
+                              b_p50=rank_ms(right, 50), b_p95=rank_ms(right, 95),
+                              paired_p50=rank_ms(changes, 50))))
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("baseline", type=Path)
+parser.add_argument("candidate", type=Path)
+args = parser.parse_args()
+here = Path(__file__).resolve().parent
+binaries = {"A": args.baseline.resolve(strict=True), "B": args.candidate.resolve(strict=True)}
+versions = {side: json.loads(subprocess.check_output([binary, "--json", "--version"],
+            timeout=10))["version"] for side, binary in binaries.items()}
+compare("bench", "ABBA" + "BAAB" + "ABBA")
+compare("bench-launch", "BAAB")
