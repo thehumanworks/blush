@@ -32,6 +32,6 @@ if grep -aFq '/nix/store/' "$binary"; then exit 1; fi
 env -i "$binary" --version
 env -i "$binary" skills blush-triage >/dev/null
 python3 tests/install.py "$binary" "$dir/install"
-for suite in skills rows stage_output stage_handoff terminal script_stdin request_lookup wait_any named_jobs keyed_launches recover_names queue_wait select_jobs git_status release; do
+for suite in skills rows stage_output stage_handoff terminal script_stdin request_lookup invocation wait_any named_jobs keyed_launches recover_names queue_wait select_jobs git_status release; do
     python3 "tests/$suite.py" "$binary"
 done

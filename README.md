@@ -1122,6 +1122,55 @@ key. `inspect --id 41` can return a different job from `inspect 41`.
 Message IDs use `read`. Older builds lack this option. Check for `--id`
 in the `options` array from `./blush --json describe inspect`.
 
+## Verify a saved invocation
+
+Two jobs can have identical program names and exit codes even when a
+flag changes what they tested. Python’s `-O`, for example, skips
+`assert` statements. From the checkout, run this once with a fresh key.
+
+```sh
+./blush --json --id demo.flags -c "python3 -O -c 'print(__debug__)' | cat"
+```
+
+In another session, use the same `BLUSH_HOME` and `BLUSH_AS`. The first
+command below looks up the result. The second shows what was requested.
+
+```sh
+./blush --json inspect --id demo.flags
+./blush --json invocation --id demo.flags
+```
+
+Look for `"stages":[["python3","-O","-c","print(__debug__)"],["cat"]]`.
+Each inner array is one program and its literal arguments after expansion.
+Read it as data. A script or prompt can also use `invocation %tests` or
+`invocation %41`. A lookup neither submits work nor changes job status.
+It still works after the old directory or captured output is gone.
+
+When a retry returns `request_conflict`, compare the saved arguments and
+`cwd`, `background`, `timeout_ms`, `files` and `source`. File paths are
+stored as supplied. Resolve relative paths against the saved directory.
+For a saved stream, `source` gives its reference. For job queries,
+`jobs_snapshot` and `history.before` describe the requested input.
+The history object is null outside a history query.
+
+Internal `records` filters include Blush’s wrapper arguments. Linux uses
+`/proc/self/exe`. On macOS, `local_filter_stages` lists the one-based
+stages where Blush replaces the first word with its executable at launch.
+Identical stored arguments can come from different source text.
+The request cannot establish which files, executable version or
+environment the program saw, or whether a queued job ever ran.
+
+**Review this output before sharing.** It can reveal arguments and paths
+that ordinary reports omit. Looking up another identity’s job number
+gives `job_not_found`. A key resolves only under the current identity and
+gives `request_not_found` when that identity has no matching job.
+Completion offers local names and skips the shared numeric index.
+Peers can still inspect jobs and read captured output by number.
+Anyone with access to the home can select another label. Isolate homes
+across trust boundaries. On older builds, check
+`./blush --json describe invocation` before use. To run an external
+program named `invocation`, use `./blush run -- invocation`.
+
 ## Reliability and trust
 
 Four supervised pipelines can run at a time per home. Up to 20 jobs can be

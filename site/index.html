@@ -263,6 +263,16 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>Inspection never submits a job or waits for completion. It returns the same report as <code>inspect JOB</code>. Check <code>phase</code> and use <code>id</code> with <code>wait</code> or <code>output</code>. A numeric key stays a key.</p>
       <p>On <code>request_not_found</code>, check <code>BLUSH_HOME</code> and <code>BLUSH_AS</code>. An in-flight request may still appear. Before using this on older builds, check for <code>--id</code> in the <code>options</code> array from <code>./blush --json describe inspect</code>.</p>
 
+      <h3 id="invocation">Verify a saved invocation</h3>
+      <p>Identical exit codes can hide a changed flag. Python’s <code>-O</code> skips assertions. Try a pipeline with a fresh key.</p>
+      <pre><code>./blush --json --id demo.flags -c "python3 -O -c 'print(__debug__)' | cat"</code></pre>
+      <p>From another session with the same home and identity, recover the outcome and the original request.</p>
+      <pre><code>./blush --json inspect --id demo.flags
+./blush --json invocation --id demo.flags</code></pre>
+      <p>Look for <code>"stages":[["python3","-O","-c","print(__debug__)"],["cat"]]</code>. Each array holds one program and its literal arguments. You can also use <code>invocation %41</code> or <code>invocation %tests</code>. The lookup works after the checkout is gone and leaves the job untouched.</p>
+      <p>On <code>request_conflict</code>, compare the saved stages, directory, redirects, input and launch settings. The <a href="https://github.com/thehumanworks/blush#verify-a-saved-invocation">saved request</a> cannot prove which files or environment the job used.</p>
+      <p><strong>Review before sharing.</strong> Only the original <code>BLUSH_AS</code> label can request these arguments and paths. Anyone with access to the home can select that label. Peers can still inspect jobs and read saved output by number. Check <code>./blush --json describe invocation</code> on older builds.</p>
+
       <h3 id="retry">Retry a lost request</h3>
       <p>Choose a unique <code>--id</code> for each operation. Retry with the same home, identity, key, directory, arguments, input reference, redirects, timeout and foreground or background mode. A changed request conflicts. The inherited environment falls outside the comparison.</p>
       <p>A keyed foreground job reads saved input, a jobs snapshot or EOF. If a supervisor disappears after reserving work, the outcome may be unknown. Inspect any external effects before submitting a new request.</p>

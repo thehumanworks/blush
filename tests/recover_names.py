@@ -97,6 +97,8 @@ let --any %second 5000 %tests %lint --except %first
         assert p.wait(timeout=8) == 17 and not p.stderr.read() and not p.stdout.read()
     assert done["id"] == unit["id"] == output["id"] and base64.b64decode(output["base64"]) == b"tests\n"
     assert failed == waited == call("inspect", "--id", "ci.lint")
+    invocation = call("invocation", "--id", "ci.lint")
+    assert invocation["stages"] == [["python3", "check.py", "lint"], ["cat"]]
     assert done == call("inspect", "--id", "ci.tests") and done["outcome"]["code"] == 0
     assert not shared["duplicate"] and sent == dict(id="report", duplicate=False)
     ref, report = call("inbox", who="peer")["messages"]
@@ -136,6 +138,7 @@ let --any %second 5000 %tests %lint --except %first
     expired, window, retry, copied = run("script", "-", data=b"let --id %lint ci.lint\n%lint.err\n" + deliver)
     assert expired == call("inspect", "--id", "ci.lint") and expired["id"] == failed["id"]
     assert expired["err"]["state"] == window["state"] == retry["capture"]["state"] == "expired"
+    assert call("invocation", expired["id"]) == call("invocation", "--id", "ci.lint") == invocation
     assert retry["id"] == shared["id"] and retry["duplicate"] and copied == dict(sent, duplicate=True)
     assert call("home", "--cursor") == cursor and call("inbox", who="peer")["messages"] == [ref, report]
     assert sorted((work / "starts").read_text().splitlines()) == ["lint", "tests"] and not (work / "replayed").exists()

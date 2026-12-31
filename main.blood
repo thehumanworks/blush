@@ -32,6 +32,7 @@ Blush  •  a shell for coding agents
   blush jobs | inspect ID | wait ID | cancel ID
   blush wait --any TIMEOUT_MS ID...         first ready job in caller order
   blush inspect --id KEY                    recover my job without submitting it
+  blush invocation JOB | invocation --id KEY   reveal my saved arguments and directory
   blush jobs --history [BEFORE]             page back through saved job receipts
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
   blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
@@ -157,7 +158,7 @@ priv fn guidance(error: str) -> str {
         "missing_request_key" => "Use make test & %tests --id ci42.tests with a distinct key for each intended launch.",
         "script_request_id" => "A script can have several effects. Put --id on each retryable launch inside it, as in make test & %tests --id $$1.tests. See help --id.",
         "keyed_file_input" => "A file can change across retries. Pipe a saved stream into the keyed command instead.",
-        "request_conflict" => "This key already identifies different work. Check inspect --id KEY before submitting anything else.",
+        "request_conflict" => "This key already identifies different work. Use invocation --id KEY to compare your saved arguments and directory. Keep sensitive details private. Check inspect --id KEY for the outcome.",
         "failed_source" => "The saved job failed. Inspect its outcome and err.ref. Path filters require a successful source.",
         "redirected_source" => "The saved job redirected stdout. Its capture cannot supply the path list.",
         "binary_terminal" => "records paths0 writes binary data. Pipe it to a NUL-aware reader or redirect stdout to a file.",

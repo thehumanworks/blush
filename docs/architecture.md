@@ -196,6 +196,26 @@ with an independent ordered list over numeric receipts. The
 [process test](../tests/select_jobs.py) changes readiness between
 selection and use, then checks the exact bytes delivered to a peer.
 
+### Reviewing a saved invocation
+
+The [invocation reader](../invocation.blood) checks the owner before
+projecting a request. A different owner sees the same miss as for an
+absent job. As with the mailbox, identities route requests within a
+trusted home. Anyone with access to that home can select another label.
+
+The reader shares ID validation, request index checks and legacy snapshot
+decoding with inspection. It returns before launch diagnostic repair and
+lease reconciliation. It never opens a capture or the old working directory.
+The home lock is released before JSON encoding or terminal I/O. Only the
+explicit read returns the argument arrays and paths. Terminal control
+characters and direction markers use JSON escapes so decoding restores
+the original words without displaying the controls.
+
+The [generated cases](../invocation_tests.blood) store a running request
+with no live supervisor. Reading it by number or key must preserve its
+phase and the database sequence. Decoded arrays must match the original
+stage boundaries and words, including empty and multiline arguments.
+
 ### Recovering a keyed request
 
 Admission writes the owner-scoped request key and job together in the

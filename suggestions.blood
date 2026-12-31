@@ -69,7 +69,7 @@ priv fn suggest_files(mut result: Suggestions, cwd: str, prefix: str, dirs: bool
 
 // Query only the bounded indexes, never job reconciliation, message bodies or
 // arbitrary executable metadata. A missing home simply has no local candidates.
-priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
+priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str, names_only: bool = false)
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if result.expected != "message" && (prefix.is_empty() || prefix == "%" || named_job(prefix)) {
         if result.expected == "reference" && prefix.contains(".") {
@@ -92,7 +92,9 @@ priv fn suggest_records(mut result: Suggestions, session: Session, prefix: str)
         }
         if named_job(prefix) { return }
     }
-    if session.home.is_empty() { return }
+    // The shared recent and live indexes have no owner. Keep invocation
+    // completion local to the prompt without opening private job plans.
+    if names_only || session.home.is_empty() { return }
     if !std.path.is_abs(session.home) { fail Problem { error: "absolute_home_required" } }
     if !std.sys.Fs.exists(std.path.join(session.home, "mail-v1/CURRENT"))? { return }
     ensure_home(session.home)?
@@ -438,7 +440,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
             suggest_choices(mut result, arg, prefix)
         } else if local {
-            if arg.name == "job" || arg.name == "before" || arg.name == "message" { suggest_records(mut result, session, prefix)? }
+            if arg.name == "job" || arg.name == "before" || arg.name == "message" {
+                suggest_records(mut result, session, prefix, name == "invocation")?
+            }
             else if arg.name == "directory" || arg.name == "arg" { suggest_files(mut result, session.cwd, prefix, arg.name == "directory")? }
         }
         return result

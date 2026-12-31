@@ -259,6 +259,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert values("inspect ", local=True) == values("inspect --i") == inspect["options"] == ["--id"]
     assert inspect["arguments_with_option"][0]["name"] == call("complete", "inspect --id ")["expected"] == "key"
     assert not values("inspect --id ", local=True) and not home.exists()
+    invocation = call("describe", "invocation")
+    assert "invocation JOB" in inspect["summary"] and "trusted home" in invocation["summary"]
+    assert invocation["options"] == values("invocation --i") == ["--id"]
+    assert invocation["arguments"] == inspect["arguments"]
+    assert invocation["arguments_with_option"] == inspect["arguments_with_option"]
+    assert call("complete", "invocation --id ")["expected"] == "key"
+    assert not values("invocation --id ", local=True) and not home.exists()
+    assert call("parse", "invocation %build")["line"]["job_refs"] == [dict(argument=1, name="build")]
+    assert call("parse", "invocation --id $1", "--id")["line"]["job_refs"] == []
+    assert call("parse", "invocation $1 key", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
     assert not values("let --id %pick ", local=True) and not home.exists()
     assert call("parse", "inspect --id $1", "--id")["diagnostic"] is None
     assert call("parse", "inspect $1 3", "--id", code=1)["diagnostic"]["error"] == "dynamic_command"
@@ -274,6 +284,8 @@ with tempfile.TemporaryDirectory() as directory:
     for invalid in ["%1.err | @lin " + "x" * 16400, "%1.err | @lin '" + '"' * 8400 + "'",
                     "jobs --history -1", "jobs --history 18446744073709551616", "jobs --history 1 2",
                     "inspect --id", "inspect --id a b", "true || inspect --id bad/key",
+                    "invocation --id", "invocation 1 extra", "true || invocation --id bad/key",
+                    "invocation 1 | cat", "invocation %unknown", "invocation 1 > leak",
                     "help records bad", "describe records count extra", "false && help git paths0",
                     "true || describe records wh", "cat | records --help",
                     "wait --any", "wait --any 0", "wait --any -1 2", "wait --any 0 1 2 %bad",

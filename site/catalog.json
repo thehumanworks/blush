@@ -682,7 +682,7 @@
     "schema_version": 1,
     "name": "inspect",
     "kind": "builtin",
-    "summary": "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Use stderr ID failure to select failure_stage. For launch_error read err.ref.",
+    "summary": "Look up a job number or use inspect --id KEY to recover a request for the current BLUSH_HOME and BLUSH_AS without submitting work. In a script or prompt, let --id %name KEY also binds the job. A miss returns request_not_found. Use invocation JOB to check your saved arguments, stderr ID failure to select failure_stage and err.ref for launch_error.",
     "options": [
       "--id"
     ],
@@ -711,6 +711,39 @@
       "check captures"
     ],
     "example": "inspect %41"
+  },
+  {
+    "schema_version": 1,
+    "name": "invocation",
+    "kind": "builtin",
+    "summary": "Verify your saved command without running it. Use a job number, local job name or --id KEY under the original BLUSH_AS. Reveals arguments, directory and redirect paths. Review before sharing. Identities are labels in a trusted home. Peers can still inspect jobs and read output by number.",
+    "options": [
+      "--id"
+    ],
+    "arguments": [
+      {
+        "name": "job",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "arguments_with_option": [
+      {
+        "name": "key",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
+    "input": "none",
+    "output": "saved stage argument arrays, cwd, files, source, timeout_ms, background, jobs_snapshot and history. local_filter_stages lists one-based executable substitutions. No original source text, environment or file contents.",
+    "effects": [
+      "read own saved invocation"
+    ],
+    "example": "invocation --id ci42.tests"
   },
   {
     "schema_version": 1,

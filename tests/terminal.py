@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import select
 import signal
 import subprocess
@@ -163,6 +164,16 @@ with tempfile.TemporaryDirectory() as home:
         assert b"duplicate_job_name" in tty.command(b"let --id %saved missing")
         assert b"printf" in tty.command(b"wait %saved")
         assert (Path(home) / "effects").read_bytes() == b"once"
+        assert b"effects" in tty.command(b"invoc\t%sav\t")
+        # Recover control bytes and direction marks without emitting them
+        # literally. Terminal styling must still leave decodable JSON.
+        unusual = "a\x1b[2J\x7f\x9b\u202e\\u202e\u2028雪"
+        subprocess.run([binary, "--json", "--id", "odd", "run", "--", "true", unusual],
+                       env=env, input=b"", capture_output=True, timeout=5, check=True)
+        shown = tty.command(b"invocation --i\todd")
+        plain = re.sub(rb"\x1b\[[0-9;]*m", b"", shown).decode()
+        assert all(c not in plain for c in "\x1b\x7f\x9b\u202e\u2028"), plain
+        assert json.loads(plain)["stages"] == [["true", unusual]]
         assert b"no_failure_stage" in tty.command(b"stderr %saved fail\t")
         tty.command(b"sh -c 'echo unrelated >&2' | sh -c 'echo target >&2; exit 3' & %broken --id demo.fail")
         tty.command(b"wait %broken")

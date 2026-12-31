@@ -18,6 +18,12 @@ run against native and extracted builds. The release exercise uses the
 preview's job and stage numbers to send the compiler diagnostic and
 checks that the delivered bytes match.
 
+On `main`, the owner can [verify a saved invocation](../README.md#verify-a-saved-invocation)
+even after the checkout is gone. The [restart test](../tests/invocation.py)
+distinguishes a Python invocation with assertions from one using `-O`.
+The [upgrade test](../tests/upgrade.py) reads a live request from each
+supported baseline and checks the original fields again after completion.
+
 ## Source candidate for 0.1.0-rc.5
 
 The [pinned revision](https://github.com/thehumanworks/blush/commit/454e284f2b87a20b5f14d2808a7a71e32a958b70)

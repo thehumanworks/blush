@@ -127,6 +127,12 @@ print("built")
         assert call("wait", "--any", 0, job, code=1)["error"] == "wait_timeout"
         assert call("inspect", "--id", "release-test") == active
         assert call("inspect", "--id", "release-test", who="reader", code=1)["error"] == "request_not_found"
+        plan = call("invocation", "--id", "release-test")
+        assert plan["id"] == job and plan["cwd"] == str(root.resolve()) and plan["background"]
+        assert plan["source"] is None and not plan["jobs_snapshot"] and plan["history"] is None
+        assert plan["stages"] == ([request[4:]] if legacy else [
+            ["./python", "compile.py", "release-test"], ["./python", "report.py"]])
+        assert plan["files"]["mode"] == ("" if legacy else "append")
         history = call("jobs", "--history")
         assert history["jobs"] == call("jobs", binary=old)
         assert history["jobs"][0]["id"] == job and history["next"] is None
@@ -147,6 +153,7 @@ print("built")
     assert rejoin() == dict(result, duplicate=True)
     assert call("wait", "--any", 0, job, code=17) == result
     assert call("inspect", "--id", "release-test") == result
+    assert call("invocation", job) == plan
     assert result["failure_stage"] == 1
     assert result["err"] == {"ref": f"%{job}.err", "state": "eof"}
     assert [s["stage"] for s in result["pipeline"]] == list(range(1, len(errors) + 1))
@@ -233,6 +240,9 @@ print("built")
                         pending.kill()
                 cancelled = json.loads(out)
                 assert cancelled["jobs_snapshot"] and cancelled["outcome"] is None
+                admission = call("invocation", "--id", key)
+                assert admission["jobs_snapshot"] and admission["id"] == cancelled["id"]
+                assert admission["history"] == (dict(before=boundary) if key == "cancel-page" else None)
                 assert call(*request, code=130) == dict(cancelled, duplicate=True)
                 prior = cancelled["id"]
                 if key == "cancel-page":

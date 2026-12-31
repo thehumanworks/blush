@@ -1,0 +1,48 @@
+namespace blush
+
+// Use the persisted row, not the in-memory value, to check the boundary
+// from admission to a JSON line decoded in a different session.
+priv fn invocation_trial(mut t: std.Tape) -> bool
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError, std.json.Bad } {
+    let values = ["", "--id", "a b", "%tmp.err", "'\"", "$$1 | cat", "雪", "a\\u202e",
+                  "\x1b[31m\n\t", "\x7f\u{9b}\u{2028}\u{202e}\u{2068}"]
+    let stages: Vec<Vec<str>> = []
+    for i in 0..(1 + t.pick(MAX_STAGES)) {
+        let args: Vec<str> = ["program-$i"]
+        for _ in 0..t.pick(6) { args.push(values[t.pick(values.len())].clone()) }
+        stages.push(move args)
+    }
+    let plan = Invocation {
+        stages, cwd: "/gone/\u{202e}雪", background: t.pick(2) == 0, timeout_ms: t.pick(10000),
+        source: .Some(Saved { job: 1, stream: "err" }), files: Redirects { output: "a\tb", mode: "append" },
+    }
+    // A lost lease would reconcile this job on ordinary inspection.
+    let job = Job { id: 7, owner: "me", key: "omitted-key", plan, phase: .Running, outcome: .None }
+    std.sys.Fs.make_dir_all("/home/run-7")?
+    let seq = {
+        let store = connect_store("/home")?
+        defer release_store(move store)
+        let batch = kv.WriteBatch.new()
+        batch.put("job/7", std.json.encode(job))
+        batch.put(request_path(job.owner, job.key), "7")
+        store.db.write_batch_with(batch, .Stable)?
+        store.db.stats().next_seq
+    }
+    let args: Vec<str> = if t.pick(2) == 0 { ["invocation", "--id", "omitted-key"] } else { ["invocation", "%7"] }
+    let found = invocation_job("/home", "me", args)?
+    let text = invocation_json(std.json.encode(invocation_report(move found)?))
+    if text.contains(job.key) || std.text.escape_term_hazards(text) != text { return false }
+    let view = std.json.decode_bytes<InvocationReport>(text)?
+    let store = connect_store("/home")?
+    defer release_store(move store)
+    view.id == job.id && view.owner == job.owner && view.cwd == job.plan.cwd &&
+        view.stages == job.plan.stages && view.source == .Some("%1.err") && view.files == job.plan.files &&
+        view.timeout_ms == job.plan.timeout_ms && view.background == job.plan.background &&
+        store.db.stats().next_seq == seq && stored_job(mut store.db, 7)?.phase == .Running
+}
+
+test "the owner recovers the literal invocation without a lease probe or a journal write" {
+    verify.property(seed: 79, trials: 128) { mut t =>
+        provide { std.sys.MemFs } { invocation_trial(mut t) ?? false }
+    }
+}

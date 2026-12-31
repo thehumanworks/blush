@@ -70,8 +70,10 @@ priv fn job_dir(home: str, id: u64) -> str { "$home/run-$id" }
 
 priv fn request_path(owner: str, key: str) -> str { "request/$owner/$key" }
 
-priv fn load_job(mut db: kv.KvDb, home: str, id: u64, request: str = "") -> Job
-    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+// Reading the admission plan must not probe leases, repair captures or
+// reconcile an abandoned job. Keep those operations on the live job path.
+priv fn stored_job(mut db: kv.KvDb, id: u64, request: str = "") -> Job
+    needs { std.sys.Fs } fails { kv.Error, Problem } {
     let .Some(bytes) = db.get("job/$id")? else {
         if !request.is_empty() { fail kv.Error.Corrupt }
         fail Problem { error: "job_not_found" }
@@ -98,6 +100,12 @@ priv fn load_job(mut db: kv.KvDb, home: str, id: u64, request: str = "") -> Job
             job.history_next = cursor.next
         }
     }
+    job
+}
+
+priv fn load_job(mut db: kv.KvDb, home: str, id: u64, request: str = "") -> Job
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let job = stored_job(mut db, id, request)?
     if job.outcome is .Some(old) && setup_failed(old.reason) && old.stderr_bytes == 0 {
         let result = old.clone()
         capture_launch_error(job_dir(home, id), job.plan, mut result)?
@@ -159,13 +167,18 @@ priv fn find_job(home: str, id: u64) -> Job
     reconcile(mut store.db, home, id)?
 }
 
+priv fn request_id(mut db: kv.KvDb, request: str) -> Option<u64> needs { std.sys.Fs } fails { kv.Error } {
+    let .Some(raw) = db.get(request)? else { return .None }
+    let id = std.json.decode_bytes<u64>(raw) catch { _ => fail kv.Error.Corrupt }
+    if id == 0 { fail kv.Error.Corrupt }
+    .Some(id)
+}
+
 // Inspection and retry observe the same stable binding. Only submit_locked
 // can continue from a miss to admission, while still holding the store.
 priv fn indexed_request(mut db: kv.KvDb, home: str, request: str) -> Option<Job>
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
-    let .Some(raw) = db.get(request)? else { return .None }
-    let id = std.json.decode_bytes<u64>(raw) catch { _ => fail kv.Error.Corrupt }
-    if id == 0 { fail kv.Error.Corrupt }
+    let .Some(id) = request_id(mut db, request)? else { return .None }
     .Some(reconcile(mut db, home, id, request)?)
 }
 

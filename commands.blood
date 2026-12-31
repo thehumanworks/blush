@@ -219,6 +219,10 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             dashboard(session, args[0] == "home", opts.json)?
             return 0
         }
+        "invocation" => {
+            let job = invocation_job(home, session.who, args)?
+            invocation_json(std.json.encode(invocation_report(move job)?))
+        }
         "inspect" if args.len() >= 2 && args[1] == "--id" => {
             if args.len() != 3 { fail Problem { error: "usage" } }
             let job = inspect_request(home, session.who, label(args[2])?)?

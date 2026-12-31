@@ -1,0 +1,63 @@
+namespace blush
+
+// Opt-in projection of the request, separate from both the persisted Job
+// and the reports used by wait, inspect, prompts and peer handoffs.
+@derive(std.Json)
+priv struct InvocationReport {
+    schema_version: u64 = 1, id: u64, owner: str, cwd: str, stages: Vec<Vec<str>>,
+    local_filter_stages: Vec<u64>, source: Option<str>, files: Redirects,
+    timeout_ms: u64, background: bool, jobs_snapshot: bool, history: Option<HistoryRequest>,
+}
+
+priv fn invocation_job(home: str, who: str, args: Vec<str>) -> Job
+    needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    let keyed = args.len() > 1 && args[1] == "--id"
+    if args.len() != (if keyed { 3u64 } else { 2u64 }) { fail Problem { error: "usage" } }
+    let request = if keyed { request_path(who, label(args[2])?) } else { "" }
+    let id = if keyed { 0u64 } else { job_number(args[1])? }
+    let store = connect_store(home)?
+    defer release_store(move store)
+    if keyed {
+        let .Some(found) = request_id(mut store.db, request)? else { fail Problem { error: "request_not_found" } }
+        id = found
+    }
+    let job = stored_job(mut store.db, id, request)?
+    if job.owner != who { fail Problem { error: "job_not_found" } }
+    move job
+}
+
+priv fn invocation_report(move job: Job) -> InvocationReport fails { kv.Error } {
+    let plan = move job.plan
+    // Only marked heads are substituted at execution. Never infer internal
+    // stages by matching a caller's literal argv to a records wrapper.
+    let local: Vec<u64> = []
+    for index in plan.local_filters {
+        if index >= plan.stages.len() { fail kv.Error.Corrupt }
+        local.push(index + 1)
+    }
+    InvocationReport {
+        id: job.id, owner: move job.owner, cwd: move plan.cwd, stages: move plan.stages,
+        local_filter_stages: move local, source: input_ref(plan.source), files: move plan.files,
+        timeout_ms: plan.timeout_ms, background: plan.background,
+        jobs_snapshot: plan.jobs_snapshot, history: move plan.history,
+    }
+}
+
+// Escape terminal controls as JSON Unicode escapes so even a line read
+// from a PTY decodes to the original argument. Preserve ordinary UTF-8.
+priv fn invocation_json(move text: str) -> str {
+    let safe = ""
+    let start = 0u64
+    for i in 0..text.len() {
+        if std.text.term_hazard_at(text, i) is .Some(hazard) {
+            safe.push(text[start..i])
+            safe.push("\\u")
+            let scalar: u32 = hazard.c
+            std.text.push_hex_u64(mut safe, scalar.to_u64(), 4)
+            start = i + hazard.len
+        }
+    }
+    if start == 0 { return move text }
+    safe.push(text[start..])
+    safe
+}
