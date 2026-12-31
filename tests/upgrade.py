@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 
+from waiting import registered
+
 old, new = [Path(p).resolve(strict=True) for p in sys.argv[1:3]]
 assert old.read_bytes() != new.read_bytes()
 installer = Path(sys.argv[4]) if len(sys.argv) > 4 else Path(__file__).resolve().parents[1] / "scripts/install"
@@ -312,6 +314,22 @@ print("built")
     assert call("--id", "after-rollback", "-c", late) == dict(finished, duplicate=True)
     assert call("inspect", "--id", "release-test") == result
     assert call(*forward) == dict(id="diagnostic", duplicate=True)
+    # A live pre-upgrade writer knows nothing about mailbox hints.
+    # The reader must recheck after that WAL write without waiting for
+    # its full budget or a second writer to nudge it.
+    with subprocess.Popen([target, "--json", "await", "30000", "mail:legacy-wake"], cwd=root,
+                          env=dict(env, BLUSH_AS="reader"), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as reader:
+        try:
+            registered(reader, home)
+            call("send", "reader", "legacy-wake", "true", binary=old)
+            out, err = reader.communicate(timeout=6)
+            assert not reader.returncode and not err, (out, err)
+            assert json.loads(out)["message"] == "legacy-wake"
+            assert call("read", "legacy-wake", who="reader")["pending"]
+        finally:
+            if reader.poll() is None:
+                reader.kill()
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]
     print(f"Live upgrade {old_version} to {version} passed with distinct builds and no repeated effects.")

@@ -101,19 +101,19 @@ priv fn payload(text: str) -> std.json.Value fails { Problem } {
     record_value(text)?
 }
 
-priv fn dispatch(mut db: kv.KvDb, who: str, args: Vec<str>) -> str
+priv fn dispatch(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> str
     needs { std.sys.Fs } fails { kv.Error, Problem } {
     match args[0] {
         "home" if args.len() == 1 => std.json.encode(home_page(db, who)?),
         "ack" if args.len() == 2 => std.json.encode(acknowledge(mut db, who, label(args[1])?)?),
         "send" if args.len() == 4 => {
             let to = peer_label(args[1])?
-            std.json.encode(post(mut db, who, to, label(args[2])?, payload(args[3])?, .None)?)
+            std.json.encode(post(mut db, who, to, label(args[2])?, payload(args[3])?, .None, home)?)
         }
         "reply" if args.len() == 4 => {
             let parent = addressed(mut db, who, label(args[1])?)?
             let to = parent.message.sender.clone()
-            std.json.encode(post(mut db, who, to, label(args[2])?, payload(args[3])?, .Some(move parent))?)
+            std.json.encode(post(mut db, who, to, label(args[2])?, payload(args[3])?, .Some(move parent), home)?)
         }
         _ => fail Problem { error: "usage" },
     }
@@ -152,7 +152,7 @@ priv fn mail(home: str, who: str, args: Vec<str>) -> str
     let store = connect_store(home)?
     defer release_store(move store)
     if args[0] == "send-stderr" { return std.json.encode(send_stderr(mut store.db, home, who, args)?) }
-    dispatch(mut store.db, who, args)?
+    dispatch(mut store.db, home, who, args)?
 }
 
 @derive(std.Json)

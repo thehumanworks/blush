@@ -35,6 +35,7 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
     let timeout_ms = budget ?? std.u64.MAX
     let jobs = false
     for target in targets { if !(target is .Mail { .. }) { jobs = true } }
+    let slot = if !jobs && targets[0] is .Mail { who, .. } { mail_hint_path(home, who) } else { "" }
     let start = std.sys.Clock.now()
     let path = std.path.join(home, "mail-v1")
     let reader = ChangeReader {}
@@ -42,6 +43,7 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
     defer release_reader(move reader)
     loop {
         let ready: Option<Selection> = .None
+        let hint: Option<std.sys.Stat> = .None
         {
             let store = wait_store(mut reader, path, "", start, timeout_ms)?
             defer release_store(move store)
@@ -53,6 +55,7 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
                 reader.fd = watch_job(mut reader, path)
                 polling = reader.fd < 0 && budget is .None
             }
+            if ready is .None && reader.fd >= 0 { hint = arm_mail(slot) ?? .None }
         }
         if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
         match wait_decision(ready is .Some(_), jobs, wait_remaining(start, timeout_ms)) {
@@ -68,7 +71,7 @@ priv fn wait_targets(home: str, targets: Vec<Target>, budget: Option<u64>) -> Se
                 if polling {
                     std.sys.Clock.sleep(std.time.millis(30))
                 } else {
-                    wait_hint(reader.fd, ms)?
+                    sleep_targets(reader.fd, ms, slot, hint)?
                 }
             }
         }

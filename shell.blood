@@ -24,7 +24,7 @@ priv fn share(session: Session, input: Saved, peer: str, key: str, body: str) ->
     if capture.state == "expired" || capture.state == "unavailable" || capture.state == "unknown" {
         if !store.db.contains("message/$key")? { fail Problem { error: capture.state.clone() } }
     }
-    let receipt = post(mut store.db, session.who, peer, key, payload(body)?, .None)?
+    let receipt = post(mut store.db, session.who, peer, key, payload(body)?, .None, session.home)?
     if capture.state == "eof" { return std.json.encode(receipt) }
     std.json.encode(SharedCapture { id: move receipt.id, duplicate: receipt.duplicate, capture })
 }

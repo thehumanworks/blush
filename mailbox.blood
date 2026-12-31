@@ -66,7 +66,7 @@ priv fn addressed(mut db: kv.KvDb, who: str, id: str) -> Stored
 }
 
 priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Value, parent: Option<Stored>,
-             stage_stderr: Option<StageSource> = .None)
+             home: str, stage_stderr: Option<StageSource> = .None)
     -> Receipt needs { std.sys.Fs } fails { kv.Error, Problem } {
     let reply_to: Option<str> = match parent {
         .Some(p) => .Some(p.message.id.clone()),
@@ -91,6 +91,7 @@ priv fn post(mut db: kv.KvDb, sender: str, to: str, id: str, body: std.json.Valu
     batch.put(pending(record), id)
     let kind = if record.message.reply_to is .Some(_) { "replied" } else { "sent" }
     record_change(mut db, mut batch, kind, 0, id, sender, to, record.message.reply_to)?
+    let _ = notify_mail(home, to) ?? false
     db.write_batch_with(batch, .Stable)?
     Receipt { id: id.clone(), duplicate: false }
 }

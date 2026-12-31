@@ -52,14 +52,16 @@ priv fn observed_store(mut reader: ChangeReader, path: str, watched: str, move g
 // An optional second watch tracks one live capture alongside the store.
 priv fn wait_store(mut reader: ChangeReader, path: str, watched: str, start: u64, timeout_ms: u64) -> Store
     needs { std.sys.Fs, std.sys.Clock, Native } fails { kv.Error, std.sys.IoError, Problem } {
+    let retry = 1u64
     loop {
         if Native.interrupted() != 0 { fail Problem { error: "interrupted" } }
         let .Some(guard) = std.sys.Fs.try_lock_path(path)? else {
             let remaining = wait_remaining(start, timeout_ms)
             if remaining == 0 { fail Problem { error: "store_busy" } }
-            if Native.change_wait(-1, std.num.min(remaining, 20), 0) < 0 {
+            if Native.change_wait(-1, std.num.min(remaining, retry), 0) < 0 {
                 fail Problem { error: "watch_unavailable" }
             }
+            retry = std.num.min(20u64, retry * 2)
             continue
         }
         return observed_store(mut reader, path, watched, move guard)?

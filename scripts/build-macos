@@ -91,11 +91,11 @@ fi
 # Exercise the installed distribution after removing the build toolchain.
 export PATH="$original_path"
 rm -r "$toolchain"
-unset BLUSH_TEST_PROCESS
 ./scripts/check-portable "$build_dir/$bundle"
 if [ "$upgrade" = yes ]; then
     python3 tests/upgrade.py "$build_dir/previous" "$build_dir/$bundle/blush" 0.1.0-rc.3 "$build_dir/$bundle/install"
 fi
+unset BLUSH_TEST_PROCESS
 if [ -n "$destination" ]; then
     mkdir "$destination"
     cp "$archive/"* "$destination/"

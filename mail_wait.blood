@@ -1,0 +1,55 @@
+namespace blush
+
+// Watching one WAL per home is cheap. Opening it in every waiting
+// process for every delivery is not. Each subscribed mailbox has an empty
+// hint file. Compare its identity, never its contents. Case-folding
+// filesystems must distinguish the same labels as the durable store.
+priv fn mail_hint_path(home: str, who: str) -> str {
+    std.path.join(home, ".wake-${std.enc.hex_str(who)}")
+}
+
+// Both operations run inside the store lock. Replace an existing hint
+// *before* committing the batch. The WAL wakes readers after replacement.
+// A crash in between can only cause an extra check, never delivery.
+priv fn notify_mail(home: str, who: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = mail_hint_path(home, who)
+    let hint = std.sys.Fs.stat(path)?
+    if !(hint.kind is .File) || hint.len > 0 || hint.nlink > 1 { return false }
+    std.sys.Fs.write_atomic(path, "")?
+    true
+}
+
+priv fn arm_mail(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.is_empty() { return .None }
+    if !std.sys.Fs.exists(path)? { std.sys.Fs.write_atomic(path, "")? }
+    let hint = std.sys.Fs.stat(path)?
+    if !(hint.kind is .File) || hint.len > 0 || hint.nlink > 1 { return .None }
+    .Some(hint)
+}
+
+// A quiet mailbox can sleep the whole budget. Once a WAL write occurs,
+// even an unchanged hint only defers the authoritative read briefly.
+// Older writers, failed hints and inode reuse all take this slower path.
+// A burst must never extend that grace period or the original deadline.
+priv const MAIL_GRACE_MS: u64 = 1000
+
+priv fn mail_pause(remaining: u64, grace: u64) -> u64 { std.num.min(remaining, grace) }
+
+priv fn sleep_targets(fd: i32, ms: u64, path: str, hint: Option<std.sys.Stat>)
+    needs { std.sys.Fs, std.sys.Clock, Native } fails { Problem } {
+    let start = std.sys.Clock.now()
+    wait_hint(fd, ms)?
+    let .Some(armed) = hint else { return }
+    let first = std.sys.Clock.now()
+    // A common WAL write can wake hundreds of readers. Spread fallback
+    // checks across the second half of the grace window using the low
+    // bits of each reader's independent registration time in nanoseconds.
+    let grace = MAIL_GRACE_MS - (start % (MAIL_GRACE_MS / 2))
+    while Native.interrupted() == 0 {
+        let actual = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return }
+        if actual != armed { return }
+        let pause = mail_pause(wait_remaining(start, ms), wait_remaining(first, grace))
+        if pause == 0 { return }
+        wait_hint(fd, pause)?
+    }
+}

@@ -62,7 +62,8 @@ cover the cost of saving durable work.
 ./scripts/bench-peers ./blush --sessions 100 --samples 30 > peers.json
 ```
 
-Each joined process waits for one distinct message. The benchmark checks
+Each joined process waits for one distinct message. The benchmark uses
+the kernel watch probe to confirm that every reader has armed. It checks
 every label on every discovery query, sends mail one recipient at a time
 and checks both the wake and the empty final presence list. Each delivery
 includes starting the sender and collecting the recipient process. The
@@ -70,6 +71,21 @@ pool shrinks from the requested size to one. Linux reports the sum of
 proportional set sizes (PSS) across the waiting shells. These are real
 Blush processes, with no model clients in the measurement. For larger
 runs check your open-file, process and kernel watch limits.
+
+During [#101](https://github.com/thehumanworks/blush/issues/101), two
+100-reader runs per build on the same Linux x86-64 machine gave these
+observations. Entries are ranges across the two runs.
+
+| Build | Send to exit p50 | Send to exit p95 | Combined waiter PSS |
+| --- | --- | --- | --- |
+| [2b6083a](https://github.com/thehumanworks/blush/commit/2b6083ad1924f544e7c274b776ebd665b4939210) | 209–309 ms | 736–1,626 ms | 27.0–27.2 MiB |
+| Per-mailbox hints and adaptive lock waits | 18–23 ms | 40–48 ms | 27.1–27.2 MiB |
+
+A separate 256-reader run with hints measured 26 ms p50 and 129 ms p95
+with 64.9 MiB combined PSS. All 256 deliveries went to the expected label.
+Unrelated writes still generate kernel events. Mail-only readers now
+check an empty file before competing for the store lock. The job and
+mixed-source wait paths still need a locked check on every store wake.
 
 ## Reading source in the terminal
 

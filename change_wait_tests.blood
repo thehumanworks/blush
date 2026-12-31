@@ -5,7 +5,7 @@ namespace blush
 // stream, model registration before checking since writers need no lock.
 // The mutation splits the reader's initial check from watch registration.
 @derive(Copy, Eq, Hash, Show)
-priv enum ReaderPhase { Arming, Checking, Gap, Parked, Delivered, TimedOut }
+priv enum ReaderPhase { Arming, Checking, Gap, Parked, Grace, Delivered, TimedOut }
 
 @derive(Copy, Eq, Hash, Show)
 priv struct ReaderState {
@@ -16,23 +16,28 @@ priv struct ReaderState {
 }
 
 @derive(Copy, Eq, Show)
-priv enum ReaderAction { Check, Arm, Publish, Hidden, Wake, Expire }
+priv enum ReaderAction { Check, Arm, Publish, Hidden, Wake, Quiet, GraceEnd, Expire }
 
 @derive(Copy)
-priv struct ReaderModel { split: bool = false, output: bool = false }
+priv struct ReaderModel { split: bool = false, output: bool = false, filtered: bool = false,
+                          skip_forever: bool = false }
 
 impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
     fn init(m: Self, mut out: Vec<ReaderState>) {
         out.push(ReaderState { phase: if m.output && !m.split { .Arming } else { .Checking } })
     }
 
-    fn actions(_m: Self, s: ReaderState, mut out: Vec<ReaderAction>) {
+    fn actions(m: Self, s: ReaderState, mut out: Vec<ReaderAction>) {
         match s.phase {
             .Checking => out.push(.Check),
             .Arming | .Gap => out.push(.Arm),
-            .Parked => {
+            .Parked | .Grace => {
                 if s.notified || s.elapsed { out.push(.Wake) }
                 if !s.notified { out.push(.Hidden) }
+                // Even a visible publication can arrive without a
+                // changed hint, including from an older sender.
+                if m.filtered && s.notified { out.push(.Quiet) }
+                if s.phase == .Grace { out.push(.GraceEnd) }
             }
             .Delivered | .TimedOut => return,
         }
@@ -67,11 +72,18 @@ impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
             .Arm => next.phase = if s.phase == .Arming { .Checking } else { .Parked },
             .Publish => {
                 next.visible = true
-                if s.phase == .Parked { next.notified = true }
+                if s.phase is .Parked | .Grace { next.notified = true }
             }
             .Hidden => next.notified = true,
             .Expire => next.elapsed = true,
             .Wake => { next.notified = false; next.phase = .Checking }
+            .Quiet | .GraceEnd => {
+                next.notified = false
+                let grace: u64 = if a == .GraceEnd { 0 } else { MAIL_GRACE_MS }
+                let remaining: u64 = if s.elapsed { 0 } else { 1 }
+                next.phase = if mail_pause(remaining, grace) == 0 { .Checking }
+                    else if m.skip_forever { .Parked } else { .Grace }
+            }
         }
         .Some(next)
     }
@@ -79,6 +91,9 @@ impl verify.Model<ReaderState, ReaderAction> for ReaderModel {
     fn check(_m: Self, s: ReaderState, mut broken: Vec<verify.FailureId>) {
         if s.phase == .Parked && s.visible && !s.notified && !s.elapsed {
             broken.push(verify.FailureId.invariant("reader", .Custom("lost_wakeup")))
+        }
+        if s.phase == .Grace && !s.notified && s.elapsed && mail_pause(0, MAIL_GRACE_MS) > 0 {
+            broken.push(verify.FailureId.invariant("reader", .Custom("extended_deadline")))
         }
         if (s.phase == .Delivered && !s.visible) || (s.phase == .TimedOut && (s.visible || !s.elapsed)) {
             broken.push(verify.FailureId.invariant("reader", .Custom("wrong_result")))
@@ -115,6 +130,26 @@ test "atomic check and registration never sleep through a visible workspace chan
 
 test "arming before a byte read never sleeps through a concurrent append" {
     verify_reader(true)
+}
+
+test "a visible message without a changed hint always retains a bounded recheck" {
+    let filter = ReaderModel { filtered: true }
+    let spec = verify.spec<ReaderModel, ReaderState, ReaderAction>(filter)
+    let result = spec.try_explore(.{ name: "mail" })
+    let assert .Proved { stats: .Graph { states, .. } } = result.verdict
+    let reach = verify.ReachTracker.new()
+    reach.expect(.Sometimes, "legacy delivery")
+    for i in 0..states {
+        let assert .Some(s) = result.space.get_cloned(i)
+        if s.phase != .Grace { continue }
+        let _ = reach.sometimes("legacy delivery", s.visible && !s.notified && !s.elapsed)
+        let assert .Some(next) = filter.step(s, .GraceEnd)
+        assert next.phase == .Checking
+    }
+    reach.assert_all()
+    let bad = verify.spec<ReaderModel, ReaderState, ReaderAction>(
+        ReaderModel { filtered: true, skip_forever: true }).try_explore(.{ name: "mail" }).verdict
+    verify.breaks("trusting the hint", bad, op: .Some("reader"), kind: .Some(.Custom("lost_wakeup"))).assert_caught()
 }
 
 test "change waits preserve their budget across wakes and prioritize gaps at the deadline" {

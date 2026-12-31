@@ -89,7 +89,7 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
         .AckA => ["ack", "a"],
         .AckB => ["ack", "b"],
     }
-    let output = dispatch(mut db, who, args) catch {
+    let output = dispatch(mut db, "/", who, args) catch {
         Problem { error } => return error,
         _ => ?,
     }

@@ -108,7 +108,7 @@ priv fn check_stage_retry(mut t: std.Tape) -> bool needs { std.sys.Fs }
     let body = payload("{}")?
     let literal = t.pick(2) == 0
     let source: Option<StageSource> = if literal { .None } else { .Some(origin) }
-    let _ = post(mut db, "a", "b", "delivery", body, .None, source)?
+    let _ = post(mut db, "a", "b", "delivery", body, .None, "/", source)?
     if t.pick(2) == 0 {
         let _ = acknowledge(mut db, "b", "delivery")?
     }

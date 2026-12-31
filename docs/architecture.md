@@ -62,6 +62,23 @@ watch before releasing the lock, then uses the original timeout budget
 for every wake. When the set includes a job, lease checks also detect a
 worker that died without appending an event.
 
+For an all-mail wait, [mail hints](../mail_wait.blood) keep a burst of
+unrelated messages from sending every agent through the same store lock.
+The first subscriber leaves one empty `.wake-HEX` file in the home. Under
+the lock a sender tries to replace its recipient's file before committing
+the mail batch. WAL activity wakes readers. Each checks the file identity
+against its last observation. A change prompts an immediate store read,
+even if the sender crashed before committing. Only the store can establish
+delivery. The file persists after the last waiter leaves.
+
+A reader with an unchanged hint can defer the locked read for at most one
+second from the first wake, within its existing budget. Repeated events
+cannot restart that grace period. This covers older writers, hint failures
+and inode reuse. A quiet home uses no periodic polling. The [reader
+model](../change_wait_tests.blood) explores a publication with no hint and
+rejects a version that goes back to sleep indefinitely. The [upgrade
+test](../tests/upgrade.py) uses an actual older sender.
+
 Blood owns the shared plan, job lifecycle, capture limits and mailbox
 protocol. The [Unix adapter](../native/pipeline.c) launches literal
 argument vectors. On Linux a built-in filter uses `/proc/self/exe`.

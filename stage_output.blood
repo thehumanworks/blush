@@ -97,7 +97,7 @@ priv fn send_stderr(mut db: kv.KvDb, home: str, who: str, args: Vec<str>) -> Rec
     }
     if page.truncated { fail Problem { error: "stage_truncated" } }
     let body = payload(stage_document(move page, buf))?
-    post(mut db, who, to, id, body, .None, .Some(source))?
+    post(mut db, who, to, id, body, .None, home, .Some(source))?
 }
 
 // Only a read can select the failure. Mail identity always contains the
