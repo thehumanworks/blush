@@ -148,13 +148,23 @@ the digests from that run. Release publication is separate.
 On macOS, compare the extracted bytes with the tested build, measure the
 extracted shell, remove the temporary Blood toolchain, then verify the
 architecture, system libraries, installer, skills, row queries, stage
-delivery, prompt and real compiler handoff again. The Mac installer test
-uses a wrapper to exercise replacement. Distinct-version rollback awaits
-the first published Mac build.
+delivery, prompt and real compiler handoff again.
 
 ## Upgrade rehearsal
 
-From a Git clone with history, run `nix develop -c ./scripts/check-upgrade`.
+On Apple Silicon, run `./scripts/build-macos --with-upgrade --check`
+from a trusted clone with history. The Mac CI job uses
+`--with-upgrade --package NEW_DIR` to check the same archive. The build
+compiles the [rc.3 source](https://github.com/thehumanworks/blush/commit/313b5f478d75f7d3e51e551d642260f09cd03775)
+for this test only. The [upgrade test](../tests/upgrade.py) installs that
+binary in a temporary prefix, replaces it with the extracted build during
+a running job, rolls back, upgrades again and removes the executable.
+Both generations must agree about jobs, retries, mail and saved bytes.
+The older binary must also read the output of a job from `script -`.
+Repeat with two published Mac releases when available. Ordinary source
+builds require no history.
+
+On Linux, from a Git clone with history, run `nix develop -c ./scripts/check-upgrade`.
 It builds the current Nix package, then builds the development baseline
 at `787c3c0` and prerelease at `4c7c557` offline with pinned dependencies. In an isolated directory a worker starts under the old executable.
 While it is still running, the fixture replaces the executable, retries the

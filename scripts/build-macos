@@ -2,6 +2,11 @@
 # Build from a checkout on Apple Silicon without changing the user's PATH.
 set -eu
 destination=
+upgrade=no
+if [ "$#" -gt 1 ] && [ "$1" = --with-upgrade ]; then
+    upgrade=yes
+    shift
+fi
 case "$#:${1-}" in
     0:|1:--check) ;;
     2:--package)
@@ -9,12 +14,21 @@ case "$#:${1-}" in
             /*) destination=$2 ;;
             *) destination=$PWD/$2 ;;
         esac ;;
-    *) echo "Usage: scripts/build-macos [--check | --package NEW_DIR]" >&2; exit 1 ;;
+    *) echo "Usage: scripts/build-macos" >&2
+       echo "       scripts/build-macos [--with-upgrade] (--check | --package NEW_DIR)" >&2
+       exit 1 ;;
 esac
 cd "$(dirname "$0")/.."
 if [ "$(uname -sm)" != "Darwin arm64" ]; then
     echo "This build requires Apple Silicon and macOS 15 or newer." >&2
     exit 1
+fi
+if [ "$upgrade" = yes ]; then
+    baseline=313b5f478d75f7d3e51e551d642260f09cd03775
+    git cat-file -e "$baseline^{commit}" || {
+        echo "Upgrade check needs the original Blush history through $baseline." >&2
+        exit 1
+    }
 fi
 xcrun --find clang >/dev/null
 build_dir=$(mktemp -d)
@@ -71,10 +85,22 @@ tar -xzf "$archive/$bundle.tar.gz" -C "$build_dir"
 cmp "$binary" "$build_dir/$bundle/blush"
 ./scripts/bench-candidate "$build_dir/$bundle/blush"
 
+if [ "$upgrade" = yes ]; then
+    # Use the pinned compiler for both generations. Keep the old checkout
+    # outside the build of the current shell, even with a local TMPDIR.
+    git archive --format=tar -o "$build_dir/base.tar" "$baseline"
+    mkdir "$build_dir/base"
+    tar -xf "$build_dir/base.tar" -C "$build_dir/base"
+    (cd "$build_dir/base" && ./scripts/with-source blood --frozen build -o "$build_dir/previous")
+fi
+
 # Exercise the installed distribution after removing the build toolchain.
 export PATH="$original_path"
 rm -r "$toolchain"
 ./scripts/check-portable "$build_dir/$bundle"
+if [ "$upgrade" = yes ]; then
+    python3 tests/upgrade.py "$build_dir/previous" "$build_dir/$bundle/blush" 0.1.0-rc.3 "$build_dir/$bundle/install"
+fi
 if [ -n "$destination" ]; then
     mkdir "$destination"
     cp "$archive/"* "$destination/"

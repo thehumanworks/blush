@@ -26,9 +26,10 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
         subprocess.run([installer, "--prefix", prefix, *args], cwd=root, env=dict(env, PATH=os.environ["PATH"]),
                        check=True, timeout=10)
 
-    def call(*args, binary=target, who="builder", code=0):
+    def call(*args, binary=target, who="builder", code=0, source=None):
         p = subprocess.run([binary, "--json", *map(str, args)], cwd=root,
-                           env=dict(env, BLUSH_AS=who), capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
+                           env=dict(env, BLUSH_AS=who), capture_output=True, input=source,
+                           stdin=subprocess.DEVNULL if source is None else None, timeout=10)
         assert p.returncode == code, (args, p.returncode, p.stdout[:250], p.stderr[:250])
         return json.loads(p.stdout or p.stderr)
 
@@ -56,10 +57,10 @@ sys.exit(17)
     def pipeline(key, mode, path=report):
         return ["--id", key, "-c", f"./python compile.py {key} | ./python report.py {mode} $1 &", path]
 
+    (root / "python").symlink_to(sys.executable)
     if legacy:
         request = ["--id", "release-test", "start", "--", sys.executable, "-c", worker, "release-test"]
     else:
-        (root / "python").symlink_to(sys.executable)
         (root / "compile.py").write_text(worker)
         (root / "report.py").write_text("""
 import sys
@@ -94,7 +95,7 @@ print("built")
         body = {"status": "building"}
         handoff = ["send", "reader", "before", json.dumps(body)]
     else:
-        # Publish a complete RC1 capture before starting the live upgrade.
+        # Publish a complete capture before starting the live upgrade.
         saved_request = pipeline("saved", ">>", "saved-report")
         saved = call(*saved_request)["id"]
         saved_outcome = call("wait", saved, code=17)["outcome"]
@@ -190,8 +191,8 @@ print("built")
         boundary = newest["id"]
         page = call("jobs", "--history", boundary)
         assert page["more"] and page["next"]
-        # A client that predates snapshot queries can still cancel jobs.
-        # Its phase update must not erase the original request identity.
+        # Cancellation must preserve the original request identity even
+        # when the older client predates snapshot queries.
         with ExitStack() as slots:
             for i in range(4):
                 lock = slots.enter_context((home / f".slot-{i}.lock").open("a"))
@@ -237,23 +238,35 @@ print("built")
     # Older decoders accepted a lone surrogate and stored U+FFFD. That
     # stored value is all an upgraded reader can recover.
     legacy_body = ("send", "reader", "legacy-key", r'{"\ud800":1}')
-    assert not call(*legacy_body, binary=old)["duplicate"]
+    replacement = (*legacy_body[:-1], r'{"\ufffd":1}')
+    if old_version in ("0.1.0-dev", "0.1.0-rc.1"):
+        assert not call(*legacy_body, binary=old)["duplicate"]
+    else:
+        assert call(*legacy_body, binary=old, code=1)["error"] == "invalid_json"
+        assert not call(*replacement, binary=old)["duplicate"]
     cursor = call("home", "--cursor")
     assert call(*legacy_body, code=1)["error"] == "invalid_json"
     assert call(*legacy_body[:-1], r'{"\ud801":1}', code=1)["error"] == "invalid_json"
     assert call("read", "legacy-key", who="reader")["message"]["body"] == {"\ufffd": 1}
-    assert call(*legacy_body[:-1], r'{"\ufffd":1}')["duplicate"]
+    assert call(*replacement)["duplicate"]
     assert call("home", "--cursor") == cursor
     call("ack", "legacy-key", who="reader")
     assert not call("read", "legacy-key", binary=old)["pending"]
 
-    # Exercise a real rollback using the managed prefix, including the
-    # stage mail delivered by the newer executable.
+    # The stdin transport is new. Its jobs must be ordinary receipts that
+    # remain readable even by a shell that only accepts script files.
+    script_job = call("script", "-", "after upgrade", source=b"./python -c 'import sys; print(sys.argv[1])' $1\n")
+    assert script_job["outcome"]["code"] == 0
+
+    # Exercise a real rollback using the managed prefix.
     install("--replace", old)
     assert call("--version")["version"] == old_version
     assert call("inspect", job)["outcome"]["code"] == 17
     assert call("read", "diagnostic", who="reader")["message"]["body"] == preview
+    page = call("output", script_job["id"])
+    assert base64.b64decode(page["base64"]) == b"after upgrade\n"
     install("--replace", new)
+    assert call("--version")["version"] == version
     assert call(*forward) == dict(id="diagnostic", duplicate=True)
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]

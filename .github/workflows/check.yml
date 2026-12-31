@@ -21,8 +21,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: |
-          ./scripts/build-macos --package "$RUNNER_TEMP/blush-dist"
+          ./scripts/build-macos --with-upgrade --package "$RUNNER_TEMP/blush-dist"
           cd "$RUNNER_TEMP/blush-dist"
           shasum -a 256 -c ./*.sha256
       - name: Check narrow screens with the packaged shell
