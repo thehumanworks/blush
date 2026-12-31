@@ -310,6 +310,7 @@ def supervision():
                    for e in page_data["events"]), page_data
     lost = run("wait", job, code=125)
     assert lost["phase"] == "Unknown" and lost["outcome"] is None
+    assert lost["failure_stage"] is None
     assert lost["out"]["state"] == lost["err"]["state"] == "unknown"
     assert run("jobs", "--history")["jobs"][0]["phase"] == "Unknown"
     assert page(job)[0]["state"] == "unknown"

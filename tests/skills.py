@@ -81,12 +81,13 @@ with tempfile.TemporaryDirectory() as directory:
     cmd = "sh -c 'echo unrelated >&2; echo x >> launches' | sh -c 'echo failure >&2; exit 17' | cat"
     build = record("-c", cmd, who="builder", code=17)
     report = record("inspect", build["id"], who="reviewer")
-    assert report["outcome"]["stages"][1] == {"kind": "exit", "value": 17}
-    stage = record("stderr", build["id"], 2, who="reviewer")
+    number = report["failure_stage"]
+    assert number == build["failure_stage"] == 2
+    stage = record("stderr", build["id"], number, who="reviewer")
     raw = base64.b64decode(stage["base64"], validate=True)
     assert not stage["truncated"] and stage["offset"] == 0 and stage["total"] == len(raw)
     assert raw == b"failure\n"
-    send = ("send-stderr", "builder", "stage-2", build["id"], 2)
+    send = ("send-stderr", "builder", "stage-2", build["id"], number)
     receipt = record(*send, who="reviewer")
     assert receipt["duplicate"] is False
     assert record(*send, who="reviewer") == dict(receipt, duplicate=True)

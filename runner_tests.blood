@@ -122,6 +122,18 @@ test "stage attribution preserves the native status rule across generated pipeli
             }
         }
         let (status, selected) = finished_status(stages)
-        status == expected && selected == winner
+        let result = Outcome { reason: "finished", code: status, stages, stdout_bytes: 0, stderr_bytes: 0 }
+        let outcome: Option<Outcome> = .Some(move result)
+        status == expected && selected == winner &&
+            report_failure_stage(.Done, n, outcome) == winner &&
+            report_failure_stage(.Done, n - 1, outcome) is .None &&
+            report_failure_stage(.Running, n, outcome) is .None
+    }
+}
+
+test "a missing outcome never identifies a stage" {
+    let phases: Vec<Phase> = [.Queued, .Running, .Cancelling, .Cancelled, .Unknown, .Done]
+    for phase in phases {
+        assert report_failure_stage(phase, 1, .None) is .None
     }
 }

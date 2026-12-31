@@ -14,8 +14,10 @@ Blush combines **Bl**ood and **sh**ell.
 ```
 
 [**0.1.0-rc.1**](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-is the public prerelease for x86-64 Linux. This guide follows `main`
-(`0.1.0-rc.2`), built in [Blood](https://github.com/anomalyco/blood).
+is the public prerelease for x86-64 Linux. The
+[0.1.0-rc.2 source candidate](https://github.com/thehumanworks/blush/tree/62ad06d9fe62c52eb46bdaea9cacab725266efe8)
+also runs on Apple Silicon. This guide follows `main`
+(`0.1.0-rc.3-dev`), built in [Blood](https://github.com/anomalyco/blood).
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 
@@ -585,9 +587,10 @@ def blush(*args, status=0):
     return json.loads(result.stdout)
 
 build = blush("-c", "printf src | sh -c 'cat >&2; exit 17' | cat", status=17)
-for step, result in zip(build["pipeline"], build["outcome"]["stages"], strict=True):
-    if result["kind"] != "exit" or result["value"] != 0:
-        print(step["stage"], step["program"], result)
+stage = build["failure_stage"]
+assert stage == 2
+diagnostic = blush("stderr", str(build["id"]), str(stage))
+assert diagnostic["total"] == 3 and not diagnostic["truncated"]
 
 if build["err"]["state"] == "eof":
     excerpt = blush("-c", build["err"]["ref"] + " | tail -n 10")
@@ -610,6 +613,12 @@ shell source. Pass arbitrary data as arguments.
   order of `outcome.stages`. `program` remains the first label. Labels use
   at most 96 bytes of the executable name plus an optional ellipsis.
   Arguments, redirect paths and output bytes stay out of the report.
+- `failure_stage` identifies the stage that determined a failure. Pass the
+  number unchanged to `stderr` or `send-stderr`. A launch error identifies
+  the program that could not start. Read `err.ref` for the shell's own
+  diagnostic. The field is `null` on success, during work, and for a
+  timeout, cancellation or unknown outcome. A missing field indicates an
+  older build. Check `outcome.reason` before choosing a diagnostic.
 - `source` is the input reference or `null`. `outcome` can be `null` while
   a job is running or when the outcome is unknown. Private runs return
   only the outcome. `jobs` remains a compact array of summaries.

@@ -11,8 +11,18 @@ priv struct Program { stage: u64, program: str }
 @derive(std.Json)
 priv struct Report<T> {
     id: u64, owner: str, program: str, phase: Phase, outcome: Option<Outcome>, duplicate: bool,
+    failure_stage: Option<u64>,
     out: T, err: StreamReport, stdout_redirected: bool,
     source: Option<str>, jobs_snapshot: bool, history: Option<HistoryCursor>, pipeline: Vec<Program>,
+}
+
+// Use the same attribution as script errors, including for old outcomes.
+// A stage address is meaningful only when the plan and statuses line up.
+priv fn report_failure_stage(phase: Phase, count: u64, outcome: Option<Outcome>) -> Option<u64> {
+    if phase != .Done { return .None }
+    let .Some(result) = outcome else { return .None }
+    if result.stages.len() != count { return .None }
+    failure_stage(result)
 }
 
 priv fn report_stream(dir: str, job: Job, stream: str) -> StreamReport needs { std.sys.Fs } {
@@ -35,6 +45,7 @@ priv fn job_report<T>(dir: str, job: Job, duplicate: bool, tty: bool, move out: 
     if job.plan.source is .Some(saved) { source = .Some(stream_ref(saved.job, saved.stream)) }
     Report {
         id: job.id, owner: job.owner.clone(), program: pipeline[0].program.clone(), phase: job.phase,
+        failure_stage: report_failure_stage(job.phase, pipeline.len(), job.outcome),
         outcome: job.outcome.clone(), duplicate, source, jobs_snapshot: job.plan.jobs_snapshot, history: page_cursor(job), pipeline,
         out, err: report_stream(dir, job, "err"),
         stdout_redirected: !job.plan.files.output.is_empty(),

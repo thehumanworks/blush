@@ -177,6 +177,13 @@ For foreground interruption, the last stage reporting SIGINT is used when
 available. Supervisor deadlines, cancellation and file errors have no
 responsible stage. These coordinates never change stored jobs or retry keys.
 
+The [job report](../reports.blood) computes `failure_stage` from that
+same rule at read time. Only a completed job with one status per planned
+stage can yield a number. This keeps prior receipts readable without a
+migration. A number says which stage determined the status. Retention,
+diagnostic size and permission to share remain separate checks. Compact
+job summaries and private outcomes keep their existing shape.
+
 ## Storage and observation
 
 At admission, live job IDs and their saved inputs are pinned, including

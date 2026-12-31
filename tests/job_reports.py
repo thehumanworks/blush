@@ -40,10 +40,12 @@ with tempfile.TemporaryDirectory() as directory:
     failed = run(*build, code=17)
     check(failed, "printf", "sh", "cat")
     assert [s["value"] for s in failed["outcome"]["stages"]] == [0, 17, 0]
-    stage = failed["pipeline"][1]["stage"]
+    stage = failed["failure_stage"]
+    assert stage == 2 and "failure_stage" in run("describe", "inspect")["summary"]
     assert data(run("stderr", failed["id"], stage)).decode().splitlines() == rows
     retry = run(*build, code=17)
     assert retry["duplicate"] and retry["id"] == failed["id"]
+    assert retry["failure_stage"] == stage
     check(retry, "printf", "sh", "cat")
 
     errors = failed["err"]["ref"]
@@ -64,7 +66,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert json.loads(data(run("-c", review[body["stream"]]["ref"], who="lin"))) == "invalid return type"
     original = run("-c", review["source"], who="lin")
     assert original["id"] == failed["id"] and original["stream"] == "err"
-    check(run("wait", original["id"], who="lin", code=17), "printf", "sh", "cat")
+    waited = run("wait", original["id"], who="lin", code=17)
+    assert waited["failure_stage"] == stage
+    check(waited, "printf", "sh", "cat")
     jobs = run("jobs")
     assert len(jobs) == 2 and all("pipeline" not in job for job in jobs)
     assert (root / "starts").read_text() == "x\n"
@@ -73,6 +77,7 @@ with tempfile.TemporaryDirectory() as directory:
     check(missing, "true", "./missing-tool", "cat")
     assert missing["outcome"]["stages"][1]["kind"] == "launch_error"
     assert missing["outcome"]["stages"][2]["kind"] == "not_started"
+    assert missing["failure_stage"] == 2
     diagnostic = data(run("-c", missing["err"]["ref"]))
     assert data(run("output", "--wait", 3000, missing["id"], "err")) == diagnostic
     assert b"stage 2: ./missing-tool:" in diagnostic and b"arg-secret" not in diagnostic
@@ -80,6 +85,11 @@ with tempfile.TemporaryDirectory() as directory:
     stopped = run("-c", "printf hi | sh -c 'cat; kill -TERM $$' | cat", code=143)
     check(stopped, "printf", "sh", "cat")
     assert stopped["outcome"]["stages"][1] == {"kind": "signal", "value": 15}
+    assert stopped["failure_stage"] == 2
+    multiple = run("--rows", "-c", "false | sh -c 'exit 23' | true", code=23)
+    assert multiple["failure_stage"] == 2
+    assert run("-c", "yes | head -c 1")["failure_stage"] is None
+    assert run("--timeout-ms", "80", "-c", "sleep 5", code=124)["failure_stage"] is None
     long_name = "雪" * 40
     detail = run("run", "--", long_name, "arg-secret", code=127)
     check(detail, "雪" * 32 + "…")
@@ -94,6 +104,8 @@ with tempfile.TemporaryDirectory() as directory:
     # Redirection reflects the plan, not a claim that the OS created the file.
     failed_open = run("-c", "cat < missing-input > no-output", code=1)
     assert failed_open["stdout_redirected"] and not (root / "no-output").exists()
-    assert "out" not in run("--private", "run", "--", "true")
+    assert failed_open["failure_stage"] is None
+    private = run("--private", "run", "--", "false", code=1)
+    assert "out" not in private and "failure_stage" not in private
 
 print("Job reports, stage diagnostics, saved input, cross-process review and retry passed.")

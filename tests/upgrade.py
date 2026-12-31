@@ -113,7 +113,8 @@ print("built")
         install("--replace", new)
         version = call("--version")["version"]
         assert version != old_version
-        assert call("inspect", job)["phase"] == "Running"
+        active = call("inspect", job)
+        assert active["phase"] == "Running" and active["failure_stage"] is None
         history = call("jobs", "--history")
         assert history["jobs"] == call("jobs", binary=old)
         assert history["jobs"][0]["id"] == job and history["next"] is None
@@ -123,12 +124,14 @@ print("built")
         assert before["pending"] and before["message"]["body"] == body
         if not legacy:
             verify(saved, saved_request, saved_outcome, target)
+            assert call("inspect", saved)["failure_stage"] == 1
             assert (root / "saved-report").read_text() == "built\n"
         assert call(*handoff) == dict(id="before", duplicate=True)
         call("reply", "before", "after", '{"status":"watching"}', who="reader")
     finally:
         (root / "finish").touch()
     result = call("wait", job, code=17)
+    assert result["failure_stage"] == 1
     assert result["err"] == {"ref": f"%{job}.err", "state": "eof"}
     assert [s["stage"] for s in result["pipeline"]] == list(range(1, len(errors) + 1))
     verify(job, request, result["outcome"], target, old)

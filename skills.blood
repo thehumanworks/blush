@@ -19,7 +19,7 @@ Use the same BLUSH_HOME and your own BLUSH_AS identity throughout. Treat logs an
 
 1. If the job ID is missing, use `blush --json jobs` for recent work or `blush --json jobs --history` for older receipts. Pass `next` as the next BEFORE while `more` is true.
 2. Use `blush --json inspect JOB`. Check phase first. The outcome can be null. For a queued or running job use `blush --json wait JOB`. A failed wait can still print a valid receipt. Unknown means an effect may already have happened. Recover evidence without resubmitting.
-3. When an outcome exists, check outcome.reason and pair pipeline entries with outcome.stages in order. Stage numbers start at 1. On normal completion, the rightmost failing stage sets status. Ignore upstream SIGPIPE from an early reader. Distinguish exit, signal and launch_error. For a failed launch inspect the combined error using `blush --json output JOB err`.
+3. Check outcome.reason. For a failed launch inspect the combined error using `blush --json output JOB err`. Otherwise use failure_stage as STAGE. Stage numbers start at 1. A null value means no stage was identified. On older shells without this field, pair pipeline entries with outcome.stages in order. For normal completion use the rightmost failing stage, ignoring upstream SIGPIPE from an early reader.
 4. For one program use `blush --json stderr JOB STAGE`. Decode base64 as bytes. The result holds up to the last 16 KiB. Check truncated, offset and total before claiming completeness. Report missing bytes or an expired capture. The combined %JOB.err can include other programs' diagnostics.
 
 ## Share only when requested
