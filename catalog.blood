@@ -58,7 +58,7 @@ priv const REFERENCES: CommandSpec = CommandSpec {
     forms: ["blush %JOB", "blush %JOB.out", "blush %JOB.err", "%JOB.STREAM | @PEER [NOTE]"],
     summary: "In Bash use b %41 to inspect a job and b %41.err or b %41.out to read the receipt’s exact reference. Bash owns bare %41. Inside the native editor or -c, pipe a reference to a command or send @peer a reference inside this home with an optional quoted note. In Bash use b team send-output @peer ID 41 out to copy up to 12000 bytes across cells. In a script or prompt, make test & %tests names the job. Later use wait %tests or %tests.err. Names are local and cannot be reassigned. Append --id KEY after %tests to recover that launch with inspect --id KEY.",
     input: "a saved reference in the prompt or a -c line",
-    output: "A direct stream argument gives a 4096-byte escaped preview at a terminal, complete bytes through a pipe or redirect, or a resumable window with --json. A filter creates a new job. Share its out.ref in a second command. With automatic IDs, repeating a handoff with the same sender, peer, job ID, stream and note returns the same message ID and duplicate=true. If you used an explicit --id before -c, reuse that ID too.",
+    output: "A stream reference gives a 4096-byte escaped terminal preview or a resumable window with --json. In Bash, b %41.err > FILE exports the complete stream. Native filters take a capture slot. A reference does not protect bytes. Check home --storage first. A filter creates a new job. Share its out.ref in a second command. With automatic IDs, repeating a handoff with the same sender, peer, job ID, stream and note returns the same message ID and duplicate=true. If you used an explicit --id before -c, reuse that ID too.",
     effects: ["read capture", "execute filter or send reference when piped"],
     example: "%41.err | @lin 'Check this failure'",
 }
@@ -123,6 +123,7 @@ priv fn command_index() -> str {
     text.push("""
 
   home --resume           return to your work and pending mail
+  home --storage          check which output could expire next
   b parse 'LINE'          check native syntax without running it
   b --json inspect %41    put --json before the command to get JSON
 
@@ -285,11 +286,11 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "cd", summary: "Enter a directory for this session. An empty path fails preflight with empty_directory. Use cd . to stay here. After directory_replaced or no_working_directory, check the checkout and use an absolute path.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
-    CommandSpec { name: "home", summary: "Show pending mail and jobs. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
-        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--resume", "--cursor", "--since", "--wait"] },
+    CommandSpec { name: "home", summary: "Show pending mail and jobs. Use home --storage for a read-only forecast of which job could lose its output next. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
+        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--resume", "--storage", "--cursor", "--since", "--wait"] },
                     ArgumentSpec { name: "cursor", required: false }, ArgumentSpec { name: "timeout_ms", required: false }],
-        output: "summary, personal work with cursor, cursor alone or a change page", effects: ["read mail", "reconcile jobs"], example: "home" },
-    CommandSpec { name: "jobs", summary: "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
+        output: "summary, personal work with cursor, read-only capture inventory, cursor or changes", effects: ["read mail", "reconcile jobs"], example: "home" },
+    CommandSpec { name: "jobs", summary: "List recent and active jobs. A pipe to records each uses a new capture slot. Check home --storage first. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
         output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. $ROW_OUTPUT",
         effects: ["reconcile jobs", "submit a foreground job when piped"], example: "jobs" },
@@ -418,7 +419,7 @@ priv fn command_usage(spec: CommandSpec) -> str {
     if spec.name == "help" || spec.name == "describe" {
         return "${spec.name} [NAME]\n${spec.name} records OPERATION"
     }
-    if spec.name == "home" { return "home [--resume | --cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
+    if spec.name == "home" { return "home [--resume | --storage | --cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"
         for flag in spec.options {
@@ -475,6 +476,14 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("bytes past offset 90. A position is not proof you read earlier output.\n")
         text.push("Recent covers up to six of your terminal jobs in the last 256 changes.\n")
         text.push("If a job is missing, check tasks, inspect --id KEY or jobs --history.\n")
+        text.push("\nUse home --storage to see the 64 capture slots before admitting more work.\n")
+        text.push("A native jobs filter uses a slot. A reference in mail does not protect\n")
+        text.push("the original bytes. For a copy of a failed stage see help send-stderr.\n")
+        text.push("From native Blush, save complete output without taking another slot.\n")
+        text.push("Check out.state is eof and stdout_redirected is false. Choose a new file.\n")
+        text.push("  b --json inspect %41\n")
+        text.push("  bash -c 'umask 077 && set -C && b %41.out > proof.bin && wc -c < proof.bin'\n")
+        text.push("Check exit status and outcome.stdout_bytes. A failed copy may be partial.\n")
     }
     if spec.name == "scripts" {
         text.push("\nAfter reviewing the source, replace FULL_DIGEST with all 64 digits shown.\n")
@@ -544,6 +553,7 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
     if spec.name == "output" || spec.name == "inspect" || spec.name == "refs" {
         text.push("\nA home keeps up to 64 captures. Receipts and copied attachments survive\n")
         text.push("capture expiry. Sending a reference alone does not preserve the bytes.\n")
+        text.push("Check b home --storage for the next eviction and b help home for export.\n")
         text.push("Use send-stderr to copy one complete stage diagnostic. See help read.\n")
     }
     if spec.name == "jobs" {

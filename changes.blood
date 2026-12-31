@@ -107,12 +107,12 @@ priv fn reconcile_live(mut db: kv.KvDb, home: str) -> bool
 }
 
 priv fn home_arity(mode: str) -> u64 {
-    match mode { "--resume" | "--cursor" => 2, "--since" => 3, "--wait" => 4, _ => 0 }
+    match mode { "--resume" | "--storage" | "--cursor" => 2, "--since" => 3, "--wait" => 4, _ => 0 }
 }
 
 priv fn changes(session: Session, args: Vec<str>) -> str
     needs { std.sys.Fs, std.sys.Clock, Native } fails { std.sys.IoError, kv.Error, Problem } {
-    if args[1] == "--resume" || args.len() != home_arity(args[1]) { fail Problem { error: "usage" } }
+    if args[1] == "--resume" || args[1] == "--storage" || args.len() != home_arity(args[1]) { fail Problem { error: "usage" } }
     if args[1] == "--wait" {
         return std.json.encode(await_changes(session, number(args[2])?, number(args[3])?)?)
     }

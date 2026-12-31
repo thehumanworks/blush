@@ -85,23 +85,25 @@ priv struct Capture {
     retained: u64, tail_offset: Option<u64>, total: Option<u64>, state: str,
 }
 
+priv fn capture_state(phase: Phase, total: Option<u64>, prefix: Option<u64>) -> str {
+    if phase == .Unknown { return "unknown" }
+    if !terminal(phase) { return "live" }
+    let .Some(size) = total else { return "unavailable" }
+    let .Some(retained) = prefix else { return "expired" }
+    if size < retained { "unknown" } else if size > retained { "gap" } else { "eof" }
+}
+
 priv fn capture_info(path: str, job: Job, stream: str) -> Capture
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let total = stream_total(job, stream)
     let prefix = file_size(path)?
     let retained = prefix ?? 0
+    let state = capture_state(job.phase, total, prefix)
     let tail_offset: Option<u64> = .None
-    let state = if job.phase == .Unknown { "unknown" }
-        else if !terminal(job.phase) { "live" }
-        else if total is .None { "unavailable" }
-        else if prefix is .None { "expired" }
-        else if total is .Some(size) && size < retained { "unknown" }
-        else if total is .Some(size) && size > retained {
-            if size - retained > TAIL_LIMIT && file_size("$path.tail")? == .Some(TAIL_LIMIT) {
-                tail_offset = .Some(size - TAIL_LIMIT)
-            }
-            "gap"
-        } else { "eof" }
+    if state == "gap" && total is .Some(size) &&
+       size - retained > TAIL_LIMIT && file_size("$path.tail")? == .Some(TAIL_LIMIT) {
+        tail_offset = .Some(size - TAIL_LIMIT)
+    }
     Capture { retained, tail_offset, total, state }
 }
 
@@ -184,6 +186,22 @@ priv fn check_record_source(plan: Invocation, producer: Job, stream: str) fails 
 // and their inputs can be pinned, so a full ring always has a victim.
 priv const CAPTURES: u64 = 64
 
+priv fn capture_ids(mut db: kv.KvDb) -> Vec<u64> needs { std.sys.Fs } fails { kv.Error } {
+    let .Some(raw) = db.get("captures")? else { return [] }
+    std.json.decode_bytes<Vec<u64>>(raw) catch { _ => fail kv.Error.Corrupt }
+}
+
+// Keep admission order and the original live sample, even if queue checks
+// have since reconciled a job. Only admission adds an incoming saved input.
+priv fn eviction_index(captures: Vec<u64>, active: Vec<u64>, inputs: Vec<u64>) -> Option<u64> {
+    if captures.len() < CAPTURES { return .None }
+    for at in 0..captures.len() {
+        let old = captures[at]
+        if !active.contains(old) && !inputs.contains(old) { return .Some(at) }
+    }
+    .None
+}
+
 priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, plan: Invocation) -> Vec<u64>
     needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
     // Only a new request needs its source. An existing receipt remains valid
@@ -195,20 +213,14 @@ priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, pla
         check_record_source(plan, producer, input.stream)?
         inputs.push(input.job)
     }
-    let captures: Vec<u64> = []
-    if db.get("captures")? is .Some(raw) {
-        captures = std.json.decode_bytes<Vec<u64>>(raw) catch { _ => fail kv.Error.Corrupt }
-    }
+    let captures = capture_ids(mut db)?
     if captures.len() >= CAPTURES {
         for item in active {
             let job = load_job(mut db, home, item)?
             if job.plan.source is .Some(input) { inputs.push(input.job) }
         }
-        for at in 0..captures.len() {
-            let old = captures[at]
-            if active.contains(old) { continue }
-            let dir = job_dir(home, old)
-            if inputs.contains(old) { continue }
+        if eviction_index(captures, active, inputs) is .Some(at) {
+            let dir = job_dir(home, captures[at])
             // Unlink before publishing the new job. A crash can expire this
             // capture early. Missing paths are explicit and eviction is replayable.
             for path in ["$dir/out", "$dir/err", "$dir/out.tail", "$dir/err.tail", "$dir/stages.err"] {
@@ -216,7 +228,6 @@ priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, pla
             }
             std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
             let _ = captures.try_remove(at)
-            break
         }
     }
     if captures.len() >= CAPTURES { fail Problem { error: "capture_quota" } }

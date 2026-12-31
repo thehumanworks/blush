@@ -1,0 +1,28 @@
+namespace blush
+
+// Plant two eligible slots among sparse, descending IDs so neither sorting
+// nor arithmetic on job numbers can find the victim. Exercise the picker
+// even beyond the live limit, including the defensive no-victim case.
+test "at capacity a saved input moves eviction to the next unprotected slot" {
+    verify.property(seed: 91, trials: 256) { mut t =>
+        let first = t.pick(CAPTURES - 1)
+        let second = first + 1 + t.pick(CAPTURES - first - 1)
+        let captures: Vec<u64> = []
+        let active: Vec<u64> = []
+        let inputs: Vec<u64> = []
+        for i in 0..CAPTURES {
+            if eviction_index(captures, active, inputs) is .Some(_) { return false }
+            let id = (CAPTURES - i) * 100 + t.pick(100)
+            captures.push(id)
+            if i == first || i == second { continue }
+            if t.pick(2) == 0 { active.push(id) } else { inputs.push(id) }
+        }
+        if eviction_index(captures, active, inputs) != .Some(first) { return false }
+        inputs.push(captures[first])
+        if eviction_index(captures, active, inputs) != .Some(second) { return false }
+        active.push(captures[second])
+        if eviction_index(captures, active, inputs) is .Some(_) { return false }
+        captures.push(1)
+        eviction_index(captures, active, inputs) == .Some(CAPTURES)
+    }
+}

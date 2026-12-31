@@ -72,6 +72,11 @@ priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -
             if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
                 return discover_cli(line_options(opts, line), line.stages[0])?
             }
+            if !line.words[0][0].quoted && storage_request(line.stages[0]) {
+                // A later branch may still need session setup to create the home.
+                let reader = open_session(opts, false, false)?
+                return execute_line(mut reader, opts, line)?
+            }
             session = open_session(opts, false)?
         }
         execute_line(mut session, opts, line)?

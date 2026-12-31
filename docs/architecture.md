@@ -25,6 +25,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Bounded checks | [batch plans](../batch.blood), [admission](../batch_run.blood) | [model and crash check](../batch_tests.blood), [resumers](../tests/batches.py), [live exercise](../playbooks/packages.md) |
 | Agent job reports | [reports](../reports.blood), [stage identity](../runner.blood) | [filtered handoff](../tests/job_reports.py) |
 | Waiting for selected jobs | [job waits](../job_wait.blood), [deadline](../change_wait.blood) | [selection property](../job_wait_tests.blood), [concurrent readers](../tests/wait_any.py) |
+| Storage forecast | [inventory](../storage.blood), [filesystem layer](../storage_reader.blood) | [selection property](../eviction_tests.blood), [journal recovery](../tests/storage.py), [eviction](../tests/job_history.py) |
 | Retention and byte windows | [output](../output.blood), [wait](../output_wait.blood) | [byte cursor tests](../output_wait_tests.blood), [live producer](../tests/output_wait.py) |
 | Change cursors | [changes](../changes.blood), [wait](../change_wait.blood) | [wait model](../change_wait_tests.blood), [reader properties](../changes_tests.blood), [two terminals](../tests/changes.py) |
 | Large logs | [Unix adapter](../native/pipeline.c), [windows](../output.blood) | [byte ranges and partial writes](../tests/tails.py) |
@@ -783,6 +784,26 @@ capture slots. There is always an eligible victim when the ring is full.
 Expiration unlinks old streams before the new admission commits. A crash
 in this interval can expire bytes early. Readers see an explicit missing
 state. Metadata remains available.
+
+`home --storage` shares the admission selector and the stream state
+function. It enumerates at most 64 slots under the existing store locks.
+It considers the live index as recorded, including saved input IDs.
+It neither probes leases nor reserves the candidate. The forecast assumes
+a successful new admission with no saved input. An admission may skip
+an additional entry to protect its own input. A replay takes no slot.
+Live workers can write while this reader samples file lengths. Missing
+files stay distinct from empty files, and cancelled jobs can own slots.
+
+Direct preview dispatch skips creating a home. KV currently opens its
+journal for writing and may repair it on open. The scoped `StorageFs`
+layer restricts both locks and the journal to existing read-only files,
+blocks repair operations, and suppresses close-time sync. Lock contention
+returns `storage_busy`. A torn journal that requires repair returns
+`storage_unavailable`. Only the regular opener can perform that repair.
+The locks are released before any terminal or pipe writes. OS file access
+times can still change. Neither prompts nor other commands inherit this
+layer. When upgrading KV, trace both clean and interrupted previews and
+recheck the normal opener on that same interrupted home.
 
 Each program has a separate stderr pipe. A writer at the terminal shares
 one bounded echo buffer, so the first eligible pipe rotates between reads.

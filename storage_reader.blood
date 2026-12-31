@@ -1,0 +1,122 @@
+namespace blush
+
+// Blood KV 0.0.28 has no read-only open. Restrict the entire snapshot,
+// including both locks, recovery attempts and close. Do not forward
+// unspecified operations or expose a native descriptor. Recheck this
+// allowlist and the no-write traces when updating the storage dependency.
+priv layer StorageFs: std.sys.Fs needs { std.sys.Fs } {
+    fn read(_path: str) -> std.Vec<u8> fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn read_into(_path: str, mut _into: std.bytes.Bytes) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn read_text(_path: str) -> str fails { std.sys.IoError, std.Malformed } { fail std.sys.io(.Invalid, "") }
+    fn write(_path: str, _bytes: std.Vec<u8>) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn list_lossless(dir: str) -> std.os.DirListing fails { std.sys.IoError } { std.sys.Fs.list_lossless(dir)? }
+    fn list(dir: str) -> std.Vec<std.sys.DirEntry> fails { std.sys.IoError } { std.sys.Fs.list(dir)? }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat(path)? }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_fd(fd)? }
+    fn remove(_path: str) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn rename(_from: str, _to: str) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn create_dir_mode(_path: str, _mode: u32) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn read_link(_path: str) -> str fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn resolve(_path: str) -> str fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn exists(path: str) -> bool fails { std.sys.IoError } { std.sys.Fs.exists(path)? }
+    fn make_dir_all(_path: str) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn remove_tree(_path: str) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    // try_lock_path normally creates its sentinel. KV reopens its
+    // existing LOCK and WAL for writing. All three must already exist.
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        match how {
+            .ReadNonBlockNoFollow | .ReadWriteNoFollow | .ReadWriteCreateNoFollow =>
+                std.sys.Fs.open(path, .ReadNonBlockNoFollow)?,
+            _ => fail std.sys.io(.Invalid, path),
+        }
+    }
+    fn read_some(_fd: std.os.Fd, mut _into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn write_all(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    // KV syncs the directory before its sweep and the WAL on close.
+    // No write can succeed in this view, so there is nothing to flush.
+    fn sync(_fd: std.os.Fd, _how: std.os.SyncMode) fails { std.sys.IoError } {}
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } { std.sys.Fs.lock(fd, how)? }
+    fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } { std.sys.Fs.size(fd)? }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Fs.read_at(fd, at, len, mut into)? }
+    fn write_at(_fd: std.os.Fd, _at: u64, _bytes: [u8]) -> u64 fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn truncate(_fd: std.os.Fd, _len: u64) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn temp_seed(leaf: str) -> (i32, u64) { std.sys.Fs.temp_seed(leaf) }
+    fn copy_file_with(_from: str, _to: str, _opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn native_fd(_fd: std.os.Fd) -> std.Option<std.sys.NativeFileFd> { .None }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Fs.close(move fd)? }
+    fn open_mode_os(_path: std.path.OsPath, _how: std.sys.OpenHow, _mode: u32) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn read_into_os(_path: std.path.OsPath, mut _into: std.bytes.Bytes) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn write_os(_path: std.path.OsPath, _bytes: std.Vec<u8>) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn stat_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_os(path)? }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_follow_os(path)? }
+    fn exists_os(path: std.path.OsPath) -> bool fails { std.sys.IoError } { std.sys.Fs.exists_os(path)? }
+    fn remove_os(_path: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn rename_os(_from: std.path.OsPath, _to: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn link_os(_from: std.path.OsPath, _to: std.path.OsPath) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn create_dir_mode_os(_path: std.path.OsPath, _mode: u32) fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn sync_dir_os(_dir: std.path.OsPath) fails { std.sys.IoError } {}
+    fn mmap_ro_os(_path: std.path.OsPath) -> std.ReadMap fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn mmap_ro_fd(_fd: std.os.Fd) -> std.ReadMap fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+    fn mmap_shm_ro_fd(_fd: std.os.Fd) -> std.SharedReadMap fails { std.sys.IoError } { fail std.sys.io(.Invalid, "") }
+}
+
+// Native notices can create an empty store directory and its sentinel
+// before the first job. Missing CURRENT with any artifacts is different.
+// Only check for orphaned runs when there is no journal to consult.
+priv fn storage_initialized(home: str, path: str) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    if std.sys.Fs.exists(path)? {
+        if std.sys.Fs.stat(path)?.kind != .Dir { fail Problem { error: "storage_unavailable" } }
+        if std.sys.Fs.exists("$path/CURRENT")? { return true }
+        let files = std.sys.Fs.list_lossless(path)?
+        if !files.entries.is_empty() || !files.invalid.is_empty() { fail Problem { error: "storage_unavailable" } }
+    }
+    let root = std.sys.Fs.list_lossless(home)?
+    if !root.invalid.is_empty() { fail Problem { error: "storage_unavailable" } }
+    for entry in root.entries {
+        if entry.name.starts_with("run-") { fail Problem { error: "storage_unavailable" } }
+    }
+    false
+}
+
+priv fn storage_guard(home: str, path: str) -> Option<std.sys.Fs.Lock>
+    needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let stat = std.sys.Fs.stat(home) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        _ => ?,
+    }
+    if stat.kind != .Dir || stat.mode & 0o077u16 != 0 { fail Problem { error: "private_home_required" } }
+    let attempt = std.sys.Fs.try_lock_path(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            if storage_initialized(home, path)? { fail Problem { error: "storage_unavailable" } }
+            return .None
+        }
+        _ => ?,
+    }
+    let .Some(lock) = move attempt else { fail Problem { error: "storage_busy" } }
+    errdefer std.sys.Fs.Lock.release(move lock)
+    if storage_initialized(home, path)? { return .Some(move lock) }
+    std.sys.Fs.Lock.release(move lock)
+    .None
+}
+
+priv fn storage_snapshot(home: str) -> StorageReport
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    if !std.path.is_abs(home) { fail Problem { error: "absolute_home_required" } }
+    let dir = std.path.trim_dir_in(std.path.host_flavor(), home)
+    let path = std.path.join(dir, "mail-v1")
+    provide { StorageFs } {
+        let guard = storage_guard(dir, path) catch {
+            std.sys.IoError { .. } => fail Problem { error: "storage_unavailable" },
+            _ => ?,
+        }
+        let .Some(lock) = move guard else { return StorageReport {} }
+        defer std.sys.Fs.Lock.release(move lock)
+        let db = kv.KvDb.open_with(path, store_config()) catch {
+            kv.Error.Locked => fail Problem { error: "storage_busy" },
+            _ => fail Problem { error: "storage_unavailable" },
+        }
+        defer kv.KvDb.close_quiet(move db)
+        measure_storage(mut db, dir)?
+    }
+}

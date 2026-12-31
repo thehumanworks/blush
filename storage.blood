@@ -1,0 +1,106 @@
+namespace blush
+
+// Membership is durable. The file lengths below are observations made
+// while admissions are excluded. A running producer can still append.
+@derive(std.Json)
+priv struct StorageStream {
+    state: str, prefix_bytes: Option<u64>, tail_bytes: Option<u64>,
+}
+
+@derive(std.Json)
+priv struct StorageSlot {
+    id: u64, live: bool, input: bool = false, stdout_redirected: bool,
+    out: StorageStream, err: StorageStream, stages_bytes: Option<u64>,
+}
+
+@derive(std.Json)
+priv struct StorageReport {
+    initialized: bool = false, capacity: u64 = CAPTURES, used: u64 = 0,
+    payload_bytes: u64 = 0, would_evict: Option<u64> = .None, slots: Vec<StorageSlot> = [],
+}
+
+priv fn storage_size(path: str, limit: u64, mut report: StorageReport) -> Option<u64>
+    needs { std.sys.Fs } fails { std.sys.IoError, kv.Error } {
+    let size = file_size(path)?
+    if size is .Some(n) {
+        if n > limit { fail kv.Error.Corrupt }
+        report.payload_bytes += n
+    }
+    size
+}
+
+priv fn storage_stream(dir: str, job: Job, stream: str, mut report: StorageReport) -> StorageStream
+    needs { std.sys.Fs } fails { std.sys.IoError, kv.Error } {
+    // A close can fold the last 64 KiB into the prefix if there is no gap.
+    let prefix = storage_size("$dir/$stream", STREAM_LIMIT + TAIL_LIMIT, mut report)?
+    let tail = storage_size("$dir/$stream.tail", TAIL_LIMIT, mut report)?
+    let state = capture_state(job.phase, stream_total(job, stream), prefix)
+    StorageStream { state, prefix_bytes: prefix, tail_bytes: tail }
+}
+
+priv fn measure_storage(mut db: kv.KvDb, home: str) -> StorageReport
+    needs { std.sys.Fs } fails { kv.Error, std.sys.IoError, Problem } {
+    let ids = capture_ids(mut db)?
+    let active = indexed_ids(db, "live/", MAX_LIVE_JOBS + 1)?
+    if active.len() > MAX_LIVE_JOBS || ids.len() > CAPTURES { fail kv.Error.Corrupt }
+    let report = StorageReport { initialized: true, used: ids.len() }
+    let inputs: Vec<u64> = []
+    let seen: Vec<u64> = []
+    let live_count: u64 = 0
+    for id in ids {
+        if id == 0 || seen.contains(id) { fail kv.Error.Corrupt }
+        seen.push(id)
+        // Do not repair a capture or probe leases during a forecast. Use
+        // exactly the active IDs a new submission would see on entry.
+        let job = stored_job(mut db, id)?
+        let live = active.contains(id)
+        if live == terminal(job.phase) { fail kv.Error.Corrupt }
+        if live {
+            live_count += 1
+            if job.plan.source is .Some(saved) {
+                if !ids.contains(saved.job) { fail kv.Error.Corrupt }
+                inputs.push(saved.job)
+            }
+        }
+        let dir = job_dir(home, id)
+        let out = storage_stream(dir, job, "out", mut report)?
+        let err = storage_stream(dir, job, "err", mut report)?
+        let stages_bytes = storage_size("$dir/stages.err", MAX_STAGES * STAGE_TAIL, mut report)?
+        report.slots.push(StorageSlot { id, live, stdout_redirected: !job.plan.files.output.is_empty(),
+                                        out: move out, err: move err, stages_bytes })
+    }
+    if live_count != active.len() { fail kv.Error.Corrupt }
+    for i in 0..ids.len() { report.slots[i].input = inputs.contains(ids[i]) }
+    if eviction_index(ids, active, inputs) is .Some(at) { report.would_evict = .Some(ids[at]) }
+    report
+}
+
+priv fn show_storage(home: str, json: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, Problem } {
+    let report = storage_snapshot(home) catch {
+        Problem { error } => fail Problem { error: move error },
+        _ => fail Problem { error: "storage_unavailable" },
+    }
+    if json || !std.sys.Stdio.is_tty(1) { return emit(std.json.encode(report), json)? }
+    let text = "Captures  ·  ${report.used}/${report.capacity} slots  ·  ${report.payload_bytes} payload bytes\n"
+    if !report.initialized { text.push("  No store yet.\n") }
+    if report.would_evict is .Some(id) {
+        let mark = if use_color() { "$RED%$id$RESET" } else { "%$id" }
+        text.push("  Next eviction  $mark  if a new job without saved input is admitted.\n")
+    }
+    if !report.slots.is_empty() {
+        text.push("  Oldest first. A live job protects its slot and its saved input.\n")
+        let line = "  "
+        for slot in report.slots {
+            let tag = if slot.live { "·live" } else if slot.input { "·input" } else { "" }
+            let word = "%${slot.id}$tag"
+            if line.len() + word.len() > 72 { text.push("$line\n"); line = "  " }
+            line.push("$word  ")
+        }
+        text.push("$line\n")
+        text.push("  This can change immediately. Use b --json home --storage for file sizes.\n")
+    }
+    text.push("  Receipts and mail copies survive. References do not keep the bytes.\n")
+    text.push("  Use b help home before saving output or piping jobs into a filter.\n")
+    std.sys.Stdio.write_out_no_sigpipe(text)?
+}

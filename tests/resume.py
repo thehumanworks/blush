@@ -153,6 +153,10 @@ fcntl.flock(open("gate"), fcntl.LOCK_SH)
                 before = call("home", "--cursor")["cursor"]
             finally:
                 p.kill()
+        # A storage preview must leave the abandoned worker in the live
+        # index. The ordinary recovery read is responsible for reconciling it.
+        slots = call("home", "--storage")["slots"]
+        assert [s["id"] for s in slots if s["live"]] == [slots[-1]["id"]]
         view = call("home", "--resume")
         lost = view["recent"][0]
         assert not view["live"] and lost["sequence"] == view["cursor"] == before + 1

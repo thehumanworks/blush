@@ -18,6 +18,7 @@ python3 tests/stranded.py $shell
 python3 tests/install.py $shell
 python3 tests/changes.py $shell
 python3 tests/resume.py $shell
+python3 tests/storage.py $shell
 python3 tests/change_wait.py $shell
 python3 tests/output_wait.py $shell
 python3 tests/wait_any.py $shell

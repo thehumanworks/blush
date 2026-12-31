@@ -1112,7 +1112,7 @@
     "schema_version": 1,
     "name": "home",
     "kind": "builtin",
-    "summary": "Show pending mail and jobs. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
+    "summary": "Show pending mail and jobs. Use home --storage for a read-only forecast of which job could lose its output next. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
     "options": [],
     "arguments": [
       {
@@ -1120,6 +1120,7 @@
         "required": false,
         "choices": [
           "--resume",
+          "--storage",
           "--cursor",
           "--since",
           "--wait"
@@ -1144,7 +1145,7 @@
     ],
     "arguments_with_option": [],
     "input": "none",
-    "output": "summary, personal work with cursor, cursor alone or a change page",
+    "output": "summary, personal work with cursor, read-only capture inventory, cursor or changes",
     "effects": [
       "read mail",
       "reconcile jobs"
@@ -1155,7 +1156,7 @@
     "schema_version": 1,
     "name": "jobs",
     "kind": "builtin",
-    "summary": "List recent and active jobs. Pipe a snapshot to records each to filter rows. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
+    "summary": "List recent and active jobs. A pipe to records each uses a new capture slot. Check home --storage first. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
     "options": [
       "--history"
     ],

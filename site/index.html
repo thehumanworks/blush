@@ -716,6 +716,12 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
       <p>A home can have 20 active jobs, with four supervised pipelines running at once. Each background job has a detached supervisor. There’s no persistent daemon to install.</p>
       <p>Blush keeps up to 64 captures and 1,064 MiB of payload. Each stream retains the first 8 MiB and last 64 KiB. A new submission evicts the oldest eligible capture, skipping live jobs and their inputs. Job metadata and mail remain indefinitely.</p>
 
+      <p>Run <code>home --storage</code> to see which job could lose its bytes next. A native <code>jobs | records each</code> pipeline takes a slot. The forecast assumes a new admission without a saved input. Other agents can change it immediately.</p>
+      <pre><code>home --storage
+inspect %41
+bash -c 'umask 077 &amp;&amp; set -C &amp;&amp; b %41.out &gt; proof.bin &amp;&amp; wc -c &lt; proof.bin'</code></pre>
+      <p>For complete stdout, substitute the job number, choose a new file in a trusted directory and check its size against the receipt. This managed Bash command uses no capture slot. A failed export can leave a partial file. For per-stream sizes and protected inputs, use <code>blush --json home --storage</code>. The inventory counts capture payload, excluding mail, metadata and disk overhead.</p>
+
       <h3 id="grants">Read-only excerpts</h3>
       <p>An owner can give an already isolated process two pipes to a <code>grant</code> reader. The reader serves a fixed range of 1–65,536 saved bytes from a completed job until expiry. Review the bytes first. The recipient can copy them. Supply isolation separately and follow the <a href="https://github.com/thehumanworks/blush/blob/main/docs/grants.md">grant protocol</a> before sharing.</p>
     </section>

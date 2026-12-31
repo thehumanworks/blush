@@ -43,7 +43,12 @@ with TemporaryDirectory() as home:
     for extra in (0, 1, capacity, capacity + 1, 7 * capacity + 123):
         size = prefix + extra
         job = validate(call("run", "--", sys.executable, "-c", fixture, size, code=17))["id"]
+        slot = call("home", "--storage")["slots"][-1]
+        assert slot["id"] == job
         for stream, end in [("out", b"passed"), ("err", b"last failure")]:
+            assert slot[stream] == (dict(state="eof", prefix_bytes=size, tail_bytes=None)
+                                    if extra <= capacity else
+                                    dict(state="gap", prefix_bytes=prefix, tail_bytes=capacity))
             expected = (bytes(range(251)) * (size // 251 + 1))[:size - len(end)] + end
             args = ("output", job, stream)
             data = call(*args, "tail", 4096)

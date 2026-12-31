@@ -36,7 +36,8 @@ with tempfile.TemporaryDirectory() as directory:
     empty = dict(jobs=[], next=None, more=False)
     assert history() == empty and call("jobs") == []
     script = root / "build.blush"
-    script.write_text("sh -c 'echo ran >> starts; printf expired-secret'\n" + "true\n" * 44
+    script.write_text("sh -c 'echo ran >> starts; printf expired-secret'\n" + "true\n" * 25
+                      + "echo oldest-secret\n" + "true\n" * 18
                       + "printf retained-secret\n" + "true\n" * 44)
     reports = call("script", script, who="builder")
     assert len(reports) == 90 and call("home", "--since", 0)["state"] == "expired"
@@ -52,12 +53,27 @@ with tempfile.TemporaryDirectory() as directory:
     cursor = first["next"]
     # Job numbers are store sequences. A cutoff in a gap need not name a job.
     assert expected[16]["id"] < cursor - 1
+    # A real export in Bash preserves the oldest bytes at capacity without
+    # taking a slot. The next peer command then displaces exactly that slot.
+    inventory = call("home", "--storage")
+    oldest = reports[-64]["id"]
+    assert inventory["would_evict"] == inventory["slots"][0]["id"] == oldest
+    assert inventory["used"] == inventory["capacity"] == 64
+    subprocess.run([binary, "-c", f"bash -c 'umask 077 && set -C && b %{oldest}.out > proof.bin'"],
+                   env=dict(os.environ, BLUSH_HOME=str(root / "state"), BLUSH_AS="reader"),
+                   cwd=root, stdin=subprocess.DEVNULL, check=True, timeout=10)
+    assert call("home", "--storage") == inventory
+
     with ThreadPoolExecutor(max_workers=1) as pool:
         writer = pool.submit(call, "run", "--", "false", who="peer", code=1)
         second = history(cursor - 1)
         added = summary(writer.result())
     assert second == history(f"%{cursor}", who="peer") == history(cursor)
 
+    after = call("home", "--storage")
+    assert after["slots"][:-1] == inventory["slots"][1:] and after["slots"][-1]["id"] == added["id"]
+    assert call("inspect", oldest)["out"]["state"] == "expired"
+    assert (root / "proof.bin").read_bytes() == b"oldest-secret\n"
     checkpoint = call("home", "--cursor")
     assert "id" not in call("--private", "run", "--", "printf", "private-secret")
     assert history()["jobs"] == [added] + expected[:15]

@@ -1567,6 +1567,46 @@ The `tail` keyword is for completed output and cannot be used with `--wait`.
   New submissions evict the oldest eligible capture, skipping active jobs
   and their inputs. Job metadata and mailbox records remain indefinitely.
 
+### Save evidence before a job loses its output
+
+Run `home --storage` in native Blush or `b home --storage` in Bash.
+Even `jobs | records each` in native Blush takes one of the 64 slots.
+If the next admission could evict a file you need, copy it first.
+For example, to save job 41's complete stdout from native Blush without
+taking a slot, choose a new file in a trusted directory and run
+
+```sh
+inspect %41
+bash -c 'umask 077 && set -C && b %41.out > proof.bin && wc -c < proof.bin'
+```
+
+Only use this for a complete stream (`eof`) with no redirection. Check
+that the command succeeded and the byte count matches the receipt.
+A failed copy can leave an empty or partial file. For a teammate who
+needs only one diagnostic, `send-stderr` can copy the failed stage
+directly to mail. A plain reference will lose access when the bytes expire.
+
+Use `blush --json home --storage` for a read-only snapshot of this home.
+It skips creation, recovery and legacy repairs. Prompt startup, scripts and
+other commands in a chain may still maintain the home independently.
+
+- `initialized` distinguishes an unopened store from an initialized one.
+  `storage_busy` means a lock is held. Retry later. `storage_unavailable`
+  means the reader couldn't get a consistent inventory. Don't treat that
+  as an empty home.
+- `used` counts slots, even for cancelled jobs that wrote nothing.
+  `payload_bytes` counts observed capture file lengths, excluding receipts,
+  mail, redirected files and filesystem overhead. Live sizes can change.
+- `slots` lists job IDs oldest first. `live` marks active jobs. `input`
+  marks a saved source held by an active job. Each row includes
+  `stdout_redirected`, per-stream `state`, `prefix_bytes`, `tail_bytes` and
+  the job’s `stages_bytes`. A null length means that file is absent.
+  Use `inspect` for the actual job result and original stream lengths.
+- `would_evict` names the job that a **new** admission **without saved
+  input** would displace, or is null when there's room. This reserves
+  nothing. A peer can change it immediately. Saved inputs protect their
+  source, and a matching keyed retry takes no slot.
+
 ## Name a job in a script or prompt
 
 In a Git checkout, launch two checks before waiting for either. Each
