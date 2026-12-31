@@ -1,4 +1,5 @@
 """Swap in a distinct build while a detached supervisor owns the old job."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import sys
 import tempfile
 import time
 
-old, new = [Path(p).resolve(strict=True) for p in sys.argv[1:]]
+old, new = [Path(p).resolve(strict=True) for p in sys.argv[1:3]]
 assert old.read_bytes() != new.read_bytes()
 installer = Path(__file__).resolve().parents[1] / "scripts/install"
 
@@ -27,54 +28,136 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
         p = subprocess.run([binary, "--json", *map(str, args)], cwd=root,
                            env=dict(env, BLUSH_AS=who), capture_output=True, stdin=subprocess.DEVNULL, timeout=10)
         assert p.returncode == code, (args, p.returncode, p.stdout[:250], p.stderr[:250])
-        return json.loads(p.stdout)
+        return json.loads(p.stdout or p.stderr)
 
     install(old)
     old_version = call("--version")["version"]
+    assert old_version == sys.argv[3]
+    legacy = old_version == "0.1.0-dev"
     worker = """
 from pathlib import Path
 import sys, time
 with open("effects", "a") as log:
-    log.write("once\\n")
+    log.write(sys.argv[1] + "\\n")
 deadline = time.monotonic() + 30
-while not Path("finish").exists():
+while sys.argv[1] == "release-test" and not Path("finish").exists():
     assert time.monotonic() < deadline
     time.sleep(.02)
 print('{"stage":"compile","code":17}', file=sys.stderr)
 sys.exit(17)
 """
-    request = ["--id", "release-test", "start", "--", sys.executable, "-c", worker]
-    call("send", "reader", "before", '{"status":"building"}')
+    errors = [b'{"stage":"compile","code":17}\n']
+    report = root / "report"
+    effects = root / "effects"
+    effects.touch()
+
+    def pipeline(key, mode, path=report):
+        return ["--id", key, "-c", f"./python compile.py {key} | ./python report.py {mode} $1 &", path]
+
+    if legacy:
+        request = ["--id", "release-test", "start", "--", sys.executable, "-c", worker, "release-test"]
+    else:
+        (root / "python").symlink_to(sys.executable)
+        (root / "compile.py").write_text(worker)
+        (root / "report.py").write_text("""
+import sys
+sys.stdin.read()
+print('{"stage":"report"}', file=sys.stderr)
+print("built")
+""")
+        errors.append(b'{"stage":"report"}\n')
+        report.write_text("prior\n")
+        request = pipeline("release-test", ">>")
+
+    def verify(job, request, outcome, *binaries):
+        assert outcome["stages"] == [dict(kind="exit", value=v) for v in ([17] if legacy else [17, 0])]
+        assert outcome["stdout_bytes"] == 0 and outcome["stderr_bytes"] == sum(map(len, errors))
+        # The development baseline did not publish per-stage counts.
+        assert outcome["stage_stderr_bytes"] == ([] if legacy else list(map(len, errors)))
+        for binary in binaries:
+            receipt = call(*request, binary=binary)
+            assert receipt["duplicate"] and receipt["id"] == job
+            viewed = call("inspect", job, binary=binary)["outcome"]
+            assert receipt["outcome"] == viewed
+            viewed.setdefault("stage_stderr_bytes", [])
+            assert viewed == outcome
+            if legacy and binary == old:
+                continue
+            for n, data in enumerate(errors, 1):
+                page = call("stderr", job, n, binary=binary, who="reader")
+                assert page == dict(id=job, stage=n, offset=0, total=len(data), truncated=False,
+                                    base64=base64.b64encode(data).decode())
+
+    if legacy:
+        body = {"status": "building"}
+        handoff = ["send", "reader", "before", json.dumps(body)]
+    else:
+        # Publish a complete RC1 capture before starting the live upgrade.
+        saved_request = pipeline("saved", ">>", "saved-report")
+        saved = call(*saved_request)["id"]
+        saved_outcome = call("wait", saved, code=17)["outcome"]
+        verify(saved, saved_request, saved_outcome, target)
+        body = dict(job=saved, stream="err", note="Review failure")
+        handoff = ["--id", "before", "-c", f"%{saved}.err | @reader 'Review failure'"]
+
+    cursor = call("home", "--cursor")["cursor"]
+    assert call(*handoff) == dict(id="before", duplicate=False)
     job = call(*request)["id"]
     try:
         deadline = time.monotonic() + 10
-        while not (root / "effects").exists():
+        while "release-test" not in effects.read_text().splitlines():
             assert time.monotonic() < deadline
             time.sleep(.02)
         install("--replace", new)
         version = call("--version")["version"]
+        assert version != old_version
         assert call("inspect", job)["phase"] == "Running"
         receipt = call(*request)
         assert receipt["duplicate"] and receipt["id"] == job
-        assert call("read", "before", who="reader")["pending"]
+        before = call("read", "before", who="reader")
+        assert before["pending"] and before["message"]["body"] == body
+        if not legacy:
+            verify(saved, saved_request, saved_outcome, target)
+            assert (root / "saved-report").read_text() == "built\n"
+        assert call(*handoff) == dict(id="before", duplicate=True)
         call("reply", "before", "after", '{"status":"watching"}', who="reader")
     finally:
         (root / "finish").touch()
     result = call("wait", job, code=17)
-    assert result["outcome"]["stages"] == [dict(kind="exit", value=17)]
+    verify(job, request, result["outcome"], target, old)
     for binary in [target, old]:
-        assert call(*request, binary=binary)["id"] == job
         assert call("read", "after", binary=binary)["message"]["body"] == {"status": "watching"}
-        viewed = call("inspect", job, binary=binary)["outcome"]
-        # The old worker never published per-stage counts. Both versions
-        # agree on all common fields. Missing evidence stays explicit.
-        viewed.setdefault("stage_stderr_bytes", [])
-        assert viewed == result["outcome"] and not viewed["stage_stderr_bytes"]
-    assert call("stderr", job, 1)["total"] == result["outcome"]["stderr_bytes"]
+        events = call("home", "--since", cursor, binary=binary)["events"]
+        assert [(e["kind"], e["job"]) for e in events] == [
+            ("sent", 0), ("queued", job), ("running", job), ("replied", 0), ("done", job),
+        ]
     query = call("-c", f"%{job}.err | records get stage")
     assert query["outcome"]["code"] == 0
-    assert call("output", query["id"])["base64"] == "ImNvbXBpbGUiCg=="
+    stages = base64.b64decode(call("output", query["id"])["base64"]).splitlines()
+    assert sorted(map(json.loads, stages)) == [json.loads(e)["stage"] for e in errors]
+    assert effects.read_text().splitlines() == (["release-test"] if legacy else ["saved", "release-test"])
+
+    if not legacy:
+        # Changing only the mode or path must conflict in either direction.
+        def conflicts(binary, key, mode, changed):
+            for attempt in [pipeline(key, changed), pipeline(key, mode, "elsewhere")]:
+                assert call(*attempt, binary=binary, code=1)["error"] == "request_conflict"
+            assert not (root / "elsewhere").exists()
+
+        conflicts(target, "release-test", ">>", ">")
+        assert report.read_text() == "prior\nbuilt\n"
+        request = pipeline("next", ">")
+        next_job = call(*request)["id"]
+        next_result = call("wait", next_job, code=17, binary=old)
+        assert report.read_text() == "built\n"
+        # A second truncation could otherwise leave identical bytes.
+        with report.open("a") as log:
+            log.write("keep\n")
+        verify(next_job, request, next_result["outcome"], target, old)
+        conflicts(old, "next", ">", ">>")
+        assert report.read_text() == "built\nkeep\n"
+        assert effects.read_text().splitlines() == ["saved", "release-test", "next"]
+
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]
-    assert (root / "effects").read_text() == "once\n"
-    print(f"Live upgrade {old_version} to {version} passed with two distinct builds and one launch.")
+    print(f"Live upgrade {old_version} to {version} passed with distinct builds and no repeated effects.")

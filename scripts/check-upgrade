@@ -2,21 +2,37 @@
 # Run inside the pinned development shell with local Git history available.
 set -eu
 cd "$(dirname "$0")/.."
-base=787c3c0f9836b53b17f2bca899749fa9a7b3ec6f
-git cat-file -e "$base^{commit}" || {
-    echo "Upgrade check needs the original Blush history through $base." >&2
-    exit 1
-}
-dir=$(mktemp -d)
+: "${BLUSH_BLOOD_DEPS:?Run nix develop -c ./scripts/check-upgrade}"
+dev=787c3c0f9836b53b17f2bca899749fa9a7b3ec6f
+rc1=4c7c557cc412e5b2410b134519b9e8af2d6c83b8
+for base in "$dev" "$rc1"; do
+    git cat-file -e "$base^{commit}" || {
+        echo "Upgrade check needs the original Blush history through $base." >&2
+        exit 1
+    }
+done
+dir=$(realpath "$(mktemp -d)")
 trap 'rm -rf "$dir"' EXIT
-git archive --format=tar -o "$dir/base.tar" "$base"
-mkdir "$dir/source"
-tar -xf "$dir/base.tar" -C "$dir/source"
-# Keep a GC root while the new package builds and tests the older checkout.
+# Keep a GC root while the new package builds and tests both older checkouts.
 nix build --out-link "$dir/current" .#blush
 build_script="$PWD/scripts/build.blush"
-(
-    cd "$dir/source"
-    "$dir/current/bin/blush" --private script "$build_script" "$dir/previous"
-)
-python3 tests/upgrade.py "$dir/previous" "$dir/current/bin/blush"
+export BLOOD_OFFLINE=1 BLOOD_PKG_CACHE="$dir/pkgs"
+cp -r "$BLUSH_BLOOD_DEPS" "$BLOOD_PKG_CACHE"
+chmod -R u+w "$BLOOD_PKG_CACHE"
+
+check_upgrade() {
+    source_dir="$dir/$2"
+    git archive --format=tar -o "$dir/base.tar" "$1"
+    mkdir "$source_dir"
+    tar -xf "$dir/base.tar" -C "$source_dir"
+    (
+        cd "$source_dir"
+        # Bound Blood's checkout search even when TMPDIR is under another repo.
+        git init -q
+        "$dir/current/bin/blush" --private script "$build_script" "$source_dir/blush"
+    )
+    python3 tests/upgrade.py "$source_dir/blush" "$dir/current/bin/blush" "$2"
+}
+
+check_upgrade "$dev" 0.1.0-dev
+check_upgrade "$rc1" 0.1.0-rc.1

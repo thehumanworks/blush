@@ -1,20 +1,21 @@
 # The Blush release test
 
-**Make a terminal a dependable place for a person and an independent agent
-to work together across time.** Each can discover the same operations, run
-ordinary tools, leave, resume and verify exactly what happened. Neither
-has to adopt the other's software. The shell owns execution and evidence.
-Agents own their reasoning.
+**An independent coding agent can discover Blush, run ordinary tools and
+verify what happened after its session ends.** A second agent or a person
+at the terminal can pick up the same work. The shell owns execution and
+evidence. Agents own their reasoning.
 
 ## Candidate record for 0.1.0-rc.1
 
-The [public candidate](https://github.com/thehumanworks/blush/commit/7303035f4373c14bb447f52940dde741d1c9f53a)
+The [implementation tested before publication](https://github.com/thehumanworks/blush/commit/7303035f4373c14bb447f52940dde741d1c9f53a)
 passed [hosted Linux checks](https://github.com/thehumanworks/blush/actions/runs/52868589494)
 and a local clean checkout with 56 native tests and 18 integration suites.
-To try the tested revision without installing it, run
+The [published tag](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+points to `4c7c557`, which adds documentation and passed [the same checks](https://github.com/thehumanworks/blush/actions/runs/52869028598).
+To try the prerelease without installing it, run
 
 ```sh
-nix run 'github:thehumanworks/blush/7303035f4373c14bb447f52940dde741d1c9f53a#blush'
+nix run 'github:thehumanworks/blush/v0.1.0-rc.1#blush'
 ```
 
 A separate temporary Nix profile upgraded from public revision `a43498d`
@@ -86,13 +87,16 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 ## Upgrade rehearsal
 
 From a Git clone with history, run `nix develop -c ./scripts/check-upgrade`.
-It builds the public development baseline at `787c3c0` and the current Nix
-package. In an isolated directory a worker starts under the old executable.
+It builds the current Nix package, then builds the development baseline
+at `787c3c0` and prerelease at `4c7c557` offline with pinned dependencies. In an isolated directory a worker starts under the old executable.
 While it is still running, the fixture replaces the executable, retries the
 request, receives a message and replies. After a deliberate build failure,
 both binaries must read the same outcome. The new one must filter the old
 log and uninstall cleanly. A separate marker counts launches independently.
-The baseline identifies itself as `0.1.0-dev`. Use the profile
+The prerelease drill also checks completed and running pipelines, exact
+per-stage stderr bytes, a pending saved-stream handoff, append and truncate
+conflicts, and old-client reads of a newly created job. This exercises
+one published release against development. Use the profile
 exercise in the [install guide](install.md) to verify rollback separately.
 
 For every release candidate run `nix develop -c ./scripts/check` on a clean
