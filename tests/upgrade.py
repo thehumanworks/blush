@@ -231,6 +231,19 @@ print("built")
     delivered = call("read", "diagnostic")
     assert not delivered["pending"] and delivered["message"]["stage_stderr"] == dict(job=job, stage=1)
 
+    # Older decoders accepted a lone surrogate and stored U+FFFD. That
+    # stored value is all an upgraded reader can recover.
+    legacy_body = ("send", "reader", "legacy-key", r'{"\ud800":1}')
+    assert not call(*legacy_body, binary=old)["duplicate"]
+    cursor = call("home", "--cursor")
+    assert call(*legacy_body, code=1)["error"] == "invalid_json"
+    assert call(*legacy_body[:-1], r'{"\ud801":1}', code=1)["error"] == "invalid_json"
+    assert call("read", "legacy-key", who="reader")["message"]["body"] == {"\ufffd": 1}
+    assert call(*legacy_body[:-1], r'{"\ufffd":1}')["duplicate"]
+    assert call("home", "--cursor") == cursor
+    call("ack", "legacy-key", who="reader")
+    assert not call("read", "legacy-key", binary=old)["pending"]
+
     install("--remove")
     assert not target.exists() and call("inspect", job, binary=new)["outcome"] == result["outcome"]
     print(f"Live upgrade {old_version} to {version} passed with distinct builds and no repeated effects.")

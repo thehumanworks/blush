@@ -13,9 +13,11 @@ priv struct MailState {
 }
 
 @derive(Copy, Eq, Show)
-priv enum MailAction { Send, Ack, ReplyA, ReplyB, AckA, AckB }
+priv enum MailAction { Send, Ack, ReplyA, ReplyB, AckA, AckB, InvalidSend, InvalidReply }
 
-priv fn mail_actions() -> Vec<MailAction> { [.Send, .Ack, .ReplyA, .ReplyB, .AckA, .AckB] }
+priv fn mail_actions() -> Vec<MailAction> {
+    [.Send, .Ack, .ReplyA, .ReplyB, .AckA, .AckB, .InvalidSend, .InvalidReply]
+}
 
 @derive(Copy)
 priv struct MailModel { ignore_ack: bool = false }
@@ -74,11 +76,13 @@ priv fn observe(mut db: kv.KvDb, id: str) -> Delivery needs { std.sys.Fs } fails
 
 priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.Fs } fails { kv.Error } {
     let who = match action {
-        .Send | .AckA | .AckB => "sender",
+        .Send | .InvalidSend | .AckA | .AckB => "sender",
         _ => "reader",
     }
     let args: Vec<str> = match action {
         .Send => ["send", "reader", "request", "null"],
+        .InvalidSend => ["send", "reader", "request", r#"{"\uD800":1}"#],
+        .InvalidReply => ["reply", "request", "a", r#"["\udfff"]"#],
         .Ack => ["ack", "request"],
         .ReplyA => ["reply", "request", "a", "null"],
         .ReplyB => ["reply", "request", "b", "null"],
@@ -91,8 +95,8 @@ priv fn apply_mail(mut db: kv.KvDb, action: MailAction) -> str needs { std.sys.F
     }
     let receipt = std.json.decode<Receipt>(output) catch { _ => fail kv.Error.Corrupt }
     let expected_id = match action {
-        .Send | .Ack => "request",
-        .ReplyA | .AckA => "a",
+        .Send | .InvalidSend | .Ack => "request",
+        .ReplyA | .InvalidReply | .AckA => "a",
         .ReplyB | .AckB => "b",
     }
     if receipt.id != expected_id { return "wrong_receipt_id" }
@@ -104,7 +108,8 @@ priv fn expected_result(s: MailState, action: MailAction) -> str {
     match action {
         .AckA if s.first == .Absent => "not_in_inbox",
         .AckB if s.second == .Absent => "not_in_inbox",
-        .Ack | .ReplyA | .ReplyB if s.request == .Absent => "not_in_inbox",
+        .Ack | .ReplyA | .ReplyB | .InvalidReply if s.request == .Absent => "not_in_inbox",
+        .InvalidSend | .InvalidReply => "invalid_json",
         .ReplyA if s.first == .Absent => "already_handled",
         .ReplyB if s.second == .Absent => "already_handled",
         _ => "duplicate",
@@ -116,7 +121,7 @@ test "every mailbox transition agrees with the exhaustive delivery model" {
     let graph = verify.spec<MailModel, MailState, MailAction>(model).explore(.{ name: "mail" })
     // Unsent, open, acknowledged without reply, and each winner before/after ack.
     assert graph.states_len() == 7
-    assert graph.generated_edges() == 42
+    assert graph.generated_edges() == 56
     for i in 0..graph.states_len() {
         let id: verify.StateId = std.arena.Ordinal.of(i)
         let path = graph.trace(id)
@@ -126,8 +131,10 @@ test "every mailbox transition agrees with the exhaustive delivery model" {
                 let db = kv.KvDb.open("/mail")?
                 defer kv.KvDb.close_quiet(move db)
                 for prior in path { let _ = apply_mail(mut db, prior)? }
+                let seq = db.stats().next_seq
                 let actual = apply_mail(mut db, action)?
                 assert actual == expected_result(before, action)
+                if actual != "accepted" { assert db.stats().next_seq == seq }
                 let state = MailState {
                     request: observe(mut db, "request")?,
                     first: observe(mut db, "a")?,

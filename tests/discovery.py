@@ -114,6 +114,10 @@ with tempfile.TemporaryDirectory() as directory:
         script.write_text(f"touch ran\n{invalid}\n")
         call("script", script.name, code=1)
         assert not (root / "ran").exists(), invalid
+    for line in ["true || send lin test $1", "false && reply parent test $1"]:
+        script.write_text(f"touch ran\n{line}\n")
+        assert call("script", script.name, r'{"\udfff":1}', code=1)["error"] == "invalid_json"
+        assert not (root / "ran").exists()
     assert call("jobs") == []
     assert call("-c", "cat " + replacement, plain=True) == b"safe"
     assert not (root / "injected").exists()

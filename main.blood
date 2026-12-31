@@ -68,7 +68,9 @@ priv const MAX_BODY: u64 = 16_384
 
 priv fn payload(text: str) -> std.json.Value fails { Problem } {
     if text.len() > MAX_BODY { fail Problem { error: "body_too_large" } }
-    std.json.decode_value_bytes(text, 32) catch { _ => fail Problem { error: "invalid_json" } }
+    // Message identity depends on decoded keys and values. Apply the same
+    // strict Unicode and depth checks as records before comparing receipts.
+    record_value(text)?
 }
 
 priv fn dispatch(mut db: kv.KvDb, who: str, args: Vec<str>) -> str

@@ -77,6 +77,23 @@ def handoff(binary, home):
     inbox("tester")
     inbox("lead")
 
+    # Two different invalid keys used to collapse to the same U+FFFD
+    # on decode. Neither attempt can claim an ID or acknowledge a parent.
+    bad = [r'{"\ud800":1}', r'{"\ud801":1}', r'["\uDC00"]', r'"\ud800\\udc00"']
+    valid = {"\ufffd": 1, "text": ["🩸", r"\ud800"]}
+    for who, command in [("lead", ("send", "tester", "pair")), ("tester", ("reply", "pair", "answer"))]:
+        cursor = run(who, "home", "--cursor")
+        for body in bad:
+            run(who, *command, body, ok=False)
+        assert run(who, "home", "--cursor") == cursor
+        if who == "tester":
+            assert run(who, "read", "pair")["pending"]
+        assert not run(who, *command, json.dumps(valid))["duplicate"]
+        assert run(who, *command, json.dumps(valid, ensure_ascii=False))["duplicate"]
+        assert run(who, "read", command[2])["message"]["body"] == valid
+    inbox("tester")
+    run("lead", "ack", "answer")
+
     with ThreadPoolExecutor(max_workers=8) as pool:
         ids = [f"job-{i}" for i in range(8)]
 

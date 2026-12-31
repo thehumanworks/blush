@@ -706,9 +706,18 @@ and its pending state. Reading never acknowledges it.
 one stable write batch. Only the first reply wins. `ack ID` finishes without
 replying. Two readers can still act on the same request before either replies.
 Message IDs are unique per home. Retry with identical participants, reply
-target and JSON, including member order and numeric spelling. Names, keys
-and IDs accept 1–96 ASCII letters, digits, dots, underscores or hyphens.
+target and JSON, including member order and numeric spelling. Mailbox names,
+request keys and message IDs accept 1–96 ASCII letters, digits, dots,
+underscores or hyphens.
 Message bodies are limited to 16 KiB and 32 levels of nesting.
+
+Blush rejects unpaired Unicode surrogate escapes in keys and values with
+`invalid_json`. A rejected reply does not acknowledge its parent. Older builds
+could store a replacement character instead. If an old request fails this
+check on retry, use `read ID` with the original message ID to inspect the
+stored body and pending state. For a reply use its new ID. The original
+escape cannot be recovered. Confirm what was delivered before choosing
+whether to send a correction.
 
 ### Send just one stage's stderr
 
