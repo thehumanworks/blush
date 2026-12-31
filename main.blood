@@ -20,7 +20,7 @@ Blush  •  a shell for coding agents
   blush help refs                           read, filter and share saved streams
   blush complete [--local] LINE             ask for the same suggestions as Tab
   blush parse LINE [ARG...]                 inspect syntax without execution
-  blush script FILE [ARG...]                one command per line
+  blush script FILE [ARG...]                preflight a file or use - for stdin
   blush jobs | inspect ID | wait ID | cancel ID
   blush jobs --history [BEFORE]             page back through saved job receipts
   blush output ID [out|err [OFFSET|tail [LIMIT]]]
@@ -249,7 +249,7 @@ priv fn cli(move args: Vec<str>) -> u8
             fail Problem { error: "rows_require_json_job" }
         }
         if !parsed.following.is_empty() {
-            check_modes(parsed, opts)?
+            check_modes(parsed, opts, false)?
             // The first executed non-discovery branch opens the session.
             let session = Session { home: "", who: "", cwd: "", interactive: false, locals: empty_bindings() }
             return execute_chain(mut session, opts, parsed)?

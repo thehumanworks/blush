@@ -1,0 +1,22 @@
+namespace blush
+
+test "a script reader accepts a complete input or rejects after one excess byte" {
+    for limit in 0..12u64 {
+        for size in 0..16u64 {
+            provide { std.sys.Stdio.Capture } {
+                let text = std.text.repeat("x", size)
+                std.sys.Stdio.Capture.feed_text(text)
+                let accepted = try {
+                    let bytes = read_script_input(limit)?
+                    assert std.text.from_utf8_slice(bytes.view_of())? == text
+                    true
+                } catch {
+                    Problem { error } => { assert error == "script_too_large"; false }
+                    _ => ?,
+                }
+                assert accepted == (size <= limit)
+                assert std.sys.Stdio.Capture.stdin_left() == size - std.num.min(size, limit + 1)
+            }
+        }
+    }
+}

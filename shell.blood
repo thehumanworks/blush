@@ -149,7 +149,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         status = try {
             session.locals.remaining = EXPANSION_LIMIT
             let parsed = parse_bound(line, mut session.locals)?
-            if !parsed.following.is_empty() { check_modes(parsed, opts)? }
+            if !parsed.following.is_empty() { check_modes(parsed, opts, false)? }
             let remember = !parsed.line.stages.is_empty() && !terminal_command(parsed.line.stages[0][0])
             for part in parsed.following {
                 if terminal_command(part.line.stages[0][0]) { remember = false }

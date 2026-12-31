@@ -8,7 +8,7 @@ lets a second shell inspect, read or send a result without launching it again.
 
 | Concern | Entry points | Check |
 | --- | --- | --- |
-| Scripts and builtins | [main](../main.blood), [script](../script.blood), [shell](../shell.blood), [commands](../commands.blood) | [script errors](../tests/script_errors.py), [shell tests](../tests/shell.py) |
+| Scripts and builtins | [main](../main.blood), [script](../script.blood), [shell](../shell.blood), [commands](../commands.blood) | [script errors](../tests/script_errors.py), [stdin](../tests/script_stdin.py), [shell tests](../tests/shell.py) |
 | Local arguments and control flow | [bindings](../bindings.blood), [conditions](../conditionals.blood), [redirects](../redirect.blood) | [argument tests](../tests/bindings.py), [file tests](../tests/redirection.py), [chains](../tests/conditionals.py) |
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
@@ -190,6 +190,16 @@ expiry. The existing lease rules apply if the supervisor disappears.
 Background queries would require transferring the input to another process.
 
 ## Locating a script failure
+
+Only `script -` reads source from stdin. Each read requests at most the
+remaining allowance plus one byte. At the limit that final byte
+distinguishes an oversized input from EOF. The [reader test](../script_input_tests.blood)
+checks acceptance, content and consumption across small bounds. File
+and stdin sources share the same parser and executor. The stdin path
+rejects terminal commands during preflight, including skipped branches.
+Before opening a session it replaces fd 0 with `/dev/null`. This keeps
+a child from rewinding a seekable source or reading later appends.
+Ordinary file scripts preserve the caller's stdin.
 
 Script compilation numbers physical lines before removing comments, blanks
 and bindings. The compiled step keeps the line number with the parsed chain.

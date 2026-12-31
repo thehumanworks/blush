@@ -11,6 +11,7 @@ priv extern service Native {
     fn prompt_wait(fd: i32, retry: i32) -> i32 = "blush_prompt_wait"
     fn interrupted() -> i32 = "blush_interrupted"
     fn keyed_stdin_ok() -> i32 = "blush_keyed_stdin_ok"
+    fn end_script_input() -> i32 = "blush_end_script_input"
     fn attach_terminal(words: [u8], argc: u64) -> i32 = "blush_interact"
     fn resume_terminal() -> i32 = "blush_fg"
     fn stopped() -> i32 = "blush_stopped"

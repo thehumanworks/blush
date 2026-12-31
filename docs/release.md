@@ -173,7 +173,7 @@ Add a new directory after `--portable` to keep the checked archive and
 checksum after the upgrade drill.
 Both builds must pass the live upgrade, roll back to each old version,
 read the same job and stage mail, then upgrade again without redelivery.
-The extracted binary also runs the terminal, agent skills, rows, stage
+The extracted binary also runs the terminal, agent skills, [stdin script](../tests/script_stdin.py), rows, stage
 delivery and real compiler fixtures.
 
 For a minimal filesystem test on Linux with unprivileged user namespaces,

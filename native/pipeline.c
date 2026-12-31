@@ -59,6 +59,17 @@ int32_t blush_interrupted(void) {
     return signal_number;
 }
 
+// Only for a top-level 'script -' after full preflight. EOF alone is not
+// enough: a child could rewind a regular file or read a later append.
+int32_t blush_end_script_input(void) {
+    int fd = TEMP_FAILURE_RETRY(open("/dev/null", O_RDONLY | O_CLOEXEC));
+    if (fd < 0) return -1;
+    if (fd == STDIN_FILENO) return 0;
+    int rc = TEMP_FAILURE_RETRY(dup2(fd, STDIN_FILENO));
+    close(fd);
+    return rc;
+}
+
 // Check without consuming bytes or changing shared descriptor flags. The
 // worker uses /dev/null even on success, so a later write cannot feed a job.
 int32_t blush_keyed_stdin_ok(void) {

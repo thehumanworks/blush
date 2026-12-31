@@ -194,6 +194,7 @@ not accept `--json`, `--timeout-ms`, `--id`, pipelines or background execution.
 | `./blush -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the prompt. Append `&` for background work. |
 | `./blush --json parse LINE` | Inspect arguments, UTF-8 byte spans, diagnostics and completion position without opening state or executing anything. |
 | `./blush script FILE [ARG...]` | Parse the whole UTF-8 file first, then run one line at a time. Stop at the first foreground failure. |
+| `./blush script - [ARG...]` | Send trusted script source on stdin. Close the writer to start execution. |
 | `./blush --private run -- PROGRAM` | Run in the foreground without creating or accessing Blush state. |
 | `./blush --json --id tests --timeout-ms 30000 start -- make test` | Submit a retryable request with a 30-second execution deadline. |
 
@@ -311,6 +312,39 @@ Use `--private` only when you can discard all results after the session.
 When an operation must survive a lost receipt, submit it separately
 with `--id`. A script has no single retry key. Running the whole file
 again can repeat earlier effects.
+
+## Send a script from an agent
+
+An executor with only argv and stdin can submit several checks in one
+request. Keep the source fixed and pass data as separate arguments.
+Here the third check fails. Blush returns three job reports and one
+diagnostic identifying the failed check. The fourth check never runs.
+
+```python
+import json
+import subprocess
+
+source = b"test -n $1\ntest -n $2\ntest $3 = PASS\ntest -n $4\n"
+result = subprocess.run(
+    ["./blush", "--json", "--script-errors", "script", "-", "a b", "b", "FAIL", "d"],
+    input=source, capture_output=True,
+)
+jobs = [json.loads(line) for line in result.stdout.splitlines()]
+failure = json.loads(result.stderr)
+assert result.returncode == 1 and len(jobs) == 3
+assert failure["line"] == 3 and failure["job"] == jobs[-1]["id"]
+```
+
+Blush reads through EOF and checks the entire script before launching
+anything. The UTF-8 source is limited to 1 MiB. Commands see EOF on
+stdin unless given a pipe, saved input or redirection. Use a file script
+when a command needs the caller's stdin or a terminal. Durable jobs
+retain arguments and captures in plaintext. Use `--private` for
+unrecorded foreground work.
+
+Check `./blush --json describe script` for `"-"` in `arguments[0].hints`
+before using this on another machine. Versions through 0.1.0-rc.3 treat
+`-` as a filename. Use `script ./-` for that file on any version.
 
 ## Locate a script failure
 

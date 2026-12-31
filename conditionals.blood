@@ -52,10 +52,10 @@ priv fn pipeline_at(parsed: LineInspection, branch: u64) -> view CommandLine {
     parsed.following[branch - 1].line
 }
 
-priv fn check_modes(parsed: LineInspection, opts: Options) fails { Problem } {
+priv fn check_modes(parsed: LineInspection, opts: Options, source_on_stdin: bool) fails { Problem } {
     if !parsed.following.is_empty() && !opts.key.is_empty() { fail Problem { error: "conditional_request_id" } }
-    check_script_mode(parsed.line, opts)?
-    for part in parsed.following { check_script_mode(part.line, opts)? }
+    check_script_mode(parsed.line, opts, source_on_stdin)?
+    for part in parsed.following { check_script_mode(part.line, opts, source_on_stdin)? }
 }
 
 priv fn should_run(kind: SyntaxKind, status: u8) -> bool {

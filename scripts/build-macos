@@ -54,7 +54,7 @@ python3 tests/pipe_race.py || status=1
 for suite in install skills native_process terminal interact handoff inputs records nested_records tails grants \
     record_pipelines changes change_wait output_wait stage_output stage_handoff job_reports job_history \
     job_queries history_queries rows query_races discovery bindings redirection conditionals \
-    script_errors notices release shell; do
+    script_errors script_stdin notices release shell; do
     echo "Checking $suite"
     python3 "tests/$suite.py" "$binary" || status=1
 done

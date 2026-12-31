@@ -113,7 +113,7 @@ priv fn variable_word(word: WordSpan) -> bool {
 
 // Static mode conflicts in a later command should never be discovered after
 // an earlier command has already run. Runtime paths and jobs can still change.
-priv fn check_script_mode(line: CommandLine, opts: Options) fails { Problem } {
+priv fn check_script_mode(line: CommandLine, opts: Options, source_on_stdin: bool) fails { Problem } {
     if line.stages.is_empty() { return }
     if opts.ephemeral && line.background { fail Problem { error: "private_background" } }
     let head = line.words[0][0]
@@ -121,6 +121,7 @@ priv fn check_script_mode(line: CommandLine, opts: Options) fails { Problem } {
     let name = line.stages[0][0]
     if terminal_command(name) {
         if opts.json || opts.timeout > 0 { fail Problem { error: "terminal_options" } }
+        if source_on_stdin { fail Problem { error: "terminal_required" } }
         return
     }
     if opts.ephemeral && (head.kind != .Literal || (is_builtin(name) && name != "cd" && !discovery_command(name))) {
