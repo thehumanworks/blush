@@ -43,7 +43,7 @@
     <button id="search" hidden aria-label="Search docs" aria-keyshortcuts="Control+k Meta+k /">
       <svg><use href="#search-icon"/></svg><span>Search docs</span><kbd>Ctrl K</kbd>
     </button>
-    <a class="version" href="#releases" title="Development build and releases">0.1.0-rc.5-dev</a>
+    <a class="version" href="#releases" title="Source candidate and releases">0.1.0-rc.5</a>
     <a class="github" href="https://github.com/thehumanworks/blush" aria-label="Blush on GitHub">
       <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 .5a11.8 11.8 0 0 0-3.7 23c.6.1.8-.2.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1a2.5 2.5 0 0 1 .7-1.6c-2.6-.3-5.4-1.3-5.4-5.9a4.6 4.6 0 0 1 1.2-3.2 4.2 4.2 0 0 1 .1-3.2s1-.4 3.3 1.2a11.2 11.2 0 0 1 6 0c2.3-1.6 3.3-1.2 3.3-1.2.4 1 .4 2.2.1 3.2a4.6 4.6 0 0 1 1.2 3.2c0 4.6-2.8 5.6-5.4 5.9.4.3.8 1.1.8 2.2v3.2c0 .4.2.7.8.6A11.8 11.8 0 0 0 12 .5Z"/></svg>
       <span>GitHub</span><svg><use href="#external"/></svg>
@@ -116,7 +116,7 @@
 
     <section id="quickstart">
       <h2>Quickstart</h2>
-      <p>Build the <a href="#releases">development version</a> from <code>main</code> in your usual shell.</p>
+      <p>Build the <a href="#releases">source candidate</a> from <code>main</code> in your usual shell.</p>
       <div id="platforms">
         <div id="linux">
           <h4>Linux</h4>
@@ -435,7 +435,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
 
     <section id="commands">
       <h2>Command reference</h2>
-      <p>Put global flags before the command. Check your version with <code>./blush --version</code> and inspect a command with <code>./blush --json describe NAME</code>. The <a href="catalog.json">JSON catalog</a> below comes from <code>./blush --json describe</code> on 0.1.0-rc.5-dev.</p>
+      <p>Put global flags before the command. Check your version with <code>./blush --version</code> and inspect a command with <code>./blush --json describe NAME</code>. The <a href="catalog.json">JSON catalog</a> below comes from <code>./blush --json describe</code> on 0.1.0-rc.5.</p>
       <dl>
         <dt>--json</dt><dd>Return machine-readable results. Check the process exit code separately.</dd>
         <dt>--rows</dt><dd>Include <a href="#rows">small JSON Lines results</a> in supported JSON job reports.</dd>
@@ -464,7 +464,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
     <section id="releases">
       <img class="ruby" src="assets/ruby.webp" width="4096" height="4096" alt="" loading="lazy">
       <h2>Releases</h2>
-      <p>This guide follows <strong>0.1.0-rc.5-dev</strong> on <code>main</code>, which adds <a href="#request-key">request key lookup</a>. The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.4 source candidate</a> targets x86-64 Linux and Apple Silicon on macOS 15+.</p>
+      <p>This guide follows the <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.5 source candidate</a> for x86-64 Linux and Apple Silicon on macOS 15+. Agents can <a href="#request-key">recover a request</a>, <a href="#select-result">select the first ready job in argument order</a> and <a href="#paths0">pass selected Git paths to another tool</a>.</p>
       <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> is the public prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>
       <p>For contributors, see the <a href="https://github.com/thehumanworks/blush/blob/main/docs/architecture.md">architecture guide</a>, <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md">benchmarks</a> and <a href="https://github.com/thehumanworks/blush">source repository</a>.</p>
     </section>

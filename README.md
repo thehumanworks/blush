@@ -15,10 +15,9 @@ Blush combines **Bl**ood and **sh**ell.
 ```
 
 [**0.1.0-rc.1**](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-is the public prerelease for x86-64 Linux. This guide follows `main`
-(`0.1.0-rc.5-dev`), built in [Blood](https://github.com/anomalyco/blood)
-for Apple Silicon and x86-64 Linux. See the [release record](docs/release.md)
-for the tested two-platform source candidate.
+is the public prerelease for x86-64 Linux. This guide follows the
+[0.1.0-rc.5 source candidate](docs/release.md) for Apple Silicon and
+x86-64 Linux, built in [Blood](https://github.com/anomalyco/blood).
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
 

@@ -5,9 +5,17 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
-## Development after rc.4
+## Source candidate for 0.1.0-rc.5
 
-The development branch adds [inspection by request key](../README.md#recover-a-job-by-request-key).
+Build this revision for x86-64 Linux or Apple Silicon on macOS 15 or
+newer. Check [the candidate record](https://github.com/thehumanworks/blush/issues/51)
+for the exact commit, native results and publication decision. The public
+prerelease remains [0.1.0-rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+for Linux.
+
+### Recover a disconnected agent's work
+
+The candidate adds [inspection by request key](../README.md#recover-a-job-by-request-key).
 The previous builds can create keyed jobs. Recovery by key alone
 requires a newer reader. The [upgrade exercise](#upgrade-rehearsal)
 looks up an old running job before completion and again after rollback
@@ -31,11 +39,27 @@ every 40 ms. It [skips most quiet store reads](benchmarks.md#waiting-for-a-worke
 The terminal test requires an interrupt received while waiting for the
 store lock to leave a cancelled job with no recorded start.
 
+### Share a selection of files
+
 The [Git status filter](../README.md#filter-changed-git-paths) turns
 porcelain v1 into JSON Lines. Both packages run a disposable Git fixture
 with a conflict, rename, unusual paths, failed scans, saved selection
 and handoff to another identity. The [benchmark](benchmarks.md#reading-git-status)
 checks the decoded rows against a real checkout.
+
+Use [scoped discovery](../README.md#discover-a-command) to find the
+filter arguments and quoting examples. [Exporting selected paths](../README.md#pass-selected-paths-to-a-tool)
+preserves filename bytes across shells. Check the selection job before
+acting. A live producer can return a failure after writing valid rows.
+
+### Replace an installation with an open shell
+
+On Linux, a running rc.5 shell can start a new background job after its
+executable has been replaced. Earlier builds could cancel the accepted
+request before the worker launched. Check the [recovery guidance](install.md)
+before retrying. The [upgrade exercise](#upgrade-rehearsal) now covers
+launches after replacement and after rollback, in addition to jobs
+already running at upgrade time.
 
 ## Candidate record for 0.1.0-rc.4
 

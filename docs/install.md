@@ -3,7 +3,7 @@
 Install only from a repository or revision you trust. Run Blush alongside
 your usual shell. The installer leaves your login shell and startup files
 alone. The published 0.1.0-rc.1 prerelease is Linux-only. The following
-macOS and portable Linux instructions use the development branch
+macOS and portable Linux instructions use the 0.1.0-rc.5 source on
 `main`. The [release record](release.md) distinguishes tested builds
 from published downloads.
 
@@ -68,7 +68,7 @@ included notices when moving the archive.
 
 ## Run on a machine without Nix
 
-The development branch can build a portable archive on an x86-64 Linux
+The source candidate can build a portable archive on an x86-64 Linux
 machine with Nix. The target needs x86-64 Linux, glibc 2.39 or newer,
 `/lib64/ld-linux-x86-64.so.2` and `/proc`. Use the Nix profile below on
 NixOS. Alpine's default musl runtime and ARM are outside this build.
@@ -150,16 +150,16 @@ Keep using the full path or run `export PATH="$profile/bin:$PATH"` in the
 shell where you want to use `blush`. In a new terminal set `profile` again.
 These commands leave your login shell and startup files alone.
 
-To try the candidate, pin the 0.1.0-rc.4 commit from the
+To try the candidate, set `rev` to the full 0.1.0-rc.5 commit from the
 [candidate record](https://github.com/thehumanworks/blush/issues/51).
 Use a separate profile. The following probe leaves the job store alone.
 
 ```sh
-rev=0ea875e735e7c1a6b28f5e1b4939bb914fd12930
-candidate="$HOME/.local/state/nix/profiles/blush-rc4"
+candidate="$HOME/.local/state/nix/profiles/blush-rc5"
 mkdir -p "$(dirname "$candidate")" &&
 nix profile add --profile "$candidate" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&
 "$candidate/bin/blush" --json skills &&
+"$candidate/bin/blush" --json describe records where &&
 printf '%s\n' 'printf %s $1' | "$candidate/bin/blush" --private script - 'ready'
 ```
 
