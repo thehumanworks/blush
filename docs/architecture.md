@@ -92,6 +92,15 @@ Expiration unlinks old streams before the new admission commits. A crash
 in this interval can expire bytes early. Readers see an explicit missing
 state. Metadata remains available.
 
+Each program has a separate stderr pipe. A writer at the terminal shares
+one bounded echo buffer, so the first eligible pipe rotates between reads.
+Combined stderr reflects observed read order. For multi-stage jobs one
+extra file holds each stage's final 16 KiB in stage order, without padding.
+The stage counts determine disjoint byte ranges. The 32-stage bound adds
+at most 512 KiB per capture or 32 MiB per home. Private jobs allocate no
+such rings. A supervisor I/O error invalidates the stage excerpts, and
+eviction drops all of them with the aggregate.
+
 The last 64 KiB beyond the prefix are buffered in a ring only when needed.
 On finalization a contiguous overflow extends the prefix. Otherwise a
 separate tail file holds the suffix in producer order. Original byte offsets

@@ -211,13 +211,13 @@ int32_t blush_prompt_wait(int32_t fd, int32_t retry) {
 // Keep one pending chunk per stream. A slow reader only applies backpressure
 // to its own stream, and the supervisor still polls for cancellation.
 struct stream {
-    int pipe[2], echo, socket;
+    int echo, socket;
     size_t offset, pending;
     char data[32768];
     char *tail;
 };
 
-enum { TAIL_LIMIT = 65536 };
+enum { TAIL_LIMIT = 65536, STAGE_TAIL_LIMIT = 16384 };
 
 static int create_capture(int root, const char *name) {
     return openat(root, name, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY | O_CLOEXEC, 0600);
@@ -254,33 +254,48 @@ static int conflicts(int fd, const struct stat *file) {
                        (st.st_dev == file->st_dev && st.st_ino == file->st_ino));
 }
 
+static int append_tail(char **tail, size_t capacity, uint64_t total,
+                       const char *data, size_t count) {
+    if (!*tail) {
+        *tail = malloc(capacity);
+        if (!*tail) return -1;
+    }
+    while (count) {
+        size_t pos = total % capacity;
+        size_t n = capacity - pos;
+        if (n > count) n = count;
+        memcpy(*tail + pos, data, n);
+        total += n;
+        data += n;
+        count -= n;
+    }
+    return 0;
+}
+
 // Keep live offsets stable. Only bytes beyond the prefix enter the ring.
 static int capture(struct stream *s, int fd, size_t count, uint64_t total, uint64_t limit) {
     uint64_t room = total < limit ? limit - total : 0;
     size_t at = room < count ? room : count;
     if (at && write_all(fd, s->data, at)) return -1;
     if (at == count) return 0;
-    if (!s->tail) {
-        s->tail = malloc(TAIL_LIMIT);
-        if (!s->tail) return -1;
-    }
-    while (at < count) {
-        size_t pos = (total + at - limit) % TAIL_LIMIT;
-        size_t n = TAIL_LIMIT - pos;
-        if (n > count - at) n = count - at;
-        memcpy(s->tail + pos, s->data + at, n);
-        at += n;
-    }
-    return 0;
+    return append_tail(&s->tail, TAIL_LIMIT, total + at - limit, s->data + at, count - at);
 }
 
-static int save_tail(int root, const char *name, const char *tail, uint64_t excess) {
+// Concatenate the rings without padding. Each length is min(total, capacity).
+static int save_tails(int root, const char *name, char *const *tails,
+                      const uint64_t *totals, size_t count, size_t capacity) {
     int fd = create_capture(root, name);
     if (fd < 0) return -1;
-    // After wraparound the next write position holds the oldest byte.
-    size_t pos = excess % TAIL_LIMIT;
-    int failed = write_all(fd, tail + pos, TAIL_LIMIT - pos) ||
-                 write_all(fd, tail, pos) || fsync(fd);
+    int failed = 0;
+    for (size_t i = 0; i < count && !failed; ++i) {
+        if (!totals[i]) continue;
+        // After wraparound the next write position holds the oldest byte.
+        size_t len = totals[i] < capacity ? totals[i] : capacity;
+        size_t pos = totals[i] > capacity ? totals[i] % capacity : 0;
+        failed = !tails[i] || write_all(fd, tails[i] + pos, len - pos) ||
+                 write_all(fd, tails[i], pos);
+    }
+    if (!failed && fsync(fd)) failed = 1;
     if (close(fd) || failed) {
         unlinkat(root, name, 0);
         return -1;
@@ -459,13 +474,14 @@ int32_t blush_interact(const uint8_t *words, size_t len, uint64_t argc) {
 // Packed fields: absolute cwd, saved source, capture directory, input file,
 // output file, output mode, then argv vectors. Empty optional fields mean none.
 // Per-stage status is exit, 256+signal, -errno, or -4096 for an unlaunched
-// stage. Only the supervisor's main thread enters this call.
+// stage. Totals are final stdout, combined stderr, then each stage's stderr.
+// Only the supervisor's main thread enters this call.
 int32_t blush_pipeline(const uint8_t *words, size_t len,
                        const uint64_t *sizes, size_t count,
                        int32_t *codes, size_t n_codes, uint64_t *total, size_t n_total,
                        uint64_t timeout_ms, uint64_t limit, uint32_t flags) {
     if (!words || !sizes || !codes || !total || !len || len > PTRDIFF_MAX ||
-        !count || count > MAX_STAGES || n_codes != count || n_total != 2 ||
+        !count || count > MAX_STAGES || n_codes != count || n_total != 2 + count ||
         (flags & ~(ECHO_OUTPUT | INHERIT_STDIN | FOREGROUND)))
         return IO_ERROR;
     const uint8_t *end = words + len;
@@ -500,9 +516,12 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     pid_t pids[MAX_STAGES] = {0}, tty_group = -1;
     struct termios tty_modes;
     int stdin_flags = -1;
-    struct stream streams[2] = {
-        {.pipe = {-1,-1}, .echo = -1}, {.pipe = {-1,-1}, .echo = -1}
-    };
+    struct stream streams[2] = {{.echo = -1}, {.echo = -1}};
+    // Pipe zero is final stdout. Pipe i+1 carries stage i's stderr.
+    int pipes[MAX_STAGES + 1][2];
+    for (size_t i = 0; i <= count; ++i) pipes[i][0] = pipes[i][1] = -1;
+    char *stage_tails[MAX_STAGES] = {0};
+    memset(total, 0, n_total * sizeof(*total));
     int save[2] = {-1,-1};
     int input = -1, root = -1, base = -1, reason = IO_ERROR;
     uint64_t started = now_ms();
@@ -548,8 +567,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     } else if (*source) input = open_regular(AT_FDCWD, source, O_RDONLY, &file);
     else if (flags & INHERIT_STDIN) input = fcntl(0, F_DUPFD_CLOEXEC, 3);
     else input = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    if (input < 0 || (!*out && pipe2(streams[0].pipe, O_CLOEXEC)) ||
-        pipe2(streams[1].pipe, O_CLOEXEC)) goto cleanup;
+    if (input < 0 || (!*out && pipe2(pipes[0], O_CLOEXEC))) goto cleanup;
     if ((flags & FOREGROUND) && TEMP_FAILURE_RETRY(tcgetpgrp(0)) == getpgrp()) {
         stdin_flags = TEMP_FAILURE_RETRY(fcntl(0, F_GETFL));
         if (stdin_flags == -1 || TEMP_FAILURE_RETRY(tcgetattr(0, &tty_modes))) goto cleanup;
@@ -562,7 +580,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         // The last stage writes directly to the file. There is no stdout
         // reader to poll, and the job's normal stdout capture stays empty.
         int fd = open_regular(base, out, O_WRONLY | O_CREAT | (append ? O_APPEND : 0), &file);
-        streams[0].pipe[1] = fd;
+        pipes[0][1] = fd;
         if (fd < 0 || conflicts(input, &file) || conflicts(save[0], &file) ||
             conflicts(save[1], &file) || (!append && ftruncate(fd, 0))) {
             reason = OUTPUT_ERROR;
@@ -576,9 +594,10 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         if (stop) { reason = stop; goto cleanup; }
         int next[2] = {-1,-1};
         int last = i + 1 == count;
-        if (!last && pipe2(next, O_CLOEXEC)) goto cleanup;
+        if (pipe2(pipes[i+1], O_CLOEXEC) || (!last && pipe2(next, O_CLOEXEC))) goto cleanup;
         int rc = launch(&pids[i], pids[0], argv[i], cwd, input,
-                        last ? streams[0].pipe[1] : next[1], streams[1].pipe[1], env, 0);
+                        last ? pipes[0][1] : next[1], pipes[i+1][1], env, 0);
+        drop(&pipes[i+1][1]);
         drop(&input);
         drop(&next[1]);
         input = next[0];
@@ -589,9 +608,8 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
             kill(-pids[0], SIGCONT);
         }
     }
-    drop(&streams[0].pipe[1]);
-    drop(&streams[1].pipe[1]);
-    int open_streams = *out ? 1 : 2;
+    drop(&pipes[0][1]);
+    size_t open_streams = count + !*out, next_error = 0;
     while (1) {
         int stop = stop_reason(root, started, timeout_ms);
         if (stop) { reason = stop; break; }
@@ -608,40 +626,63 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
             if (si.si_pid) exited++;
         }
         if (!open_streams && exited == count) { reason = NORMAL; break; }
-        struct pollfd fds[4];
+        struct pollfd fds[MAX_STAGES + 3];
         for (int i = 0; i < 2; ++i) {
             struct stream *s = &streams[i];
-            fds[i] = (struct pollfd){s->pending ? -1 : s->pipe[0], POLLIN, 0};
-            fds[i+2] = (struct pollfd){s->pending ? s->echo : -1, POLLOUT, 0};
+            fds[i] = (struct pollfd){s->pending ? s->echo : -1, POLLOUT, 0};
         }
+        for (size_t i = 0; i <= count; ++i)
+            fds[i+2] = (struct pollfd){streams[i != 0].pending ? -1 : pipes[i][0], POLLIN, 0};
         int delay = open_streams ? 25 : 1;
         if (timeout_ms) {
             uint64_t elapsed = now_ms() - started;
             if (elapsed >= timeout_ms) { reason = DEADLINE; break; }
             if (timeout_ms - elapsed < (uint64_t)delay) delay = (int)(timeout_ms - elapsed);
         }
-        int ready = poll(fds, 4, delay);
+        int ready = poll(fds, count + 3, delay);
         if (ready < 0 && errno != EINTR) goto cleanup;
         if (ready <= 0) continue;
         for (int i = 0; i < 2; ++i) {
             struct stream *s = &streams[i];
-            if (fds[i+2].revents & (POLLERR | POLLHUP | POLLNVAL)) goto cleanup;
-            if (fds[i+2].revents & POLLOUT) {
+            if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) goto cleanup;
+            if (fds[i].revents & POLLOUT) {
                 size_t before = s->offset;
                 if (flush_echo(s)) goto cleanup;
                 if (in_prompt && s->offset > before && isatty(s->echo))
                     partial_line = s->data[s->offset - 1] != '\n' ? s->echo : -1;
             }
-            if (!fds[i].revents) continue;
-            ssize_t n = read(s->pipe[0], s->data, sizeof(s->data));
+        }
+        // Echo has one shared stderr buffer. Rotate the first candidate so
+        // a busy writer cannot monopolize it. Stdout is always independent.
+        for (size_t j = 0; j <= count; ++j) {
+            size_t src = j ? 1 + (next_error + j - 1) % count : 0;
+            if (!fds[src+2].revents) continue;
+            int i = src != 0;
+            struct stream *s = &streams[i];
+            ssize_t n = read(pipes[src][0], s->data, sizeof(s->data));
             if (n < 0 && errno == EINTR) continue;
             if (n < 0) goto cleanup;
-            if (!n) { drop(&s->pipe[0]); open_streams--; continue; }
+            if (!n) { drop(&pipes[src][0]); open_streams--; continue; }
             // Bytes read from the child count even on a partial disk write.
             uint64_t before = total[i];
             total[i] += (uint64_t)n;
+            int stage_error = 0;
+            if (src) {
+                uint64_t prior_bytes = total[src+1];
+                total[src+1] += (uint64_t)n;
+                if (root >= 0 && count > 1)
+                    stage_error = append_tail(&stage_tails[src-1], STAGE_TAIL_LIMIT,
+                                              prior_bytes, s->data, n);
+            }
+            // Keep the combined ring in sync with its byte count even if
+            // this stage could not allocate its own tail.
             if (save[i] >= 0 && capture(s, save[i], n, before, limit)) goto cleanup;
-            if (s->echo >= 0) { s->offset = 0; s->pending = n; }
+            if (stage_error) goto cleanup;
+            if (s->echo >= 0) {
+                s->offset = 0;
+                s->pending = n;
+                if (src) { next_error = src % count; break; }
+            }
         }
     }
 cleanup:
@@ -656,12 +697,14 @@ cleanup:
     }
     drop(&input);
     drop(&base);
+    for (size_t i = 0; i <= count; ++i) {
+        drop(&pipes[i][0]);
+        drop(&pipes[i][1]);
+    }
     // Keep the next prompt from overwriting an unterminated line. Captured
     // and redirected bytes remain exact.
     if (partial_line >= 0) (void)!write(partial_line, "\n", 1);
     for (int i = 0; i < 2; ++i) {
-        drop(&streams[i].pipe[0]);
-        drop(&streams[i].pipe[1]);
         drop(&streams[i].echo);
         if (streams[i].tail) {
             uint64_t excess = total[i] - limit;
@@ -669,7 +712,8 @@ cleanup:
             // can use all the retained bytes without splicing two sources.
             if (excess <= TAIL_LIMIT) {
                 if (write_all(save[i], streams[i].tail, (size_t)excess)) reason = IO_ERROR;
-            } else if (save_tail(root, i ? "err.tail" : "out.tail", streams[i].tail, excess)) {
+            } else if (save_tails(root, i ? "err.tail" : "out.tail", &streams[i].tail,
+                                  &excess, 1, TAIL_LIMIT)) {
                 reason = IO_ERROR;
             }
         }
@@ -677,6 +721,10 @@ cleanup:
         drop(&save[i]);
         free(streams[i].tail);
     }
+    if (root >= 0 && count > 1 && total[1] &&
+        save_tails(root, "stages.err", stage_tails, total + 2, count, STAGE_TAIL_LIMIT))
+        reason = IO_ERROR;
+    for (size_t i = 0; i < count; ++i) free(stage_tails[i]);
     if (root >= 0 && fsync(root)) reason = IO_ERROR;
     drop(&root);
     int restore_modes = reason != NORMAL;

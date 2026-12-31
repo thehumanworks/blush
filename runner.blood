@@ -48,6 +48,7 @@ priv struct Outcome {
     stages: Vec<Stage>,
     stdout_bytes: u64,
     stderr_bytes: u64,
+    stage_stderr_bytes: Vec<u64> = [],
 }
 
 priv fn stage_result(code: i32) -> Stage {
@@ -73,7 +74,7 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
         }
     }
     let codes = Vec.filled<i32>(sizes.len(), -4096)
-    let totals = Vec.filled<u64>(2, 0)
+    let totals = Vec.filled<u64>(2 + sizes.len(), 0)
     let mode: u32 = if echo { 1 } else { 0 }
     if inherit { mode += 2 }
     if !plan.background { mode += 4 }
@@ -102,7 +103,10 @@ priv fn run_native(plan: Invocation, dir: str, source: str, echo: bool, inherit:
         7 => { status = 1; "output_error" }
         _ => { status = 125; "io_error" }
     }
-    Outcome { reason, code: status, stages, stdout_bytes: totals[0], stderr_bytes: totals[1] }
+    let counts: Vec<u64> = []
+    for i in 2..totals.len() { counts.push(totals[i]) }
+    Outcome { reason, code: status, stages, stdout_bytes: totals[0], stderr_bytes: totals[1],
+              stage_stderr_bytes: move counts }
 }
 
 priv fn setup_failed(reason: str) -> bool {

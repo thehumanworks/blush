@@ -325,7 +325,18 @@ from an older build starts at zero with no events for earlier activity.
   length and `tail_offset` is the first available byte after the gap.
   A prefix-only older capture has no tail offset. A handoff receipt warns
   when a capture is still live or incomplete.
-- A home keeps up to 64 captures and at most 1032 MiB of captured payload.
+- `stderr %41 2` reads up to the last 16 KiB of the second program's
+  own stderr. Stage numbers start at 1 and count programs only. With
+  `--json` the reply includes `offset`, `total`, `truncated` and `base64`.
+  The job outcome's `stage_stderr_bytes` lists byte counts in pipeline
+  order. An older multi-stage receipt has an empty count list and reports
+  `stage_unavailable`. A stage that never ran reports `stage_not_started`.
+  Check `%41.err` for Blush's launch diagnostic.
+- Stderr from different programs is combined in the order Blush reads
+  it. Byte order within each stage is preserved. Counts describe observed
+  bytes. Forced stops and failed launches can leave unread pipe data.
+  A failed capture write makes the stage excerpt unavailable.
+- A home keeps up to 64 captures and at most 1064 MiB of captured payload.
   Writers continue draining past that limit.
   New submissions evict the oldest eligible capture, skipping active jobs
   and their inputs. Job metadata and mailbox records remain indefinitely.

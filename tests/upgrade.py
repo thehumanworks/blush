@@ -65,7 +65,12 @@ sys.exit(17)
     for binary in [target, old]:
         assert call(*request, binary=binary)["id"] == job
         assert call("read", "after", binary=binary)["message"]["body"] == {"status": "watching"}
-        assert call("inspect", job, binary=binary)["outcome"] == result["outcome"]
+        viewed = call("inspect", job, binary=binary)["outcome"]
+        # The old worker never published per-stage counts. Both versions
+        # agree on all common fields. Missing evidence stays explicit.
+        viewed.setdefault("stage_stderr_bytes", [])
+        assert viewed == result["outcome"] and not viewed["stage_stderr_bytes"]
+    assert call("stderr", job, 1)["total"] == result["outcome"]["stderr_bytes"]
     query = call("-c", f"%{job}.err | records get stage")
     assert query["outcome"]["code"] == 0
     assert call("output", query["id"])["base64"] == "ImNvbXBpbGUiCg=="

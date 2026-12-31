@@ -174,7 +174,7 @@ priv fn admit_capture(mut db: kv.KvDb, home: str, active: Vec<u64>, id: u64, sou
             if inputs.contains(old) { continue }
             // Unlink before publishing the new job. A crash can expire this
             // capture early. Missing paths are explicit and eviction is replayable.
-            for path in ["$dir/out", "$dir/err", "$dir/out.tail", "$dir/err.tail"] {
+            for path in ["$dir/out", "$dir/err", "$dir/out.tail", "$dir/err.tail", "$dir/stages.err"] {
                 if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
             }
             std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?

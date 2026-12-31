@@ -1,0 +1,39 @@
+namespace blush
+
+test "each stage selects exactly its own bounded range in the concatenated stderr tails" {
+    verify.property(seed: 29, trials: 256) { mut t =>
+        let counts: Vec<u64> = []
+        let size: u64 = 0
+        for _ in 0..(t.pick(MAX_STAGES) + 1) {
+            let n: u64 = match t.pick(6) {
+                0 => 0, 1 => STAGE_TAIL, 2 => std.u64.MAX, _ => t.pick(2 * STAGE_TAIL),
+            }
+            counts.push(n)
+            size += if n > STAGE_TAIL { STAGE_TAIL } else { n }
+        }
+        let cursor: u64 = 0
+        for i in 0..counts.len() {
+            let range = stage_range(counts, i)
+            if range.start != cursor || range.file_size != size { return false }
+            if range.length != std.num.min(counts[i], STAGE_TAIL) { return false }
+            cursor += range.length
+        }
+        cursor == size && size <= MAX_STAGES * STAGE_TAIL
+    }
+}
+
+test "old combined stderr cannot be attributed to one of several programs" {
+    let raw = r#"{"reason":"finished","code":2,"stages":[{"kind":"exit","value":2},{"kind":"exit","value":0}],"stdout_bytes":0,"stderr_bytes":8}"#
+    let outcome = std.json.decode_bytes<Outcome>(raw)?
+    assert outcome.stage_stderr_bytes.is_empty()
+    let plan = Invocation { stages: [["a"], ["b"]], cwd: "/", source: .None, background: false, timeout_ms: 0 }
+    let job = Job { id: 1, owner: "a", key: "", plan, phase: .Done, outcome: .Some(move outcome) }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/state/run-1")?
+        std.sys.Fs.write_atomic("/state/run-1/err", "combined")?
+        let buf = std.bytes.Bytes.new()
+        assert (try { let _ = stage_error("/state", job, 1, mut buf)?; false }
+            catch { Problem { error } => error == "stage_unavailable", _ => ? })
+        assert buf.is_empty()
+    }
+}

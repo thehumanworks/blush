@@ -182,6 +182,7 @@ priv fn check_argument(kind: str, value: str) fails { Problem } {
         "variable" => check_name(value)?,
         "job" => { let _ = job_number(value)? }
         "stream" => check_stream(value)?,
+        "stage" => { let _ = stage_number(value)? }
         "cursor" => { let _ = number(value)? }
         "offset" if value != "tail" => { let _ = number(value)? }
         "limit" => { check_limit(number(value)?)? }

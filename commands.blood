@@ -73,7 +73,11 @@ priv fn launch_job(session: Session, opts: Options, stages: Vec<Vec<str>>, sourc
     } else if job.outcome is .Some(result) && result.reason != "finished" {
         if setup_failed(result.reason) {
             std.sys.Stdio.eprintln("%${job.id}  ${launch_message(job.plan, result)}")
-        } else { std.sys.Stdio.eprintln("%${job.id}  ${result.reason}") }
+        } else if std.sys.Stdio.is_tty(2) {
+            // Do not re-enter a blocking pipe after the supervisor has
+            // stopped a job because the reader stalled past its deadline.
+            std.sys.Stdio.eprintln("%${job.id}  ${result.reason}")
+        }
     }
     exit_status(job)
 }
@@ -208,6 +212,10 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
             }
             emit_report(job, false, opts.json)?
             return if args[0] == "wait" { exit_status(job) } else { 0 }
+        }
+        "stderr" if args.len() == 3 => {
+            show_stage_error(session, args, opts.json)?
+            return 0
         }
         "output" if args.len() >= 2 && args.len() <= 5 => {
             output_page(home, args, opts.json, session.interactive)?
