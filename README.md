@@ -14,14 +14,15 @@ Blush combines **Bl**ood and **sh**ell.
 ~/work ❯ %tests.err | @lin "Can you reproduce this failure?"
 ```
 
-This guide follows `main` (`0.1.0-rc.6-dev`), built in
+This guide follows the [0.1.0-rc.6 source candidate](docs/release.md#source-candidate-for-010-rc6), built in
 [Blood](https://github.com/anomalyco/blood) for Apple Silicon and x86-64 Linux.
 Use the [tested source revision](docs/install.md#pin-a-tested-revision) or
 `main` for scripts that write files. The public Linux prerelease
 [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-and the withheld rc.5 candidate have [two directory bugs](docs/release.md#directory-fixes).
+and the withheld rc.5 candidate predate the [directory fixes](docs/release.md#directory-fixes).
 An empty `cd` can leave a script writing in the previous directory. On Linux
 an absolute redirect can truncate a file after the directory loses search permission.
+In rc.6, [queued jobs refuse a replacement checkout](#recover-a-working-directory).
 
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.

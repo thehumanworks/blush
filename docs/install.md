@@ -40,7 +40,10 @@ mail stay in the home you used.
 Open a new shell to use the new build. On current Linux builds an open
 session keeps launching workers and filters from its running executable.
 On macOS those launches can use the replacement at the installed path.
-Use features supported by both builds until you reopen the shell.
+Restart before launching more work after an upgrade or rollback. An
+older session that changed directories can give a newer worker a
+different inherited directory from the one in its plan. The new worker
+will refuse that launch. An older worker cannot enforce the new checks.
 
 Linux builds through `686fb7e` can fail to launch a background job from
 an open session after replacement. If a keyed launch reports `io_error`,
@@ -162,21 +165,24 @@ These commands leave your login shell and startup files alone.
 
 ### Pin a tested revision
 
-Use this exact revision for both directory fixes. Earlier builds can also
-report `0.1.0-rc.6-dev`. On x86-64 Linux with Nix and flakes enabled, the
+This pin includes the directory fixes and recovery from a deleted directory.
+Earlier builds can also report `0.1.0-rc.6-dev`. On x86-64 Linux with Nix and flakes enabled, the
 following probe uses a separate profile and leaves the job store alone.
 
 ```sh
-rev=f3d7271aa1579ef047a97f153d7a4922d7fccbb6
+rev=03f15d549553efcd4d42840003c9baa1fdd6580b
 pin="$HOME/.local/state/nix/profiles/blush-$rev"
 mkdir -p "$(dirname "$pin")" &&
 nix profile add --profile "$pin" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&
+"$pin/bin/blush" --json --version &&
 "$pin/bin/blush" --json skills &&
+"$pin/bin/blush" --json describe cd &&
 "$pin/bin/blush" --json describe invocation &&
 printf '%s\n' 'printf %s $1' | "$pin/bin/blush" --private script - 'ready'
 ```
 
-Use `"$pin"` as the profile path to list or remove this generation.
+Check for `directory_replaced` and `no_working_directory` in the
+`cd` summary. Use `"$pin"` as the profile path to list or remove this generation.
 The upgrade commands below apply to the separate profile tracking `main`.
 
 The first build needs network access for uncached inputs. Nix pins the Blood

@@ -42,3 +42,10 @@ By default Blush keeps arguments and output in plaintext. Use a private
 absolute directory for `BLUSH_HOME` when testing. Removing the executable
 preserves your jobs, messages and files. Use `--private` for unrecorded
 foreground work.
+
+Keep the home outside checkouts that might move or disappear. If a
+pipeline reports `directory_replaced`, another directory occupied the
+path when Blush checked. Verify the checkout before choosing an absolute
+`cd`. With the original home and identity, `./blush --json inspect --id KEY`
+reads the saved result and `./blush --json invocation --id KEY` shows
+the saved arguments. Keep that second reply private. Neither lookup starts work.

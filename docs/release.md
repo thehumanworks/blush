@@ -5,9 +5,14 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
-## Development after rc.5
+## Source candidate for 0.1.0-rc.6
 
-The development branch adds [recovery by key inside a script](../README.md#resume-a-script-from-request-keys).
+This candidate targets x86-64 Linux and Apple Silicon on macOS 15 or
+newer. The [candidate record](https://github.com/thehumanworks/blush/issues/51)
+tracks the exact revision, hosted results and publication decision.
+The only public prerelease is still rc.1 for Linux.
+
+An agent returning to an interrupted build can [recover jobs by key inside a script](../README.md#resume-a-script-from-request-keys).
 The same [fixture](../tests/recover_names.py) runs on native builds and
 extracted packages. It holds two checks open, loses both replies, recovers
 their IDs and verifies a single handoff across retries.
@@ -18,7 +23,7 @@ run against native and extracted builds. The release exercise uses the
 preview's job and stage numbers to send the compiler diagnostic and
 checks that the delivered bytes match.
 
-On `main`, the owner can [verify a saved invocation](../README.md#verify-a-saved-invocation)
+The owner can [verify a saved invocation](../README.md#verify-a-saved-invocation)
 even after the checkout is gone. The [restart test](../tests/invocation.py)
 distinguishes a Python invocation with assertions from one using `-O`.
 The [upgrade test](../tests/upgrade.py) reads a live request from each
@@ -26,11 +31,9 @@ supported baseline and checks the original fields again after completion.
 
 ### Directory fixes
 
-Use [f3d7271](https://github.com/thehumanworks/blush/commit/f3d7271aa1579ef047a97f153d7a4922d7fccbb6)
-or later. The [install guide](install.md#pin-a-tested-revision) includes the
-exact pin. [Linux and Apple Silicon checks](https://github.com/thehumanworks/blush/actions/runs/52938794727)
-passed on this revision. Two scripts reproduced unintended writes on x86-64 Linux with both
-the public rc.1 tag and the rc.5 source candidate.
+Use the [tested revision](install.md#pin-a-tested-revision). Two scripts
+reproduced unintended writes on x86-64 Linux with both the public rc.1 tag
+and the rc.5 source candidate.
 
 - An empty `cd "$1"` left the script in the previous package. A subsequent
   write succeeded there. [#80](https://github.com/thehumanworks/blush/issues/80)
@@ -41,8 +44,19 @@ the public rc.1 tag and the rc.5 source candidate.
   traversal before opening the file. A subsequent failure can still leave
   redirect effects. Check the files before retrying.
 
-The [directory tests](../tests/directory.py) also cover a renamed checkout,
-redirects, symlink loops, recovery and matching retries after restoration.
+The first fixes at f3d7271 still allowed a new checkout at the same
+path to receive a command meant for the old one. The [directory tests](../tests/directory.py)
+replace a checkout while a worker is queued. That worker must stop with
+`directory_replaced` before either checkout is modified. A retry after
+restoration must return the original failure. The [native race](../tests/pipe_race.c)
+swaps the path after validation. Both stages and both redirects stay in
+the original directory. Absolute operands, symlinks and files within the
+checkout can still change.
+
+If a caller loses its directory, a [fresh shell](../tests/stranded.py) can
+read the original job and its arguments using the same home and identity.
+It must refuse a new launch until the caller selects an absolute directory.
+Keep the home separate from any checkout that might be moved or removed.
 
 ## Source candidate for 0.1.0-rc.5
 
@@ -166,7 +180,7 @@ and a local clean checkout with 56 native tests and 18 integration suites.
 The [published tag](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
 points to `4c7c557`, which adds documentation and passed [the same checks](https://github.com/thehumanworks/blush/actions/runs/52869028598).
 This tag predates the [directory fixes](#directory-fixes). Use the
-[tested development revision](install.md#pin-a-tested-revision) for scripts
+[tested revision](install.md#pin-a-tested-revision) for scripts
 that write files.
 
 A separate temporary Nix profile upgraded from public revision `a43498d`
