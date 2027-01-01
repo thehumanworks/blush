@@ -3,7 +3,8 @@
 Start with a [diagnostic handoff](#start-a-fresh-session) you can run
 from one shell. Then try [a check from an agent tool](../README.md#run-a-check-from-an-agent-tool).
 Some runners stop background work as soon as a command returns. The
-[roadmap](roadmap.md#priorities) links the evidence and release checks.
+[roadmap](../ROADMAP.md#priorities) lists the next proposals and their
+acceptance checks.
 
 ## Which build to use
 
@@ -14,7 +15,9 @@ Some runners stop background work as soon as a command returns. The
   [guide](../README.md)
   and [release record](release.md#source-candidate-for-010-rc7).
   The [live playbooks](../playbooks/) use real agents and are opt-in.
-- **Development** on `main` adds a [scope check](../README.md#check-a-saved-scope-before-acting),
+- **Development** on `main` passed [13 live playbooks with 17 agents](https://github.com/thehumanworks/blush/issues/20#issuecomment-8273133001)
+  at [`1ab40de`](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a).
+  It adds a [scope check](../README.md#check-a-saved-scope-before-acting),
   [command-specific diagnostics](../README.md#correct-a-rejected-command),
   [guest tasks that keep the receipt on the host](cells.md#keep-the-receipt-on-the-host)
   and guidance in `help tools` for [keeping a terminal across calls](../README.md#keep-a-terminal-across-tool-calls).

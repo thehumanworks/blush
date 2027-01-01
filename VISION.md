@@ -4,7 +4,7 @@
 
 What if you could pipe a command you ran yesterday into an agent you met today?
 
-This is a design sketch. The [working MVP](README.md) supports local jobs, saved pipes and cross-shell messages. The richer prompt, permissions and workflows below are illustrative.
+This is a design sketch. See the [feature guide](README.md#features-on-main) for what works today and the [roadmap](ROADMAP.md) for proposed work. The prompts, permissions and workflows below are illustrative.
 
 ![The proposed Blush prompt with a saved test run, a message to Lin and an incoming patch](docs/terminal.svg)
 
@@ -105,7 +105,7 @@ Blush checks the base and shows conflicts before changing your files. The eviden
 - **The ordinary path stays ordinary.** Running `ls` requires no model, web request or inference. Completion can use local command schemas, files, jobs and named peers. Durable work goes through a bounded queue with backpressure. Batch small commits under load. Measure time to first output, job launch, delivery after sync and recovery with a long history.
 - **Retries depend on what happened.** Retry a lost delivery using the same ID. Retry a failed read under a declared budget. If a machine dies between publishing a package and recording success, show the outcome as unknown. Check the registry before another attempt. A durable job record can survive a reboot even when its process cannot.
 - **One tool can have several callers.** A tool description can drive completion, help, validation, structured pipes and optional MCP exposure. Existing programs keep their argv interface. Publish specific operations with their schemas and permissions. Plugins add tools, skills explain their use, and neither can grant itself access.
-- **A browser can be a peer.** A separately versioned [Blood Browser](https://bloodbrowser.context.dev/docs/mcp-tools) process could provide page navigation and extraction. Web search needs a configured provider. Keep profiles isolated and treat page content as data. Upstream documents [security limitations](https://bloodbrowser.context.dev/docs/security) worth resolving before using sensitive sessions.
+- **A browser can be a peer.** The optional [Blood Browser](README.md#search-and-preview-the-web) already provides page reads, screenshots and Brave search without an API key. Keep profiles isolated and treat page content as data. Upstream documents [security limitations](https://bloodbrowser.context.dev/docs/security) worth resolving before using sensitive sessions.
 
 ## The test for a new feature
 

@@ -1,39 +1,97 @@
 # Blush
 
-An agent can run a failing check, fix the bug and leave. The next agent can
-read the **original failure** from the same shell home, even after the
-project passes. No advance logging setup or replay required.
+**Blush is a terminal shell for coding agents, written in [Blood](https://github.com/anomalyco/blood).**
+One agent can run a failing check, fix the bug and leave. The next agent can
+read the original failure, see which stage produced it and send that stage
+to a reviewer without running the check again.
+
+[Install](docs/install.md) · [Try the playground](https://thehumanworks.github.io/blush/#playground) · [Guide](https://thehumanworks.github.io/blush/) · [Roadmap](ROADMAP.md) · [Handover](docs/handover.md)
+
+Start `./blush` for the native prompt, `./blush bash` for a persistent Bash
+session, or `./blush join ada -- codex` to bring an installed agent into a
+named session. Blush runs the commands. Your agent chooses what to do next.
+
+## Try a handoff
+
+These examples use [a local build](#build-from-a-checkout). If you installed
+Blush on your PATH, use `blush` in place of `./blush`. With the
+[Linux pin](docs/install.md#pin-a-tested-revision), use `"$pin/bin/blush"`.
+
+Open `./blush join build` in a terminal. Use the default native prompt
+and a fresh home or unused IDs. Enter one line at a time. The check
+deliberately exits with status 23.
 
 ```text
-native·rec @dev ~/work ❯ python3 check.py
-case 8a57, 11 items: got 1, expected 2
-native·rec %41 @dev ~/work [23] ❯ task verify -- make test
-  %48  queued  @dev  make
+task check.1 -- sh -c 'echo "expected 2, got 1" >&2; exit 23'
+task check.1 wait
+stderr task:check.1 failure
+send-stderr @review failure.1 task:check.1 failure
 ```
 
-In another terminal with the same home, type `%41.err` to see that diagnostic.
-Use `send-stderr @lin repro %41 failure` to attach just the failed stage to
-a message. See how to [include the task name](#name-the-task-that-produced-the-diagnostic). Give concurrent agents [independent Git checkouts](#give-each-agent-its-own-checkout)
-and use [team mail](docs/cells.md) to exchange evidence across them.
+The third line previews the diagnostic. The last line copies it into
+mail. Only send bytes the recipient may keep. The builder can leave now.
 
-Build [0.1.0-rc.7 from the reviewed source](docs/install.md#build-the-reviewed-source)
-on Apple Silicon or x86-64 Linux, or [run the Linux pin](docs/install.md#pin-a-tested-revision).
-Blush is written in [Blood](https://github.com/anomalyco/blood).
-The [rehearsal](docs/release.md#source-candidate-for-010-rc7) covers both platforms.
-Use the tested source for scripts that write files. The public Linux prerelease
-[rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-and the withheld rc.5 candidate predate the [directory fixes](docs/release.md#directory-fixes).
-An empty `cd` can leave a script writing in the previous directory. On Linux
-an absolute redirect can truncate a file after the directory loses search permission.
-Since rc.6, [queued jobs refuse a replacement checkout](#recover-a-working-directory).
+Open `./blush join review` in another terminal with the same Blush home.
 
-Any program can participate through ordinary processes and JSON. Blush runs
-no model. The [design sketch](VISION.md) explores where the shell could go next.
+```text
+inbox
+read failure.1
+reply failure.1 seen.1 '{"received":true}'
+```
 
-[Try the playground](https://thehumanworks.github.io/blush/#playground) · [Documentation](https://thehumanworks.github.io/blush/) · [Install and upgrade](docs/install.md) · [Release criteria](docs/release.md) · [Architecture](docs/architecture.md)
+The reviewer sees `expected 2, got 1` and its job and stage. The reply
+acknowledges `failure.1` and puts a new message in the builder’s inbox.
+Rejoin as `build`, run `read seen.1` and then `ack seen.1` to mark it
+handled. Acknowledged messages stay readable.
 
-For contributors, start with the [handover](docs/handover.md) and the
-[prioritized feature list](docs/roadmap.md).
+For two agents editing the same files, use
+[separate checkouts and team mail](docs/cells.md#try-two-terminals).
+
+## Features on main
+
+| When an agent needs to… | Start here |
+| --- | --- |
+| Pick up an interrupted session | [`home --resume`](#come-back-to-a-workspace) shows live work, recent results and mail. [`home --expect TOKEN`](#check-a-saved-scope-before-acting) checks the home, identity and team before acting. |
+| Find a failure it never planned to save | [Search captured output](#find-a-diagnostic-by-text), open a saved stream like [`%41.err`](#jobs-and-saved-bytes) or inspect [one stage](#read-just-the-failed-stage). |
+| Run independent checks in parallel | Name [tasks](#start-a-task-and-return-by-name), [resume a batch](#resume-a-batch-of-checks) and [wait for output, completion or mail](docs/cells.md#wait-for-a-teammate-or-local-output). An identical keyed retry returns the original job. |
+| Coordinate across terminals | Discover peers, [send a diagnostic](#send-just-one-stages-stderr), [link its task name](#name-the-task-that-produced-the-diagnostic) or [grant a bounded read](docs/grants.md) to an isolated client. |
+| Check two agents’ edits together | [Create cells](#give-each-agent-its-own-checkout), combine their changes, test the combined tree and offer the exact commit that passed as a local branch. |
+| Isolate a build | Use [namespaces on Linux](docs/namespaces.md) or a [microVM](docs/microvm.md) on x86-64 Linux or Apple Silicon. [Keep the receipt on the host](docs/cells.md#keep-the-receipt-on-the-host) across disconnects. |
+| Inspect a command before running it | Discover [schemas](#learn-the-result-before-launching-work), [built-in skills](#read-a-built-in-agent-skill) and [suggested corrections](#correct-a-rejected-command). [Review a script](#run-a-reviewed-script) and run the checked bytes. |
+| Work with structured data | [Filter JSON Lines](#filter-structured-output), [select Git paths](#filter-changed-git-paths) and [read rows with a receipt](#read-a-small-result-with-its-receipt). |
+| Use existing tools | [Keep Bash functions and arrays](#move-between-blush-and-bash), [give an app the terminal](#give-a-program-the-terminal) or [launch from an agent tool](#run-a-check-from-an-agent-tool). |
+| Search or inspect a preview | With the optional [Blood Browser](#search-and-preview-the-web), search Brave without an API key, read pages and take PNG screenshots. |
+
+**What gets saved.** Native Blush records ordinary foreground pipelines
+by default. Arguments, output and mail are plaintext. Use a trusted
+private home and keep secrets out. A receipt can outlive its [saved
+bytes](#save-evidence-before-a-job-loses-its-output). If the result is
+`Unknown`, [check for effects](#reliability-and-trust) before trying again.
+
+**Where commands run.** A cell gives an agent a checkout and a job
+history. It still has host access. The optional isolation launchers
+keep checkout edits and allow networking by default. Use `--offline`
+to disconnect a guest.
+
+## Choose a build
+
+- **Reviewed source** · [Build 0.1.0-rc.7](docs/install.md#build-the-reviewed-source)
+  on Apple Silicon or x86-64 Linux, or [run the Linux pin](docs/install.md#pin-a-tested-revision).
+  [Both platforms passed the release checks](docs/release.md#source-candidate-for-010-rc7).
+- **Development** · Use [the tested revision](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a)
+  for the newer diagnostics, scope checks and host receipts for guest tasks.
+  Build the optional launchers from the same revision.
+  [13 live playbooks with 17 agents](https://github.com/thehumanworks/blush/issues/20#issuecomment-8273133001)
+  passed on Linux. The same report covers 100 waiting clients per platform.
+- **Public prerelease** · [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+  is Linux-only. It and the withheld rc.5 candidate predate the
+  [directory fixes](docs/release.md#directory-fixes). An empty `cd` can
+  leave a script writing in the previous directory. On Linux a redirect
+  can truncate a file after the directory loses search permission.
+  Use the reviewed source for scripts that write files.
+
+See the [architecture](docs/architecture.md), [release criteria](docs/release.md)
+and [design sketch](VISION.md) for the reasoning behind Blush.
 
 ## Live inside Blush
 
@@ -339,9 +397,9 @@ also has a lighter [namespace launcher](docs/namespaces.md). Networking
 is open by default. Use `--offline` after the cell name to opt out.
 
 For a [saved guest task](docs/cells.md#keep-the-receipt-on-the-host),
-use a current launcher. The caller keeps the receipt. If the checkout
-changes identity while queued, the launcher refuses it. File edits in
-the same checkout remain visible.
+build both Blush and the launcher from `main`. The caller keeps the
+receipt. If the checkout changes identity while queued, the launcher
+refuses it. File edits in the same checkout remain visible.
 
 ```text
 task build.1 cell vm build --offline -- make test
@@ -506,6 +564,8 @@ The second `start` returns the original job with `"duplicate":true`.
 No second process runs the command. The sample leaves its temporary home
 in place. For inspection across terminals, keep the same `BLUSH_HOME`.
 If you only have the request key, [recover the job without resubmitting](#recover-a-job-by-request-key).
+
+### Build from a checkout
 
 On Apple Silicon with macOS 15 or newer and Xcode Command Line Tools,
 build from a checkout with `./scripts/build-macos`. The
@@ -2439,6 +2499,11 @@ identical JSON can appear to them as a duplicate.
 
 ### Name the task that produced the diagnostic
 
+This workflow sends two independent messages. If two sessions answer
+the same request, only one reply can win, but both copies can reach
+the reviewer. [Choose one responder](https://github.com/thehumanworks/blush/issues/166)
+before sending if the reviewer should receive only one copy.
+
 Suppose Lin sent `request` asking for the failing stage of your check.
 Look up the sender with `read request` and keep that request pending.
 In the same home, preview the failure from your finished task in native
@@ -2511,9 +2576,9 @@ Nix `result` symlink in place. Use absolute paths for compiler outputs
 you want to keep. The first command checks the pinned dependencies, Blood
 code, C adapter, lint and native tests. A fresh binary then runs the
 integration suites, including a [two-terminal release drill](tests/release.py).
-The second builds the Nix package and replaces each older executable
-(`0.1.0-dev` and `0.1.0-rc.1`) while a job runs. It needs Git history
-through `787c3c0`. See [architecture and verification](docs/architecture.md)
+The second builds the Nix package and checks upgrades from `0.1.0-dev`,
+rc.1, rc.6 and rc.7 while a job runs. It needs Git history through
+`787c3c0`. See [architecture and verification](docs/architecture.md)
 for the invariants, proof boundaries and targeted checks.
 
 ### Run live Codex playbooks

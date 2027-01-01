@@ -1,34 +1,30 @@
-# What to build next
+# Evidence behind the roadmap
 
-Can a second agent recover the original failure after a repair, without
-repeating the work? [Try it locally](handover.md#start-a-fresh-session).
-Blush runs ordinary programs and keeps receipts, bounded output and
-mail. Each agent owns its reasoning, credentials and retry decisions.
+The [Blush roadmap](../ROADMAP.md) lists proposed work in priority order.
+Use [the feature guide](../README.md#features-on-main) for commands on `main`
+and the [handover](handover.md#start-a-fresh-session) for a runnable check.
 
 ## Priorities
 
-1. **Keep the two-platform pin usable.** [rc.7](release.md#source-candidate-for-010-rc7)
-   passed the [release gates](release.md#release-gates) for source builds.
-   The [candidate record](https://github.com/thehumanworks/blush/issues/51)
-   separates that decision from publishing binaries. A public upgrade
-   between two published versions remains open in
-   [#20](https://github.com/thehumanworks/blush/issues/20).
-2. **Keep checking first use.** On [three public C projects](https://github.com/thehumanworks/blush/issues/140#issuecomment-8268354440),
-   six fresh agents recovered the exact compiler error with
-   [one call](../README.md#run-a-check-from-an-agent-tool). Six more
-   reported the missing evidence when the whole tool stopped. Compare
-   that with [the initial failures](https://github.com/thehumanworks/blush/issues/136#issuecomment-8267951281)
-   before changing discovery or the default task behavior. For error
-   messages, [compare first corrections on six rejected commands](https://github.com/thehumanworks/blush/issues/147#issuecomment-8270254017).
-   The [interactive comparison](https://github.com/thehumanworks/blush/issues/151#issuecomment-8270636779)
-   found no reason to change ordinary help or add output to `b parse`.
-   Before adding a readiness signal, [identify a terminal client](https://github.com/thehumanworks/blush/issues/155)
-   that can act on it while draining output.
-3. **Defer script discovery** in
-   [#90](https://github.com/thehumanworks/blush/issues/90). For a
-   known path you can already [review a script and run the checked bytes](../README.md#run-a-reviewed-script).
-   The digest covers the script alone. Finding user and project scripts
-   and resolving name collisions remain open.
+See the [current priorities](../ROADMAP.md#priorities) and
+[release gates](release.md#release-gates). These trials explain earlier
+decisions and give new proposals a baseline.
+
+- On [three public C projects](https://github.com/thehumanworks/blush/issues/140#issuecomment-8268354440),
+  six fresh agents recovered the compiler error with
+  [one call](../README.md#run-a-check-from-an-agent-tool). Six more
+  reported the missing evidence when the whole tool stopped. Compare
+  [the initial failures](https://github.com/thehumanworks/blush/issues/136#issuecomment-8267951281)
+  before changing discovery or default task behavior.
+- For error messages, [compare first corrections on six rejected commands](https://github.com/thehumanworks/blush/issues/147#issuecomment-8270254017).
+  The [interactive comparison](https://github.com/thehumanworks/blush/issues/151#issuecomment-8270636779)
+  found no reason to change ordinary help or add output to `b parse`.
+  Before adding a readiness signal, [identify a terminal client](https://github.com/thehumanworks/blush/issues/155)
+  that can act on it while draining output.
+- A [reviewed script](../README.md#run-a-reviewed-script) can run by path
+  with a checked digest. The digest covers the script alone.
+  [#90](https://github.com/thehumanworks/blush/issues/90) records the open
+  question of discovery and collisions between personal and project scripts.
 
 ## What works on main
 
