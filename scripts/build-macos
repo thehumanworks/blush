@@ -26,7 +26,8 @@ fi
 if [ "$upgrade" = yes ]; then
     rc3=313b5f478d75f7d3e51e551d642260f09cd03775
     rc6=2a3d410564499d4d9d25297fa660f8df5aa5b690
-    for baseline in "$rc3" "$rc6"; do
+    rc7=83bfd06ded6dc1caafbecb0255a3fe54ab71160d
+    for baseline in "$rc3" "$rc6" "$rc7"; do
         git cat-file -e "$baseline^{commit}" || {
             echo "Upgrade check needs the original Blush history through $baseline." >&2
             exit 1
@@ -85,7 +86,8 @@ build_previous() {
     # The macOS 27 SDK declares pipe2. Give the baseline's private
     # implementation a distinct C name on those SDKs too. Change only
     # the scratch copy. Keep its flags, implementation and data format.
-    if grep -Eq 'pipe2[[:space:]]*\(' "$(xcrun --show-sdk-path)/usr/include/sys/unistd.h"; then
+    if grep -q 'static int pipe2(' "$source_dir/native/macos.h" &&
+       grep -Eq 'pipe2[[:space:]]*\(' "$(xcrun --show-sdk-path)/usr/include/sys/unistd.h"; then
         sed -i '' 's/pipe2(/blush_legacy_pipe2(/g' "$source_dir/native/macos.h" \
             "$source_dir/native/pipeline.c"
     fi
@@ -95,7 +97,10 @@ build_previous() {
 if [ "$upgrade" = yes ]; then
     build_previous "$rc3" 0.1.0-rc.3
     build_previous "$rc6" 0.1.0-rc.6
-    python3 tests/upgrade.py "$build_dir/0.1.0-rc.6/blush" "$binary" 0.1.0-rc.6
+    build_previous "$rc7" 0.1.0-rc.7
+    for previous in 0.1.0-rc.6 0.1.0-rc.7; do
+        python3 tests/upgrade.py "$build_dir/$previous/blush" "$binary" "$previous"
+    done
 fi
 
 # Exercise the installed distribution after removing the build toolchain.
@@ -103,7 +108,7 @@ export PATH="$original_path"
 rm -r "$toolchain"
 ./scripts/check-portable "$build_dir/$bundle"
 if [ "$upgrade" = yes ]; then
-    for previous in 0.1.0-rc.3 0.1.0-rc.6; do
+    for previous in 0.1.0-rc.3 0.1.0-rc.6 0.1.0-rc.7; do
         python3 tests/upgrade.py "$build_dir/$previous/blush" "$build_dir/$bundle/blush" "$previous" "$build_dir/$bundle/install"
     done
 fi

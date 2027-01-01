@@ -347,22 +347,28 @@ the prefix with the older build, then submits the script through stdin.
 The older client reads the new pipeline's output. After reinstalling
 the candidate, the same key must recover the completed job.
 
-Both platforms also build the [rc.6 upgrade baseline](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690)
-and repeat the upgrade with the native build and the extracted package.
+Both platforms build [rc.6](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690)
+and [rc.7](https://github.com/thehumanworks/blush/commit/83bfd06ded6dc1caafbecb0255a3fe54ab71160d)
+from source. Repeat each upgrade with the native build and the extracted package.
 Leave a Clang diagnostic pending while the prefix changes. Check the
 failed job's ID, arguments and exact diagnostic bytes after upgrade,
-rollback and reinstallation. Keep the rc.6 shell open across reinstallation
+rollback and reinstallation. Keep the older shell open across reinstallation
 and submit the repaired build through it. Both programs must recover the
 same output on retry, reject conflicting keys and leave one launch per
-build. This checks two source revisions. A rehearsal with two published
-releases remains open.
+build.
+
+Start a keyed task under rc.7 with `--rows`. After each swap, look up
+the task, check the captured rows against the installed shell’s result
+schema and retry with the same key. The receipt must keep the original
+job ID and a file outside the store must record exactly one launch.
+A rehearsal with two published releases remains open.
 
 On Apple Silicon, run `./scripts/build-macos --with-upgrade --check`
 from a trusted clone with history. The Mac CI job uses
 `--with-upgrade --package NEW_DIR` to check the same archive. The build
 also compiles the [rc.3 source](https://github.com/thehumanworks/blush/commit/313b5f478d75f7d3e51e551d642260f09cd03775)
-for this test. On SDKs that declare `pipe2`, the script renames each
-baseline's private implementation in the temporary checkout.
+for this test. On SDKs that declare `pipe2`, the script renames the
+private implementation in the temporary rc.3 and rc.6 checkouts.
 The [upgrade test](../tests/upgrade.py) installs each older binary in a
 temporary prefix, replaces it with the extracted build during a running
 job, rolls back, upgrades again and removes the executable.
@@ -372,10 +378,10 @@ Ordinary source builds require no history.
 
 On Linux, from a Git clone with history, run `nix develop -c ./scripts/check-upgrade`.
 It builds the current Nix package, then builds the development baseline
-at `787c3c0`, the public rc.1 at `4c7c557` and rc.6 at `2a3d410` offline
-with pinned dependencies. In an isolated directory a worker starts under
-the old executable. While it is still running, the fixture replaces the
-executable, retries the request, receives a message and replies. After
+at `787c3c0`, the public rc.1 at `4c7c557`, rc.6 at `2a3d410`
+and rc.7 at `83bfd06` offline with pinned dependencies. In an isolated directory
+a worker starts under the old executable. While it runs, the fixture
+replaces the executable, retries the request, receives a message and replies. After
 a deliberate build failure, both binaries must read the same outcome.
 The new one must filter the old log and uninstall cleanly. A separate
 marker counts launches independently.

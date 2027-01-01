@@ -41,9 +41,30 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
     install(old)
     old_version = call("--version")["version"]
     assert old_version == sys.argv[3]
-    assert "result" not in call("describe", "inspect")
+    previous = call("describe", "inspect")
     link = call("describe", "inspect", binary=new)["result"]
     validate = validator(call(*link["describe"], binary=new))
+    rc7 = old_version == "0.1.0-rc.7"
+    if rc7:
+        # Both builds advertise the schema. Validate the report against
+        # the schema of the reader, allowing later builds to add fields.
+        assert previous["result"] == link
+        validate_old = validator(call(*previous["result"]["describe"]))
+        task = ("--rows", "task", "carry.1", "--wait", "--", sys.executable, "-c",
+                """with open("calls", "a") as log:
+    log.write("+")
+print('{"verified":true}')""")
+        first = validate_old(call(*task))
+        assert not first["duplicate"] and first["out"]["rows"] == [{"verified": True}]
+
+        def recover_task(check):
+            saved = check(call("--rows", "task", "carry.1"))
+            assert saved["id"] == first["id"] and saved["out"] == first["out"]
+            assert check(call(*task)) == dict(saved, duplicate=True)
+            assert (root / "calls").read_bytes() == b"+"
+    else:
+        assert "result" not in previous
+
     legacy = old_version == "0.1.0-dev"
     worker = """
 from pathlib import Path
@@ -118,8 +139,8 @@ print("built")
         body = dict(job=saved, stream="err", note="Review failure")
         handoff = ["--id", "before", "-c", f"%{saved}.err | @reader 'Review failure'"]
 
-    rc6 = old_version == "0.1.0-rc.6"
-    if rc6:
+    compiler_handoff = rc7 or old_version == "0.1.0-rc.6"
+    if compiler_handoff:
         # Leave an actual compiler diagnostic pending through both swaps.
         clang = shutil.which("clang")
         assert clang
@@ -165,7 +186,9 @@ print(Path("main.c").read_text())
         install("--replace", new)
         version = call("--version")["version"]
         assert version != old_version
-        if rc6:
+        if rc7:
+            recover_task(validate)
+        if compiler_handoff:
             check_compiler()
         active = call("inspect", job)
         assert active["phase"] == "Running" and active["failure_stage"] is None
@@ -351,11 +374,13 @@ print(Path("main.c").read_text())
     finished = launch_after_swap(old, "after-rollback", late)
     assert base64.b64decode(call("output", finished["id"])["base64"]) == b"1\n"
     assert call("--version")["version"] == old_version
+    if rc7:
+        recover_task(validate_old)
     assert call("inspect", job)["outcome"]["code"] == 17
     assert call("read", "diagnostic", who="reader")["message"]["body"] == preview
     page = call("output", script_job["id"])
     assert base64.b64decode(page["base64"]) == b"after upgrade\n"
-    if rc6:
+    if compiler_handoff:
         check_compiler()
         source_file.write_text("int main(void) { return 0; }")
         fixed = launch_after_swap(new, "fixed", build + " &")
@@ -370,12 +395,13 @@ print(Path("main.c").read_text())
     else:
         install("--replace", new)
     assert call("--version")["version"] == version
+    if rc7:
+        recover_task(validate)
     assert call("--id", "after-rollback", "-c", late) == dict(finished, duplicate=True)
     assert call("inspect", "--id", "release-test") == result
     assert call(*forward) == dict(id="diagnostic", duplicate=True)
-    # A live pre-upgrade writer knows nothing about mailbox hints.
-    # The reader must recheck after that WAL write without waiting for
-    # its full budget or a second writer to nudge it.
+    # A single write by the old client must wake the new reader, even
+    # for versions that predate mailbox hints.
     with subprocess.Popen([target, "--json", "await", "30000", "mail:legacy-wake"], cwd=root,
                           env=dict(env, BLUSH_AS="reader"), stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as reader:
