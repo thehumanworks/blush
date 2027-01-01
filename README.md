@@ -1291,7 +1291,9 @@ from an older build starts at zero with no events for earlier activity.
 
 [Install Blood Browser](docs/install.md#add-blood-browser) for search,
 page reads and PNGs. `web status` checks the local installation offline.
-No search API key is required. At the native prompt, run one public
+No search API key is required. If you expect a long manual, see how to
+[save it for later questions](#keep-a-long-reference-for-offline-questions).
+At the native prompt, run one public
 query and inspect its saved results without sending it again.
 
 ```text
@@ -1409,6 +1411,59 @@ a copy can see the URL and content.
 - A screenshot is a new 1280×720 PNG. The receipt includes its absolute
   path, size and BLAKE3 digest. Sending the receipt does not copy the image.
   The renderer may differ from a desktop browser, including font coverage.
+
+### Keep a long reference for offline questions
+
+Use [the compact read](#search-and-preview-the-web) for a small record.
+For a long public manual you may need later, launch Blood Browser directly
+as one named task **before your first visit**. A saved excerpt cannot
+recover discarded text. Visiting the URL again can give a different page.
+
+This example uses the [Git reference manual](https://git-scm.com/docs/git-for-each-ref),
+Blood Browser 0.1.14 installed under `$HOME/.local`, and Bash in a joined
+agent's command tool. It disables page scripts and images, restricts
+requests to the chosen origin and blocks private networks. A visit can
+load subresources. The direct command uses the browser's own options
+and exit codes. Keep sensitive URLs out of the command. Blush stores
+the arguments and the larger result in plaintext.
+
+```bash
+url='https://git-scm.com/docs/git-for-each-ref'
+"$BLUSH" --json task manual.1 --wait -- env -i BLOOD_BROWSER_NO_UPDATE_NOTIFIER=1 \
+  "$HOME/.local/bin/blood-browser" markdown --no-images --no-js \
+  --allow-origin https://git-scm.com --block-private-networks \
+  --timeout-ms 10000 --json "$url"
+```
+
+After reconnecting under the same name and home, use `jq` to check
+both the original task and the page. A lookup can succeed for a failed
+task. Blood Browser itself can exit zero on an HTTP 404. Check each
+pipeline's exit status. Here `jq -e` fails if the pipe has no input.
+
+```bash
+"$BLUSH" --json task manual.1 |
+  jq -ace '{phase, reason:.outcome.reason, code:.outcome.code, state:.out.state}'
+"$BLUSH" task manual.1 out | jq -ace '{url, status, title}'
+```
+
+Check for `Done`, `finished`, code `0` and output state `eof`, then
+verify the final URL, HTTP status and title. A large record can exceed
+`--rows` (16 KiB) and a team attachment (12,000 bytes).
+The following offline searches make no browser visits.
+
+```bash
+"$BLUSH" search 'raw:size' task:manual.1:out
+"$BLUSH" task manual.1 out |
+  jq -ace '.content | split("\n") | map(select(contains("raw:size")) | .[:240]) | .[:3]'
+```
+
+The first search locates literal bytes in the saved JSON, including
+metadata and escapes. The second searches decoded Markdown in the
+companion's `content` field and previews the first 240 characters of
+up to three matching lines. A miss says nothing about omitted or
+dynamic content. For missing or partial captures, check
+[what is still retained](#save-evidence-before-a-job-loses-its-output)
+before drawing conclusions. Share only an authorized excerpt.
 
 ## Find a diagnostic by text
 
