@@ -132,6 +132,13 @@ before the agents join. The agents review saved evidence offline. The
 digests cover fresh random page content absent from the marker files.
 This tests recovery and handoff. The addresses are historical.
 
+On a failed exchange, read the errors in order. First check each
+`.page` message against the sender's own captured response, even if
+the two reviewers got different row orders. Then check the receiver's
+`peer.json` against the full pending envelope. A pending letter alone
+doesn't tell you whether the proof was wrong. Leave it pending if you
+can't verify it. Failure summaries omit page and message contents.
+
 Some command tools reap detached descendants at the end of a call.
 Use a [persistent PTY](../README.md#keep-a-terminal-across-tool-calls)
 for the interactive playbooks. Except in service,

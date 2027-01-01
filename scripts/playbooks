@@ -854,6 +854,42 @@ with open("responses", "rb") as incoming:
     return dict(job=number, effects=1, health_bytes=len(served), offset=match["offset"], code=130)
 
 
+def preview_exchange(names, work, proofs):
+    # Both peers can stop on an unverifiable proof. Identify the evidence
+    # first and report pending mail separately. Never print untrusted fields.
+    incorrect, snapshots, pending, saved = [], [], [], {}
+    for sender, reader in (names, names[::-1]):
+        key = sender + ".page"
+        try:
+            letter = call(reader, "read", key)
+        except (RuntimeError, ValueError, RecursionError):
+            incorrect.append(f"{reader} could not read {key} in the team inbox")
+            continue
+        msg = letter["message"]
+        if msg["sender"] != sender or msg["to"] != reader:
+            incorrect.append(f"{key} expected from {sender} to {reader}")
+        body = msg["body"]
+        if not isinstance(body, dict) or body.keys() != proofs[sender].keys():
+            incorrect.append(f"{key} must contain only url and sha256")
+        else:
+            if body["url"] != proofs[sender]["url"]:
+                incorrect.append(f"{key} url differs from the page matching {sender}'s marker")
+            if body["sha256"] != proofs[sender]["sha256"]:
+                incorrect.append(f"{key} sha256 differs from the decoded UTF-8 body without an added newline")
+        try:
+            saved[reader] = bounded(work[reader] / "peer.json", 2048)
+            copy = json.loads(saved[reader], object_pairs_hook=unique_fields)
+        except (OSError, ValueError, RuntimeError, RecursionError):
+            copy = None
+        if copy != dict(letter, pending=True) or copy["pending"] is not True:
+            snapshots.append(f"{reader}/peer.json must be the full pending team read of {key}")
+        if letter["pending"] is not False:
+            pending.append(f"{key} still pending for {reader}")
+    errors = incorrect + snapshots + pending
+    require(not errors, ". ".join(errors))
+    return saved
+
+
 def preview():
     source = root / "site"
     source.mkdir()
@@ -914,16 +950,9 @@ for port in sys.argv[1:]:
         (work[who] / "public").rmdir()
         cursors[who] = call(who, "home", "--cursor", cell=who)
     agents(*[(who, "preview") for who in names], cells=team)
-    for who, peer in (names, names[::-1]):
-        letter = call(peer, "read", who + ".page")
-        msg = letter["message"]
-        require(not letter["pending"] and msg["sender"] == who and msg["to"] == peer
-                and msg["body"] == proofs[who], "wrong preview evidence or acknowledgement")
-        saved = bounded(work[peer] / "peer.json", 2048)
-        pending = json.loads(saved, object_pairs_hook=unique_fields)
-        require(pending == dict(letter, pending=True) and pending["pending"] is True,
-                "missing pending peer proof")
-        same_files(work[peer], {"peer.json": saved, "marker": markers[peer].encode()}, git=True)
+    saved = preview_exchange(names, work, proofs)
+    for who in names:
+        same_files(work[who], {"peer.json": saved[who], "marker": markers[who].encode()}, git=True)
         require(call(who, "home", "--cursor", cell=who) == cursors[who], "unexpected local work")
     require(call("referee", "home", "--cursor")["cursor"] == 4, "unexpected team effects")
     return dict(cells=2, responses=4, proofs=2, acknowledged=2)
