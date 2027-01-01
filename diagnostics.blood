@@ -33,8 +33,17 @@ priv fn cli_problem(move problem: Problem) -> Problem needs { std.sys.Env } {
     if (name == "run" || name == "start") && (args.len() < 3 || args[1] != "--") {
         return launch_syntax(problem.error, args, opts)
     }
+    if name == "task" && opts.ephemeral { return private_task_problem(problem.error, args) }
     if mode { return move problem }
     argument_problem(problem.error, args)
+}
+
+// Only offer a host program when the caller explicitly requested one.
+priv fn private_task_problem(error: str, args: Vec<str>) -> Problem {
+    let hint = if cell_task_at(args) == 0 && task_program(args) != 0 {
+        "Private mode cannot save a task. For a private foreground command use blush --private run -- PROGRAM [ARG...]."
+    } else { guidance("private_job_only") }
+    Problem { error: error.clone(), command: "task", hint }
 }
 
 priv fn launch_syntax(error: str, args: Vec<str>, opts: Options) -> Problem requires args.len() > 0 {
@@ -54,7 +63,7 @@ priv fn launch_syntax(error: str, args: Vec<str>, opts: Options) -> Problem requ
 
 priv fn argument_error(error: str) -> bool {
     match error {
-        "usage" | "team_usage" | "await_usage" | "invalid_json" | "invalid_pointer" | "invalid_stream" |
+        "usage" | "task_usage" | "team_usage" | "await_usage" | "invalid_json" | "invalid_pointer" | "invalid_stream" |
         "invalid_number" | "invalid_stage" | "invalid_variable" | "invalid_scope" => true,
         _ => false,
     }
@@ -85,7 +94,10 @@ priv fn filter_hint(error: str, args: Vec<str>) -> str {
 priv fn usage_hint(spec: CommandSpec, args: Vec<str>) -> str requires args.len() > 0 {
     let name = spec.name
     if name == "records" { return filter_hint("usage", args) }
-    if name == "task" { return guidance("task_usage") }
+    if name == "task" {
+        if cell_task_at(args) != 0 { return "Use $CELL_TASK_FORM. Keep the guest backend and any --offline flag." }
+        return guidance("task_usage")
+    }
     if name == "join" { return "Use join NAME by itself or put -- before the program in join NAME -- PROGRAM [ARG...]." }
     if name == "home" {
         if args.len() > 1 && args[1] == "--expect" { return "home --expect requires one saved scope. Use home --expect TOKEN before the guarded command." }
@@ -202,7 +214,7 @@ priv fn argument_problem(error: str, args: Vec<str>) -> Problem {
     if error == "await_usage" && name != "team" { return move issue }
     for spec in COMMANDS {
         if spec.name != name || spec.kind == "external" { continue }
-        issue.hint = if error == "usage" || error == "team_usage" || error == "await_usage" {
+        issue.hint = if error == "usage" || error == "task_usage" || error == "team_usage" || error == "await_usage" {
             usage_hint(spec, args)
         } else { value_hint(spec, error, args) }
         if !issue.hint.is_empty() { issue.command = spec.name.clone() }
@@ -237,7 +249,7 @@ priv fn placement_hint(name: str, line: CommandLine, stage: u64) -> str {
         "exit" => "Use exit [STATUS] on its own at the prompt. Scripts and -c return the last status.",
         "jobs" => "Run jobs in the foreground. To filter the list use jobs | records each.",
         "wait" => "Use wait JOB for the exit status. To filter saved output, try %41.out | cat or %41.err | tail.",
-        "task" => "task KEY -- PROGRAM already queues work. Wait with task KEY wait. For a pipe, start with task KEY out or task KEY err.",
+        "task" => "A task launch already queues work. Wait with task KEY wait. For a pipe, start with task KEY out or task KEY err.",
         "output" => "Use output JOB out by itself for a window. For the retained stream use %41.out | cat or %41.err | tail.",
         "stderr" => "Use stderr JOB failure for one stage. For a pipe with combined errors, try %41.err | tail.",
         "inspect" => "Use inspect JOB or inspect --id KEY alone. To filter a receipt in Bash use b --json inspect JOB | b records get id.",
@@ -280,9 +292,7 @@ priv fn bridge_problem(error: str, line: CommandLine) -> Problem {
         return Problem { error: error.clone(), hint }
     }
     let name = rest[0]
-    if name == "task" && opts.ephemeral {
-        return Problem { error: error.clone(), command: "task", hint: "Private mode cannot save a task. Use blush --private run -- PROGRAM [ARG...] for a foreground command." }
-    }
+    if name == "task" && opts.ephemeral { return private_task_problem(error, rest) }
     if error == "usage" && (name == "run" || name == "start") { return launch_syntax(error, rest, opts) }
     if error == "native_prefix" && name == "--native" {
         return Problem { error: error.clone(), command: "--native", hint: "Start a native prompt with blush --native alone in a terminal. Omit --json." }
@@ -361,7 +371,7 @@ priv fn syntax_problem(parsed: LineInspection, d: ParseDiagnostic) -> Problem {
         issue.hint = "A jobs pipeline runs in the foreground and accepts only unquoted records filters. Use jobs | records each or jobs --history | records at /jobs | records each."
         return move issue
     }
-    if !argument_error(error) && error != "standalone_builtin" && error != "native_prefix" &&
+    if !argument_error(error) && error != "private_job_only" && error != "standalone_builtin" && error != "native_prefix" &&
         error != "invalid_redirection" && error != "invalid_timeout" { return move issue }
     let line = pipeline_at(parsed, parsed.following.len())
     let stage = rejected_stage(line, d.start)

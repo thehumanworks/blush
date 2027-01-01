@@ -72,6 +72,7 @@ pkgs.runCommand "blush-vm" {
 } ''
   mkdir -p "$out/bin"
   substitute ${./launch.py} "$out/bin/blush-vm" \
+    --replace-fail '@stat@' '${pkgs.coreutils}/bin/stat' \
     --replace-fail '@isolation@' '${../isolation}' \
     --replace-fail '@python@' '${pkgs.python3}/bin/python3' \
     --replace-fail '@qemu@' '${pkgs.qemu_kvm}/bin/qemu-system-x86_64' \

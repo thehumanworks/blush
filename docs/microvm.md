@@ -57,12 +57,13 @@ b cell vm ada -- git status --short
 b cell vm ada --offline -- bash -ec 'make && ./test'
 ```
 
-A durable host job can keep its result through a terminal disconnect.
-Reuse the name after reconnecting. Inspect an unknown or cancelled
-outcome before deciding on a fresh launch.
+To [keep a receipt on the host](cells.md#keep-the-receipt-on-the-host),
+use the current launcher and a fresh task key. After reconnecting to
+the same home and identity, use the last two commands. Inspect an
+unknown or cancelled outcome before deciding on a fresh launch.
 
 ```bash
-b task check.1 -- "$BLUSH" cell vm ada --offline -- make test
+b task check.1 cell vm ada --offline -- make test
 b task check.1 wait
 b task check.1 err
 ```
@@ -120,15 +121,18 @@ from the Blush checkout. It needs Git and Python 3.
 
 ```sh
 python3 vm/check.py "$(command -v blush-vm)"
+python3 isolation/check_tasks.py ./blush "$(command -v blush-vm)"
 ./scripts/bench-cells ./blush --sessions 6 --parallel 2 --backend vm
 ```
 
-The drill boots guests one at a time and checks file and process
+The VM drill boots guests one at a time and checks file and process
 separation, literal argv, Git, a C build, offline execution, persistent
 edits, a fresh home, status and 4 MiB per output stream. It also makes an
 HTTP request to a local fixture through the default network. KVM adds a
 PTY and terminal restoration check. The Apple test kills the host
-launcher and checks that a silent guest's helper exits.
+launcher and checks that a silent guest's helper exits. The task check
+holds the queue, retries from Bash and tests checkout replacement before
+the guest can see any files.
 
 On a Mac Studio running Darwin 27.4 the ARM image occupied about 316 MiB,
 including a 247 MiB tool disk. On one x86-64 Linux development machine

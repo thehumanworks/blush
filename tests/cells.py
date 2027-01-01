@@ -351,5 +351,12 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
     for backend in ("box", "vm"):
         run(binary, "cell", backend, "Lin", "--", "/bin/sh", "-c", "touch ran",
             env=dict(environment, PATH=str(root)), code=127)
+        # Empty PATH and an absolute host executable make an accidental
+        # fallback visible. Recovery must still work without the backend.
+        args = ["task", backend, "--wait", "cell", backend, "Lin", "--offline", "--", "/bin/sh", "-c", "touch ran"]
+        missing = json.loads(run(binary, "--json", *args, env=dict(environment, PATH=str(root)), code=127))
+        assert missing["program"] == "blush-" + backend and missing["outcome"]["reason"] == "launch_error"
+        assert json.loads(run(binary, "--json", "task", backend)) == missing
+        assert json.loads(run(binary, "--json", *args, code=127)) == dict(missing, duplicate=True)
         assert not (work / "ran").exists() and not (root / "ran").exists()
 print("Independent checkouts, interrupted creation, private tasks, scoped handoff and reviewed patches passed.")

@@ -16,7 +16,7 @@ import termios
 APPLE = sys.platform == "darwin"
 BUNDLE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BUNDLE) if APPLE else "@isolation@")
-from checkout import validate
+from checkout import cell_arguments, validate
 
 USAGE = "usage: blush-vm [--offline] /absolute/disposable-project " + (
     "-- command [args...]" if APPLE else "[-- command [args...]]")
@@ -143,6 +143,7 @@ def main(args):
     offline = args[:1] == ["--offline"]
     if offline:
         args = args[1:]
+    args = cell_arguments(args, "/usr/bin/stat" if APPLE else "@stat@")
     if not args or (len(args) != 1 and (len(args) < 3 or args[1] != "--")):
         raise ValueError(USAGE)
     if os.getuid() == 0:

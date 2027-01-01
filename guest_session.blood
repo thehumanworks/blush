@@ -80,19 +80,25 @@ priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
     let n = rest.len()
     let call = CliCall { argv: move argv, verb: name.clone() }
     match name {
-        "run" | "start" | "task" => {
-            let at = if name == "task" { task_program(rest) } else { 2u64 }
-            if at == 0 || n <= at || rest[at - 1] != "--" { fail Problem { error: "usage" } }
-            if name == "task" && variable_word(words[before + 2]) { fail Problem { error: "dynamic_command" } }
-            if variable_word(words[before + at - 1]) || variable_word(words[before + at]) {
+        "task" => {
+            let separator = task_separator_at(rest)
+            for index in 2..n {
+                if index > 2 && index > separator + 1 { break }
+                if task_syntax_word(rest, index) && variable_word(words[before + index]) {
+                    fail Problem { error: "dynamic_command" }
+                }
+            }
+            check_task_mode(rest, opts)?
+            check_task_args(rest)?
+            if task_program(rest) == 0 { fail Problem { error: "task_usage" } }
+        }
+        "run" | "start" => {
+            if n <= 2 || rest[1] != "--" { fail Problem { error: "usage" } }
+            if variable_word(words[before + 1]) || variable_word(words[before + 2]) {
                 fail Problem { error: "dynamic_command" }
             }
-            if name == "task" {
-                if opts.ephemeral { fail Problem { error: "private_job_only" } }
-                let _ = label(rest[1])?
-            }
             if opts.ephemeral && name == "start" { fail Problem { error: "private_background" } }
-            check_program(rest, at)?
+            check_program(rest, 2)?
         }
         "batch" => {
             if opts.ephemeral { fail Problem { error: "private_job_only" } }

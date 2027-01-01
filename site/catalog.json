@@ -33,7 +33,7 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "Fit combines 2 to 128 checkouts from one project and base. Stage additions first. Check with -- runs one host task in a disposable copy of the original fit, ignoring later edits. Use task KEY wait to recover. Offer creates a new local branch in the original checkout if HEAD still names the base.",
+    "input": "For a saved guest job in the live checkout use task KEY [--wait] cell vm|box NAME [--offline] -- PROGRAM [ARG...]. Fit combines 2 to 128 checkouts from one project and base. Stage additions first. Check with -- runs one host task in a disposable copy of the original fit, ignoring later edits. Use task KEY wait to recover. Offer creates a new local branch in the original checkout if HEAD still names the base.",
     "output": "Read b --json cell check NAME KEY after task KEY wait. While queued or running, passed is false. Offer only on passed true. Passing needs exit zero with unchanged HEAD, index and tracked files. Untracked outputs are discarded. Compare observation.commit to the branch tip. Separate checks can have the same input.tree but different commits. See skills blush-cells. Use b --json cell show NAME for input trees. Conflicts name the input and paths. Diff writes a binary Git patch. Enter and guest commands pass through program status.",
     "effects": [
       "read project",
@@ -419,6 +419,7 @@
         "choices": [
           "--",
           "--wait",
+          "cell",
           "wait",
           "out",
           "err",
@@ -436,7 +437,7 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "Literal program arguments after --. The detached command receives EOF.",
+    "input": "Literal program arguments after --. The command receives EOF. With cell, the caller owns one host job running blush-vm (Linux or Apple Silicon) or blush-box (Linux) against the selected writable checkout. Networking is on unless you use --offline. No host fallback.",
     "output": "--wait and wait return the job status. A launch without --wait returns the receipt immediately. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows with task KEY or either waiting form. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "result": {
       "version": 1,
@@ -461,6 +462,7 @@
     "forms": [
       "task KEY --wait -- PROGRAM [ARG...]",
       "task KEY -- PROGRAM [ARG...]",
+      "task KEY [--wait] cell vm|box NAME [--offline] -- PROGRAM [ARG...]",
       "task KEY [wait|out|err|cancel]"
     ]
   },

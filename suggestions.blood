@@ -275,10 +275,18 @@ priv fn git_change_fields(line: CommandLine, stage: u64) -> bool {
 
 // A cell name belongs to the team. A filename in this checkout cannot
 // stand in for one, or for a program argument in the other checkout.
-priv fn suggest_cell(mut result: Suggestions, args: Vec<str>, prefix: str) {
-    let at = result.argument
-    let action = args[1]
+priv fn suggest_cell(mut result: Suggestions, args: Vec<str>, prefix: str, base: u64 = 0) {
+    let at = result.argument - base
+    if at == 1 {
+        result.expected = "backend"
+        for backend in ["vm", "box"] {
+            if backend.starts_with(prefix) { offer(mut result, backend, "choice", "guest backend") }
+        }
+        return
+    }
+    let action = args[base + 1]
     result.expected = "end of command"
+    if base > 0 && action != "box" && action != "vm" { return }
     if at == 2 && action != "list" {
         result.expected = if action == "new" || action == "fit" { "new cell" } else { "cell" }
     } else if action == "fit" && at < FIT_LIMIT + 3 {
@@ -296,13 +304,16 @@ priv fn suggest_cell(mut result: Suggestions, args: Vec<str>, prefix: str) {
         result.expected = "option"
         if "--head".starts_with(prefix) { offer(mut result, "--head", "option", "use committed HEAD") }
     } else if action == "enter" || action == "box" || action == "vm" {
-        if at == 3 || (at == 4 && args[3] == "--offline") {
+        let separator = if at > 3 && args[base + 3] == "--offline" { 4u64 } else { 3u64 }
+        if at == separator {
             result.expected = "option"
             if at == 3 && action != "enter" && "--offline".starts_with(prefix) {
                 offer(mut result, "--offline", "option", "disable guest networking")
             }
             if "--".starts_with(prefix) { offer(mut result, "--", "option", "run a program in the cell") }
-        } else { result.expected = "argument" }
+        } else {
+            result.expected = if at == separator + 1 { "program" } else { "argument" }
+        }
     }
 }
 
@@ -532,8 +543,14 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         if name == "task" && slot.argument > 2 {
             let args = line.stages[slot.stage]
             if task_with_wait(args) && slot.argument == 3 {
-                result.expected = "separator"
+                result.expected = "action"
                 if "--".starts_with(prefix) { offer(mut result, "--", "choice", "start of program") }
+                if "cell".starts_with(prefix) { offer(mut result, "cell", "choice", "run in a guest") }
+                return result
+            }
+            let cell = cell_task_at(args)
+            if cell != 0 {
+                suggest_cell(mut result, args, prefix, cell)
                 return result
             }
             if args[2] != "--" && !task_with_wait(args) {

@@ -3,8 +3,8 @@ namespace blush
 // Validate literal command structure before any branch or earlier script
 // line can run. Looking up keys, opening files and checking out a project
 // still happen only when the command is selected.
-priv fn check_program(args: Vec<str>, start: u64) fails { Problem } {
-    if start >= args.len() || args[start].is_empty() || args.len() - start > MAX_STAGE_WORDS {
+priv fn check_program(args: Vec<str>, start: u64, prefix: u64 = 0) fails { Problem } {
+    if start >= args.len() || args[start].is_empty() || args.len() - start + prefix > MAX_STAGE_WORDS {
         fail Problem { error: "invalid_command" }
     }
     for i in start..args.len() {

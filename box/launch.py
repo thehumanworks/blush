@@ -7,7 +7,7 @@ import re
 import sys
 
 sys.path.insert(0, "@isolation@")
-from checkout import validate
+from checkout import cell_arguments, validate
 
 USAGE = "usage: blush-box [--offline] /absolute/independent-clone -- PROGRAM [ARG...]"
 
@@ -27,6 +27,7 @@ def main(args):
     offline = args[:1] == ["--offline"]
     if offline:
         args = args[1:]
+    args = cell_arguments(args, "@stat@")
     if len(args) < 3 or args[1] != "--":
         raise ValueError(USAGE)
     root = validate(Path(args[0]))

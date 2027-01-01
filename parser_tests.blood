@@ -56,7 +56,7 @@ test "the jobs source consumes no executable stage and accepts only literal reco
 }
 
 test "native task prefixes preserve literal data and cannot create extra branches" {
-    verify.property(seed: 110, trials: 384) { mut t =>
+    verify.property(seed: 110, trials: 768) { mut t =>
         let prefixes = ["", "b ", "blush ", "b --json ", "blush --json "]
         let parts = ["", "雪", " ", "'", "#", "|", ">", "--", "%1.err", "@bob", "&&", "$$1", "\\"]
         let program = ["bash", "b", "task", "blush", "export", "cell", "cat", "records"]
@@ -65,10 +65,17 @@ test "native task prefixes preserve literal data and cannot create extra branche
         for _ in 0..t.pick(12) { word.push(parts[t.pick(parts.len())]) }
         let prefix = prefixes[t.pick(prefixes.len())]
         let scope = arguments(["-c", "", word.clone()])
-        let parsed = inspect_bound("${prefix}task one -- $exe $$1 # $word && touch unexpected", mut scope)
+        let plan = ["", "--wait ", "cell vm lab ", "--wait cell box lab --offline "][t.pick(4)]
+        let parsed = inspect_bound("${prefix}task one ${plan}-- $exe $$1 # $word && touch unexpected", mut scope)
+        let expect: Vec<str> = ["task", "one"]
+        for field in std.text.split(plan, " ") { if !field.is_empty() { expect.push(field.clone()) } }
+        let program = expect.len() + 1
+        expect.push("--")
+        expect.push(exe.clone())
+        expect.push(word.clone())
         parsed.diagnostic is .None && parsed.following.is_empty() && !parsed.line.background &&
             !cli_entry(parsed.line) && !guest_command(parsed.line.stages[0]) &&
-            parsed.line.stages == [["task", "one", "--", exe.clone(), word.clone()]]
+            task_program(parsed.line.stages[0]) == program && parsed.line.stages == [move expect]
     }
 }
 
@@ -197,6 +204,13 @@ test "preflight counts only programs and rejects empty executable names" {
     }
     let words = std.text.repeat("x ", 65_536)
     expect_diagnostic("${words}x", "invalid_command", words.len(), words.len() + 1, false)
+    // A guest launch reserves five words for the backend and cell
+    // identity, plus one for --offline. --wait is never forwarded.
+    for prefix in ["task key cell vm dev -- x ", "b --timeout-ms 1 task key --wait cell box dev --offline -- "] {
+        let full = "$prefix${std.text.repeat("x ", MAX_STAGE_WORDS - 6)}"
+        assert inspect_line(full).diagnostic is .None
+        assert inspect_line("${full}x").diagnostic is .Some(bad) && bad.error == "invalid_command"
+    }
 }
 
 test "job numbers fit in u64 wherever execution decodes them" {

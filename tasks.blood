@@ -83,14 +83,50 @@ priv fn session_keys(session: Session) -> u8
     0
 }
 
-priv const TASK_ACTIONS: Vec<str> = ["--", "--wait", "wait", "out", "err", "cancel"]
+priv const TASK_ACTIONS: Vec<str> = ["--", "--wait", "cell", "wait", "out", "err", "cancel"]
 
 priv fn task_with_wait(args: Vec<str>) -> bool { args.len() >= 3 && args[2] == "--wait" }
 
-priv fn task_program(args: Vec<str>) -> u64 {
-    let at = if task_with_wait(args) { 4u64 } else { 3u64 }
-    if args.len() > at && args[at - 1] == "--" { at } else { 0 }
+priv fn cell_task_at(args: Vec<str>) -> u64 {
+    let at = if task_with_wait(args) { 3u64 } else { 2u64 }
+    if args.len() > at && args[at] == "cell" { at } else { 0 }
 }
+
+// Expected separator even in a partial launch. Never search guest argv for
+// flags. A program can take --wait, --offline and -- as ordinary arguments.
+priv fn task_separator_at(args: Vec<str>) -> u64 {
+    let cell = cell_task_at(args)
+    if cell != 0 {
+        let at = cell + 3
+        return if args.len() > at && args[at] == "--offline" { at + 1 } else { at }
+    }
+    if task_with_wait(args) { return 3 }
+    if args.len() > 2 && args[2] == "--" { 2 } else { 0 }
+}
+
+// An inspection has neither a program nor an error. A malformed launch
+// points at the first bad word, or the end of argv for a missing word.
+@derive(Copy)
+priv struct TaskForm { program: u64 = 0, bad: u64 = 0 }
+
+priv fn task_form(args: Vec<str>) -> TaskForm {
+    if args.len() <= 2 { return TaskForm {} }
+    let at = task_separator_at(args)
+    if at == 0 {
+        if !TASK_ACTIONS.contains(args[2]) { return TaskForm { bad: 2 } }
+        if args.len() > 3 { return TaskForm { bad: 3 } }
+        return TaskForm {}
+    }
+    let cell = cell_task_at(args)
+    if cell != 0 && args.len() > cell + 1 && args[cell + 1] != "vm" && args[cell + 1] != "box" {
+        return TaskForm { bad: cell + 1 }
+    }
+    if args.len() > at && args[at] != "--" { return TaskForm { bad: at } }
+    if args.len() <= at + 1 { return TaskForm { bad: args.len() } }
+    TaskForm { program: at + 1 }
+}
+
+priv fn task_program(args: Vec<str>) -> u64 { task_form(args).program }
 
 priv fn check_task_mode(args: Vec<str>, opts: Options) fails { Problem } {
     if opts.ephemeral { fail Problem { error: "private_job_only" } }
@@ -107,12 +143,15 @@ priv fn check_task_args(args: Vec<str>) fails { Problem } {
     }
     if args.len() < 2 { fail Problem { error: "task_usage" } }
     let _ = label(args[1])?
-    if args.len() == 2 { return }
-    let at = task_program(args)
-    if at != 0 { return check_program(args, at)? }
-    if args.len() != 3 || args[2] == "--" || task_with_wait(args) || !TASK_ACTIONS.contains(args[2]) {
-        fail Problem { error: "task_usage" }
-    }
+    let form = task_form(args)
+    if form.bad != 0 { fail Problem { error: "task_usage" } }
+    let at = form.program
+    if at == 0 { return }
+    let cell = cell_task_at(args)
+    if cell == 0 { return check_program(args, at)? }
+    let _ = cell_name(args[cell + 2])?
+    // Backend, optional --offline, --expect-cell, ID, absolute path, --.
+    check_program(args, at, if at == cell + 5 { 6 } else { 5 })?
 }
 
 priv fn wait_task(mut session: Session, opts: Options, key: str, move job: Job, duplicate: bool)
@@ -126,6 +165,41 @@ priv fn wait_task(mut session: Session, opts: Options, key: str, move job: Job, 
         std.sys.Stdio.write_out_no_sigpipe(job_row(summary(job), use_color(), duplicate))?
     } else { emit_report(session.home, job, duplicate, opts)? }
     waited_status(mut session, opts, job)
+}
+
+// Pin the directory, not its contents. A fast remove and restore can
+// reuse the inode. ctime and mtime also change on ordinary edits.
+priv fn task_directory(path: str) -> str needs { std.sys.Fs, Native } fails { Problem } {
+    let info = std.sys.Fs.stat(path) catch { _ => fail Problem { error: "cell_invalid" } }
+    if info.kind != .Dir { fail Problem { error: "cell_invalid" } }
+    let birth = Native.directory_birth("$path\x00")
+    if birth == 0 { fail Problem { error: "cell_birth_unavailable" } }
+    "${info.dev}.${info.inode}.$birth"
+}
+
+// Keep the binding in the actual argv. Even a previous shell that rewrites
+// the receipt will preserve it. Only the launcher may start the program.
+// Resolve the cell before admission, then verify it again in the launcher.
+priv fn cell_task_stage(args: Vec<str>, at: u64, program: u64) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Env, Native } fails { std.sys.IoError, Problem }
+    requires at > 0 && at + 3 < program && program < args.len() {
+    let tool = match args[at + 1] {
+        "vm" => "blush-vm",
+        "box" => "blush-box",
+        _ => fail Problem { error: "task_usage" },
+    }
+    let name = cell_name(args[at + 2])?
+    let cell = load_cell(team_home()?, name)?
+    let work = task_directory(cell.work)?
+    let git = task_directory("${cell.work}/.git")?
+    let stage: Vec<str> = [tool]
+    if args[at + 3] == "--offline" { stage.push("--offline") }
+    stage.push("--expect-cell")
+    stage.push("v2/$name/${cell.instance}/$work/$git")
+    stage.push(cell.work.clone())
+    stage.push("--")
+    for i in program..args.len() { stage.push(args[i].clone()) }
+    move stage
 }
 
 // Only an explicit separator grants admission. Every other action resolves
@@ -144,6 +218,12 @@ priv fn tasks(mut session: Session, opts: Options, move args: Vec<str>) -> u8
         let mode: LaunchMode = if task_with_wait(args) { .WaitTask } else { .Detached }
         let launch = opts.clone()
         launch.key = args[1].clone()
+        let cell = cell_task_at(args)
+        if cell != 0 {
+            if cell + 3 >= at || at >= args.len() { fail Problem { error: "task_usage" } }
+            let stage = cell_task_stage(args, cell, at)?
+            return launch_job(mut session, launch, [move stage], .None, Redirects {}, mode)?
+        }
         for _ in 0..at { let _ = args.try_remove(0) }
         return launch_job(mut session, launch, [move args], .None, Redirects {}, mode)?
     }

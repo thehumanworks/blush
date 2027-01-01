@@ -18,8 +18,9 @@ blush cell box ada -- git status --short
 blush cell box ada --offline -- bash -ec 'make && ./test'
 ```
 
-In a Blush prompt use `b cell box ada -- PROGRAM ARG...`. The standalone
-launcher accepts `blush-box [--offline] /absolute/independent-clone -- PROGRAM ARG...`.
+In a Blush prompt use `b cell box ada -- PROGRAM ARG...`. To [save a host receipt](cells.md#keep-the-receipt-on-the-host)
+with a current launcher, use `b task tests.1 --wait cell box ada --offline -- make test`.
+The standalone launcher accepts `blush-box [--offline] /absolute/independent-clone -- PROGRAM ARG...`.
 A command is required. Arguments pass through literally, stdin is empty,
 and separate pipes carry stdout and stderr. The program's exit status
 passes through, including 127 for a missing executable and 128 plus the
@@ -72,6 +73,7 @@ permission to read your subprocesses' `/proc/PID/smaps_rollup`.
 
 ```sh
 python3 box/check.py "$box/bin/blush-box"
+python3 isolation/check_tasks.py ./blush "$box/bin/blush-box"
 nix path-info -Sh "$box"
 nix path-info -Sh $(nix-store -qR "$box" | grep -- '-blush-cell-tools$')
 ```

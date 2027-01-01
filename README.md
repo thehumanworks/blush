@@ -338,6 +338,17 @@ Apple Silicon with the optional [VM launcher](docs/microvm.md). Linux
 also has a lighter [namespace launcher](docs/namespaces.md). Networking
 is open by default. Use `--offline` after the cell name to opt out.
 
+For a [saved guest task](docs/cells.md#keep-the-receipt-on-the-host),
+use a current launcher. The caller keeps the receipt. If the checkout
+changes identity while queued, the launcher refuses it. File edits in
+the same checkout remain visible.
+
+```text
+task build.1 cell vm build --offline -- make test
+task build.1 wait
+task build.1 err
+```
+
 ## Start a task and return by name
 
 On `main`, a request key doubles as the permanent name for one piece of

@@ -54,6 +54,33 @@ with tempfile.TemporaryDirectory() as directory:
         assert json.loads(run("script", script.name, code=1))["error"]
         assert not home.exists() and not (root / "ran").exists()
 
+    # The timeout bridge and native commands must agree on syntax even
+    # in a skipped branch. Only the key, cell name and guest args are data.
+    for prefix in ("", "b --json --timeout-ms 500 "):
+        line = prefix + "task $1 --wait cell vm $2 --offline -- echo $3 $4 $5"
+        parsed = json.loads(run("--json", "parse", line, "--wait", "tests", "--", "--offline", values[1]))
+        assert parsed["diagnostic"] is None
+        assert parsed["line"]["stages"][0][-4:] == ["echo", "--", "--offline", values[1]]
+        for tail, value, error in [
+            ("$1 vm tests -- echo", "cell", "dynamic_command"),
+            ("--wait $1 box tests -- echo", "cell", "dynamic_command"),
+            ("cell $1 tests -- echo", "box", "dynamic_command"),
+            ("cell vm tests $1 -- echo", "--offline", "dynamic_command"),
+            ("--wait cell box tests --offline $1 echo", "--", "dynamic_command"),
+            ("cell vm tests -- e$1", "cho", "dynamic_command"),
+            ("--wait cell box tests --offline -- $1", "CANARY", "dynamic_command"),
+            ("cell", "", "task_usage"),
+            ("cell CANARY tests -- echo", "", "task_usage"),
+            ("cell box tests --offline --offline -- echo", "", "task_usage"),
+            ("--wait cell vm tests --", "", "task_usage"),
+            ("cell vm $1 -- echo", "-CANARY", "invalid_cell_name"),
+            ("cell box tests -- ''", "", "invalid_command"),
+        ]:
+            script.write_text(f"touch ran\ntrue || {prefix}task key {tail}\n")
+            problem = json.loads(run("script", script.name, value, code=1))
+            assert problem["error"] == error and "CANARY" not in str(problem), (tail, problem)
+            assert not home.exists() and not (root / "ran").exists()
+
     # A shell-local name shadows an inherited value only in substitutions.
     source = "雪 | touch injected &.c"
     (root / source).write_text("""

@@ -83,6 +83,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("describe", name)["result"]["schema"] == link["schema"]
     assert call("describe", "run")["result"]["with_private"] == "#/$defs/outcome"
     assert call("describe", "task")["result"]["actions"] == dict(out="#/$defs/window", err="#/$defs/window")
+    task = call("describe", "task")
+    assert "cell" in task["arguments"][1]["choices"]
+    assert "task KEY [--wait] cell vm|box NAME [--offline] -- PROGRAM [ARG...]" in task["forms"]
+    assert "--json task KEY --wait cell vm|box NAME [--offline] -- PROGRAM [ARG...]" in tools["forms"]
+    for topic in ("task", "cell", "tools"):
+        assert b"task guest.1 --wait cell vm tests --offline -- make test" in call("help", topic, plain=True)
     assert call("describe", "await")["result"]["schema"] == "#/$defs/wake"
     assert call("describe", "output")["result"]["schema"] == "#/$defs/window"
     assert intro["commands"] == [s["name"] for s in catalog if s["kind"] != "external"]
@@ -178,8 +184,25 @@ with tempfile.TemporaryDirectory() as directory:
     assert values("b --json --rows task test w") == ["wait"]
     for prefix in ("task test ", "b --json --rows task test "):
         assert values(prefix + "--w") == ["--wait"]
-        assert values(prefix + "--wait ") == values(prefix + "--wait -") == ["--"]
+        assert values(prefix + "--wait ") == ["--", "cell"]
+        assert values(prefix + "--wait -") == ["--"]
+        assert values(prefix + "--wait c") == ["cell"]
         assert call("parse", prefix + "--wait -- printf 42")["diagnostic"] is None
+    for prefix in ("task test ", "blush --json task test --wait ", "b --json --rows task test --wait "):
+        assert values(prefix + "ce") == ["cell"]
+        assert values(prefix + "cell ") == ["vm", "box"]
+        for backend in ("vm", "box"):
+            assert values(prefix + "cell " + backend[0]) == [backend]
+            cell = prefix + "cell " + backend + " "
+            assert call("complete", cell)["expected"] == "cell"
+            assert values(cell + "tests --o") == ["--offline"]
+            assert values(cell + "tests --offline ") == ["--"]
+            guest = cell + "tests --offline -- "
+            assert call("complete", guest)["expected"] == "program"
+            assert not values(guest + "git ", local=True)  # Never offer local files in a guest.
+            assert call("parse", guest + "git status")["diagnostic"] is None
+            issue = call("parse", guest, code=1)["diagnostic"]
+            assert issue["error"] == "task_usage" and issue["incomplete"]
     for prefix in ("", "b --json --rows "):
         issue = call("parse", prefix + "task test --wait --", code=1)["diagnostic"]
         assert issue["error"] == "task_usage" and issue["incomplete"]
@@ -187,6 +210,24 @@ with tempfile.TemporaryDirectory() as directory:
     error = call("parse", bad, code=1)["diagnostic"]
     assert bad[error["start"]:error["end"]] == "echo"
     assert call("complete", "--local", bad + " ", code=1)["error"] == "no_completion"
+    # A rejected guest request must never suggest running the program on the host.
+    guest = "task secret.key cell vm secret.cell --offline -- echo secret.arg"
+    for args in (("--private", *guest.split()), ("--private", "-c", guest), ("-c", "b --private " + guest)):
+        issue = call(*args, code=1)
+        assert issue["error"] == "private_job_only" and "secret" not in str(issue)
+        assert "guest" in issue["hint"] and "run --" not in issue["hint"]
+    for rejected in ("b --private " + guest + " | wc", "b --timeout-ms 10 " + guest + " > result"):
+        issue = call("-c", rejected, code=1)
+        assert issue["error"] == "guest_standalone" and "secret" not in str(issue)
+        assert "privacy" in issue["hint"] and "task KEY --" not in issue["hint"]
+    host = call("--private", "task", "test", "--", "echo", code=1)
+    assert "blush --private run -- PROGRAM" in host["hint"]
+    for args in (("task", "secret.key", "cell", "box"),
+                 ("-c", "task test cell secret.backend tests -- echo"),
+                 ("-c", "b --timeout-ms 1000 task test --wait cell vm tests --secret -- echo")):
+        issue = call(*args, code=1)
+        assert issue["error"] == "task_usage" and issue["command"] == "task" and "secret" not in str(issue)
+        assert "cell vm|box NAME [--offline] -- PROGRAM" in issue["hint"] and "KEY -- PROGRAM" not in issue["hint"]
     command = "b --json --rows --timeout-ms 1000 task check --wait -- printf 42"
     assert call("parse", command)["diagnostic"] is None
     assert "--help" in values("b --json ") and "--help" not in values("b --json --rows ")

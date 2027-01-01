@@ -200,20 +200,51 @@ Open networking can reach host services and transmit anything in the
 checkout. Neither backend sets an overall disk quota. A missing or
 unsupported backend fails without running the program on the host.
 
-Keep the agent on the host when it needs its usual login and team
-mail. Send a specific program into the cell. For a durable receipt, run
-this from a host Blush session after installing the optional launcher.
+## Keep the receipt on the host
+
+Leave the agent in its original shell and send the build into the guest.
+With a current launcher on PATH, try these commands in native Blush or
+managed Bash. Use a new key for each new run.
 
 ```bash
-b task isolated.1 -- "$BLUSH" cell box build --offline -- bash -ec 'git status --short; make test'
+b task isolated.1 cell vm build --offline -- make test
 b task isolated.1 wait
 b task isolated.1 err
 ```
 
-Here `isolated.1` belongs to the submitting host home. Closing a guest
-ends guest processes and discards its home. Changes written to the
-checkout remain. Treat guest files, including Git config and hooks, as
-untrusted before using host tools in that directory.
+The first command returns after submission. You can disconnect, rejoin
+the same home and identity and run the last two commands. If the terminal
+tool may kill its processes when it returns, launch and wait in one call
+instead. On Linux this example uses the namespace launcher.
+
+```bash
+b --json task isolated.2 --wait cell box build --offline -- make test
+```
+
+For a joined Bash tool without the `b` function, replace the leading
+`b` with `"$BLUSH"`. Rebuild the optional launcher from this revision
+before using saved guest tasks. Use a trusted PATH. Older launchers
+reject the checkout check. A missing launcher produces a saved launch
+error. Neither case runs the requested program on the host.
+
+The caller owns one job. Its single stage is `blush-vm` or `blush-box`.
+Inspect that stage's stderr with `task KEY err`. Retry the same launch
+with or without `--wait` to get the original job. Changing the backend,
+network choice, cell instance, checkout or arguments conflicts. After
+removing the cell, read the receipt directly with `task KEY`.
+
+The launcher checks the selected checkout again when the queue gives it
+a slot. It needs directory creation times. If those are unavailable,
+use a supported filesystem or run `cell vm` or `cell box` in the
+foreground. A failed recheck exits 125. Inspect the saved error and
+`cell show NAME` before choosing a fresh key. This check assumes trusted
+storage and stable paths during launch. It cannot distinguish every
+restored snapshot or concurrent swap.
+
+Edits made while queued can reach the program. Changes in the checkout
+survive the guest. Its processes and temporary home disappear on exit.
+Review guest files, including Git config and hooks, before using host
+tools in that directory. A guest result cannot authorize `cell offer`.
 
 ## Test a combination before merging
 
@@ -283,7 +314,7 @@ For a guest test of the editable cell, use the [VM launcher](microvm.md).
 This records a task without authorizing a branch.
 
 ```bash
-b task joined.1 -- "$BLUSH" cell vm candidate --offline -- make test
+b task joined.1 cell vm candidate --offline -- make test
 b task joined.1 wait
 b task joined.1 err
 ```

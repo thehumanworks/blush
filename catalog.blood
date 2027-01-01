@@ -78,12 +78,15 @@ priv const MAIL_TOPIC: CommandSpec = CommandSpec {
 }
 
 priv const TASK_CHECK: str = "task build.1 --wait -- make"
+priv const CELL_TASK_FORM: str = "task KEY [--wait] cell vm|box NAME [--offline] -- PROGRAM [ARG...]"
+priv const CELL_TASK_CHECK: str = "task guest.1 --wait cell vm tests --offline -- make test"
 priv const TOOL_CHECK: str = r#""$BLUSH" --json task build.1 --wait -- make"#
 priv const TOOLS_TOPIC: CommandSpec = CommandSpec {
     name: "tools", kind: "topic",
     summary: "Keep a check in one tool call. A tool can stop background tasks at return.",
     input: "In a joined shell tool use the absolute BLUSH executable. At the native prompt use b --json task KEY --wait -- PROGRAM. A task receives EOF. Keep BLUSH_HOME and BLUSH_AS across calls.",
-    forms: ["--json task KEY --wait -- PROGRAM [ARG...]", "--json inspect --id KEY", "task KEY err", "--json invocation --id KEY"],
+    forms: ["--json task KEY --wait -- PROGRAM [ARG...]", "--json task KEY --wait cell vm|box NAME [--offline] -- PROGRAM [ARG...]",
+            "--json inspect --id KEY", "task KEY err", "--json invocation --id KEY"],
     output: "Check phase and outcome in the saved job. A null outcome gives no program status. Inspecting a job can succeed even if the check failed.",
     example: TOOL_CHECK,
 }
@@ -181,7 +184,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
                 "cell check NAME KEY [-- PROGRAM ARG...]", "cell offer NAME KEY BRANCH",
                 "cell enter NAME [-- PROGRAM ARG...]", "cell box NAME [--offline] -- PROGRAM ARG...",
                 "cell vm NAME [--offline] [-- PROGRAM ARG...]"],
-        input: "Fit combines 2 to 128 checkouts from one project and base. Stage additions first. Check with -- runs one host task in a disposable copy of the original fit, ignoring later edits. Use task KEY wait to recover. Offer creates a new local branch in the original checkout if HEAD still names the base.",
+        input: "For a saved guest job in the live checkout use $CELL_TASK_FORM. Fit combines 2 to 128 checkouts from one project and base. Stage additions first. Check with -- runs one host task in a disposable copy of the original fit, ignoring later edits. Use task KEY wait to recover. Offer creates a new local branch in the original checkout if HEAD still names the base.",
         output: "Read b --json cell check NAME KEY after task KEY wait. While queued or running, passed is false. Offer only on passed true. Passing needs exit zero with unchanged HEAD, index and tracked files. Untracked outputs are discarded. Compare observation.commit to the branch tip. Separate checks can have the same input.tree but different commits. See skills blush-cells. Use b --json cell show NAME for input trees. Conflicts name the input and paths. Diff writes a binary Git patch. Enter and guest commands pass through program status.",
         effects: ["read project", "create checkout", "start session", "run program", "submit job", "create local review branch on offer"],
         example: "cell new tests" },
@@ -241,8 +244,8 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "task", result: TASK_RESULT,
         summary: "In a tool use task KEY --wait -- PROGRAM to wait for one result. Use task KEY -- PROGRAM alone to detach. Recover it with task KEY in the same home and identity. A changed launch conflicts. A matching key can return an old result after edits. Measure working files separately if you need to compare them later.",
         arguments: [ArgumentSpec { name: "key" }, ArgumentSpec { name: "action", required: false, choices: TASK_ACTIONS }, EXTRA_ARGS],
-        input: "Literal program arguments after --. The detached command receives EOF.",
-        forms: ["task KEY --wait -- PROGRAM [ARG...]", "task KEY -- PROGRAM [ARG...]", "task KEY [wait|out|err|cancel]"],
+        input: "Literal program arguments after --. The command receives EOF. With cell, the caller owns one host job running blush-vm (Linux or Apple Silicon) or blush-box (Linux) against the selected writable checkout. Networking is on unless you use --offline. No host fallback.",
+        forms: ["task KEY --wait -- PROGRAM [ARG...]", "task KEY -- PROGRAM [ARG...]", CELL_TASK_FORM, "task KEY [wait|out|err|cancel]"],
         output: "--wait and wait return the job status. A launch without --wait returns the receipt immediately. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows with task KEY or either waiting form. $ROW_OUTPUT",
         effects: ["execute program only after --", "save job", "reconcile jobs", "read capture", "cancel job"],
         example: TASK_CHECK },
@@ -468,6 +471,10 @@ returns the original task's result. Direct callers use the absolute BLUSH
 path as argv[0] and pass ["--json","task","build.1","--wait","--","make"].
 A task receives EOF. Arguments and output are saved in plaintext.
 
+For an existing cell named tests, keep the receipt in the caller's home.
+  "$$BLUSH" --json $CELL_TASK_CHECK
+See help task for guest launchers. Omit --offline to allow networking.
+
 After a lost response use the same BLUSH_HOME and BLUSH_AS in a fresh call.
 These examples use joined Bash. At the native prompt replace "$$BLUSH" with b.
   "$$BLUSH" --json inspect --id build.1
@@ -536,6 +543,13 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
     if spec.name == "run" || spec.name == "join" || spec.name == "task" || spec.name == "--id" {
         text.push("\nLaunch and wait in the same call. Pick one form. See help tools.\n")
         text.push(check_examples())
+    }
+    if spec.name == "task" || spec.name == "cell" {
+        text.push("\nFor an existing cell named tests, in native Blush or managed Bash\n")
+        text.push("  b --json $CELL_TASK_CHECK\n")
+        text.push("  b task guest.1 err\n")
+        text.push("The caller keeps one task in the original home. Its stage is blush-vm or blush-box.\n")
+        text.push("The task binds the cell and checkout. Files remain writable. Omit --wait to detach.\n")
     }
     if spec.name == "task" {
         text.push("\nRecover without relaunching. Use task KEY wait, then task KEY out or err.\n")

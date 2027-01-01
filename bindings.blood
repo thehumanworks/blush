@@ -69,6 +69,15 @@ priv fn bind(mut scope: Bindings, args: Vec<str>) fails { Problem } {
     scope.values.insert(args[1].clone(), args[2].clone())
 }
 
+// KEY, NAME and arguments following PROGRAM are the only data slots.
+// The native lexer asks about its next word, the CLI bridge about each
+// already expanded word in a launch, using the same positions.
+priv fn task_syntax_word(args: Vec<str>, index: u64) -> bool {
+    if index <= 2 { return index == 2 }
+    let cell = cell_task_at(args)
+    return index <= task_separator_at(args) + 1 && (cell == 0 || index != cell + 2)
+}
+
 // The shell chooses its grammar from source, never from an argument. External
 // programs retain their own argument semantics (including env, sh and eval).
 priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
@@ -77,8 +86,7 @@ priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
     match args[0] {
         "records" | "home" => args.len() == 1,
         "web" => args.len() == web_action(args),
-        "task" => args.len() == 2 || (args.len() == 3 && args[2] == "--") ||
-            (task_with_wait(args) && args.len() <= 4),
+        "task" => task_syntax_word(args, args.len()),
         "cell" | "team" => args.len() == 1,
         "join" => args.len() == 2 || args.len() == 3,
         "let" => args.len() == 1 || (args.len() == 2 && job_declaration(args)),

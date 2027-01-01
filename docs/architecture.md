@@ -16,7 +16,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Checkouts and independent homes | [cells](../cells.blood), [commands](../cell_commands.blood), [Git](../cell_git.blood), [team](../team.blood) | [parallel edits and receipt provenance](../tests/cells.py), [live playbook](../playbooks/cells.md) |
 | Candidate composition | [cell fit](../cell_fit.blood), [Git operations](../cell_git.blood) | [combined changes](../tests/cell_fit.py), [live task](../playbooks/fit.md) |
 | Check and offer | [snapshot](../cell_snapshot.blood), [worker](../cell_check.blood), [offer](../cell_offer.blood), [Git publication](../cell_publish.blood) | [model](../cell_offer_tests.blood), [real refs](../tests/cell_check.py), [live task](../playbooks/offer.md) |
-| Guest execution | [common preflight](../isolation/checkout.py), [namespaces](../box/launch.py), [VM transport](../vm/launch.py), [Apple boot](../vm/Boot.swift) | [real namespace drill](../box/check.py), [KVM and Apple VM drill](../vm/check.py) |
+| Guest execution | [common preflight](../isolation/checkout.py), [namespaces](../box/launch.py), [VM transport](../vm/launch.py), [Apple boot](../vm/Boot.swift) | [real namespace drill](../box/check.py), [KVM and Apple VM drill](../vm/check.py), [queued guest tasks](../isolation/check_tasks.py) |
 | Peer presence and wakeups | [peers](../peers.blood), [await](../await.blood), [wait set](../job_wait.blood) | [selection property](../job_wait_tests.blood), [process tests](../tests/wait_any.py), [concurrent readers](../scripts/bench-peers) |
 | Job decisions and persistence | [lifecycle](../lifecycle.blood), [jobs](../jobs.blood), [worker](../worker.blood) | [lifecycle model](../lifecycle_tests.blood) |
 | OS execution | [runner](../runner.blood), [Unix adapter](../native/pipeline.c) | [runner tests](../runner_tests.blood), [literal launches and echo](../tests/native_process.py) |
@@ -209,6 +209,22 @@ checkout. [Review](cells.md#review-without-merging) builds a temporary
 index and checks the entire patch against the original commit. This
 guards against partial output and missing objects. It assumes a
 stationary work tree during review.
+
+A [guest task](cells.md#keep-the-receipt-on-the-host) resolves the cell
+in the caller's team at admission. The plan stores the actual launcher
+argv, including network mode, absolute work path and a versioned binding
+to the name, instance and both directories (`work` and `.git`). Each
+directory contributes its device, inode and creation time in nanoseconds.
+Inodes alone can be recycled during a fast remove and restore. The host
+launcher compares the same values and host metadata again at dispatch.
+An older client that rewrites the job preserves the binding in argv.
+
+This assumes trusted launchers and stable host metadata and paths while
+checking and sharing the checkout. Creation times can be coarse or
+restored. The check gives no lock or content guarantee. A direct
+`cell vm` or `cell box` stays a foreground command. Ordinary
+`task KEY -- PROGRAM` always uses the literal program. A Bash wrapper
+that resolves a cell by name at execution can pick up a replacement.
 
 For a team delivery with a literal key, first check the team receipt, then read one
 complete local stage, then publish the copied bytes to the team. Each

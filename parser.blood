@@ -297,6 +297,16 @@ priv fn matching_prefix(choices: Vec<str>, value: str) -> bool {
     false
 }
 
+priv fn task_prefix(args: Vec<str>, index: u64) -> bool {
+    let value = args[index]
+    if index == 2 { return matching_prefix(TASK_ACTIONS, value) }
+    let cell = cell_task_at(args)
+    if cell != 0 && index == cell + 1 { return "vm".starts_with(value) || "box".starts_with(value) }
+    if index != task_separator_at(args) { return false }
+    "--".starts_with(value) || (cell == 0 && "cell".starts_with(value)) ||
+        (cell != 0 && index == cell + 3 && "--offline".starts_with(value))
+}
+
 // Keep the cursor available for the next argument of an unfinished builtin.
 // Walk the static catalog directly, without cloning a descriptor on each key.
 priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: bool, mut refs: Vec<JobReference>) -> Option<ParseDiagnostic> {
@@ -416,12 +426,14 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             }
         }
         if spec.name == "task" && count >= 2 {
-            if task_with_wait(args) && args.len() > 3 && args[3] != "--" {
-                let partial = words[3].end == end && "--".starts_with(args[3])
-                return .Some(ParseDiagnostic { error: "task_usage", start: words[3].start, end: words[3].end, incomplete: partial })
-            }
-            if (task_with_wait(args) && args.len() < 5) || (args[2] == "--" && args.len() == 3) {
+            let bad = task_form(args).bad
+            if bad == args.len() {
                 return .Some(ParseDiagnostic { error: "task_usage", start: end, end, incomplete: true })
+            }
+            if bad != 0 {
+                let word = words[bad]
+                let partial = word.end == end && task_prefix(args, bad)
+                return .Some(ParseDiagnostic { error: "task_usage", start: word.start, end: word.end, incomplete: partial })
             }
         }
         if spec.name == "home" && count > 0 && args.len() < home_arity(args[1]) {

@@ -50,6 +50,7 @@ for (const line of [
   "", failed, "%1.err | @review", "echo 'hello 🌎' | cat", "task verify -- make test",
   "echo \"oops", "wait %", "echo $1", "cd ''", "echo a |", "echo x > ./out",
   "make check && printf ok || echo oops", "echo bad; exit", "b --json tasks",
+  "task test --wait cell vm work --offline -- make test", "task k cell box lab -- echo --wait",
   "home --scope", "home --expect s1.0123456789abcdef0123456789abcdef && ack ticket",
   "exit '0255'", "exit 256", "exit 0 && true",
   "search", "search \"failed\" %1.err", "output %1.err 24 96", "cell offer review build reviewed",
@@ -99,6 +100,7 @@ for (const line of [
   "inspect --id    # private", "printf 雪 | records where status private",
   "send peer msg invalid || records where code 1", "true || b --id inspect run echo",
   '"$BLUSH" --json task private', "task private -- $program",
+  "task k cell vm work --offline", "task k cell nope secret", "task k cell box lab -- $program",
   "home --expect private && ack ticket", "let bad-name private", "exit 256", "task", "jobs | records paths0", "printf 雪 | | tail", "true && # private",
   "printf 雪 | # private", "printf 'private", 'echo "private', "echo 雪 \\", "true && cat &",
 ]) {
