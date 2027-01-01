@@ -49,6 +49,14 @@ Ordinary Bash commands create no automatic Blush jobs.
 [The native prompt keeps recording by default](https://github.com/thehumanworks/blush/issues/110#issuecomment-8262643703)
 so an agent can recover a failure nobody planned to save.
 
+### Shared tools for shell agents
+
+[**#177**](https://github.com/thehumanworks/blush/issues/177) makes
+[configured MCP servers](docs/mcp.md) available as commands inside Blush.
+An agent can list servers offline, discover a tool's input and output schemas
+and call it through the same PATH it uses for ordinary programs. The
+development build supports stdio and Streamable HTTP.
+
 ## Starting point
 
 On [the tested development revision](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a),

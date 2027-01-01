@@ -85,7 +85,7 @@ priv fn structural_position(args: Vec<str>, words: Vec<WordSpan>) -> bool {
     if words[0].quoted { return false }
     match args[0] {
         "records" | "home" => args.len() == 1,
-        "web" => args.len() == web_action(args),
+        "web" | "mcp" => args.len() == filter_action(args),
         "task" => task_syntax_word(args, args.len()),
         "cell" | "team" => args.len() == 1,
         "join" => args.len() == 2 || args.len() == 3,
@@ -136,6 +136,9 @@ priv fn check_terminal_io(line: CommandLine, opts: Options, source_on_stdin: boo
     if !line.words[0][0].quoted && first[0] == "batch" && first.len() > 2 && first[first.len() - 1] == "-" {
         if source_on_stdin { fail Problem { error: "batch_input" } }
         check_source_input()?
+    }
+    if !line.words[0][0].quoted && first[0] == "mcp" && line.files.input.is_empty() && mcp_stdin(first) {
+        if source_on_stdin || std.sys.Stdio.is_tty(0) { fail Problem { error: "mcp_stdin" } }
     }
     // A supervised filter sees a pipe even when the shell echoes its bytes
     // to a terminal. Check the actual destination before any earlier effect.

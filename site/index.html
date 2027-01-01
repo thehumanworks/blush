@@ -664,12 +664,20 @@ task build.1 err</code></pre>
 b --json describe result</code></pre>
       <p>Read <code>err.ref</code> from the failed job’s receipt. If <code>outcome.reason</code> is <code>launch_error</code>, its diagnostic comes from the shell. A program that ran can also exit 127. A null <code>failure_stage</code> means Blush could not attribute a failure to a stage.</p>
       <div id="shapes"></div>
+      <h3 id="mcp">Run MCP tools by name</h3>
+      <p>On a development build after rc.8, give each server a name in <code>~/.config/blush/mcp.json</code>. Start a new Blush session. Agents inherit the commands on PATH. Use <code>blush mcp servers</code> to see names offline. Only tool discovery and calls contact the selected server.</p>
+      <pre><code>blush mcp servers
+notes tools
+notes search --help
+notes search --query release --limit 3</code></pre>
+      <p>Replace <code>notes</code> and <code>search</code> with your own server and tool. Existing programs win a name collision. Use <code>blush mcp call notes search</code> followed by the arguments to select that server explicitly. See the <a href="https://github.com/thehumanworks/blush/blob/main/docs/mcp.md">MCP guide</a> for stdio, Streamable HTTP and a runnable example. Native jobs can store arguments and output in plaintext.</p>
       <h3 id="skills">Load a built-in skill</h3>
       <p>Read the built-in index and request a workflow by name. <code>blush-triage</code> locates the failed stage of a saved pipeline. <code>blush-follow</code> tracks a readiness marker across byte windows. <code>blush-cells</code> walks through an evidence handoff and a combined check in independent checkouts.</p>
       <pre><code>./blush --json skills
 ./blush --json skills blush-triage
 ./blush skills blush-follow
-./blush skills blush-cells</code></pre>
+./blush skills blush-cells
+./blush skills blush-mcp</code></pre>
       <p>The JSON document includes <code>schema_version</code>, <code>version</code>, <code>source</code> and, for a named skill, <code>markdown</code>. Plain named lookup emits a portable <code>SKILL.md</code>. Reading a skill neither installs it nor executes instructions.</p>
     </section>
 

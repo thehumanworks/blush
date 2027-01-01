@@ -7,6 +7,10 @@ Package {
         macos: Link { c_sources: ["native/pipeline.c", "native/entry.m"], libs: ["objc"] }
     }
     toolchain: "0.0.28"
-    deps: [Dep { name: "kv", source: .Blood, caps: [.Fs] }]
+    deps: [
+        Dep { name: "kv", source: .Blood, caps: [.Fs] }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "mcp.client", source: .Blood }
+    ]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

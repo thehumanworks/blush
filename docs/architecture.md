@@ -13,6 +13,7 @@ lets a second shell inspect, read or send a result without launching it again.
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
 | Interpreter selection | [entry](../entry.blood), [CLI](../main.blood), [native guests](../guest_session.blood) | [selection tests](../entry_tests.blood), [Bash comparison](../tests/dispatch.py) |
+| [MCP commands](mcp.md) | [configuration](../mcp_config.blood), [PATH](../mcp_alias.blood), [CLI](../mcp.blood), [protocol](../mcp_client.blood) | [call model](../mcp_client_tests.blood), [agent](../tests/mcp_commands.py), [stdio](../tests/mcp_stdio.py), [HTTP](../tests/mcp_http.py), [optional SDK](../tests/mcp_sdk.py) |
 | Shell sessions and attached agents | [session](../session.blood), [native guests](../guest_session.blood), [preflight](../session_syntax.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
 | Checkouts and independent homes | [cells](../cells.blood), [commands](../cell_commands.blood), [Git](../cell_git.blood), [team](../team.blood) | [parallel edits and receipt provenance](../tests/cells.py), [live playbook](../playbooks/cells.md) |
 | Candidate composition | [cell fit](../cell_fit.blood), [Git operations](../cell_git.blood) | [combined changes](../tests/cell_fit.py), [live task](../playbooks/fit.md) |
@@ -47,7 +48,8 @@ and `blush --native` select a language even with a different preference.
 Direct `-c`, `-lc`, `-l -c`, `-ic` and `-i -c` select the installed Bash before
 native option handling, help rewriting, UTF-8 conversion or store access.
 Bash inherits the original argument bytes, streams, directory and environment
-with the absolute executable path in `BLUSH`. Only the managed prompt gets
+with the absolute executable path in `BLUSH` and any [configured MCP commands](mcp.md).
+Only the managed prompt gets
 the Blush startup file. A missing Bash fails the call. Neither engine
 reinterprets a failed line using the other.
 
@@ -112,8 +114,28 @@ format. This also works through a non-shell agent launching a new Bash for
 each tool call. It reserves the name `b` in those Bash sessions. Profiles
 can override it, and some programs filter functions from the environment.
 The absolute `BLUSH` variable supports a direct argv call in either case.
-Blush leaves `PATH`, `SHELL`, `BASH_ENV` and shell profiles alone.
 Standalone `blush bash -c` and script calls preserve the caller's functions.
+Blush leaves `SHELL` and profile files alone. Without configured MCP servers
+it also leaves `PATH` and `BASH_ENV` alone.
+
+With servers configured, Blush appends a private directory of links to its
+own executable to PATH. A login profile can replace PATH. A small
+`BASH_ENV` file restores that last entry when the user has no hook. The
+executable checks the operating system's invocation path before consuming
+any command flags. It verifies the private directory, link target and key
+for that executable, config path and set of names. To reuse a directory
+in a Linux user namespace with unmapped ancestors, it also compares the
+inherited device and inode. Creating links still requires a verified
+path from the root. A stale alias cannot
+run its arguments as Bash. The [MCP client](../mcp_client.blood) permits
+a single call after complete discovery and an exact tool match. Both
+transports check each outgoing method against the same transition rules.
+
+Each stdio server gets its own process group so a deadline reaches both a
+package launcher and its server. A small [group leader](../native/mcp.h)
+watches the client even if the launcher exits early. It tears
+down that group if a supervisor kills the client before it can close the
+connection. A program that starts another session can escape group cleanup.
 
 Each join holds a [process-owned read lock](https://man7.org/linux/man-pages/man2/fcntl_locking.2.html)
 on an empty file under `peers-v1`. The label is hex encoded for case-folding

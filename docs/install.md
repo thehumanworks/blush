@@ -189,6 +189,11 @@ sends queries to Brave without an API key.
 
 ## Probe a build from an agent
 
+For [MCP commands](mcp.md), use a development build after rc.8. Verify
+`./blush help mcp` and `./blush mcp servers` without connecting to a server.
+Local tools need their configured executable. For HTTP, install `curl` on
+the host PATH and make sure it trusts the endpoint's certificate.
+
 Run these from either extracted directory. They work without an
 interactive terminal and leave the default workspace alone.
 

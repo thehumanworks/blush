@@ -352,6 +352,9 @@ priv fn prefix_hint(name: str, line: CommandLine) -> str {
     if name == "records" {
         return "Drop b --json before records in a native pipeline. records already filters JSON Lines. See help records."
     }
+    if name == "mcp" {
+        return "Drop b --json before mcp in a native pipeline. MCP returns JSON by default. Try mcp servers | records get servers."
+    }
     if name == "web" {
         return "Put --json after web in a native pipeline. For example, web --json read URL | records get title."
     }

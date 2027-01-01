@@ -65,6 +65,7 @@ For two agents editing the same files, use
 | Inspect a command before running it | Discover [schemas](#learn-the-result-before-launching-work), [built-in skills](#read-a-built-in-agent-skill) and [suggested corrections](#correct-a-rejected-command). [Review a script](#run-a-reviewed-script) and run the checked bytes. |
 | Work with structured data | [Filter JSON Lines](#filter-structured-output), [select Git paths](#filter-changed-git-paths) and [read rows with a receipt](#read-a-small-result-with-its-receipt). |
 | Use existing tools | [Keep Bash functions and arrays](#move-between-blush-and-bash), [give an app the terminal](#give-a-program-the-terminal) or [launch from an agent tool](#run-a-check-from-an-agent-tool). |
+| Give every agent the same MCP tools | [Configure a server once](#use-an-mcp-server-as-a-command), inspect its schemas and invoke tools by name from a shell or program. |
 | Search or inspect a preview | With the bundled [Blood Browser](#search-and-preview-the-web), search Brave without an API key, read pages and take PNG screenshots. |
 
 **What gets saved.** Native Blush records ordinary foreground pipelines
@@ -798,6 +799,40 @@ the indicated half-open UTF-8 byte range. Filenames are already quoted for
 Blush. The first Git subcommands are a static example, and undescribed
 programs still work with ordinary argv.
 
+## Use an MCP server as a command
+
+This feature needs a development build after rc.8. Run `blush help mcp`
+to check your build. Give a local program or a remote endpoint a name in
+`~/.config/blush/mcp.json`. Keep this file private and use only servers you
+trust. Replace the example program with your server's executable.
+
+```json
+{
+  "mcpServers": {
+    "notes": {"command": "/opt/notes/serve", "args": ["--stdio"]},
+    "tracker": {"url": "https://tracker.example.org/mcp"}
+  }
+}
+```
+
+Start Blush or launch an agent with `blush join dev -- PROGRAM`. Any program
+that inherits its PATH can now run `notes` or `tracker`. Listing configured
+names works offline. Listing tools or asking for a schema starts or contacts
+only the selected server. For a server that offers `search`, try
+
+```sh
+blush mcp servers
+notes tools
+notes search --help
+notes search --query release --limit 3
+```
+
+Existing commands keep priority. To select the server explicitly from any
+shell, run `blush mcp call notes search '{"query":"release","limit":3}'`.
+Read the complete JSON result even when the tool reports an error. Native
+jobs can save arguments and output in plaintext. See the [MCP guide](docs/mcp.md)
+for HTTP headers, input from a pipe, timeouts and a runnable example.
+
 ## Read a built-in agent skill
 
 On `main`, type `skills` in the prompt or ask the executable for a short
@@ -809,6 +844,7 @@ that document.
 ./blush skills blush-triage
 ./blush --json skills blush-follow
 ./blush skills blush-cells
+./blush skills blush-mcp
 ```
 
 | Skill | When to use it |
@@ -816,6 +852,7 @@ that document.
 | `blush-triage` | Diagnose a saved pipeline failure and hand off a single stage's diagnostic without relaunching the build. |
 | `blush-follow` | Wait for readiness across byte windows, resume after a disconnect and check the final exit status. |
 | `blush-cells` | Work across independent checkouts, verify the origin and bytes of a shared result, and test the combination. |
+| `blush-mcp` | Find a configured server, inspect tool schemas and call a tool once. |
 
 The JSON index contains `skills` with names and descriptions. A named
 lookup returns the full `markdown`. Both include `schema_version`, the

@@ -1,0 +1,91 @@
+namespace blush
+
+test "MCP headers follow literal property paths and omit null or missing leaves" {
+    let schema = mcp.JsonObject.parse(r#"{
+        "type":"object",
+        "properties":{
+            "a.b":{"properties":{
+                "x-mcp-header":{"type":"string","x-mcp-header":"Zone"},
+                "":{"type":"boolean","x-mcp-header":"Empty"}
+            }},
+            "flag":{"type":"boolean","x-mcp-header":"Flag"},
+            "optional":{"type":"string","x-mcp-header":"Absent"}
+        },
+        "examples":[{"x-mcp-header":"data"}]
+    }"#)?
+    assert mcp_headers(schema, .None)?.is_empty()
+    let args = mcp.JsonObject.parse(r#"{"a.b":{"x-mcp-header":"雪","":false},"flag":null}"#)?
+    assert mcp_headers(schema, .Some(args))? == [("Mcp-Param-Zone", "=?base64?6Zuq?="), ("Mcp-Param-Empty", "false")]
+    for raw in [r#"{"a":{"b":{"x-mcp-header":"wrong"}}}"#, r#"{"a.b":null}"#, "{}"] {
+        assert mcp_headers(schema, .Some(mcp.JsonObject.parse(raw)?))?.is_empty()
+    }
+}
+
+test "MCP headers reject malformed or unreachable annotations even without arguments" {
+    let leaf = r#"{"type":"string","x-mcp-header":"Zone"}"#
+    for raw in [
+        leaf.clone(),
+        "{\"properties\":[$leaf]}",
+        "{\"patternProperties\":{\"x\":$leaf}}",
+        "{\"anyOf\":[$leaf]}",
+        "{\"properties\":{\"x\":$leaf,\"y\":{\"properties\":{\"z\":{\"type\":\"integer\",\"x-mcp-header\":\"zOne\"}}}}}",
+        r#"{"properties":{"x":{"x-mcp-header":"NoType"}}}"#,
+        r#"{"properties":{"x":{"type":["string"],"x-mcp-header":"Union"}}}"#,
+        r#"{"properties":{"x":{"type":"number","x-mcp-header":"Number"}}}"#,
+        r#"{"properties":{"x":{"type":"object","x-mcp-header":"Object"}}}"#,
+        r#"{"properties":{"x":{"type":"boolean","x-mcp-header":false}}}"#,
+        r#"{"properties":{"x":{"type":"string","x-mcp-header":""}}}"#,
+        r#"{"properties":{"x":{"type":"string","x-mcp-header":"a b"}}}"#,
+        r#"{"properties":{"x":{"type":"string","x-mcp-header":"a\nb"}}}"#,
+        "{\"properties\":{\"x\":{\"items\":$leaf}}}",
+        "{\"oneOf\":[{\"properties\":{\"x\":$leaf}}]}",
+        "{\"if\":{\"properties\":{\"x\":$leaf}}}",
+        r#"{"$defs":{"t":{"type":"boolean","x-mcp-header":"Hidden"}}}"#
+    ] {
+        let schema = mcp.JsonObject.parse(raw)?
+        assert (try { let _ = mcp_headers(schema, .None)?; false }
+            catch { Problem { error } => error == "mcp_headers_invalid" })
+    }
+}
+
+test "MCP headers reject non-null arguments of the wrong type" {
+    let schema = mcp.JsonObject.parse(r#"{"properties":{
+        "x":{"type":"string","x-mcp-header":"S"},
+        "y":{"type":"boolean","x-mcp-header":"B"}
+    }}"#)?
+    for raw in [r#"{"x":1}"#, r#"{"x":[]}"#, r#"{"y":"false"}"#, r#"{"y":0}"#] {
+        let args = mcp.JsonObject.parse(raw)?
+        assert (try { let _ = mcp_headers(schema, .Some(args))?; false }
+            catch { Problem { error } => error == "mcp_arguments" })
+    }
+    let args = mcp.JsonObject.parse(r#"{"x":"","y":true}"#)?
+    assert mcp_headers(schema, .Some(args))? == [("Mcp-Param-S", ""), ("Mcp-Param-B", "true")]
+}
+
+test "MCP headers use exact safe integers for decimal and exponent spellings" {
+    let schema = mcp.JsonObject.parse(r#"{"properties":{"n":{"type":"integer","x-mcp-header":"N"}}}"#)?
+    for (raw, expected) in [
+        ("42.0", "42"), ("-0", "0"), ("4.20E+01", "42"), ("4200e-2", "42"),
+        ("-0.00000000000000000120e19", "-12"), ("0e999999999999999999999", "0"),
+        ("9007199254740991", "9007199254740991"), ("-90071992547409910e-1", "-9007199254740991")
+    ] {
+        let args = mcp.JsonObject.parse("{\"n\":$raw}")?
+        assert mcp_headers(schema, .Some(args))? == [("Mcp-Param-N", expected.clone())]
+    }
+    for raw in ["9007199254740992", "-9007199254740992", "9007199254740991.1",
+        "1.00000000000000000001", "1e999999999999999999999", "1e-999", "1e16", "false", "\"1\""] {
+        let args = mcp.JsonObject.parse("{\"n\":$raw}")?
+        assert (try { let _ = mcp_headers(schema, .Some(args))?; false }
+            catch { Problem { error } => error == "mcp_arguments" })
+    }
+}
+
+test "MCP headers encode unsafe or sentinel-shaped names and values" {
+    assert mcp_header_value("") == ""
+    assert mcp_header_value("dry run") == "dry run"
+    assert mcp_header_value("Hello, 世界") == "=?base64?SGVsbG8sIOS4lueVjA==?="
+    assert mcp_header_value(" padded ") == "=?base64?IHBhZGRlZCA=?="
+    assert mcp_header_value("line1\nline2") == "=?base64?bGluZTEKbGluZTI=?="
+    assert mcp_header_value("=?base64?literal?=") == "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?="
+    assert mcp_header_value("=?Base64?literal?=") == "=?Base64?literal?="
+}

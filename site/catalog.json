@@ -802,6 +802,66 @@
   },
   {
     "schema_version": 1,
+    "name": "mcp",
+    "kind": "filter",
+    "summary": "List configured MCP servers offline with mcp servers or just mcp. Choose a server, list its tools and check a tool's schema before calling it.",
+    "options": [
+      "--json"
+    ],
+    "arguments": [
+      {
+        "name": "action",
+        "required": false,
+        "choices": [
+          "servers",
+          "tools",
+          "schema",
+          "call"
+        ],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "server",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "tool",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "Omit arguments for {}. Pass one JSON object, use - to read it from a pipe or file, or give property pairs. Pass strings literally and other values as JSON.",
+    "output": "JSON by default. Read servers for names and transports, tools for definitions and inputSchema for arguments. Calls return the full result. Exit 1 for isError, 3 for more input.",
+    "effects": [
+      "read local configuration",
+      "tools, schema and call contact the selected server",
+      "call can change external state",
+      "native jobs save arguments and output in plaintext"
+    ],
+    "example": "mcp servers",
+    "forms": [
+      "mcp [--json] [servers]",
+      "mcp [--json] tools NAME",
+      "mcp [--json] schema NAME TOOL",
+      "mcp [--json] call NAME TOOL [JSON | - | --property VALUE ...]"
+    ]
+  },
+  {
+    "schema_version": 1,
     "name": "web",
     "kind": "filter",
     "summary": "Visit Brave Search, read a page or save a PNG with Blood Browser. No API key. Use web status to check for blood-browser 0.1.14 without a network request.",
@@ -1952,7 +2012,8 @@
         "choices": [
           "blush-triage",
           "blush-follow",
-          "blush-cells"
+          "blush-cells",
+          "blush-mcp"
         ],
         "hints": [],
         "variadic": false

@@ -34,12 +34,12 @@ priv fn native_help(opts: Options, style: HelpStyle) -> str {
   task check wait\tWait by key, even after reconnecting
   home --resume\tFind your tasks, recent results and mail
   home --storage\tCheck expiry. See help home to copy output
+  help mcp\tFind servers and call their tools
   help web\tSearch, read a page or save a PNG
   help mail\tUse inbox, read, reply and send
   b start -- printf 'ready\\n'\tStart a detached job
   b run -- printf 'hello\\n'\tRun with literal arguments
 """, .Native)
-    out.push("\n")
     help_flow(mut out, style, "Bare start and run search PATH. Jobs save arguments and output in plaintext.")
     help_flow(mut out, style, "Use bash for unrecorded Bash commands, b inbox inside Bash and exit to return.")
     help_flow(mut out, style, "Try help commands for names, describe NAME for JSON or b --help for options.")
@@ -71,6 +71,13 @@ priv fn cli_help(style: HelpStyle) -> str {
   blush help commands\t                      short list of native spellings and guides
   codex, vim, less at the native prompt\t     direct terminal, no job. See help interact
   blush join NAME [-- PROGRAM ARG...]\t      enter a named session or launch an agent\n
+""")
+    help_table(mut out, style, "MCP tools", """
+  blush mcp servers\t                        list configured MCP servers offline
+  blush mcp tools NAME\t                     list tools on one server
+  blush mcp schema NAME TOOL\t               check the tool's inputSchema
+  blush mcp call NAME TOOL [JSON]\t          call once. See blush help mcp for examples
+  NAME TOOL --property VALUE\t               inside Blush each server is a CLI on PATH\n
 """)
     help_table(mut out, style, "Cells and teams", """
   blush cell new NAME [--head]\t             start an independent checkout from HEAD
@@ -251,6 +258,7 @@ priv fn command_index(style: HelpStyle) -> str {
   help send-stderr        share one failed stage      skills $TRIAGE
   help await              follow output or mail       skills $FOLLOW
   help cell               work in separate checkouts  skills $CELLS
+  help mcp                call a configured tool      skills $MCP_SKILL
   help refs     help mail     help result     help --id     help tools\n
 """)
     } else {
@@ -261,6 +269,8 @@ priv fn command_index(style: HelpStyle) -> str {
         help_example(mut out, style, "skills $FOLLOW")
         help_row(mut out, style, "help cell\twork in separate checkouts")
         help_example(mut out, style, "skills $CELLS")
+        help_row(mut out, style, "help mcp\tcall a configured tool")
+        help_example(mut out, style, "skills $MCP_SKILL")
         for topic in ["refs", "mail", "result", "--id", "tools"] { help_example(mut out, style, "help $topic") }
     }
     help_guide(mut out, style, "", "\nUse help NAME for syntax or describe NAME for JSON. In Bash use b help NAME.\n")

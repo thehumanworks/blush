@@ -1,0 +1,143 @@
+namespace blush
+
+// The SDK's wire objects preserve unknown fields and numeric lexemes. Reject
+// ambiguous duplicate keys before any decoder can pick a different value.
+priv fn mcp_unique(node: std.json.DocNode) -> bool {
+    if node.is_object() {
+        let keys: std.BTreeSet<str> = std.BTreeSet.new()
+        let fields = node.fields()
+        while fields.next(node) is .Some(field) {
+            if !keys.insert(field.key_str()) || !mcp_unique(field.value) { return false }
+        }
+    } else if node.is_array() {
+        let items = node.elems()
+        while items.next(node) is .Some(value) {
+            if !mcp_unique(value) { return false }
+        }
+    }
+    true
+}
+
+priv fn mcp_json(bytes: [u8]) -> std.json.Doc fails { Problem } {
+    let doc = std.json.Doc.parse_bytes_with(bytes, std.json.ParseOptions { surrogates: .Reject }) catch {
+        _ => fail Problem { error: "mcp_invalid_json" },
+    }
+    if !mcp_unique(doc.root()) { fail Problem { error: "mcp_invalid_json" } }
+    move doc
+}
+
+priv fn mcp_object(text: str) -> mcp.JsonObject fails { Problem } {
+    if text.len() > MCP_ARGUMENT_LIMIT { fail Problem { error: "mcp_arguments" } }
+    let _ = mcp_json(text) catch { _ => fail Problem { error: "mcp_arguments" } }
+    mcp.JsonObject.parse(text) catch { _ => fail Problem { error: "mcp_arguments" } }
+}
+
+priv struct McpRequest {
+    op: str, server: str = "", tool: str = "",
+    input: Option<mcp.JsonObject> = .None,
+    flags: Vec<(str, str)> = [], stdin: bool = false,
+}
+
+// Only the action is syntax. Properties, server names and tools are data.
+// Both native preflight and direct argv enter here, before opening a server.
+priv fn mcp_request(args: Vec<str>) -> McpRequest fails { Problem } {
+    let at = filter_action(args)
+    if args.len() == at { return McpRequest { op: "servers" } }
+    let op = args[at]
+    let required = match op {
+        "servers" => 1u64, "tools" => 2, "schema" | "call" => 3,
+        _ => fail Problem { error: "mcp_usage" },
+    }
+    let start = at + required
+    if args.len() < start || (op != "call" && args.len() != start) {
+        fail Problem { error: "mcp_usage" }
+    }
+    let request = McpRequest { op: op.clone() }
+    if required >= 2 { request.server = args[at + 1].clone() }
+    if required == 3 {
+        request.tool = args[at + 2].clone()
+        if request.tool.is_empty() { fail Problem { error: "mcp_usage" } }
+    }
+    if args.len() == start { return move request }
+    if args.len() == start + 1 {
+        if args[start] == "-" { request.stdin = true }
+        else { request.input = .Some(mcp_object(args[start])?) }
+    } else {
+        let seen: std.BTreeSet<str> = std.BTreeSet.new()
+        let i = start
+        while i < args.len() {
+            let key = args[i]
+            if !key.starts_with("--") || key.len() == 2 || i + 1 == args.len() ||
+               !seen.insert(key[2..].clone()) { fail Problem { error: "mcp_arguments" } }
+            request.flags.push((key[2..].clone(), args[i + 1].clone()))
+            i += 2
+        }
+    }
+    move request
+}
+
+priv fn mcp_stdin(args: Vec<str>) -> bool {
+    let at = filter_action(args)
+    args.len() == at + 4 && args[at] == "call" && args[at + 3] == "-"
+}
+
+priv fn check_mcp(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool, symbolic: bool) -> Option<ParseDiagnostic> {
+    let op = filter_action(args)
+    if op < args.len() {
+        let needed = match args[op] { "tools" => 2u64, "schema" | "call" => 3, _ => 1 }
+        if args.len() < op + needed {
+            let at = if last { end } else { words[words.len() - 1].end }
+            return .Some(ParseDiagnostic { error: "mcp_usage", start: at, end: at, incomplete: last })
+        }
+    }
+    if symbolic {
+        for i in op + 1..words.len() { if variable_word(words[i]) { return .None } }
+    }
+    let _ = mcp_request(args) catch {
+        Problem { error } => {
+            let last_word = words[words.len() - 1]
+            let unknown = op < args.len() && !MCP_ACTIONS.contains(args[op])
+            let word = if unknown { words[op] } else { last_word }
+            let partial = last && word.end == end && (!unknown || matching_prefix(MCP_ACTIONS, args[op]))
+            return .Some(ParseDiagnostic { error, start: word.start, end: word.end, incomplete: partial })
+        },
+    }
+    .None
+}
+
+// A flag is interpreted according to a single explicit property type.
+// Never infer numbers or booleans from the spelling of a string property.
+priv fn mcp_property(kind: str, value: str) -> str fails { Problem } {
+    if kind == "string" { return std.json.encode(value) }
+    let doc = mcp_json(value) catch { _ => fail Problem { error: "mcp_arguments" } }
+    let node = doc.root()
+    let ok = match kind {
+        "array" => node.is_array(), "object" => node.is_object(),
+        "number" => node.is_number(), "boolean" => node.is_bool(),
+        "integer" => node.is_number() && !value.contains(".") && !value.contains("e") && !value.contains("E"),
+        "null" => node.is_null(),
+        _ => false,
+    }
+    if !ok { fail Problem { error: "mcp_arguments" } }
+    value.clone()
+}
+
+priv fn mcp_inputs(request: McpRequest, schema: mcp.JsonObject) -> mcp.JsonObject fails { Problem } {
+    if request.input is .Some(obj) { return obj.clone() }
+    if request.flags.is_empty() { return mcp_object("{}")? }
+    let doc = mcp_json(schema.as_bytes())?
+    let .Some(props) = doc.root().get("properties") else { fail Problem { error: "mcp_arguments" } }
+    let json = "{"
+    for i in 0..request.flags.len() {
+        let (key, value) = request.flags[i]
+        let .Some(prop) = props.get(key) else { fail Problem { error: "mcp_arguments" } }
+        let .Some(t) = prop.get("type") else { fail Problem { error: "mcp_arguments" } }
+        let .Some(kind) = t.as_str() else { fail Problem { error: "mcp_arguments" } }
+        if i > 0 { json.push(",") }
+        json.push(std.json.encode(key))
+        json.push(":")
+        json.push(mcp_property(kind, value)?)
+    }
+    json.push("}")
+    mcp_object(json)?
+}

@@ -1,0 +1,65 @@
+namespace blush
+
+test "MCP HTTP accepts fragmented SSE, ignores priming and withholds incomplete events" {
+    let raw: [u8] = "\u{feff}data: first\r\n\r\n: keepalive\nid: 2\ndata:\n\n\rdata: {\rdata:  \"x\":\"雪\"}\r\rdata: partial\n"
+    for size in 1u64..raw.len() + 1 {
+        let s = McpSse {}
+        let messages: Vec<str> = []
+        let start = 0u64
+        while start < raw.len() {
+            let end = std.num.min(start + size, raw.len())
+            let pos = 0u64
+            while mcp_sse_next(mut s, raw[start..end], mut pos)? is .Some(data) {
+                messages.push(std.text.from_utf8(data)?)
+            }
+            assert pos == end - start
+            start = end
+        }
+        assert messages == ["first", "{\n \"x\":\"雪\"}"]
+    }
+}
+
+test "MCP HTTP parses media parameters and rejects duplicate or unsafe session ids" {
+    let head = McpResponse {}
+    mcp_http_header(mut head, "HTTP/1.1 200 OK")?
+    mcp_http_header(mut head, "Content-TYPE: Text/Event-Stream; charset=utf-8")?
+    assert head.status == 200 && head.media == "text/event-stream"
+    for bad in ["Mcp-Session-Id:", "Mcp-Session-Id: a b", "Mcp-Session-Id: a\x00b", "Mcp-Session-Id: 雪"] {
+        assert (try mcp_http_header(mut head, bad)).is_err()
+    }
+    mcp_http_header(mut head, "Mcp-Session-Id: abc-1")?
+    assert head.session == "abc-1"
+    assert (try mcp_http_header(mut head, "mcp-session-id: xyz")).is_err()
+    assert (try mcp_http_header(mut head, "Content-Type: application/json")).is_err()
+}
+
+test "MCP HTTP only downgrades unrecognized probe rejections" {
+    assert mcp_http_legacy(1, "")?
+    assert mcp_http_legacy(1, "bad request")?
+    assert mcp_http_legacy(1, r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32002,"message":"pre-init"}}"#)?
+    assert mcp_http_legacy(1, r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"no session"}}"#)?
+    let wrong_id = r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"no session"}}"#
+    assert (try mcp_http_legacy(1, wrong_id)).is_err()
+    for code in [-32020i64, -32021, -32022] {
+        assert !mcp_http_legacy(1, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":$code,\"message\":\"no\"}}")?
+    }
+}
+
+test "MCP HTTP quotes curl configuration and sends routing only for modern calls" {
+    let server = McpServer { name: "a", url: "https://example.org/{a,b}", headers: [("X-Key", "a\\\"b")] }
+    let context = mcp.client.SendContext {
+        protocol_version: .Some("2026-07-28"), method: .Some("tools/call"), mcp_name: .Some("echo"),
+        headers: [("Mcp-Param-Empty", "")],
+    }
+    let body = "{\n\"x\":\"雪\"}"
+    let config = mcp_curl_config(server, "", context, body).into_str_lossy()
+    assert config.contains("header = \"X-Key: a\\\\\\\"b\"\n")
+    assert config.contains("header = \"Mcp-Method: tools/call\"\n")
+    assert config.contains("header = \"Mcp-Name: echo\"\n")
+    assert config.contains("header = \"Mcp-Param-Empty;\"\n")
+    assert config.ends_with("data-binary = \"{\\n\\\"x\\\":\\\"雪\\\"}\"\n")
+    context.protocol_version = .Some("2025-11-25")
+    let legacy = mcp_curl_config(server, "a1", context, body).into_str_lossy()
+    assert legacy.contains("Mcp-Session-Id: a1") && legacy.contains("MCP-Protocol-Version: 2025-11-25")
+    assert !legacy.contains("Mcp-Method") && !legacy.contains("Mcp-Param") && !legacy.contains("Mcp-Name")
+}

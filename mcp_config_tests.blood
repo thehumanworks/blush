@@ -1,0 +1,82 @@
+namespace blush
+
+test "MCP config lookup stays outside the current directory and respects opt out" {
+    let defaults = std.sys.EnvMap.from([("HOME", "/home/me"), ("XDG_CONFIG_HOME", "relative")])?
+    provide { std.sys.Env.Fixed(defaults.clone()) } {
+        assert mcp_config_path()? == "/home/me/.config/blush/mcp.json"
+    }
+    let xdg = defaults.set("XDG_CONFIG_HOME", "/custom")?
+    provide { std.sys.Env.Fixed(xdg.clone()) } { assert mcp_config_path()? == "/custom/blush/mcp.json" }
+    provide { std.sys.Env.Fixed(xdg.set("BLUSH_MCP_CONFIG", "")?) } { assert mcp_config_path()?.is_empty() }
+    let explicit = std.sys.EnvMap.from([("BLUSH_MCP_CONFIG", "/chosen/mcp.json")])?
+    provide { std.sys.Env.Fixed(move explicit) } { assert mcp_config_path()? == "/chosen/mcp.json" }
+    let relative = std.sys.EnvMap.from([("BLUSH_MCP_CONFIG", "local.json")])?
+    provide { std.sys.Env.Fixed(move relative) } { assert (try mcp_config_path()) is .Err(_) }
+}
+
+test "MCP config expands references once for the selected server only" {
+    let servers = mcp_parse_config(r#"{"mcpServers":{
+        "My.server-1":{"type":"stdio","command":"server","args":["${A}",""],"env":{"A":"${B}=${HOME}","LANG":"en"}},
+        "web":{"url":"https://example.org","headers":{"Authorization":"Bearer ${TOKEN}"},"timeoutMs":1,"protocol":"legacy"}
+    }}"#)?
+    assert servers.len() == 2
+    let local = servers[0].clone()
+    assert local.timeout == 30_000 && !local.legacy && local.args == [r#"${A}"#, ""]
+    let env = std.sys.EnvMap.from([("B", r#"${HOME}"#), ("HOME", "/home/me"), ("LANG", "fr"), ("PATH", "/bin")])?
+    provide { std.sys.Env.Fixed(move env) } {
+        mcp_resolve(mut local)?
+        assert local.env == [r#"A=${HOME}=/home/me"#, "LANG=en", "PATH=/bin", "HOME=/home/me"]
+        let web = servers[1].clone()
+        assert web.timeout == 1 && web.legacy
+        assert (try mcp_resolve(mut web)) is .Err(Problem { error: "mcp_env_missing", .. })
+    }
+    let valid = std.sys.EnvMap.from([("TOKEN", "abc==")])?
+    provide { std.sys.Env.Fixed(move valid) } {
+        let web = servers[1].clone()
+        mcp_resolve(mut web)?
+        assert web.headers == [("Authorization", "Bearer abc==")] && web.env.is_empty()
+    }
+    for token in ["outside\r\nX: 1", "outside\x7f"] {
+        let secrets = std.sys.EnvMap.from([("TOKEN", token.clone())])?
+        provide { std.sys.Env.Fixed(move secrets) } {
+            let web = servers[1].clone()
+            assert (try mcp_resolve(mut web)) is .Err(_)
+        }
+    }
+}
+
+test "MCP config rejects ambiguous names, malformed transports and invalid values" {
+    for config in [
+        r#"{"mcpServers":[]}"#, r#"{"mcpServers":{},"extra":0}"#,
+        r#"{"mcpServers":{"X":{"command":"one"},"x":{"command":"two"}}}"#,
+        r#"{"mcpServers":{"Bash":{"command":"x"}}}"#, r#"{"mcpServers":{"1bad":{"command":"x"}}}"#,
+    ] { assert (try mcp_parse_config(config)) is .Err(_) }
+    for fields in [
+        r#""command":"""#, r#""command":"x","comm\u0061nd":"y""#, r#""command":"./local""#, r#""command":"x","cwd":"relative""#,
+        r#""command":"x","args":["\u0000"]"#, r#""command":"x","env":{"1bad":"val"}"#,
+        r#""command":"x","env":{"GOOD":"${bad.name}"}"#, r#""command":"x","headers":{}"#,
+        r#""command":"x","timeoutMs":"1""#, r#""command":"x","timeoutMs":0"#, r#""command":"x","timeoutMs":300001"#,
+        r#""command":"x","protocol":"other""#, r#""command":"x","bad":0"#,
+        r#""command":"x","url":"https://example.org""#, r#""url":"http://example.org""#,
+        r#""url":"https://example.org","type":"stdio""#, r#""url":"http://localhost","args":[]"#,
+        r#""url":"http://localhost","headers":{"Host":"evil"}"#,
+        r#""url":"http://localhost","headers":{"McP-Param-X":"override"}"#,
+        r#""url":"http://localhost","headers":{"bad name":"text"}"#,
+        r#""url":"http://localhost","headers":{"X":"text","x":"more"}"#,
+    ] {
+        assert (try mcp_parse_config("{\"mcpServers\":{\"a\":{$fields}}}")) is .Err(_)
+    }
+}
+
+test "MCP config accepts the maximum server count and name length" {
+    let entries: Vec<str> = []
+    let longest = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+    entries.push("\"$longest\":{\"url\":\"http://[::1]:8000\",\"timeoutMs\":300000}")
+    for i in 1..128 { entries.push("\"s$i\":{\"command\":\"server\"}") }
+    let valid = "{\"mcpServers\":{${std.text.join(entries, ",")}}}"
+    assert mcp_parse_config(valid)?.len() == 128
+    assert (try mcp_parse_config(valid.replace(longest, "${longest}x"))) is .Err(_)
+    entries.push("\"more\":{\"command\":\"server\"}")
+    let over = "{\"mcpServers\":{${std.text.join(entries, ",")}}}"
+    assert (try mcp_parse_config(over)) is .Err(_)
+}

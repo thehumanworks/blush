@@ -8,6 +8,10 @@ acceptance checks.
 
 ## Which build to use
 
+- **Development** · [MCP commands](mcp.md) need a build after rc.8.
+  Check `blush help mcp` and `blush mcp servers` before starting an agent.
+  The [interoperability check](mcp.md#try-the-official-python-sdk) includes
+  both transports and needs no external service.
 - **Prerelease** · [rc.8](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)
   targets x86-64 Linux and Apple Silicon. [Download or build the tag](install.md).
   Ordinary `-c` calls now use Bash. Change native lines to `--native -c`

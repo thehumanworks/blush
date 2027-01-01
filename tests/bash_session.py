@@ -375,6 +375,11 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         sh.command("set -u")
         assert b"List up to 16 pending messages" in sh.command("b inbox --he\t")
         assert b'"name":"jobs"' in sh.command("blush --json jobs --he\t")
+        assert b"BLUSH_MCP_CONFIG" in sh.command("b mcp --he\t")
+        for command, index in (("b mcp", 2), ("blush mcp --json", 3)):
+            replies = sh.command(f"COMP_WORDS=({command} ''); COMP_CWORD={index}; "
+                                 '__blush_complete; echo "${COMPREPLY[*]}"')
+            assert b"servers tools schema call" in replies, replies
         for command in ("b records --help", "b help records"):
             assert b"Blush pipeline" in sh.command(command + " wh\t")
         assert b"s1." in sh.command("b home --sc\t")

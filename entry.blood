@@ -75,8 +75,8 @@ priv fn text_entry(args: Vec<str>) -> Entry {
     end_entry(entry)
 }
 
-// Only BLUSH is set. Empty home, identity and startup program keep the
-// caller's environment, Bash profiles and descriptors on the normal exec path.
+// Session setup sets only BLUSH here. Optional MCP aliases were prepared
+// separately. Bash keeps the caller's profiles, streams and command bytes.
 priv fn bash_command() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio, Native }
     fails { std.sys.IoError } {
     // Linux executable paths can also contain arbitrary bytes. Request

@@ -13,7 +13,8 @@ dev=787c3c0f9836b53b17f2bca899749fa9a7b3ec6f
 rc1=4c7c557cc412e5b2410b134519b9e8af2d6c83b8
 rc6=2a3d410564499d4d9d25297fa660f8df5aa5b690
 rc7=83bfd06ded6dc1caafbecb0255a3fe54ab71160d
-for base in "$dev" "$rc1" "$rc6" "$rc7"; do
+rc8=1279a07df57ec9cf9dbc90f7f1068e221443b99d
+for base in "$dev" "$rc1" "$rc6" "$rc7" "$rc8"; do
     git cat-file -e "$base^{commit}" || {
         echo "Upgrade check needs the original Blush history through $base." >&2
         exit 1
@@ -59,6 +60,7 @@ check_upgrade "$dev" 0.1.0-dev
 check_upgrade "$rc1" 0.1.0-rc.1
 check_upgrade "$rc6" 0.1.0-rc.6
 check_upgrade "$rc7" 0.1.0-rc.7
+check_upgrade "$rc8" 0.1.0-rc.8
 if [ -n "$destination" ]; then
     mkdir "$destination"
     cp "$dir/archive/"* "$destination/"

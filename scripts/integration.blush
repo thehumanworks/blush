@@ -7,6 +7,9 @@ python3 tests/terminal.py $shell
 python3 tests/bash_session.py $shell
 python3 tests/bash_bridge.py $shell
 python3 tests/dispatch.py $shell
+python3 tests/mcp_commands.py $shell
+python3 tests/mcp_stdio.py $shell
+python3 tests/mcp_http.py $shell
 python3 tests/cells.py $shell
 python3 tests/cell_fit.py $shell
 python3 tests/cell_check.py $shell

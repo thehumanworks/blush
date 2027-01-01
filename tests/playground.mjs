@@ -57,6 +57,8 @@ for (const line of [
   "exit '0255'", "exit 256", "exit 0 && true",
   "search", "search \"failed\" %1.err", "output %1.err 24 96", "cell offer review build reviewed",
   "web --json read https://example.org", "web shot", "web --json search \"Blood Browser\"",
+  "mcp servers", "mcp tools", "mcp schema notes search", "mcp call notes search --limit 3",
+  "printf '{}' | b mcp call notes search -", "mcp call notes search '[]'",
   "echo 3 & %test", "records match /key bad", "records at /~3", "x".repeat(4096),
 ]) {
   const parsed = JSON.parse(call(line));

@@ -1,0 +1,30 @@
+namespace blush
+
+priv const MCP_ACTIONS: Vec<str> = ["servers", "tools", "schema", "call"]
+priv const MCP_MESSAGE_LIMIT: u64 = 8_388_608
+priv const MCP_ARGUMENT_LIMIT: u64 = 1_048_576
+
+// References to environment variables are expanded only for the one
+// explicitly selected server. Discovery never resolves credentials.
+priv struct McpServer {
+    name: str,
+    command: str = "", args: Vec<str> = [], cwd: str = "",
+    env: Vec<str> = [],
+    url: str = "", headers: Vec<(str, str)> = [],
+    timeout: u64 = 30_000, legacy: bool = false,
+}
+
+priv struct McpExchange {
+    client: mcp.client.Client, request: McpRequest, http: bool,
+    gate: McpGate = .Fresh,
+    cursors: std.BTreeSet<str>, names: std.BTreeSet<str>,
+    pages: u64 = 0, catalog_bytes: u64 = 0,
+    invalid_headers: u64 = 0, invalid_target: bool = false,
+    tools: Vec<str> = [], selected: Option<mcp.client.Tool> = .None,
+    output: str = "", status: u8 = 0,
+    started: u64, timeout: u64,
+    pending: Option<mcp.client.CallId> = .None,
+    expired_probe: Option<mcp.client.CallId> = .None,
+    done: bool = false,
+    call_sent: bool = false,
+}

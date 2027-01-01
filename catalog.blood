@@ -84,10 +84,10 @@ priv const CELL_TASK_CHECK: str = "task guest.1 --wait cell vm tests --offline -
 priv const TOOL_CHECK: str = r#""$BLUSH" --json task build.1 --wait -- make"#
 priv const TOOLS_TOPIC: CommandSpec = CommandSpec {
     name: "tools", kind: "topic",
-    summary: "Keep a check in one tool call. A tool can stop background tasks at return.",
+    summary: "Keep a check in one tool call. A tool can stop background tasks at return. For MCP tools, see help mcp.",
     input: "In a joined shell tool use the absolute BLUSH executable. At the native prompt use b --json task KEY --wait -- PROGRAM. A task receives EOF. Keep BLUSH_HOME and BLUSH_AS across calls.",
     forms: ["--json task KEY --wait -- PROGRAM [ARG...]", "--json task KEY --wait cell vm|box NAME [--offline] -- PROGRAM [ARG...]",
-            "--json inspect --id KEY", "task KEY err", "--json invocation --id KEY"],
+            "--json inspect --id KEY", "task KEY err", "--json invocation --id KEY", "mcp servers"],
     output: "Check phase and outcome in the saved job. A null outcome gives no program status. Inspecting a job can succeed even if the check failed.",
     example: TOOL_CHECK,
 }
@@ -102,7 +102,7 @@ priv struct Overview {
     options: Vec<str> = ["--json", "--rows", "--script-errors", "--id KEY", "--timeout-ms N", "--private"],
     storage: str = "BLUSH_HOME is a private directory shared by trusted participants. Jobs save arguments and output in plaintext. Use --private for unrecorded foreground work.",
     identity: str = "BLUSH_AS selects the local mailbox and request keys. Use inspect --id KEY to find a job without submitting it.",
-    discovery: str = "Use help tools for short-lived calls, help commands for native spellings, help mail to answer messages, skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output and complete LINE for suggestions. Check syntax with blush parse LINE from another shell or b parse LINE at the default native prompt.",
+    discovery: str = "Use help tools for short-lived calls, mcp servers for configured MCP names, help mcp for tool calls, help commands for native spellings, help mail to answer messages, skills for agent workflows, describe NAME for arguments and effects, describe result for JSON schemas, describe refs for saved output and complete LINE for suggestions. Check syntax with blush parse LINE from another shell or b parse LINE at the default native prompt.",
     commands: Vec<str> = [],
 }
 
@@ -254,6 +254,16 @@ priv const COMMANDS: Vec<CommandSpec> = [
                     ArgumentSpec { name: "offset" }, ArgumentSpec { name: "length" }, ArgumentSpec { name: "ttl_ms" }],
         input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
         effects: ["reconcile jobs", "read capture", "serve selected bytes", "audit on stderr"], example: "blush grant %41 err 0 128 60000" },
+    CommandSpec { name: "mcp", kind: "filter", options: ["--json"],
+        summary: "List configured MCP servers offline with mcp servers or just mcp. Choose a server, list its tools and check a tool's schema before calling it.",
+        arguments: [ArgumentSpec { name: "action", choices: MCP_ACTIONS, required: false },
+                    ArgumentSpec { name: "server", required: false }, ArgumentSpec { name: "tool", required: false }, EXTRA_ARGS],
+        forms: ["mcp [--json] [servers]", "mcp [--json] tools NAME", "mcp [--json] schema NAME TOOL",
+                "mcp [--json] call NAME TOOL [JSON | - | --property VALUE ...]"],
+        input: "Omit arguments for {}. Pass one JSON object, use - to read it from a pipe or file, or give property pairs. Pass strings literally and other values as JSON.",
+        output: "JSON by default. Read servers for names and transports, tools for definitions and inputSchema for arguments. Calls return the full result. Exit 1 for isError, 3 for more input.",
+        effects: ["read local configuration", "tools, schema and call contact the selected server", "call can change external state", "native jobs save arguments and output in plaintext"],
+        example: "mcp servers" },
     CommandSpec { name: "web", kind: "filter", options: ["--json"],
         summary: "Visit Brave Search, read a page or save a PNG with Blood Browser. No API key. Use web status to check for blood-browser 0.1.14 without a network request.",
         arguments: [ArgumentSpec { name: "action", choices: WEB_ACTIONS }, EXTRA_ARGS],
@@ -348,7 +358,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         arguments: [MESSAGE_ARG], output: "Acknowledgement and read command. With --json or a pipe, id and duplicate. A repeated acknowledgement returns duplicate=true.", effects: ["acknowledge mail"], example: "ack review" },
 
     CommandSpec { name: "skills", summary: "List built-in agent workflows or read one as SKILL.md. Reading instructions does not execute them.",
-        arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW, CELLS] }],
+        arguments: [ArgumentSpec { name: "skill", required: false, choices: [TRIAGE, FOLLOW, CELLS, MCP_SKILL] }],
         output: "names and descriptions, or a portable skill document. With --json the document is in markdown.", example: "skills blush-triage" },
     CommandSpec { name: "help", summary: "Use help commands for a short list. Try help mail for messages, help refs for saved streams and help result to read a receipt. Only records accepts an operation.",
         arguments: [NAME_ARG, OPERATION_ARG], output: "help text or JSON descriptions", example: "help records where" },
@@ -377,8 +387,12 @@ priv fn is_builtin(name: str) -> bool {
     false
 }
 
+priv fn filter_action(args: Vec<str>) -> u64 {
+    if args.len() > 1 && args[1] == "--json" { 2 } else { 1 }
+}
+
 // These native pipeline stages re-enter this executable with literal argv.
-priv fn local_stage(name: str) -> bool { name == "records" || name == "web" }
+priv fn local_stage(name: str) -> bool { name == "records" || name == "web" || name == "mcp" }
 
 // Opt in only where a single --help cannot already be an operand. An ID,
 // directory, query, script or program named --help must still work. Bare
@@ -387,7 +401,7 @@ priv fn local_stage(name: str) -> bool { name == "records" || name == "web" }
 priv fn help_flag(name: str, cli: bool) -> bool {
     match name {
         "--native" | "run" | "start" | "scripts" | "grant" => cli,
-        "cell" | "team" | "await" | "peers" | "batch" | "web" | "records" |
+        "cell" | "team" | "await" | "peers" | "batch" | "mcp" | "web" | "records" |
         "fg" | "let" | "home" | "jobs" | "inspect" | "invocation" | "wait" |
         "cancel" | "stderr" | "output" | "inbox" | "send" | "send-stderr" |
         "reply" | "skills" | "help" | "describe" | "exit" => true,

@@ -1,0 +1,172 @@
+namespace blush
+
+// Only search absolute directories on the resolved PATH. The caller's
+// environment may still contain the aliases installed by this Blush session.
+priv fn mcp_which(program: str, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if program.starts_with("/") { return std.sys.which(program, .BinaryOnly) }
+    if program.contains("/") { return .None }
+    for dir in std.path.split_paths(path) {
+        if !dir.starts_with("/") { continue }
+        if std.sys.which(std.path.join(dir, program), .BinaryOnly) is .Some(found) {
+            return .Some(move found)
+        }
+    }
+    .None
+}
+
+priv fn mcp_stdio_leader(args: Vec<str>) -> u8 needs { Native } {
+    let parent = std.text.parse_u64(args[1]) ?? 0
+    let words = std.bytes.Bytes.new()
+    for i in 2..args.len() {
+        words.push_str(args[i])
+        words.push_byte(0)
+    }
+    if Native.mcp_stdio_leader(parent, words.view_of(), args.len() - 2) == 0 { 0 } else { 1 }
+}
+
+priv fn mcp_stdio_command(server: McpServer) -> std.sys.Command
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem } {
+    // An env override sets the server's PATH after selecting its executable.
+    let path = mcp_host_path(std.sys.Env.var("PATH") ?? "/usr/bin:/bin")
+    let .Some(program) = mcp_which(server.command, path) else { fail Problem { error: "mcp_spawn" } }
+    // An agent or a supervisor can kill the client without letting it run
+    // cleanup. Watch that client from inside the dedicated server group.
+    let parent = std.sys.Process.pid()
+    let leader = std.sys.Process.self_path() catch { _ => fail Problem { error: "mcp_spawn" } }
+    let cmd = std.sys.command(leader)
+    cmd.args = ["__mcp_stdio", "$parent", move program]
+    for arg in server.args { cmd.args.push(arg.clone()) }
+    cmd.cwd = server.cwd.clone()
+    cmd.env = .Some(server.env.clone())
+    cmd
+}
+
+// A read appends to chunk, including during backpressure on the other pipe.
+// EOF before a newline-terminated reply never settles a request.
+priv fn mcp_stdio_read(mut child: std.sys.IoChild, mut chunk: std.bytes.Bytes, ms: u64)
+    fails { Problem } {
+    let count = child.read_stdout_within(mut chunk, ms * 1_000_000) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return,
+        _ => fail Problem { error: "mcp_transport" },
+    }
+    if count == 0 { fail Problem { error: "mcp_transport" } }
+}
+
+priv fn mcp_stdio_write(mut child: std.sys.IoChild, mut chunk: std.bytes.Bytes,
+                        state: McpExchange, bytes: [u8])
+    needs { std.sys.Clock, Native } fails { Problem } {
+    let pos: u64 = 0
+    while pos < bytes.len() {
+        let _ = mcp_left(state)?
+        let written = child.write_some(bytes[pos..]) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                mcp_stdio_read(mut child, mut chunk, 1)?
+                if chunk.len() > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+                continue
+            }
+            _ => fail Problem { error: "mcp_transport" },
+        }
+        pos += written
+    }
+}
+
+priv fn mcp_stdio_pump(mut child: std.sys.IoChild, mut state: McpExchange)
+    needs { std.sys.Clock, std.sys.Process, Native } fails { Problem } {
+    let framer = mcp.LineFramer.new(MCP_MESSAGE_LIMIT) catch {
+        _ => fail Problem { error: "mcp_protocol" },
+    }
+    let chunk = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let partial = false
+    // Allow a cold SDK process to load before trying a legacy handshake.
+    // Keep the final third of a short deadline for a silent legacy server.
+    let probe_ms = std.num.min(5000u64, (2 * state.timeout + 2) / 3)
+    while !state.done {
+        chunk.clear()
+        for frame in move state.client.take_outbound() {
+            let _ = mcp_left(state)?
+            if frame.bytes.len() > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+            if std.bytes.find_any2(frame.bytes, '\r', '\n').is_some() {
+                fail Problem { error: "mcp_protocol" }
+            }
+            mcp_sent(mut state, frame)?
+            frame.bytes.push('\n')
+            mcp_stdio_write(mut child, mut chunk, state, frame.bytes) catch {
+                err => {
+                    // A cancellation must never be appended to a partial frame.
+                    child.close_stdin()
+                    fail err
+                }
+            }
+        }
+        if chunk.is_empty() {
+            let ms = std.num.min(50u64, mcp_left(state)?)
+            if !partial && state.client.phase() is .Probing {
+                ms = std.num.min(ms, wait_remaining(state.started, probe_ms))
+                if ms == 0 {
+                    state.expired_probe = state.pending
+                    mcp_fallback(mut state)?
+                    continue
+                }
+            }
+            mcp_stdio_read(mut child, mut chunk, ms)?
+            if chunk.is_empty() { continue }
+        }
+        partial = chunk.byte(chunk.len() - 1) != '\n'
+        let pos: u64 = 0
+        while pos < chunk.len() && !state.done {
+            let _ = mcp_left(state)?
+            match framer.feed(chunk.view_of()[pos..], mut line) {
+                .NeedMore => {
+                    if framer.is_discarding() { fail Problem { error: "mcp_too_large" } }
+                    break
+                }
+                .TooLong => fail Problem { error: "mcp_too_large" },
+                .Line { consumed } => {
+                    if std.bytes.find_byte_opt(line.view_of(), '\r').is_some() {
+                        fail Problem { error: "mcp_protocol" }
+                    }
+                    let _ = mcp_feed(mut state, line.view_of())?
+                    let _ = mcp_left(state)?
+                    pos += consumed
+                }
+            }
+        }
+    }
+}
+
+priv fn mcp_stdio_cancel(mut child: std.sys.IoChild, mut state: McpExchange) {
+    let .Some(id) = state.pending else { return }
+    if !state.client.cancel(id) { return }
+    for frame in move state.client.take_outbound() {
+        if frame.context.method != .Some("notifications/cancelled") { continue }
+        mcp_sent(mut state, frame) catch { Problem { .. } => return }
+        frame.bytes.push('\n')
+        let _ = child.write_some(frame.bytes) catch { std.sys.IoError { .. } => return }
+    }
+}
+
+priv fn mcp_stdio(server: McpServer, mut state: McpExchange)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, Native } fails { Problem } {
+    let cmd = mcp_stdio_command(server)?
+    let opts = std.sys.SpawnOptions.piped()
+    // A wrapper (e.g. a package runner) may start the actual server as a
+    // child. Keep the entire server group separate for local deadlines.
+    opts.own_group = true
+    opts.stderr = .Null
+    let _ = mcp_left(state)?
+    let child = std.sys.spawn_io(cmd, opts) catch { _ => fail Problem { error: "mcp_spawn" } }
+    let result = try mcp_stdio_pump(mut child, mut state)
+    if result is .Err(err) && (err.error == "mcp_timeout" || err.error == "mcp_cancelled") {
+        mcp_stdio_cancel(mut child, mut state)
+    }
+    child.close_stdin()
+    // Signal only the live leader. It can reap a wrapper after EOF while
+    // still watching for supervisor death. abort covers the rest of its group.
+    if (try std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM)).is_ok() {
+        let _ = child.wait_within(150_000_000) catch { std.sys.IoError { .. } => .None }
+    }
+    // Abort also reaps a stubborn leader and stops surviving group members.
+    child.abort()
+    if move result is .Err(err) { fail err }
+}

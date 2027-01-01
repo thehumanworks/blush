@@ -1,0 +1,294 @@
+namespace blush
+
+priv struct McpHttp {
+    curl: str,
+    session: str = "",
+}
+
+priv struct McpResponse {
+    status: u64 = 0,
+    media: str = "",
+    session: str = "",
+}
+
+// Values have already been validated as URLs, headers or JSON documents.
+// For this alphabet JSON quoting uses exactly curl's config-file escapes.
+// No credentials, tool arguments or URL appear in the process arguments.
+priv fn mcp_curl_header(mut out: std.bytes.Bytes, key: str, value: str) {
+    out.push_str("header = ")
+    std.json.push_str(mut out, if value.is_empty() { "$key;" } else { "$key: $value" })
+    out.push_byte('\n')
+}
+
+priv fn mcp_curl_config(server: McpServer, session: str, context: mcp.client.SendContext, body: [u8])
+    -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str("url = ")
+    std.json.push_str(mut out, server.url)
+    out.push_str("\nheader = \"Accept: application/json, text/event-stream\"\n")
+    for (name, value) in server.headers { mcp_curl_header(mut out, name, value) }
+    if !session.is_empty() { mcp_curl_header(mut out, "Mcp-Session-Id", session) }
+    if context.protocol_version is .Some(version) {
+        mcp_curl_header(mut out, "MCP-Protocol-Version", version)
+        if version == "2026-07-28" {
+            if context.method is .Some(method) { mcp_curl_header(mut out, "Mcp-Method", method) }
+            if context.mcp_name is .Some(name) { mcp_curl_header(mut out, "Mcp-Name", mcp_header_value(name)) }
+            for (name, value) in context.headers { mcp_curl_header(mut out, name, value) }
+        }
+    }
+    if body.is_empty() {
+        out.push_str("request = DELETE\n")
+    } else {
+        // Every SDK frame is a JSON object, so data-binary cannot start with @.
+        out.push_str("header = \"Content-Type: application/json\"\nheader = \"Expect:\"\ndata-binary = ")
+        std.json.push_str_bytes(mut out, body)
+        out.push_byte('\n')
+    }
+    out
+}
+
+priv fn mcp_curl(path: str, cleanup: bool) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    // Disable curlrc first. Keep curl's defaults of no redirect following
+    // and no retries. Use a fresh HTTP/1.1 connection per message.
+    let cmd = std.sys.command(path)
+    cmd.args = ["--disable", "--silent", "--no-buffer", "--globoff", "--proto", "=http,https",
+                "--http1.1", "--suppress-connect-headers", "--include", "--config", "-"]
+    let opts = std.sys.SpawnOptions.piped()
+    // Stay with the calling pipeline so killing a task closes the stream.
+    opts.own_group = false
+    opts.stderr = .Null
+    if cleanup {
+        opts.stdout = .Null
+        cmd.timeout_ns = 250_000_000
+    }
+    std.sys.spawn_io(cmd, opts)?
+}
+
+// curl emits HTTP headers including possible interim 1xx blocks. Bound
+// the entire prefix, and only accept a single visible-ASCII session id.
+priv fn mcp_http_header(mut head: McpResponse, line: [u8]) fails { Problem } {
+    let end = line.len()
+    if head.status == 0 {
+        let space = std.bytes.find_byte(line, 0, end, ' ')
+        if !std.bytes.starts_with(line, "HTTP/") || space + 4 > end ||
+           (space + 4 < end && line[space + 4] != ' ') { fail Problem { error: "mcp_http" } }
+        let code = std.text.from_utf8_slice(line[space + 1..space + 4]) ?? ""
+        head.status = std.text.parse_u64(code) ?? 0
+        if head.status < 100 || head.status > 599 { fail Problem { error: "mcp_http" } }
+        return
+    }
+    let at = std.bytes.find_byte(line, 0, end, ':')
+    if at == 0 || at == end { fail Problem { error: "mcp_http" } }
+    let value = std.bytes.trim_ascii(line[at + 1..])
+    if std.bytes.eq_ignore_ascii_case(line, 0, at, "Content-Type") {
+        let n = std.bytes.find_byte(value, 0, value.len(), ';')
+        if !head.media.is_empty() { fail Problem { error: "mcp_http" } }
+        head.media = std.text.ascii_lower_str(std.text.from_utf8_slice(std.bytes.trim_ascii(value[..n])) ?? "")
+        if head.media.is_empty() { fail Problem { error: "mcp_http" } }
+    } else if std.bytes.eq_ignore_ascii_case(line, 0, at, "Mcp-Session-Id") {
+        if !head.session.is_empty() || value.is_empty() || value.len() > 256 { fail Problem { error: "mcp_http" } }
+        for byte in value {
+            if byte < 0x21 || byte > 0x7e { fail Problem { error: "mcp_http" } }
+        }
+        head.session = std.text.from_utf8_slice(value) ?? ""
+    }
+}
+
+priv fn mcp_http_read(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, state: McpExchange) -> bool
+    needs { std.sys.Clock, Native } fails { Problem, std.sys.IoError } {
+    loop {
+        let wait = std.num.min(100u64, mcp_left(state)?) * 1_000_000
+        let n = child.read_stdout_within(mut buf, wait) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue,
+            _ => ?,
+        }
+        return n != 0
+    }
+}
+
+priv fn mcp_http_head(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, state: McpExchange)
+    -> (McpResponse, u64) needs { std.sys.Clock, Native } fails { Problem, std.sys.IoError } {
+    let head = McpResponse {}
+    let start = 0u64
+    let scan = 0u64
+    loop {
+        let end = std.bytes.find_byte(buf.view_of(), scan, buf.len(), '\n')
+        if end >= 65_536 { fail Problem { error: "mcp_too_large" } }
+        if end == buf.len() {
+            scan = end
+            if !mcp_http_read(mut child, mut buf, state)? { fail Problem { error: "mcp_http" } }
+            continue
+        }
+        let last = if end > start && buf.view_of()[end - 1] == '\r' { end - 1 } else { end }
+        if last == start {
+            if head.status >= 200 { return (move head, end + 1) }
+            if head.status == 0 || head.status == 101 { fail Problem { error: "mcp_http" } }
+            head = McpResponse {}
+        } else {
+            mcp_http_header(mut head, buf.view_of()[start..last])?
+        }
+        start = end + 1
+        scan = start
+    }
+}
+
+// A legacy endpoint can reject the probe with an empty body, plain text,
+// or an id-less "not initialized" error. Never downgrade a modern error,
+// including ones the SDK cannot correlate because they have a null id.
+priv fn mcp_http_legacy(expected: i64, body: [u8]) -> bool fails { Problem } {
+    if !std.bytes.starts_with(std.bytes.trim_ascii_start(body), "{") { return true }
+    let doc = mcp_json(body)?
+    if doc.root().get("id") is .Some(id) && !id.is_null() && id.as_i64() != .Some(expected) {
+        fail Problem { error: "mcp_protocol" }
+    }
+    if doc.root().get("result").is_some() { return false }
+    // A 400 during the probe is sufficient evidence for fallback unless
+    // the peer supplied a modern rejection. A legacy code can be specific
+    // to that server, including errors outside the SDK's known list.
+    if doc.root().get("error") is .Some(error) && error.get("code") is .Some(code) &&
+       code.as_i64() is .Some(value) {
+        return !mcp_modern_error(value)
+    }
+    true
+}
+
+priv fn mcp_http_response(mut child: std.sys.IoChild, server: McpServer, mut http: McpHttp,
+                          mut state: McpExchange, context: mcp.client.SendContext)
+    needs { std.sys.Process, std.sys.Clock, Native } fails { Problem, std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let (head, start) = mcp_http_head(mut child, mut buf, state)?
+    if head.status == 401 || head.status == 403 { fail Problem { error: "mcp_http_auth" } }
+    if head.status == 429 { fail Problem { error: "mcp_http_rate_limit" } }
+    let .Some(call) = context.call else {
+        if head.status != 202 && head.status != 204 && head.status != 200 { fail Problem { error: "mcp_http" } }
+        return
+    }
+    let rejected = head.status == 400 && state.client.phase() is .Probing
+    if head.status != 200 && !rejected && (head.status < 400 || state.client.phase() is .Probing) {
+        fail Problem { error: "mcp_http" }
+    }
+    if head.status == 200 && context.method == .Some("initialize") {
+        http.session = head.session.clone()
+    }
+    if head.status == 200 && head.media == "text/event-stream" {
+        let s = McpSse {}
+        let pos = start
+        loop {
+            while mcp_sse_next(mut s, buf.view_of(), mut pos)? is .Some(message) {
+                let _ = mcp_left(state)?
+                if mcp_feed(mut state, message.view_of())? {
+                    let _ = mcp_left(state)?
+                    return
+                }
+                // A legacy server can wait for a ping response before
+                // it continues sending on this same SSE stream.
+                let replies = state.client.take_outbound()
+                for reply in replies {
+                    if reply.context.call.is_some() { fail Problem { error: "mcp_protocol" } }
+                    mcp_http_post(server, mut http, mut state, reply)?
+                }
+            }
+            pos = 0
+            buf.clear()
+            if !mcp_http_read(mut child, mut buf, state)? { fail Problem { error: "mcp_http" } }
+        }
+    }
+    if !rejected && head.media != "application/json" { fail Problem { error: "mcp_http" } }
+    loop {
+        if buf.len() - start > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+        if !mcp_http_read(mut child, mut buf, state)? { break }
+    }
+    // A syntactically valid JSON prefix is insufficient if curl reported
+    // truncated framing or a broken connection.
+    loop {
+        let wait = std.num.min(100u64, mcp_left(state)?) * 1_000_000
+        if child.wait_within(wait)? is .Some(exit) {
+            if exit != (std.sys.Exit.Code { code: 0 }) { fail Problem { error: "mcp_http" } }
+            break
+        }
+    }
+    let body = buf.view_of()[start..]
+    if rejected && mcp_http_legacy(call.wire_id(), body)? {
+        mcp_fallback(mut state)?
+        return
+    }
+    if head.status != 200 {
+        let doc = mcp_json(body)?
+        if doc.root().get("error").is_none() { fail Problem { error: "mcp_http" } }
+    }
+    if !mcp_feed(mut state, body)? { fail Problem { error: "mcp_protocol" } }
+    let _ = mcp_left(state)?
+}
+
+priv fn mcp_http_post(server: McpServer, mut http: McpHttp, mut state: McpExchange, frame: mcp.client.Outbound)
+    needs { std.sys.Process, std.sys.Clock, Native } fails { Problem, std.sys.IoError } {
+    if frame.bytes.len() > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+    if !std.bytes.starts_with(frame.bytes, "{") { fail Problem { error: "mcp_protocol" } }
+    let config = mcp_curl_config(server, http.session, frame.context, frame.bytes)
+    let _ = mcp_left(state)?
+    let child = mcp_curl(http.curl, false)?
+    defer child.abort()
+    mcp_sent(mut state, frame)?
+    let sent = 0u64
+    while sent < config.len() {
+        let _ = mcp_left(state)?
+        let n = child.write_some(config.view_of()[sent..]) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                std.sys.Clock.sleep(std.time.millis(1))
+                continue
+            }
+            _ => ?,
+        }
+        sent += n
+    }
+    child.close_stdin()
+    mcp_http_response(mut child, server, mut http, mut state, frame.context)?
+}
+
+// Neither cancellation nor session teardown can extend a request's
+// deadline, replay its body or take the place of its original outcome.
+priv fn mcp_http_cleanup(server: McpServer, http: McpHttp, context: mcp.client.SendContext, body: [u8])
+    needs { std.sys.Process } {
+    if body.is_empty() && http.session.is_empty() { return }
+    let config = mcp_curl_config(server, http.session, context, body)
+    let .Ok(child) = try mcp_curl(http.curl, true) else { return }
+    defer child.abort()
+    child.write_all(config.view_of()) catch { std.sys.IoError { .. } => return }
+    child.close_stdin()
+    let _ = child.wait_within(250_000_000) ?? .None
+}
+
+// Closing a legacy stream alone does not signal client cancellation.
+priv fn mcp_http_cancel(server: McpServer, http: McpHttp, mut state: McpExchange) needs { std.sys.Process } {
+    if !(state.client.era() is .Some(.Handshake)) { return }
+    let .Some(id) = state.pending else { return }
+    if !state.client.cancel(id) { return }
+    for frame in move state.client.take_outbound() {
+        if frame.context.method != .Some("notifications/cancelled") { continue }
+        mcp_sent(mut state, frame) catch { Problem { .. } => return }
+        mcp_http_cleanup(server, http, frame.context, frame.bytes)
+    }
+}
+
+priv fn mcp_http(server: McpServer, mut state: McpExchange)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, Native } fails { Problem } {
+    let path = mcp_host_path(std.sys.Env.var("PATH") ?? "/usr/bin:/bin")
+    let .Some(curl) = mcp_which("curl", path) else { fail Problem { error: "mcp_curl_missing" } }
+    let http = McpHttp { curl }
+    defer mcp_http_cleanup(server, http, mcp.client.SendContext { protocol_version: state.client.protocol_version() }, "")
+    while !state.done {
+        let frames = state.client.take_outbound()
+        if frames.is_empty() { fail Problem { error: "mcp_protocol" } }
+        for frame in frames {
+            mcp_http_post(server, mut http, mut state, frame) catch {
+                std.sys.IoError { .. } => fail Problem { error: "mcp_http" },
+                err => {
+                    if err.error == "mcp_timeout" || err.error == "mcp_cancelled" {
+                        mcp_http_cancel(server, http, mut state)
+                    }
+                    fail err
+                }
+            }
+        }
+    }
+}
