@@ -314,7 +314,7 @@ name if it has the same `BLUSH_HOME` and `BLUSH_AS`.
 ./blush task check.1 out | grep ready
 ```
 
-Only forms with `-- PROGRAM` start work. The command above returns early.
+Only forms with `-- PROGRAM` start work. The first line returns early.
 Use [`task check.1 --wait -- printf 'ready\n'`](#run-a-check-from-an-agent-tool)
 to wait in the same call. Both forms take literal arguments, inherit the
 exported environment and close stdin. The key identifies the same task
@@ -328,6 +328,17 @@ Never put secrets in keys, arguments or captured bytes.
 With `--json`, streams return their first 4 KiB as a [byte window](#jobs-and-saved-bytes).
 Use `--json --rows` with inspection or waiting for a small JSON Lines result.
 An expired stream stays expired even if you repeat the launch.
+
+**If the queue fills**, use `./blush jobs` without a pipeline. A home
+can have 20 live jobs across all identities, with four pipelines running
+at once. `home --resume` only lists your own work. `queue_full` means
+Blush created no new job or key for that launch. Earlier steps stand.
+Another caller might still have the key. Check `./blush task check.1`
+before retrying the original request after capacity returns.
+
+For example, if job 41 is running, `./blush await 5000 job:41` can wait
+up to five seconds for it. A wakeup reserves no space. A job's
+`--timeout-ms` limits execution and excludes time in the queue.
 
 On the terminal, `done 0` means a recorded success. `exit 124` is the
 pipeline’s status. `timeout 124` means Blush stopped the job at its deadline.

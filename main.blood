@@ -127,7 +127,7 @@ Options before the command
                     for run, one foreground -c pipeline, inspect, wait, task KEY, task KEY wait or task KEY --wait -- PROGRAM
   --script-errors   with --json script or scripts run, report the stopping line and stage on stderr
   --id KEY          retry a request without launching it twice
-  --timeout-ms N    stop the pipeline after N milliseconds
+  --timeout-ms N    stop the pipeline after N milliseconds of execution, excluding queue time
   --private         foreground only, keep no record
 
 At the native prompt keep the blush prefix for CLI commands like start and run.
@@ -246,6 +246,7 @@ priv struct Guidance { error: str, hint: str }
 
 priv fn guidance(error: str) -> str {
     match error {
+        "queue_full" => "This launch saved no job or key. The home reached ${MAX_LIVE_JOBS} live jobs (${WORKERS} can run). Use the Blush jobs command to see shared work. Check your key before retrying the same request after capacity returns.",
         "nested_capacity" => "All four slots stayed busy. This call submitted no job. Check the key before retrying from outside the parent task. Run Blush scripts directly and key the child tasks.",
         "nested_wait_pending" => "The requested work is still queued. It may run after this caller exits. Rejoin with tasks or jobs and wait outside the parent task.",
         "nested_self_wait" => "This job cannot wait for itself. Inspect it or wait from another prompt.",

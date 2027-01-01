@@ -481,6 +481,8 @@ Stop on a conflict. A lookup miss can race a submission. Only an exact
 retry of an admitted request returns the original job without relaunching.
 An old pass can survive edits. Choose a new key only for new work.
 
+Use "$$BLUSH" --json jobs to see live work across names in this home.
+--timeout-ms limits execution. The queue can take longer.
 For parallel checks use --json batch NAME PLAN in one call where workers
 can run. Inspect with batch NAME alone, then inspect each numeric job ID.
 Batch keys are separate. Repeating the plan can start pending checks.\n
@@ -597,7 +599,9 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("  blush --json --id ci42.note -c '%41.err | @lin'\n")
     }
     if spec.name == "task" || spec.name == "script" || spec.name == "wait" {
-        text.push("\nEach home runs four pipelines at once. Run b script FILE directly.\n")
+        text.push("\nEach home can run ${WORKERS} pipelines at once and hold ${MAX_LIVE_JOBS} live jobs.\n")
+        text.push("Use jobs to see shared work. --timeout-ms excludes time in the queue.\n")
+        text.push("Run b script FILE directly.\n")
         text.push("Give each child a key and wait for it. A task wrapping a script holds a slot.\n")
         text.push("If a nested command returns 125, inspect task KEY err. A capacity refusal\n")
         text.push("leaves the parent and earlier steps recorded. Pending work may still run.\n")

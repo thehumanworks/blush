@@ -285,6 +285,7 @@ b task demo.two out | tr a-z A-Z</code></pre>
       <pre data-label="Agent’s Bash tool"><code>"$BLUSH" --json inspect --id diff.1
 "$BLUSH" --json task diff.1 wait</code></pre>
       <p>A recorded plan alone doesn’t prove the command ran. A successful lookup only means Blush found the job. If the outcome is <code>Unknown</code>, check for effects before retrying. Read <code>"$BLUSH" help tools</code> for direct arguments and recovery.</p>
+      <p>A home can hold 20 live jobs and run four pipelines at once. If you see <code>queue_full</code>, this launch created no job or key. Use <code>"$BLUSH" jobs</code> to see other agents’ work in the same home. Check your key before retrying. <code>--timeout-ms</code> limits execution and excludes queue time.</p>
       <h3 id="batch">Resume parallel checks</h3>
       <p>In a Git checkout, enter <code>bash</code> to write the plan below. Run up to four independent commands at a time. Each accepted item gets a durable job number.</p>
       <pre data-label="Managed Bash"><code>cat &gt; checks.json &lt;&lt;'EOF'

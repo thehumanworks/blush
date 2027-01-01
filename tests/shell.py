@@ -285,6 +285,14 @@ def queue_capacity(gate):
             jobs.append(run("start", "--", "touch", marker)["id"])
         assert set(jobs) <= {item["id"] for item in run("jobs")}
         assert run("start", "--", "true", code=1)["error"] == "queue_full"
+        # Other identities share this queue. A refused task has no new
+        # request binding or capture and cannot start at a later slot release.
+        view = run("home", "--storage", who="new")
+        refused = run("task", "next", "--wait", "--", "touch", marker, who="new", code=1)
+        assert refused["error"] == "queue_full" and "jobs" in refused["hint"]
+        assert run("inspect", "--id", "next", who="new", code=1)["error"] == "request_not_found"
+        assert run("home", "--storage", who="new") == view
+        assert set(jobs) <= {item["id"] for item in run("jobs", who="new")}
         # The key resolves even at capacity. A new launch has no free slot.
         replay = run("--json", "script", "-", marker, raw=True, code=130,
                      input=b"touch $1 & %saved --id cancelled\nwait %saved\n")
