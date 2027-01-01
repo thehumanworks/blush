@@ -51,6 +51,13 @@ with the absolute executable path in `BLUSH`. Only the managed prompt gets
 the Blush startup file. A missing Bash fails the call. Neither engine
 reinterprets a failed line using the other.
 
+Blood 0.0.28 [reserves closed standard descriptors](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/compiler/llvm/llvm_crash_unwind.blood#L298-L309)
+and installs crash handlers at startup. The adapter remembers which streams
+were closed and which of those signals the caller ignored. It restores that
+state for ordinary Bash before exec. Linux uses an early constructor. On
+macOS, [`+load`](https://developer.apple.com/documentation/ObjectiveC/NSObject-swift.class/load%28%29?language=objc)
+runs [the same check](../native/entry.m) before the executable's C constructors.
+
 Native command strings require `[OPTIONS] --native -c LINE [ARG...]`.
 The first argument is `$1`. `script FILE` and `script -` preflight the
 whole document. A nested CLI call through `b` or `blush` must use literal

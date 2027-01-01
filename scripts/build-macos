@@ -54,7 +54,7 @@ if [ "$#" -eq 0 ]; then
     ./blush --version
     exit 0
 fi
-clang -std=c11 -Wall -Wextra -Werror -fsyntax-only native/pipeline.c
+clang -std=c11 -Wall -Wextra -Werror -fsyntax-only native/pipeline.c native/entry.m
 export BLUSH_TEST_PROCESS="$build_dir/test-process"
 clang -std=c11 -Wall -Wextra -Werror tests/macos_process.c -o "$BLUSH_TEST_PROCESS"
 ./scripts/with-source sh -eux -c '

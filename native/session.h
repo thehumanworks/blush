@@ -161,8 +161,10 @@ static unsigned closed_streams;
 static const int crash_signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT };
 static sigset_t ignored_at_entry;
 
-__attribute__((constructor(101)))
-static void remember_entry(void) {
+#ifndef __APPLE__
+__attribute__((constructor(101))) static
+#endif
+void blush_remember_entry(void) {
     for (int i = 0; i < 3; ++i)
         if (fcntl(i, F_GETFD) < 0 && errno == EBADF) closed_streams |= 1u << i;
     sigemptyset(&ignored_at_entry);
