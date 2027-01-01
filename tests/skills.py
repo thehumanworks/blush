@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as directory:
     jobs = {}
     for name, cell in cells.items():
         (Path(cell["work"]) / name).write_text("2\n")
-        jobs[name] = b("task", "check", "--", "sh", "check", cell=name)["id"]
+        jobs[name] = b("task", "check", "--wait", "--", "sh", "check", cell=name)["id"]
         assert b("inspect", "--id", "check", cell=name)["id"] == jobs[name]
         assert b("task", "check", "wait", cell=name)["outcome"]["code"] == 0
 
@@ -156,5 +156,13 @@ with tempfile.TemporaryDirectory() as directory:
     fit = b("cell", "fit", "candidate", "build", "review")["fit"]
     assert b("cell", "show", "candidate")["cell"]["fit"] == fit
     assert joined("cell", "enter", "candidate", "--", "sh", "check", code=1) == b"candidate\x004\n"
+    # A passing editable copy must not authorize offering the failing fit.
+    edited = Path(b("cell", "show", "candidate")["cell"]["work"])
+    (edited / "review").write_text("1\n")
+    assert joined("cell", "enter", "candidate", "--", "sh", "check") == b"candidate\x003\n"
+    b("cell", "check", "candidate", "verify.1", "--", "sh", "check")
+    failed = b("task", "verify.1", "wait", code=1)
+    receipt = b("cell", "check", "candidate", "verify.1")
+    assert receipt["job"] == failed and receipt["input"]["tree"] == fit["tree"] and not receipt["passed"]
 
 print("Single-binary skill discovery, portable export, handoff and cell fit passed.")

@@ -228,6 +228,48 @@ Even a new check key tests the **original** fit. Use `b cell enter
 candidate -- make test` to test current edits, or make a new fit under
 a new name for another review.
 
+The first receipt usually shows `Queued` and `passed: false`. Wait and
+read the receipt again. A successful lookup can return a failed check.
+Look at `job.phase`, `job.outcome` and `observation`. While a check is
+queued, running or stopping there is no final verdict. A lost supervisor
+leaves the job `Unknown`. Check for effects before deciding what to do.
+
+If an agent’s tool stops descendants at the end of a call, keep the
+launch and wait together. From a joined tool, replace the launch and
+wait above with this one line.
+
+```bash
+"$BLUSH" --json cell check candidate verify.1 -- make test && "$BLUSH" --json task verify.1 wait
+```
+
+The first response describes admission. The second reports the job.
+Use `"$BLUSH" --json cell check candidate verify.1` for the final check
+receipt, including the commit. If the call itself was interrupted,
+look up the key before doing more work.
+
+### Check two suites on one commit
+
+Blush prepares a Git commit for each new check. Compare the actual
+commit IDs. Checks of identical files can disagree if a build reads `HEAD`.
+To offer one commit after both suites pass, choose a trusted test driver
+that fails when either fails. In a project with both Make targets, use
+these commands in place of the single suite above.
+
+```bash
+b cell check candidate verify.1 -- sh -c 'make unit && make integration'
+b task verify.1 wait
+b --json cell check candidate verify.1
+```
+
+The second command inside `sh` runs only after the first succeeds. They
+share a checkout, generated files, a deadline and one outcome. Check
+the suite logs for which tests ran. If the suites need independent
+checkouts, start two checks with distinct keys. For each, report the
+job, command, `observation.commit` and `input.tree`. Matching trees give
+evidence about the same files. For a check of the offered commit,
+require a match on the full commit ID too. The other commit may be absent
+from the source repository. Use its saved receipt for the tree comparison.
+
 For a guest test of the editable cell, use the [VM launcher](microvm.md).
 This records a task without authorizing a branch.
 
@@ -273,13 +315,17 @@ Only proceed when `passed` is true. From the original project, create a
 
 ```bash
 b cell offer candidate verify.1 review/parser
-git show --stat refs/heads/review/parser
-git rev-parse 'refs/heads/review/parser^{tree}'
+git for-each-ref --format='%(refname) %(objectname) %(tree) %(parent) [%(symref)]' refs/heads/review/parser
 ```
 
-The last line must match `input.tree` in the check. The receipt also has
-the source, base, cell instance, argument vector, deadline, job and
-`observation.commit`. Forgot the cell name? `b invocation --id verify.1`
+Git can exit zero even if no ref matched. Expect one line with exactly
+`refs/heads/review/parser`, then the full
+`observation.commit`, `input.tree` and `input.base` from the passing
+receipt, ending in `[]` for a direct branch. Also check the job, command,
+deadline, source and cell instance. Share only authorized evidence.
+A teammate in another cell cannot look up your job by its local key.
+
+Forgot the cell name? `b invocation --id verify.1`
 includes the binding in `check`. Inspect output with `b task verify.1 out`
 or `b task verify.1 err`. Reusing the key with a different command or
 binding fails. Older fits without a frozen copy need a fresh fit.
@@ -297,10 +343,12 @@ job. Inspect effects before deciding to start a different task.
 
 A first offer requires the original checkout and base to be current.
 Blush never switches branches, edits the source index, merges or pushes.
-Keep worktree layout stable. A conflicting name fails. If a confirmation
-was lost, repeat the same offer. It confirms an exact branch even if
-HEAD has moved. Once Blush has recorded the attempt it cannot recreate
-a missing branch. Inspect the refs and choose a fresh name if appropriate.
+Keep worktree layout stable. A conflicting name fails. After losing a
+confirmation, inspect the ref first. Repeating an authorized offer can
+create a branch if the earlier call never recorded its attempt. It can
+confirm a matching branch even if HEAD has moved. Once Blush has
+recorded the attempt, replaying it cannot recreate a missing branch.
+Stop on a conflict or an uncertain result.
 The [live offer playbook](../playbooks/offer.md) changes the editable
 candidate after the test and verifies the original commit, tree and parent.
 

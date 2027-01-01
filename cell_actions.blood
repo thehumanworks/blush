@@ -59,24 +59,25 @@ priv fn show_check(home: str, job: Job, input: CheckBinding, duplicate: bool, js
     let text = job_row(summary(job), use_color(), duplicate)
     let key = job.key
     let name = input.cell
-    text.push("  $name · ${input.base[..12]} → ${input.tree[..12]}")
+    text.push("  $name · base ${input.base[..12]} → tree ${input.tree[..12]}")
     if job.observation is .Some(checked) {
         if checked.state == "clean" { text.push(" · tracked files unchanged") }
         else if checked.state == "changed" { text.push(" · checkout changed") }
         else { text.push(" · checkout unverified") }
         if !checked.error.is_empty() { text.push(" · ${std.text.escape_term_hazards(checked.error)}") }
     }
-    if passed {
+    if passed && job.observation is .Some(checked) {
+        text.push("\n  Passed · checked commit ${checked.commit}")
         let branch = "review/$name"
         review_branch(branch) catch {
             Problem { .. } => { branch = "review/check-${job.id}" }
         }
-        text.push("\n  cell offer $name $key $branch")
+        text.push("\n  b cell offer $name $key $branch")
     } else if !terminal(job.phase) {
-        text.push("\n  task $key wait · cell check $name $key")
+        text.push("\n  b task $key wait")
     } else if job.observation is .Some(checked) && checked.state != "clean" {
         text.push("\n  Cannot offer this check. Inspect the frozen tree and check in a fresh task.")
-    } else { text.push("\n  task $key err") }
+    } else { text.push("\n  b task $key err") }
     text.push("\n  b --json cell check $name $key")
     std.sys.Stdio.write_out_no_sigpipe("$text\n")?
 }

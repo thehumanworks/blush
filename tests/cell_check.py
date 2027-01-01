@@ -24,6 +24,24 @@ def call(*args, cwd=None, code=0, error=None, discard=False):
         return json.loads(p.stdout)
 
 
+def terminal(*args, code=0):
+    master, slave = os.openpty()
+    try:
+        p = subprocess.run([binary, *args], cwd=source, env=env, input=b"", stdout=slave, timeout=5)
+        assert p.returncode == code
+        os.set_blocking(master, False)
+        output = bytearray()
+        try:
+            while chunk := os.read(master, 4096):
+                output.extend(chunk)
+        except BlockingIOError:
+            pass
+        return output
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
 def git(*args, cwd=None):
     return subprocess.check_output(["git", "-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
                                     "-c", "core.hooksPath=/dev/null", *args],
@@ -100,6 +118,19 @@ print(json.dumps([sys.argv[2:], pathlib.Path('left').read_text(), pathlib.Path('
     assert json.loads(output) == [words, "left\n", "right\n", [commit, tree]]
     assert git("for-each-ref") == refs and checkout() == before
 
+    # A second passing check of the same tree sees a different HEAD. Recover
+    # both after losing a launch receipt, including the terminal readback.
+    call(*check, "other", "--", "git", "rev-parse", "HEAD", discard=True)
+    call("task", "other", "wait")
+    other = call(*check, "other")
+    assert other["passed"] and other["input"] == receipt["input"]
+    second = other["observation"]["commit"]
+    assert second != commit and base64.b64decode(call("task", "other", "out")["base64"]) == (second + "\n").encode()
+    for key, sha in (("verify", commit), ("other", second)):
+        shown = terminal(*check, key)
+        assert f"checked commit {sha}".encode() in shown
+        assert f"b cell offer mix {key} review/mix".encode() in shown
+
     call("cell", "check", "left", "plain", "--", "true", error="cell_fit_required")
     call(*check, "missing", error="request_not_found")
     call("task", "plain", "--", "true")
@@ -127,16 +158,7 @@ echo fake > left""", 125, "changed"),
         assert waited["outcome"]["stages"] == [dict(kind="exit", value=23 if key == "fail" else 0)]
         if key in ("edit", "gone"):
             # The process exited zero. Its checkout still failed verification.
-            master, slave = os.openpty()
-            try:
-                p = subprocess.run([binary, "task", key, "wait"], cwd=source, env=env,
-                                   input=b"", stdout=slave, timeout=5)
-                assert p.returncode == 125
-                os.set_blocking(master, False)
-                assert f"check {state} 125".encode() in os.read(master, 4096)
-            finally:
-                os.close(slave)
-                os.close(master)
+            assert f"check {state} 125".encode() in terminal("task", key, "wait", code=125)
         offer(key, error="cell_check_failed")
     assert not (root / "filter").exists() and git("for-each-ref") == refs
 
@@ -173,6 +195,7 @@ echo fake > left""", 125, "changed"),
                          base=base, tree=tree, commit=commit, duplicate=True)
     assert git("rev-parse", "review/mix") == commit
     assert git("show", "-s", "--format=%T %P", commit) == f"{tree} {base}"
+    offer("other", error="cell_branch_exists")
     assert checkout() == before and not (root / "hook").exists()
     git("branch", "existing", commit)
     assert offer("verify", "existing")["duplicate"]

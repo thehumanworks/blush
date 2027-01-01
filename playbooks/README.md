@@ -41,7 +41,7 @@ untrusted text. It has no vote in the verdict.
 | `handoff` | A [builder](diagnose.md) and a [reviewer](review.md) use separate interactive shells and one mailbox store. | One execution of the named test, exit 17, exact stderr from stage 1, a reply with the generated case number, both messages handled, no extra deliveries or project edits. |
 | `cells` | [Two agents](cells.md) fix different records in one manifest from independent Git cells. Both name their local task `verify`. | Same job number, different origins, two verified checksums, exact cross-delivery of fresh receipts, pending wake records, unchanged source and two patches that work together in a separate checkout. |
 | `fit` | [An integrator](fit.md) checks two agents' changes after the source has moved on. Both passed on their own. | The original base, ordered inputs, matching candidate bytes and index, one failing combined task and a pending team message with that task's exact stdout. |
-| `offer` | [A maintainer](offer.md) recovers a passed price check after someone edited the candidate. | One execution, a local branch with the checked commit, tree and parent, all other checkouts unchanged and a message with exactly the original job and tree. |
+| `offer` | [A maintainer](offer.md) recovers a price check after a second pass on the same tree and an edit to the candidate. | Two original executions, a direct branch at the first checked commit with the expected tree and parent, unchanged checkout files and one pending message with the first job, full tree and full commit. |
 | `resume` | [A release reviewer](resume.md) re-enters a cell after a reader disconnected. Team and local budgets share an ID and imply opposite decisions. | One sampler run, exact mixed wait results and continuations after the saved window, the correct team reply over all 9,235 samples and untouched local mail. |
 | `packages` | [A package reviewer](packages.md) resumes an interrupted batch after testing a proposed checksum change. | A plan conflict, two preserved job IDs, exactly one approved check per package and only the failed stage's diagnostic delivered to release. |
 | `surface` | [A new user](surface.md) discovers the default terminal, shares a failure, uses a Bash array across prompts and looks up the same task again. | One saved job across all owners, one execution, exit 19, the exact stage diagnostic pending for review, and the two array elements on separate lines. |
@@ -69,6 +69,11 @@ playbooks use two trusted host sessions. Both clients see the team
 directory as writable. The runner checks the results after they exit.
 In cells, the roles named `linux` and `macos` work on artifacts in one
 local fixture.
+
+In offer, `gate` and `audit` run the same command on the same fitted tree.
+Each records its actual Git HEAD. The runner compares both records with
+the saved receipts and requires distinct commits. A handoff using the
+newer commit fails even if the tree matches.
 
 In resume, the sampler has already exited when the first reader saves a
 bookmark. The new reader sees the remaining bytes, team delivery and task

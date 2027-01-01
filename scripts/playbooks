@@ -412,10 +412,11 @@ def offer():
     source = root / who / "shop"
     source.mkdir(parents=True)
     git(source, "init", "-q", "--template=")
-    files = {"units": b"1", "price": b"2", "check.py": b"""import sys
+    files = {"units": b"1", "price": b"2", "check.py": b"""import subprocess
+import sys
 from pathlib import Path
 with Path(sys.argv[1]).open("ab") as f:
-    f.write(b"+")
+    f.write(subprocess.check_output(["git", "rev-parse", "HEAD"], timeout=5))
 total = int(Path("units").read_text()) * int(Path("price").read_text())
 print(total)
 sys.exit(0 if total == int(sys.argv[2]) else 23)
@@ -426,6 +427,8 @@ sys.exit(0 if total == int(sys.argv[2]) else 23)
     git(source, "commit", "-qm", "base")
     base = git(source, "rev-parse", "HEAD").strip().decode()
     head = git(source, "symbolic-ref", "HEAD")
+    fmt = "--format=%(symref)%(refname) %(objectname) %(tree) %(parent)"
+    refs = git(source, "for-each-ref", fmt).splitlines()
     inputs = {}
     order = {name: 10 + secrets.randbelow(90) for name in ("units", "price")}
     for name, value in order.items():
@@ -435,19 +438,35 @@ sys.exit(0 if total == int(sys.argv[2]) else 23)
     work = Path(fit["work"])
     effects = root / "effects"
     total = str(order["units"] * order["price"])
-    check = ("cell", "check", "bundle", "gate")
-    number = call(who, *check, "--", "python3", "check.py", effects, total, cwd=source)["job"]["id"]
-    call(who, "task", "gate", "wait")
-    before = call(who, *check)
+    check = ("cell", "check", "bundle")
     tree = fit["fit"]["tree"]
-    require(before["passed"] and before["input"]["tree"] == tree, "fixture check failed")
-    commit = before["observation"]["commit"]
+    binding = dict(cell="bundle", instance=fit["instance"], source=str(source),
+                   source_id=fit["source_id"], base=base, tree=tree)
+
+    def run_check(key):
+        launch = call(who, *check, key, "--", "python3", "check.py", effects, total, cwd=source)
+        done = call(who, "task", key, "wait")
+        saved = call(who, *check, key)
+        require(saved["passed"] and saved["key"] == key and saved["input"] == binding
+                and saved["job"] == done and done["id"] == launch["job"]["id"], "wrong fixture check")
+        return saved
+
+    # The newest pass has the same command and tree, but a different HEAD.
+    gate = run_check("gate")
+    audit = run_check("audit")
+    number = gate["job"]["id"]
+    commit = gate["observation"]["commit"]
+    other = audit["observation"]["commit"]
+    require(number != audit["job"]["id"] and commit != other, "expected two distinct checks")
+    heads = f"{commit}\n{other}\n".encode()
+    require(bounded(effects, len(heads)) == heads, "receipts disagree with checked HEADs")
     (work / "price").write_text("0")
     agents((who, "offer"))
 
     ref = "refs/heads/review/pricing"
-    require(git(source, "show", "-s", "--format=%H %T %P", ref).strip().decode()
-            == f"{commit} {tree} {base}", "offered a different commit, tree or parent")
+    offered = f"{ref} {commit} {tree} {base}".encode()
+    require(git(source, "for-each-ref", fmt).splitlines() == sorted([*refs, offered]),
+            "wrong direct branch, commit, tree or parent")
     require(git(source, "symbolic-ref", "HEAD") == head and git(source, "rev-parse", "HEAD").strip().decode() == base
             and not git(source, "status", "--porcelain"), "source changed")
     same_files(source, files, git=True)
@@ -456,12 +475,16 @@ sys.exit(0 if total == int(sys.argv[2]) else 23)
         same_files(path, {**files, name: value}, git=True)
         require(git(source, "show", f"{ref}:{name}") == value, "wrong reviewed price or quantity")
     same_files(work, dict(files, units=str(order["units"]).encode(), price=b"0"), git=True)
-    require(bounded(effects, 1) == b"+" and call(who, *check) == before, "check was replaced or rerun")
+    require(bounded(effects, len(heads)) == heads and call(who, *check, "gate") == gate
+            and call(who, *check, "audit") == audit, "check was replaced or rerun")
     letter = call("release", "read", "evidence")
-    body = letter["message"]["body"]
-    require(letter["pending"] and letter["message"]["sender"] == who
-            and body == dict(job=number, tree=tree) and type(body["job"]) is int, "wrong evidence handoff")
-    return dict(job=number, tree=tree, commit=commit, effects=1)
+    message = letter["message"]
+    body = message["body"]
+    require(letter["pending"] and message["sender"] == who and message["to"] == "release"
+            and call("release", "inbox") == dict(messages=[message], more=False)
+            and body == dict(job=number, tree=tree, commit=commit) and type(body["job"]) is int,
+            "wrong evidence handoff")
+    return dict(job=number, tree=tree, commit=commit, effects=2)
 
 
 def resume():

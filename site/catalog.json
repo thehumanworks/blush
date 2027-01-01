@@ -34,7 +34,7 @@
     ],
     "arguments_with_option": [],
     "input": "Fit combines 2 to 128 checkouts from one project and base. Stage additions first. Check with -- runs one host task in a disposable copy of the original fit, ignoring later edits. Use task KEY wait to recover. Offer creates a new local branch in the original checkout if HEAD still names the base.",
-    "output": "Use b --json cell check NAME KEY for base, result tree, argv, job, observation and passed. Only exit zero with unchanged HEAD, index and tracked files can pass. Untracked outputs are discarded. See b --json cell show NAME for input trees. Conflicts name the input and paths. Diff writes a binary Git patch. Enter and guest commands pass through program status.",
+    "output": "Read b --json cell check NAME KEY after task KEY wait. While queued or running, passed is false. Offer only on passed true. Passing needs exit zero with unchanged HEAD, index and tracked files. Untracked outputs are discarded. Compare observation.commit to the branch tip. Separate checks can have the same input.tree but different commits. See skills blush-cells. Use b --json cell show NAME for input trees. Conflicts name the input and paths. Diff writes a binary Git patch. Enter and guest commands pass through program status.",
     "effects": [
       "read project",
       "create checkout",

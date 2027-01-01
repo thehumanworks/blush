@@ -292,8 +292,10 @@ on a disposable host checkout of that result. The last two commands
 work after a disconnect. If `passed` is true, run
 `cell offer candidate verify.1 review/combined` from the original
 checkout to [create a local branch](docs/cells.md#offer-exactly-what-passed)
-at the checked commit. Later edits to the candidate stay out. Git
-remains in charge of integration.
+at the checked commit. Compare the branch tip with `observation.commit`.
+Two checks of the same files can have different commits. To
+[check two suites on one commit](docs/cells.md#check-two-suites-on-one-commit),
+use one trusted test driver. Later edits to the candidate stay out.
 
 Ordinary cells run on the host with your user access. For a separate
 Linux kernel, run `cell vm build -- make test` on x86-64 Linux or

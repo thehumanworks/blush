@@ -107,7 +107,7 @@ Use a clean, trusted Git project with BLUSH_HOME outside it. Cells run with your
 
 From the parent, use `b cell list` to pick fresh names, then `b cell new build` and `b cell new review` at the same commit. Use `b cell enter build` in a terminal or `b cell enter build -- PROGRAM ARG` for one command. This sets the checkout, local home and label. Changing directory alone cannot rejoin them.
 
-After editing, run `b --json task check -- sh check` with the project's test in place of `sh check`. Save the receipt. On reconnect, enter the same cell from the same parent home as before and use `b --json inspect --id check` under the original BLUSH_AS. Never relaunch to recover a result. Read `b --json task check wait` even on nonzero exit. Check outcome.reason and code when present.
+After editing, run `b --json task check --wait -- sh check` with the project's test in place of `sh check`. Save the receipt. On reconnect, enter the same cell from the same parent home as before and use `b --json inspect --id check` under the original BLUSH_AS. Never relaunch to recover a result. Read `b --json task check wait` even on nonzero exit. Check outcome.reason and code when present.
 
 ## Verify a handoff
 
@@ -117,7 +117,17 @@ In review, run `b --json await 30000 team:result.1`. On that delivery, use `b --
 
 ## Test the combination
 
-Pause writers. Review each input with `b --json cell show build` and `b cell diff build`. Stage intended additions in their cell. Untracked files stay behind. From the parent run `b --json cell fit candidate build review` with a fresh target. Stop on conflict. Verify cell.fit inputs and tree with `b --json cell show candidate`. Test the staged combination with `b cell enter candidate -- sh check`. A clean fit can still fail tests. The source stays unchanged.
+Pause writers. Review each input with `b --json cell show build` and `b cell diff build`. Stage intended additions in their cell. Untracked files stay behind. From the parent run `b --json cell fit candidate build review` with a fresh target. Stop on conflict. Compare the inputs and tree in cell.fit from `b --json cell show candidate` with what you reviewed.
+
+In the parent, use `b cell check candidate verify.1 -- sh check && b task verify.1 wait` in one call. A short-lived tool may stop detached workers on return. Substitute a trusted host command. For multiple suites on one commit, use a driver that fails on any error, such as `sh -c 'make unit && make integration'`. Steps share a checkout, one deadline and one outcome. A separate check can have the same tree and a different commit. `cell enter` tests the editable checkout.
+
+From the same parent home and label, read `b --json cell check candidate verify.1`. If still active, use `b task verify.1 wait` and read it again. Read job.phase and job.outcome. While queued or running, passed is false. Unknown means supervision was lost. Inspect effects before acting. Only proceed on passed true. Confirm the job ID, argv, cell instance, input.base and input.tree. Save observation.commit.
+
+## Offer for review
+
+Only if authorized to create a local branch, run `b cell offer candidate verify.1 review/combined` in the source project. Verify the direct branch's full commit, tree and parent against observation.commit, input.tree and input.base. After a lost reply inspect the branch first. Repeating an offer can create a branch. Stop on a conflict or uncertain result.
+
+Share only authorized evidence. Name the job, command, full checked commit and tree. For a separate check, report its own commit even when its tree matches.
 """ },
 ]
 
