@@ -243,6 +243,20 @@ sys.exit(17)
 
 
 def queue_capacity(gate):
+    def storage_view():
+        # Queued workers briefly lock the store. The read-only preview
+        # reports contention immediately, even while all slots stay full.
+        result = subprocess.run(
+            [BIN, "--json", "home", "--storage"], input=b"", capture_output=True, timeout=12,
+            env=dict(os.environ, BLUSH_AS="new", BLUSH_HOME=str(home)),
+        )
+        if result.returncode == 1 and not result.stdout and json.loads(result.stderr)["error"] == "storage_busy":
+            return None
+        assert result.returncode == 0 and not result.stderr, result
+        view = json.loads(result.stdout)
+        assert view["initialized"], view
+        return view
+
     validate = validator(run("describe", "result"))
     # Keep all four slots occupied through cancellation and replay,
     # independent of how quickly the host can create 16 workers.
@@ -287,11 +301,11 @@ def queue_capacity(gate):
         assert run("start", "--", "true", code=1)["error"] == "queue_full"
         # Other identities share this queue. A refused task has no new
         # request binding or capture and cannot start at a later slot release.
-        view = run("home", "--storage", who="new")
+        view = wait_for(storage_view)
         refused = run("task", "next", "--wait", "--", "touch", marker, who="new", code=1)
         assert refused["error"] == "queue_full" and "jobs" in refused["hint"]
         assert run("inspect", "--id", "next", who="new", code=1)["error"] == "request_not_found"
-        assert run("home", "--storage", who="new") == view
+        assert wait_for(storage_view) == view
         assert set(jobs) <= {item["id"] for item in run("jobs", who="new")}
         # The key resolves even at capacity. A new launch has no free slot.
         replay = run("--json", "script", "-", marker, raw=True, code=130,
