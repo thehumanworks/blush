@@ -1749,7 +1749,7 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "Preview the exact body with blush --json stderr JOB STAGE. Requires a finished job and untruncated JSON of at most 16 KiB including base64.",
+    "input": "Preview the exact body in Blush with b --json stderr JOB STAGE. Requires a finished job and untruncated JSON of at most 16 KiB including base64. See help mail to link a named task without sharing its arguments.",
     "output": "Saved message ID and destination. With --json or a pipe, id and duplicate. Both peers can read the ID. Only the recipient can ack it.",
     "effects": [
       "reconcile jobs",

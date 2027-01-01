@@ -39,7 +39,7 @@ untrusted text. It has no vote in the verdict.
 | Task | Assignment | Required evidence |
 | --- | --- | --- |
 | `recover` | [Publisher](recover.md) finds a lost export after a disconnect. The same command produced a more recent preview. | The correct receipt and all 8,201 random bytes, no new work and exactly two original effects. |
-| `handoff` | A [builder](diagnose.md) and a [reviewer](review.md) use separate interactive shells and one mailbox store. | One execution of the named test, exit 17, exact stderr from stage 1, a reply with the generated case number, both messages handled, no extra deliveries or project edits. |
+| `handoff` | A [reviewer](review.md) in managed Bash requests a diagnostic from a [builder](diagnose.md) in native Blush. | One named test run, exit 17, exact stage 1 stderr in the attachment and file, both replies linked to their parents, the task name and generated case number confirmed, all four messages handled and no extra deliveries or project edits. |
 | `cells` | [Two agents](cells.md) fix different records in one manifest from independent Git cells. Both name their local task `verify`. | Same job number, different origins, two verified checksums, exact cross-delivery of fresh receipts, pending wake records, unchanged source and two patches that work together in a separate checkout. |
 | `fit` | [An integrator](fit.md) checks two agents' changes after the source has moved on. Both passed on their own. | The original base, ordered inputs, matching candidate bytes and index, one failing combined task and a pending team message with that task's exact stdout. |
 | `offer` | [A maintainer](offer.md) recovers a price check after a second pass on the same tree and an edit to the candidate. | Two original executions, a direct branch at the first checked commit with the expected tree and parent, unchanged checkout files and one pending message with the first job, full tree and full commit. |
@@ -71,6 +71,14 @@ playbooks use two trusted host sessions. Both clients see the team
 directory as writable. The runner checks the results after they exit.
 In cells, the roles named `linux` and `macos` work on artifacts in one
 local fixture.
+
+In handoff, both agents share a home. The builder sends `failure` first,
+then replies to `request` with `context`. Waiting for that specific reply
+lets the reviewer learn the task name while the attachment stays pending.
+The reviewer replies to `failure` with `confirmed`. Each reply closes its
+parent. The referee checks both histories, all four envelopes and the
+saved stage bytes. It accepts either order for acknowledging `context`
+and sending `confirmed`.
 
 In offer, `gate` and `audit` run the same command on the same fitted tree.
 Each records its actual Git HEAD. The runner compares both records with

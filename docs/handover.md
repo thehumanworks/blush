@@ -15,7 +15,8 @@ Some runners stop background work as soon as a command returns. The
   and [release record](release.md#source-candidate-for-010-rc7).
   The [live playbooks](../playbooks/) use real agents and are opt-in.
 - **Development** on `main` adds a [scope check](../README.md#check-a-saved-scope-before-acting),
-  [command-specific diagnostics](../README.md#correct-a-rejected-command)
+  [command-specific diagnostics](../README.md#correct-a-rejected-command),
+  [guest tasks that keep the receipt on the host](cells.md#keep-the-receipt-on-the-host)
   and guidance in `help tools` for [keeping a terminal across calls](../README.md#keep-a-terminal-across-tool-calls).
   Test a [live upgrade from rc.7](https://github.com/thehumanworks/blush/issues/152#issuecomment-8270837025)
   with the [release checks](#verify-and-deliver). A source upgrade still
@@ -68,7 +69,10 @@ Check the receipts for a finished program with exit 1 for `before` and
 0 for `after`. The lookup succeeds for either job. The reviewer receives the
 original “Expecting value” error. A silent `cmp` confirms the exact bytes.
 The reply acknowledges the request. To try separate checkouts, follow
-[the two-terminal cell drill](cells.md#try-two-terminals).
+[the two-terminal cell drill](cells.md#try-two-terminals). On `main`,
+`help mail` shows how to [link the task to the diagnostic](../README.md#name-the-task-that-produced-the-diagnostic).
+Run `./scripts/playbooks handoff --binary ./blush --feedback` for
+an opt-in test with two live Codex clients.
 
 ## Test recovery with a fresh agent
 

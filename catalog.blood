@@ -71,9 +71,10 @@ priv const MAIL_TOPIC: CommandSpec = CommandSpec {
     name: "mail", kind: "topic",
     summary: "Read and answer mail. Replace review with an ID from inbox.",
     forms: ["inbox", "read ID", "reply ID NEW_ID JSON", "ack ID", "send PEER NEW_ID JSON",
-            "team inbox", "team read ID", "team reply ID NEW_ID JSON"],
-    input: "Use + or +topic for a fresh send each time. Choose a literal ID for retries.",
-    output: "An exact reply retry recovers its receipt, even with + or +topic.",
+            "send-stderr PEER NEW_ID task:KEY failure", "read ID stderr",
+            "team inbox", "team read ID", "team send-stderr PEER NEW_ID task:KEY failure", "team reply ID NEW_ID JSON"],
+    input: "Use + or +topic for fresh sends and a literal ID for retries. Keep local and team mail separate.",
+    output: "An exact reply retry recovers its receipt, even with + or +topic.\nAfter send-stderr, reply to the pending request with the approved task\nname and returned copy ID. The attachment records the job and stage.",
     example: r#"reply review + '{"ok":true}'"#,
 }
 
@@ -361,7 +362,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         output: MAIL_OUTPUT, effects: ["send mail"], example: r#"send lin +review '{"job":41}'"# },
     CommandSpec { name: "send-stderr", summary: "Copy one complete stage diagnostic to a peer in this home. Use a job or your task:KEY and a stage number or failure for the reported failure_stage. + or +topic (up to 53 label characters) makes a new copy each time. For safe retries even after capture expiry, choose a literal ID first and repeat the sender, peer, ID, job and resolved stage.",
         arguments: [ArgumentSpec { name: "peer" }, NEW_ID_ARG, JOB_ARG, STAGE_ARG],
-        input: "Preview the exact body with blush --json stderr JOB STAGE. Requires a finished job and untruncated JSON of at most 16 KiB including base64.",
+        input: "Preview the exact body in Blush with b --json stderr JOB STAGE. Requires a finished job and untruncated JSON of at most 16 KiB including base64. See help mail to link a named task without sharing its arguments.",
         output: MAIL_OUTPUT, effects: ["reconcile jobs", "read capture", "send mail"], example: "send-stderr lin build-error %41 failure" },
     CommandSpec { name: "reply", summary: "Reply once and acknowledge the pending message together. Use a literal ID, + or +topic (up to 53 label characters). Repeat the exact reply to recover its receipt, even after ack. For a later message, use read to find the sender and send to start fresh.",
         arguments: [MESSAGE_ARG, NEW_ID_ARG, ArgumentSpec { name: "json" }],
@@ -514,15 +515,23 @@ ${spec.summary}
   inbox
   read review                      leave the request pending
   ${spec.example}      reply and acknowledge together
-  ack review                       instead of replying, close the request
-${spec.output}
-
-${spec.input}
-  send lin +review '{"job":41}'    new each time
-  send lin build-41 '{"job":41}'   retry with the same sender, peer, ID and JSON
+  ack review                       close without replying
+An exact reply retry recovers its receipt, even with + or +topic.
+  send lin +review '{"job":41}'    fresh ID each time
+  send lin build-41 '{"job":41}'   repeat sender, peer, ID and JSON to retry
 IDs stay taken after ack.
 
-For shared mail across cells use team inbox, team read review and
+For a pending request from lin with ID request, check the sender first.
+Preview the stage. Copy only approved bytes and labels to plaintext mail.
+  stderr task:tests.1 failure
+  send-stderr lin failure.1 task:tests.1 failure
+  reply request context.1 '{"task":"tests.1","evidence":"failure.1"}'
+Reply after the copy succeeds. Use the returned ID. No request? Use send.
+Check both senders. The attachment records the job and stage. In the same
+home use inspect %41 with that job number. Only the owner can use invocation.
+
+Keep both messages in one mailbox. For team mail use team inbox, team read,
+team send-stderr and team reply. Job numbers belong to the source home.
   team ${spec.example}
 In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
 """

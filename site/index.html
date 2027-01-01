@@ -620,6 +620,12 @@ git for-each-ref --format='%(refname) %(objectname) %(tree) %(parent) [%(symref)
         <dt>cell box</dt><dd><a href="https://github.com/thehumanworks/blush/blob/main/docs/namespaces.md">Linux namespaces</a> share the host kernel and start a fresh process tree per command.</dd>
         <dt>cell vm</dt><dd>A <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">Linux guest</a> boots its own kernel. Run a command on Apple Silicon or x86-64 Linux. KVM also supports an interactive Blush session inside the guest.</dd>
       </dl>
+      <h3 id="guest-task">Recover a guest job on the host</h3>
+      <p>With a current VM launcher and a cell named <code>build</code>, start a check from the host prompt. After a disconnect, rejoin the same home and identity for the last two commands.</p>
+      <pre data-label="Native Blush"><code>task build.1 cell vm build --offline -- make test
+task build.1 wait
+task build.1 err</code></pre>
+      <p>Use <code>--wait</code> just after the task key to wait in the same call. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md#keep-the-receipt-on-the-host">host task</a> checks the cell and checkout again before launch. It needs directory creation times and stable paths during launch. Edits in that checkout remain visible. A missing launcher never sends the program to the host.</p>
       <p>Read the <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md">workflow and trust boundaries</a> before running a guest. To exercise two agents on a disposable release manifest, use the <a href="https://github.com/thehumanworks/blush/tree/main/playbooks">live Codex playbooks</a>.</p>
     </section>
 
@@ -725,6 +731,12 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
       <p>Both <code>send-stderr</code> and <code>team send-stderr</code> accept a job number or your <code>task:KEY</code>. Use <code>failure</code> to select the reported <code>failure_stage</code>. If it is null, delivery stops with <code>no_failure_stage</code>. Retrying with the same stage’s number returns the original receipt.</p>
       <p>Decode <code>message.body.base64</code> as bytes. <code>message.stage_stderr</code> identifies the job and stage.</p>
       <p>On main, recipients can read the saved copy directly. In Lin’s Blush session, <code>b inbox</code> lists the attachment. <code>b read build-41-stage-2</code> shows the text with terminal controls escaped. Pipe <code>b read build-41-stage-2 stderr</code> for exact bytes, even after the sender’s log expires. Reading leaves the message pending.</p>
+      <h3 id="task-evidence">Link the task to the message</h3>
+      <p>If Lin asked for the failing stage in a pending message called <code>request</code>, check the sender and preview <code>stderr task:tests.1 failure</code>. When the full diagnostic and task name are safe to share, copy the stage using a fresh ID.</p>
+      <pre data-label="Native Blush"><code>send-stderr lin failure.1 task:tests.1 failure</code></pre>
+      <p>After the copy succeeds, reply to the incoming request. This also acknowledges it.</p>
+      <pre data-label="Native Blush"><code>reply request context.1 '{"task":"tests.1","evidence":"failure.1"}'</code></pre>
+      <p>Lin can check both senders and the job and stage in <code>message.stage_stderr</code>. The sender supplies the task name. Use <code>inspect %41</code> with the actual job number in the same home. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#name-the-task-that-produced-the-diagnostic">Keep the invocation private</a>. Keep both messages in the request’s mailbox. For a team request, use <code>team send-stderr</code> and <code>team reply</code>. Interpret the job number in the sender’s home.</p>
     </section>
 
     <section id="commands">

@@ -50,6 +50,10 @@ before trying these workflows.
   describes the earlier run. If the outcome is `Unknown`, check effects
   first. Lost the key? Start at [`home --resume`](../README.md#come-back-to-a-workspace)
   and check older history if needed.
+- **Queue a guest check.** A [bound task](cells.md#keep-the-receipt-on-the-host)
+  keeps its receipt on the host. In a [comparison with 40 matched scenarios](https://github.com/thehumanworks/blush/issues/162#issuecomment-8272610846)
+  agents used either documented form successfully. Only the bound task
+  detected the replacement checkout before starting the guest.
 - **Continue a plan.** [Result descriptions](../README.md#learn-the-result-before-launching-work),
   [mixed waits](cells.md#wait-for-a-teammate-or-local-output) and
   [resumable batches](../README.md#resume-a-batch-of-checks) are available.

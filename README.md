@@ -13,7 +13,7 @@ native·rec %41 @dev ~/work [23] ❯ task verify -- make test
 
 In another terminal with the same home, type `%41.err` to see that diagnostic.
 Use `send-stderr @lin repro %41 failure` to attach just the failed stage to
-a message. Give concurrent agents [independent Git checkouts](#give-each-agent-its-own-checkout)
+a message. See how to [include the task name](#name-the-task-that-produced-the-diagnostic). Give concurrent agents [independent Git checkouts](#give-each-agent-its-own-checkout)
 and use [team mail](docs/cells.md) to exchange evidence across them.
 
 Build [0.1.0-rc.7 from the reviewed source](docs/install.md#build-the-reviewed-source)
@@ -2436,6 +2436,59 @@ The original ID returns a duplicate receipt even after eviction. Changing
 the sender, peer, job or stage conflicts. Use an updated sender for retries.
 Older builds can read and acknowledge this mail, but a manual `send` of
 identical JSON can appear to them as a duplicate.
+
+### Name the task that produced the diagnostic
+
+Suppose Lin sent `request` asking for the failing stage of your check.
+Look up the sender with `read request` and keep that request pending.
+In the same home, preview the failure from your finished task in native
+Blush or managed Bash.
+
+```bash
+b stderr task:tests.1 failure
+```
+
+If Lin may receive the full diagnostic, copy the stage. Use fresh literal
+IDs for both messages so you can recover either receipt.
+
+```bash
+b send-stderr lin failure.1 task:tests.1 failure
+```
+
+After that succeeds, reply to the **incoming request**. This also
+acknowledges it. Only share a task name the recipient may see.
+
+```bash
+b reply request context.1 '{"task":"tests.1","evidence":"failure.1"}'
+```
+
+For a generated evidence ID, use the returned ID in the reply. If you
+have no pending request, use `b send lin context.1 JSON` with the
+same body. To recover a lost response, repeat that exact operation. If
+the reviewer asks whether the launch matched the request, the owner can
+check `b --json invocation --id tests.1` privately and confirm the
+approved facts. Keep arguments, paths and checkout bindings private.
+
+Lin can read both messages even after the capture expires.
+
+```bash
+b --json read context.1
+b --json read failure.1
+```
+
+Check both senders, `reply_to` on the reply and the evidence ID. Blush
+records the job and stage in `message.stage_stderr`. The sender supplies
+the task name. In this home, use `b inspect %41` with the actual job
+number to check the owner, exit status and failure stage. Handle each
+message with `ack` or `reply` once you have reviewed it.
+
+A native `task tests.1 err | @lin 'note'` sends a reference to the
+combined stderr with a note. The referenced bytes can expire.
+Keep both messages in the request's mailbox. Inside a cell, local mail
+stays local. [For team requests](docs/cells.md#try-two-terminals), use
+`team send-stderr`, `team reply` and `team read`. The same peer name can
+reach a different recipient in each home. A job number from another
+cell may name a different run in yours.
 
 ## Development
 

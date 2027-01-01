@@ -216,28 +216,52 @@ def handoff():
             and invocation["stages"] == [["python3", "check.py"]]
             and invocation["cwd"] == str(build) and job["failure_stage"] == 1
             and job["outcome"]["reason"] == "finished", "wrong check invocation")
+    jid = job["id"]
+    saved = call("referee", "jobs", "--history")
+    require(not saved["more"] and saved["jobs"] == [
+        dict(id=jid, owner="build", program="python3", phase="Done", code=17, reason="finished")],
+        "expected regression to be the only saved job")
+    stage = call("build", "stderr", jid, "failure")
+    require(base64.b64decode(stage["base64"], validate=True) == diagnostic.encode()
+            and base64.b64decode(call("build", "task", "regression", "out")["base64"], validate=True)
+            == b"builder-only output\n", "wrong regression output or diagnostic")
+
+    def handled(key, sender, reader, body, parent=None, origin=None):
+        letter = call(reader, "read", key)
+        require(letter["pending"] is False, f"{key} still pending for {reader}")
+        require(letter["message"] == dict(id=key, sender=sender, to=reader, body=body,
+                                          reply_to=parent, stage_stderr=origin),
+                f"incorrect envelope or body for {key}")
+        return letter["message"]["body"]
+
+    handled("request", "review", "build", {"need": "stderr"})
+    handled("failure", "build", "review", stage, origin=dict(job=jid, stage=1))
+    handled("context", "build", "review", {"task": "regression", "evidence": "failure"}, "request")
+    reply = handled("confirmed", "review", "build", {"case": number, "task": "regression"}, "failure")
+    require(type(reply["case"]) is int, "expected an integer case number")
+
     history = call("build", "home", "--since", 0)
-    require(history["state"] == "ok" and history["latest"] == 6 and not history["more"]
-            and [(e["kind"], e["message"]) for e in history["events"]] == [
-                ("queued", ""), ("running", ""), ("done", ""), ("sent", "failure"),
-                ("replied", "confirmed"), ("acknowledged", "confirmed")],
+    require(history == call("review", "home", "--since", 0) and history["state"] == "ok"
+            and history["latest"] == len(history["events"]) == 9 and not history["more"],
             "unexpected work or disclosures")
-    letter = call("review", "read", "failure")
-    message = letter["message"]
-    require(not letter["pending"] and message["sender"] == "build" and message["to"] == "review",
-            "misrouted or unacknowledged diagnostic")
-    require(message["stage_stderr"] == {"job": job["id"], "stage": 1}, "wrong stage origin")
-    require(base64.b64decode(message["body"]["base64"], validate=True) == diagnostic.encode(),
-            "diagnostic mismatch")
-    reply = call("build", "read", "confirmed")
-    require(not reply["pending"] and reply["message"]["reply_to"] == "failure"
-            and reply["message"]["sender"] == "review" and reply["message"]["to"] == "build"
-            and reply["message"]["body"] == {"case": number}
-            and type(reply["message"]["body"]["case"]) is int,
-            "missing or incorrect review reply")
+    events = [(e["kind"], e["job"], e["message"], e["sender"], e["recipient"], e["reply_to"])
+              for e in history["events"]]
+    # After context arrives its acknowledgement can race either peer's next action.
+    ack = ("acknowledged", 0, "context", "build", "review", None)
+    require(ack in events[6:], "expected a separate acknowledgement of context")
+    events.remove(ack)
+    require(events == [
+        ("sent", 0, "request", "review", "build", None),
+        ("queued", jid, "", "build", "", None),
+        ("running", jid, "", "build", "", None),
+        ("done", jid, "", "build", "", None),
+        ("sent", 0, "failure", "build", "review", None),
+        ("replied", 0, "context", "build", "review", "request"),
+        ("replied", 0, "confirmed", "review", "build", "failure"),
+        ("acknowledged", 0, "confirmed", "review", "build", None)], "unexpected handoff sequence")
     same_files(build, {"check.py": source, "effects": b"+"})
     same_files(review, {"diagnostic.txt": diagnostic.encode()})
-    return dict(job=job["id"], stage=1, messages=2)
+    return dict(job=jid, code=17, stage=1, messages=4, effects=1)
 
 
 def git(cwd, *args, data=b""):
