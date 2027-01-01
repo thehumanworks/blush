@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert ready["phase"] == "Running" and ready["code"] is None
         hit(search("READY", out, ms=0), out, 65534, 5)
         hit(search("x" * 1019 + "READY", out), out, 65534 - 1019, 1024)
-        hit(call("-c", "search --wait 1000 READY task:dev:out"), out, 65534, 5)
+        hit(call("--native", "-c", "search --wait 1000 READY task:dev:out"), out, 65534, 5)
 
         # The task lookup and all wakeups share a single deadline.
         with (home / ".mail-v1.lock").open("rb") as lock:
@@ -154,7 +154,7 @@ os.write(2, b'late marker')
     hit(suffix, out, prefix + 8 + tail - 5, 5)
     assert suffix["coverage"] == "gap"
 
-    job = call("-c", "printf hello > file")["id"]
+    job = call("--native", "-c", "printf hello > file")["id"]
     assert search("hello", f"%{job}.out", code=125)["coverage"] == "redirected"
     assert search("hello", "task:missing:out", code=1)["error"] == "request_not_found"
 

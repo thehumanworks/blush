@@ -24,7 +24,7 @@ test "the terminal boundary depends on command shape and the executable, never a
 
 test "prompt exit preserves every status byte and never wraps another value into success" {
     for code in 0..256 {
-        let scope = arguments(["-c", "", "00$code"])
+        let scope = arguments(["parse", "", "00$code"])
         let parsed = inspect_bound("b exit $1", mut scope)
         assert parsed.diagnostic is .None && prompt_exit(parsed.line)
         assert parse_exit_code(parsed.line.stages[0][1])? == code.to_u8()
@@ -64,7 +64,7 @@ test "native task prefixes preserve literal data and cannot create extra branche
         let word = ""
         for _ in 0..t.pick(12) { word.push(parts[t.pick(parts.len())]) }
         let prefix = prefixes[t.pick(prefixes.len())]
-        let scope = arguments(["-c", "", word.clone()])
+        let scope = arguments(["parse", "", word.clone()])
         let plan = ["", "--wait ", "cell vm lab ", "--wait cell box lab --offline "][t.pick(4)]
         let parsed = inspect_bound("${prefix}task one ${plan}-- $exe $$1 # $word && touch unexpected", mut scope)
         let expect: Vec<str> = ["task", "one"]

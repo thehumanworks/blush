@@ -92,7 +92,11 @@ priv fn cli_help(style: HelpStyle) -> str {
   blush %41.err\t                             read a saved stream. Use %41 to inspect the job\n
 """)
     help_table(mut out, style, "Running commands", """
-  blush bash [ARG...]\t                      enter Bash or pass through scripts and -c
+  blush -c CODE [NAME [ARG...]]\t            Bash, NAME is $$0 and the next argument is $$1
+  blush -lc CODE or blush -l -c CODE\t       login Bash
+  blush -ic CODE or blush -i -c CODE\t       interactive Bash
+  blush [options] --native -c LINE [ARG...]\t native syntax, first argument is $$1
+  blush bash [FILE [ARG...]]\t               managed Bash at a terminal or a Bash script
   blush --native\t                           choose native even with BLUSH_SHELL=bash
   blush [options] run -- PROGRAM ARG...\t    literal arguments\n
 """)
@@ -110,8 +114,7 @@ priv fn cli_help(style: HelpStyle) -> str {
   blush task KEY --wait -- PROGRAM ARG...\t  start or rejoin and wait in one call
   blush task KEY -- PROGRAM ARG...\t         return early for background work
   blush task KEY [wait|out|err|cancel]\t     use its name across sessions
-  blush tasks [AFTER]\t                      list my named work, ordered by key
-  blush [options] -c 'COMMAND | COMMAND &' [ARG...]\t native Blush syntax\n
+  blush tasks [AFTER]\t                      list my named work, ordered by key\n
 """)
     help_table(mut out, style, "Discovery", """
   blush --version\t                          show the installed version
@@ -169,7 +172,7 @@ priv fn cli_help(style: HelpStyle) -> str {
     help_table(mut out, style, "Options before the command", """
   --json\t           return records instead of echoing command output
   --rows\t           with --json, include up to 16 KiB of complete JSON Lines as out.rows
-                    for run, one foreground -c pipeline, inspect, wait, task KEY, task KEY wait or task KEY --wait -- PROGRAM
+                    for run, one foreground --native -c pipeline, inspect, wait, task KEY, task KEY wait or task KEY --wait -- PROGRAM
   --script-errors\t  with --json script or scripts run, report the stopping line and stage on stderr
   --id KEY\t         retry a request without launching it twice
   --timeout-ms N\t   stop the pipeline after N milliseconds of execution, excluding queue time
@@ -185,13 +188,18 @@ Use b --private run -- PROGRAM for a single unrecorded foreground program.
 Quote a program name like 'task' to run the executable on PATH.\n
 """)
     help_guide(mut out, style, "Bash", """
-Set BLUSH_SHELL=bash for Bash on entry. Use exit to leave the current shell.
+BLUSH_SHELL=bash selects the Bash prompt. Command strings always use Bash
+unless you select --native -c. Put Blush options before --native.
+Bare blush outside a terminal prints help. Use blush bash -s for Bash stdin,
+blush script - for native stdin or blush bash -il for interactive login Bash.
+Use exit to leave the current shell.
 In a regular terminal, task tests -- make test returns early. Add b in Bash.
 Joined Bash tools inherit b. If functions are filtered, use "$$BLUSH" tasks.
-Ordinary Bash commands are unrecorded. Use b --json run -- PROGRAM for a receipt.\n
+Ordinary Bash commands are unrecorded. For a saved check use
+  blush task KEY --wait -- bash -c CODE\n
 """)
     help_guide(mut out, style, "Saved streams and mail", """
-In the native editor or with -c, %41 inspects job 41. Pipe out.ref (%41.out)
+In the native editor or with --native -c, %41 inspects job 41. Pipe out.ref (%41.out)
 or err.ref (%41.err) to a command or directly to @lin in this home.
 BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.\n
 """)

@@ -80,10 +80,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert json.loads(p.stderr)["error"] == "empty_job_set" and not list(root.iterdir())
     for args, data, error in [
         (("--private", "script", "-"), b"touch ran\nlet --id %pick x\n", "private_job_only"),
-        (("-c", "let --id %pick x"), b"", "job_name_scope"),
+        (("--native", "-c", "let --id %pick x"), b"", "job_name_scope"),
         (("let", "--id", "%pick", "x"), b"", "job_name_scope"),
         (("--private", "script", "-"), b"touch ran\nlet --any %pick 0 1\n", "private_job_only"),
-        (("-c", "let --any %pick 0 1"), b"", "job_name_scope"),
+        (("--native", "-c", "let --any %pick 0 1"), b"", "job_name_scope"),
         (("let", "--any", "%pick", "0", "1"), b"", "job_name_scope"),
     ]:
         p = run(*args, data=data, code=1)

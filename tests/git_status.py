@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as directory:
         row("R ", {"base64": "bmV3/w=="}, {"base64": "b2xk/g=="}),
         row("C ", "copy", {"base64": "c291cmNlgA=="}),
     ]
-    assert run("--private", "-c", "records git-status | records get path | records paths0",
+    assert run("--private", "--native", "-c", "records git-status | records get path | records paths0",
                data=data) == b"new\xff\0copy\0"
     # Intent-to-add after a staged removal can set both columns.
     data = b"DA changed\0DR dest\0src\0DC copy\0?? original\0"
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as directory:
     (repo / ".gitignore").write_text("ignored\n")
     git("add", ".")
     git("commit", "-m", "base")
-    assert run("--private", "-c", status + decode) == b""
+    assert run("--private", "--native", "-c", status + decode) == b""
 
     git("checkout", "-b", "topic")
     (repo / "conflict").write_text("topic\n")
@@ -103,8 +103,8 @@ with tempfile.TemporaryDirectory() as directory:
                 row(" M", "edited"), row("MM", "mixed"), row("R ", new, old)]
     expected.extend(row("??", path) for path in selected)
     raw = git(*status.split()[1:])
-    assert run("--private", "-c", status) == raw
-    ignored = run("--private", "-c", status + " --ignored" + decode)
+    assert run("--private", "--native", "-c", status) == raw
+    ignored = run("--private", "--native", "-c", status + " --ignored" + decode)
     assert list(map(json.loads, ignored.splitlines())) == expected + [row("!!", "ignored")]
     assert not (root / "state").exists()
 
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     current = example("git-status")
     assert current["out"]["rows_state"] == "complete" and current["out"]["rows"] == expected, current
-    saved = report("-c", status)
+    saved = report("--native", "-c", status)
     ref = saved["out"]["ref"]
     assert base64.b64decode(report("output", saved["id"])["base64"], validate=True) == raw
     (repo / untracked).unlink()
@@ -130,9 +130,9 @@ with tempfile.TemporaryDirectory() as directory:
     # A failed producer must stay visible even when the last filter writes valid JSON.
     for producer, code, count in [("git -C missing status --porcelain=v1 -z", 128, 0),
                                   (f"sh -c '{status}; exit 17'", 17, len(expected) - 1)]:
-        failed = report("--rows", "-c", producer + decode + " | records count", code=code)
+        failed = report("--rows", "--native", "-c", producer + decode + " | records count", code=code)
         assert failed["failure_stage"] == 1 and failed["out"]["rows_state"] == "failed", failed
-        assert failed["out"]["rows"] is None and run("-c", failed["out"]["ref"]) == f"{count}\n".encode()
+        assert failed["out"]["rows"] is None and run("--native", "-c", failed["out"]["ref"]) == f"{count}\n".encode()
         assert [s["value"] for s in failed["outcome"]["stages"]] == [code, 0, 0]
 
     # Any attempt to rediscover or rerun Git now would invoke this decoy.
@@ -144,33 +144,33 @@ with tempfile.TemporaryDirectory() as directory:
     report("parse", status + decode)
     report("complete", "--local", status + " | records git-")
 
-    assert report("--rows", "-c", ref + decode)["out"]["rows"] == expected
-    sent = report("-c", ref + " | @lin 'Check untracked files'")
+    assert report("--rows", "--native", "-c", ref + decode)["out"]["rows"] == expected
+    sent = report("--native", "-c", ref + " | @lin 'Check untracked files'")
     body = report("read", sent["id"], who="lin")["message"]["body"]
     assert body == dict(job=saved["id"], stream="out", note="Check untracked files")
     source = f"%{body['job']}.{body['stream']}"
     query = source + decode + " | records where status $1 | records get path"
-    request = ("--rows", "--id", "review", "-c", query, '"??"')
+    request = ("--rows", "--id", "review", "--native", "-c", query, '"??"')
     review = report(*request, who="lin")
     assert review["source"] == ref and not review["duplicate"] and review["out"]["rows"] == selected
     assert report(*request, who="lin") == dict(review, duplicate=True)
-    assert run("-c", query + " | records paths0", '"!!"', who="lin") == b""
+    assert run("--native", "-c", query + " | records paths0", '"!!"', who="lin") == b""
 
     # Return the saved selection to dev. Neither checkout change should affect its bytes.
-    reply = report("-c", review["out"]["ref"] + " | @dev 'Selected paths'", who="lin")
+    reply = report("--native", "-c", review["out"]["ref"] + " | @dev 'Selected paths'", who="lin")
     (repo / "--help").unlink()
     body = report("read", reply["id"])["message"]["body"]
     assert body["job"] == review["id"] and body["stream"] == "out"
     export = f"%{body['job']}.{body['stream']} | records paths0"
-    assert run("-c", export) == b"".join(path + b"\0" for path in paths)
-    assert run("-c", ref) == raw and not (root / "invoked").exists()
+    assert run("--native", "-c", export) == b"".join(path + b"\0" for path in paths)
+    assert run("--native", "-c", ref) == raw and not (root / "invoked").exists()
     decoy.unlink()
     filtered = example("where", current["out"]["ref"])
-    assert list(map(json.loads, run("-c", filtered["out"]["ref"]).splitlines())) == selected
+    assert list(map(json.loads, run("--native", "-c", filtered["out"]["ref"]).splitlines())) == selected
     attributes = example("paths0", filtered["out"]["ref"])
-    assert run("-c", attributes["out"]["ref"]) == b"".join(
+    assert run("--native", "-c", attributes["out"]["ref"]) == b"".join(
         path + b"\0diff\0unspecified\0" for path in paths)
-    assert run("-c", export + " | git check-attr -z --stdin blush-test") == b"".join(
+    assert run("--native", "-c", export + " | git check-attr -z --stdin blush-test") == b"".join(
         path + b"\0blush-test\0unspecified\0" for path in paths)
     assert not (repo / "injected").exists()
 

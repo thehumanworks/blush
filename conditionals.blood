@@ -71,7 +71,7 @@ priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -
     fails { kv.Error, std.sys.IoError, Problem } {
     try {
         if session.who.is_empty() {
-            // As for a standalone b -c, only the child knows if it needs
+            // As for a standalone CLI child, only the child knows if it needs
             // a store. A later ordinary branch can still open this session.
             if cli_entry(line) { return execute_line(mut session, opts, line)? }
             if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {

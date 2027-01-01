@@ -41,7 +41,7 @@ def call(*args, readonly=False, plain=False, **overrides):
 
 def preview():
     result = call("home", "--storage", readonly=True)
-    assert result == call("-c", "home --storage", readonly=True), result
+    assert result == call("--native", "-c", "home --storage", readonly=True), result
     return result
 
 
@@ -53,24 +53,25 @@ with tempfile.TemporaryDirectory() as directory:
     outer = home / ".mail-v1.lock"
     empty = dict(initialized=False, capacity=64, used=0, payload_bytes=0, would_evict=None, slots=[])
     assert preview() == empty
-    assert call("-c", "home --storage || true", readonly=True) == empty
+    assert call("--native", "-c", "home --storage || true", readonly=True) == empty
     # Static mode errors in a later branch must precede any delivery.
     for probe in ("--scope", "--expect s1." + "0" * 32, "--storage"):
         line = f"send peer ticket 7 && home {probe}"
-        assert call("--timeout-ms", "1000", "-c", line, readonly=True) == "job_options_only"
-    guarded = ("-c", "home --expect $1 && ack note")
+        assert call("--timeout-ms", "1000", "--native", "-c", line, readonly=True) == "job_options_only"
+    guarded = ("--native", "-c", "home --expect $1 && ack note")
     assert call("home", "--scope", readonly=True) == "scope_unavailable"
-    assert call("-c", "b home --scope", readonly=True) == "scope_unavailable"
+    assert call("--native", "-c", "b home --scope", readonly=True) == "scope_unavailable"
     # A nested CLI at the start of a chain must decide whether to initialize.
-    assert call("-c", 'b -c "home --scope" && home --scope', plain=True, readonly=True) == "scope_unavailable"
-    assert call("-c", 'b -c "home --expect s1.' + "0" * 32 + '" && ack note',
+    assert call("--native", "-c", 'b --native -c "home --scope" && home --scope',
+                plain=True, readonly=True) == "scope_unavailable"
+    assert call("--native", "-c", 'b --native -c "home --expect s1.' + "0" * 32 + '" && ack note',
                 plain=True, readonly=True) == "scope_unavailable"
     assert call(*guarded, "s1." + "0" * 32, readonly=True) == "scope_unavailable"
     home.mkdir(parents=True, mode=0o700)
     assert preview() == empty
     token = call("home", "--scope", readonly=True)["scope"]
     assert re.fullmatch(r"s1\.[0-9a-f]{32}", token)
-    assert call("-c", "b home --scope", readonly=True, plain=True) == f"{token}\n".encode()
+    assert call("--native", "-c", "b home --scope", readonly=True, plain=True) == f"{token}\n".encode()
     assert call("home", "--expect", token, readonly=True) == b""
     # An unrelated home override disables inherited cell routing.
     assert call("home", "--expect", token, readonly=True, plain=True,

@@ -1,0 +1,100 @@
+namespace blush
+
+// Only the option prefix and the literal selector choose a language.
+// Stop before looking at source, program arguments or a script's name.
+// The same transitions run on OS bytes and on a native b/blush call.
+@derive(Copy, Eq, Hash, Show)
+priv enum Entry {
+    First, Globals, Operand, NativeFlag, BashFlag,
+    Direct, NativeLine, Bash, Conflict, Unsupported,
+}
+
+priv fn global_width(word: [u8]) -> u64 {
+    if std.bytes.eq(word, "--id") || std.bytes.eq(word, "--timeout-ms") { return 2 }
+    if std.bytes.eq(word, "--json") || std.bytes.eq(word, "--rows") ||
+       std.bytes.eq(word, "--private") || std.bytes.eq(word, "--script-errors") { return 1 }
+    0
+}
+
+priv fn bash_command_flag(word: [u8]) -> bool {
+    std.bytes.eq(word, "-c") || std.bytes.eq(word, "-lc") || std.bytes.eq(word, "-ic")
+}
+
+priv fn bash_prefix(word: [u8]) -> bool {
+    std.bytes.eq(word, "-l") || std.bytes.eq(word, "-i")
+}
+
+priv fn selecting(entry: Entry) -> bool {
+    entry is .First | .Globals | .Operand | .NativeFlag | .BashFlag
+}
+
+priv fn select_word(entry: Entry, word: [u8]) -> Entry {
+    match entry {
+        .Operand => .Globals,
+        .NativeFlag => if std.bytes.eq(word, "-c") { .NativeLine } else { .Direct },
+        .BashFlag => if std.bytes.eq(word, "-c") { .Bash } else { .Unsupported },
+        .First | .Globals => {
+            let width = global_width(word)
+            if width == 2 { return .Operand }
+            if width == 1 { return .Globals }
+            if std.bytes.eq(word, "--native") { return .NativeFlag }
+            if bash_command_flag(word) || bash_prefix(word) {
+                if entry == .Globals { return .Conflict }
+                return if bash_prefix(word) { .BashFlag } else { .Bash }
+            }
+            if std.bytes.eq(word, "-s") || std.bytes.eq(word, "--login") { return .Unsupported }
+            .Direct
+        }
+        _ => entry,
+    }
+}
+
+priv fn end_entry(entry: Entry) -> Entry {
+    if entry == .BashFlag { return .Unsupported }
+    if selecting(entry) { return .Direct }
+    entry
+}
+
+priv fn os_entry() -> Entry needs { std.sys.Env } {
+    let entry = Entry.First
+    let i = 0u64
+    while selecting(entry) {
+        let .Some(word) = std.os.arg_bytes(i) else { break }
+        entry = select_word(entry, word.view_of())
+        i += 1
+    }
+    end_entry(entry)
+}
+
+priv fn text_entry(args: Vec<str>) -> Entry {
+    let entry = Entry.First
+    for word in args {
+        if !selecting(entry) { break }
+        entry = select_word(entry, word)
+    }
+    end_entry(entry)
+}
+
+// Only BLUSH is set. Empty home, identity and startup program keep the
+// caller's environment, Bash profiles and descriptors on the normal exec path.
+priv fn bash_command() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio, Native }
+    fails { std.sys.IoError } {
+    // Linux executable paths can also contain arbitrary bytes. Request
+    // the raw /proc/self/exe spelling from the adapter there.
+    let exe = if std.os.linux() { "" } else { std.sys.Process.self_path()? }
+    let data = std.bytes.Bytes.new()
+    data.push_str("$exe\x00\x00\x00bash\x00")
+    let count = 0u64
+    while std.os.arg_bytes(count) is .Some(word) {
+        data.push_bytes(word.view_of())
+        data.push_byte(0)
+        count += 1
+    }
+    let error = Native.replace(data.view_of(), count + 1, "")
+    if error == std.os.ENOENT {
+        std.sys.Stdio.eprintln("blush: Bash unavailable. Install bash on PATH.")
+        return 127
+    }
+    std.sys.Stdio.eprintln("blush: cannot execute Bash on PATH (errno $error)")
+    126
+}

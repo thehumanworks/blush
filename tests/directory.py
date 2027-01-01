@@ -154,7 +154,7 @@ with tempfile.TemporaryDirectory() as directory:
         moved.rename(api)
         assert json.loads(run("--json", "inspect", failed["id"]).stdout) == failed
 
-    missing = json.loads(run("--json", "-c", "./missing", code=127).stdout)
+    missing = json.loads(run("--json", "--native", "-c", "./missing", code=127).stdout)
     assert missing["outcome"].get("setup_error") is None
     assert "command or interpreter not found" in run("output", missing["id"], "err").stdout
 

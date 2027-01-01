@@ -126,9 +126,10 @@ with tempfile.TemporaryDirectory(prefix="blush boundary ") as directory:
     home = root / "state"
     environment = dict(PATH=f"{root}:{os.environ['PATH']}", HOME=str(root), BLUSH_HOME=str(home),
                        BLUSH_AS="ada", LC_ALL=os.environ.get("LANG") or "C")
-    private = run(binary, "-c", "b --private run -- printf CANARY", env=dict(environment, BLUSH_HOME="relative"))
+    private = run(binary, "--native", "-c", "b --private run -- printf CANARY",
+                  env=dict(environment, BLUSH_HOME="relative"))
     assert private.returncode == 0 and private.stdout == b"CANARY" and not home.exists()
-    for argv in [("exit", "0"), ("-c", "b exit 0"), ("script", "-")]:
+    for argv in [("exit", "0"), ("--native", "-c", "b exit 0"), ("script", "-")]:
         before = run(binary, *argv, data=b"touch wrong\nexit 0\n")
         assert before.returncode == 1 and b"prompt_only" in before.stderr, before
         assert not (root / "wrong").exists() and not home.exists()
@@ -137,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="blush boundary ") as directory:
         decoy.write_text('#!/bin/sh\necho external > selected\n')
         decoy.chmod(0o755)
     for prefix in ("", "b ", "blush "):
-        probe = run(binary, "-c", prefix + "bash -c 'cat; b --json peers'", data=b"in\x00put")
+        probe = run(binary, "--native", "-c", prefix + "bash -c 'cat; b --json peers'", data=b"in\x00put")
         assert probe.returncode == 0 and probe.stdout.startswith(b"in\x00put"), probe
         assert json.loads(probe.stdout[6:])["identity"] == "ada"
         for bad in ("bash -c 'echo CANARY' | cat", "bash -c 'echo CANARY' > wrong",
@@ -190,8 +191,8 @@ b task check wait || blush task check err
     assert len(json.loads(run(binary, "jobs").stdout)) == 1
     assert all(b"CANARY" not in f.read_bytes() for f in home.rglob("*") if f.is_file())
     assert not (root / "selected").exists() and not (root / "wrong").exists()
-    assert run(binary, "-c", "task check err | cat").stdout == b"broken\n"
-    assert run(binary, "-c", "'task'").returncode == 0 and (root / "selected").exists()
+    assert run(binary, "--native", "-c", "task check err | cat").stdout == b"broken\n"
+    assert run(binary, "--native", "-c", "'task'").returncode == 0 and (root / "selected").exists()
     with session("join", "ada") as sh:
         sh.until()
         output = sh.command(r"""printf '%s\n' '{"k":"blue"}' | b records get k""")
@@ -263,6 +264,13 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         "cat; exit 127",
     ):
         same("-c", script, "agent", "a b", "%x.out", "", data=b"in\0line\n")
+    # An explicitly requested interactive login reads the user's profile,
+    # independently of the managed Bash prompt below.
+    (root / ".bash_profile").write_text("shopt -q login_shell && echo LOGIN-PROFILE\nPS1='login-test> '\n")
+    with session("bash", "-il", HISTFILE=os.devnull) as sh:
+        banner = sh.until(b"login-test> ")
+        assert banner.count(b"LOGIN-PROFILE") == 1 and b"Blush Bash" not in banner, banner
+        sh.finish(17)
     same("input.sh", "a b", "")
     same("--help")
     same("-s", "--", "one", data=b'printf "arg <%s>\\n" "$1"\n')
@@ -276,7 +284,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         result = run(binary, *args)
         assert result.returncode and not (root / "ran").exists() and not home.exists(), result
     # Blush source stays in its own language. There is never a second parse.
-    result = run(binary, "-c", "touch ran; false")
+    result = run(binary, "--native", "-c", "touch ran; false")
     assert result.returncode and not (root / "ran").exists() and not home.exists()
     missing = run(binary, "bash", "-c", "echo bad", env=dict(environment, PATH=directory))
     assert missing.returncode == 127 and b"--native" in missing.stderr
@@ -326,6 +334,17 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
     same("-vc", "exit 27")
     child = run(saved, "bash", "-c", "b", env={**environment, "BASH_FUNC_b%%": "() { echo original; }"})
     assert child.stdout == b"original\n" and not child.stderr, child
+    with session("bash", BLUSH_HOME=str(root / "dispatch")) as sh:
+        sh.until()
+        for entry in ("b", "blush", '"$BLUSH"'):
+            source = r"""-c 'printf "%s\n" "$1"' tool value"""
+            assert b"value\r\n" in sh.command(f"{entry} {source}")
+            assert b"tool\r\n" in sh.command(f"{entry} --native {source}")
+            assert b"--native -c" in sh.command(f"{entry} --json -c 'touch ran'")
+        assert not (root / "ran").exists()
+        completed = sh.command("b --json --rows --n\t\t'printf 42'")
+        assert b'"rows":[42]' in completed, completed
+        sh.finish(0)
     with session() as sh:
         intro = sh.until()
         assert b"b task" in intro and b"@ada ~ " in intro and b"\x1b[38;" not in intro, intro

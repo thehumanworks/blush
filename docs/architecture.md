@@ -12,7 +12,8 @@ lets a second shell inspect, read or send a result without launching it again.
 | Local arguments and control flow | [bindings](../bindings.blood), [conditions](../conditionals.blood), [redirects](../redirect.blood) | [argument tests](../tests/bindings.py), [file tests](../tests/redirection.py), [chains](../tests/conditionals.py) |
 | Syntax and incomplete input | [parser](../parser.blood) | [parser tests](../parser_tests.blood), `blush --json parse LINE` |
 | Editing and display | [editor](../editor.blood), [terminal](../terminal.blood) | [editor tests](../editor_tests.blood), [PTY tests](../tests/terminal.py) |
-| Shell entry and attached agents | [session](../session.blood), [native guests](../guest_session.blood), [preflight](../session_syntax.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
+| Interpreter selection | [entry](../entry.blood), [CLI](../main.blood), [native guests](../guest_session.blood) | [selection tests](../entry_tests.blood), [Bash comparison](../tests/dispatch.py) |
+| Shell sessions and attached agents | [session](../session.blood), [native guests](../guest_session.blood), [preflight](../session_syntax.blood), [exec adapter](../native/session.h) | [differential and PTY tests](../tests/bash_session.py) |
 | Checkouts and independent homes | [cells](../cells.blood), [commands](../cell_commands.blood), [Git](../cell_git.blood), [team](../team.blood) | [parallel edits and receipt provenance](../tests/cells.py), [live playbook](../playbooks/cells.md) |
 | Candidate composition | [cell fit](../cell_fit.blood), [Git operations](../cell_git.blood) | [combined changes](../tests/cell_fit.py), [live task](../playbooks/fit.md) |
 | Check and offer | [snapshot](../cell_snapshot.blood), [worker](../cell_check.blood), [offer](../cell_offer.blood), [Git publication](../cell_publish.blood) | [model](../cell_offer_tests.blood), [real refs](../tests/cell_check.py), [live task](../playbooks/offer.md) |
@@ -42,8 +43,27 @@ The entry point selects a language before parsing. A terminal with no
 arguments, a named join and a cell prompt use native Blush by default.
 `BLUSH_SHELL=bash` selects managed Bash for all three. Explicit `blush bash`
 and `blush --native` select a language even with a different preference.
-Scripts and direct `-c` always use the native grammar. Neither engine
+
+Direct `-c`, `-lc`, `-l -c`, `-ic` and `-i -c` select the installed Bash before
+native option handling, help rewriting, UTF-8 conversion or store access.
+Bash inherits the original argument bytes, streams, directory and environment
+with the absolute executable path in `BLUSH`. Only the managed prompt gets
+the Blush startup file. A missing Bash fails the call. Neither engine
 reinterprets a failed line using the other.
+
+Blood 0.0.28 [reserves closed standard descriptors](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/compiler/llvm/llvm_crash_unwind.blood#L298-L309)
+and installs crash handlers at startup. The adapter remembers which streams
+were closed and which of those signals the caller ignored. It restores that
+state for ordinary Bash before exec. Linux uses an early constructor. On
+macOS, [`+load`](https://developer.apple.com/documentation/ObjectiveC/NSObject-swift.class/load%28%29?language=objc)
+runs [the same check](../native/entry.m) before the executable's C constructors.
+
+Native command strings require `[OPTIONS] --native -c LINE [ARG...]`.
+The first argument is `$1`. `script FILE` and `script -` preflight the
+whole document. A nested CLI call through `b` or `blush` must use literal
+selectors. Option values, source arguments and child flags stay in their
+positions. For example, in `b --id -c run -- bash -c 'echo ok'` the first
+`-c` is a request key and the second belongs to the recorded Bash process.
 
 The [decision on the command surface](https://github.com/thehumanworks/blush/issues/110#issuecomment-8262643703)
 came down to a second agent's ability to recover a first agent's ordinary
@@ -60,7 +80,7 @@ At edit time the predicate reads the symbolic parse used for color. At
 submission it sees the validated line before either history or launch.
 A lone foreground executable on the terminal list goes through `interact`
 exactly once. An explicit job, a pipe, a redirect or a conditional chain
-keeps its original semantics. Scripts and `-c` never use the prompt rule.
+keeps its original semantics. Scripts and `--native -c` never use the prompt rule.
 The executable name must be literal. Its arguments can contain arbitrary
 data without changing the decision.
 
@@ -890,7 +910,7 @@ to produce an unknown outcome without requiring a separate lookup.
 
 [Home scope](../home_scope.blood) compares a checkpoint before a read
 or acknowledgement. Direct `home --scope` and `home --expect`, including
-their native `-c` forms, inspect directory metadata without bootstrapping
+their `--native -c` forms, inspect directory metadata without bootstrapping
 a home or opening the database. A prompt or script still sets up its
 session normally. A nested CLI decides for itself whether to open a home.
 
@@ -1163,7 +1183,7 @@ local fragments under [Draft 2020-12](https://json-schema.org/draft/2020-12/json
 An ordinary job never serializes a schema. `describe result` works
 offline, and the [field guide](../site/docs.js) reads the same
 [definition](../site/result.v1.json) as an agent. Only advertise a shape
-when it describes a single result on stdout. A native `-c` line can
+when it describes a single result on stdout. A `--native -c` line can
 contain multiple commands with different outputs.
 
 Treat additions as compatible and bump the result version before removing
@@ -1235,7 +1255,7 @@ fixtures run the calling-shell examples, including the two saved references.
 [Bundled skills](../skills.blood) are compiled into the executable.
 The index and Markdown frontmatter use the same name and description.
 The lookup accepts only catalog names. Direct discovery and a standalone
-`-c 'skills NAME'` require no workspace and perform no filesystem search.
+`--native -c 'skills NAME'` require no workspace and perform no filesystem search.
 The reader decides what to do with the instructions. The
 [portable export test](../tests/skills.py) copies the executable into an
 isolated directory containing a decoy program and project skill.

@@ -5,7 +5,7 @@ test "binding replaces data in place and never rescans shell syntax" {
         let alphabet: Vec<str> = [" ", "雪", "\n", "'", "\"", "\\", "|", "&&", ";", "@agent", "%1.err", "$$1", ">", "`"]
         let value = ""
         for _ in 0..t.pick(18) { value.push(alphabet[t.pick(alphabet.len())]) }
-        let scope = arguments(["-c", "", value.clone()])
+        let scope = arguments(["parse", "", value.clone()])
         let parsed = inspect_bound("echo \"a$$1\" $$1 | cat", mut scope)
         parsed.diagnostic is .None && !parsed.line.background &&
             parsed.line.stages == [["echo", "a$value", value.clone()], ["cat"]] &&
@@ -18,7 +18,7 @@ test "cd rejects only empty expanded paths before filesystem lookup" {
         let parts = [" ", ".", "..", "/", "雪", "a b", "\n", "$$1", "%job", "||", ">"]
         let value = ""
         for _ in 0..t.pick(6) { value.push(parts[t.pick(parts.len())]) }
-        let scope = arguments(["-c", "", value.clone()])
+        let scope = arguments(["parse", "", value.clone()])
         let parsed = inspect_bound("cd \"$$1\"", mut scope)
         if value.is_empty() {
             parsed.diagnostic == .Some(ParseDiagnostic { error: "empty_directory", start: 3, end: 7, incomplete: false })

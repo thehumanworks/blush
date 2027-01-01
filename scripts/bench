@@ -57,7 +57,8 @@ def measure(name, operation):
 
 def redraw(env):
     master, slave = pty.openpty()
-    proc = subprocess.Popen([binary, "--native"], env=env, stdin=slave, stdout=slave, stderr=slave)
+    # The pinned bench-pair builds predate the explicit --native prompt.
+    proc = subprocess.Popen([binary], env=dict(env, BLUSH_SHELL="native"), stdin=slave, stdout=slave, stderr=slave)
 
     def read_to(marker):
         data = bytearray()

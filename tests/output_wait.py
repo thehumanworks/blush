@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as directory:
             stream.write(b"for the next command")
             stream.seek(0)
             first = listen(*wait, stdin=stream)
-            peer = listen("-c", f"output --wait 15000 %{job}")
+            peer = listen("--native", "-c", f"output --wait 15000 %{job}")
             gate.write(b"a")
             page = finish(first)
             assert page == finish(peer) == call("output", job) == call(*wait)

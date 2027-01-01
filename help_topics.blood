@@ -130,11 +130,26 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
     } else { spec.output })
     help_field(mut out, style, "Effects", effects)
     if style.cols == 0 { out.push(examples) }
+    if spec.name == "--native" || bash_command_flag(spec.name) {
+        help_guide(mut out, style, "Choose the interpreter", """
+
+With tool and value after CODE, Bash assigns tool to $$0 and value to $$1.
+In a native line the first argument is $$1, so printf "%s" "$$1" prints tool.
+Use -lc or -l -c for login Bash and -ic or -i -c for interactive Bash.
+Bash uses its own startup files. With default settings false | true exits 0.
+The same native pipeline exits 1 and saves a receipt.
+
+Blush options conflict with Bash command strings. Put --json, --json --rows,
+--id KEY, --timeout-ms N or --private before --native for a Blush line.
+  blush --json --native -c 'printf hello | wc -c'
+  blush task KEY --wait -- bash -c 'printf hello | wc -c'\n
+""")
+    }
     if spec.name == "parse" {
         help_guide(mut out, style, "Check a draft", """
 
 For a draft, pass ["blush", "--json", "parse", draft] as argv.
--c LINE executes it. The parse result includes argument values.\n
+--native -c LINE executes it. The parse result includes argument values.\n
 """)
     }
     if spec.name == "run" || spec.name == "join" || spec.name == "task" || spec.name == "--id" {
@@ -174,7 +189,7 @@ Use a new key for new work. For a frozen combined tree, see help cell.\n
 To detach in a terminal use task KEY -- PROGRAM in native Blush, b task KEY -- PROGRAM in Bash.
 If functions are filtered, use "$$BLUSH" tasks. Direct argv callers use the
 absolute value of BLUSH as argv[0]. Rejoin the same home and name to recover work.
-Ordinary Bash input is unrecorded. Use task KEY -- bash -c 'COMMAND' for a saved job.
+Ordinary Bash input is unrecorded. Use blush task KEY --wait -- bash -c CODE for a saved check.
 Native pipelines take the rightmost failure, except upstream SIGPIPE. Bash uses its own settings.\n
 """)
     }
@@ -284,8 +299,8 @@ Use a new name for a fresh run. Keep the original plan until all items are admit
 
   %tests.err | @lin 'Check this failure'
 In a script or prompt, repeat the same handoff to retry delivery.
-The message ID is automatic. For an explicit ID, put --id before -c.
-  blush --json --id ci42.note -c '%41.err | @lin'\n
+The message ID is automatic. For an explicit ID, put --id before --native -c.
+  blush --json --id ci42.note --native -c '%41.err | @lin'\n
 """)
     }
     if spec.name == "task" || spec.name == "script" || spec.name == "wait" {
@@ -385,12 +400,12 @@ before its own submission. Only records filters may follow jobs.\n
         help_guide(mut out, style, "History page with exit code 1", """
 
   jobs --history$cursor | records at /jobs | records each | records where code 1 | records get id
-Use --json --rows before -c for matches and the cursor. While history.more is true,
+Use --json --rows before --native -c for matches and the cursor. While history.more is true,
 pass history.next as BEFORE even when the filter returned no matches.
 Use --json with --id to get a receipt on both first run and retry.\n
 """)
     }
-    let row_help: Vec<str> = ["-c", "run", "jobs", "inspect", "wait"]
+    let row_help: Vec<str> = ["--native", "run", "jobs", "inspect", "wait"]
     if row_help.contains(spec.name) {
         let example = if spec.name == "wait" {
             """
@@ -398,7 +413,7 @@ Use --json with --id to get a receipt on both first run and retry.\n
 Read stdout even on failure. A job exiting 1 prints a report there.
 An empty stdout with wait_timeout or store_busy means try again within your budget.\n
 """
-        } else { "  blush --json --rows -c 'jobs --history | records at /jobs | records each | records get id'\n" }
+        } else { "  blush --json --rows --native -c 'jobs --history | records at /jobs | records each | records get id'\n" }
         help_guide(mut out, style, "Read rows from a receipt", "\n${example}An empty complete stream gives []. If out.rows is null, check out.rows_state.\n")
     }
     if spec.name == "git" || spec.name == "records" {
@@ -416,7 +431,7 @@ Check the whole pipeline status before acting on rows. See help refs to share.\n
         help_guide(mut out, style, "Export paths", """
 
 For saved path values, use the selection's out.ref from the repository root.
-  blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'
+  blush --json --native -c '%42.out | records paths0 | git check-attr -z --stdin diff'
 paths0 validates the list before writing any bytes (1 MiB including NULs).
 A live producer can still fail. Check a saved job before any side effects.\n
 """)

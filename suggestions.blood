@@ -347,6 +347,38 @@ priv fn suggest_team(mut result: Suggestions, session: Session, action: str, pre
     }
 }
 
+// CLI preflight rejects incomplete selectors. Restore only the literal
+// selector slot, never an option value, a source argument or a child flag.
+priv fn selector_slot(line: CommandLine, text: str, cursor: u64, mut completion: Option<Completion>) -> str {
+    let .Some(flags) = line.bridge else { return "" }
+    if line.stages.len() != 1 || line.background || !line.targets.is_empty() { return "" }
+    let args = line.stages[0]
+    let words = line.words[0]
+    if args.is_empty() { return "" }
+    let last = args.len() - 1
+    // The lexer omitted comments and may have stopped at an operator.
+    // Only horizontal space can start another selector here.
+    for i in words[last].end..cursor { if !gap(text.byte(i)) { return "" } }
+    let current = if words[last].end == cursor { last } else { args.len() }
+    if current == last && words[last].quoted { return "" }
+    let prefix = if current == last { args[last].clone() } else { "" }
+    let start = if current == last { words[last].start } else { cursor }
+    let entry = if flags.json || flags.rows { Entry.Globals } else { Entry.First }
+    for i in 0..current {
+        if !selecting(entry) || (entry != .Operand && (words[i].quoted || args[i] == "--script-errors")) { return "" }
+        entry = select_word(entry, args[i])
+    }
+    let next = match entry {
+        .NativeFlag | .BashFlag if "-c".starts_with(prefix) => "-c",
+        .First | .Globals if "--native".starts_with(prefix) => "--native",
+        .First if "-lc".starts_with(prefix) || "-ic".starts_with(prefix) || "-c".starts_with(prefix) => "",
+        _ => return "",
+    }
+    completion = .Some(Completion { stage: 0, argument: current, start })
+    // Command position uses the full list of applicable flags below.
+    if current == 0 { "" } else { next }
+}
+
 priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Suggestions
     needs { std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
     if cursor > text.len() || !text.is_char_boundary(cursor) { fail Problem { error: "invalid_cursor" } }
@@ -368,6 +400,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         completion = .Some(Completion { stage: 0, argument: 0, start: d.start })
     }
     let line = pipeline_at(parsed, branch)
+    let selector = selector_slot(line, text, cursor, mut completion)
     // Only the editor treats a prefix as an unfinished flag. A program may
     // already be using a word such as --he as data in a longer command.
     let help = native_help_flag(line, true) && !(line.bridge is .Some(flags) && flags.rows)
@@ -455,6 +488,16 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             return result
         }
     }
+    if !selector.is_empty() {
+        result.expected = "option"
+        if !quoted_operand {
+            let previous = line.stages[0][slot.argument - 1]
+            if selector == "-c" {
+                offer(mut result, "-c", "option", if previous == "--native" { "run one native line" } else { "run Bash code" })
+            } else { offer(mut result, "--native", "cli", "use --native -c for a native line") }
+        }
+        return result
+    }
     if slot.argument == 0 {
         // Never turn an escaped or quoted executable into a builtin or reference.
         if quoted { return result }
@@ -483,8 +526,9 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
             for spec in COMMANDS {
                 if slot.stage == 0 && line.bridge is .Some(flags) {
                     if spec.kind == "external" { continue }
+                    if flags.json && bash_command_flag(spec.name) { continue }
                     if flags.rows && spec.name != "task" && spec.name != "wait" && spec.name != "inspect" &&
-                       spec.name != "run" && spec.name != "-c" { continue }
+                       spec.name != "run" && spec.name != "--native" { continue }
                 } else if spec.kind == "cli" || (slot.stage > 0 && (spec.kind == "builtin" || spec.name == "web")) { continue }
                 if branch > 0 && (spec.name == "let" || spec.name == "exit") { continue }
                 if spec.name.starts_with(prefix) { offer(mut result, spec.name, spec.kind, spec.summary) }

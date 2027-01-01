@@ -4,6 +4,14 @@
 static int literal_path(pid_t *pid, const char *file, const posix_spawn_file_actions_t *actions,
                         const posix_spawnattr_t *attr, char **argv, char **env) {
     if (pid) return posix_spawn(pid, file, actions, attr, argv, env);
+    // A PATH alias of this executable must not send the same -c back
+    // through the dispatcher. This also catches a hard link named bash.
+    if (!strcmp(argv[0], "bash")) {
+        const char *self = getenv("BLUSH");
+        struct stat exe, candidate;
+        if (self && !stat(file, &candidate) && !stat(self, &exe) &&
+            exe.st_dev == candidate.st_dev && exe.st_ino == candidate.st_ino) return ELOOP;
+    }
     execve(file, argv, env);
     return errno;
 }

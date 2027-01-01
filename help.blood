@@ -39,7 +39,7 @@ priv enum HelpLine { Prose, Form }
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn help_token(kind: HelpLine, word: str, first: bool) -> str requires !word.is_empty() {
     if kind == .Form && first { return KEY }
-    if word.starts_with("--") || word.starts_with("[--") || word == "-c" { return BOLD }
+    if word.starts_with("--") || word.starts_with("[--") || bash_command_flag(word) || bash_prefix(word) { return BOLD }
     if word.starts_with("%") || word.starts_with("$$") { return SCALAR }
     if kind == .Form && (std.text.is_ascii_upper(word.byte(0)) || word.starts_with("[") || word.starts_with("'")) { return SCALAR }
     ""

@@ -83,7 +83,7 @@ test "only literal help flags lower to discovery and never claim a bare CLI prog
             assert parse_line("$name --help")?.stages == [[name.clone(), "--help"]]
         }
         for data in ["'--help'", "\\--help", "$$1", "\"$$1\""] {
-            let scope = arguments(["-c", "", "--help"])
+            let scope = arguments(["parse", "", "--help"])
             let parsed = try parse_bound("$head $data", mut scope)
             if parsed is .Ok(p) { assert p.line.stages == [[name.clone(), "--help"]] }
         }
@@ -171,8 +171,8 @@ test "a rejected branch identifies the command without revealing expanded argume
         let value = "secret"
         let alphabet = [" ", "雪", "|", "%1.out", "\n", "\x1b", "'", ">", "--id", "run", "&&"]
         for _ in 0..t.pick(28) { value.push(alphabet[t.pick(alphabet.len())]) }
-        let a = arguments(["-c", line.clone(), "constant"])
-        let b = arguments(["-c", line.clone(), move value])
+        let a = arguments(["parse", line.clone(), "constant"])
+        let b = arguments(["parse", line.clone(), move value])
         let first = inspect_bound(line, mut a)
         let second = inspect_bound(line, mut b)
         if first.diagnostic is .Some(d) && second.diagnostic is .Some(e) {

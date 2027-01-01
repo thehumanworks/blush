@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as directory:
 
         call("--private", "run", "--", "printf", "secret")
         view = call("home", "--resume")
-        assert view == call("-c", "home --resume")
+        assert view == call("--native", "-c", "home --resume")
         assert "secret" not in json.dumps(view)
         assert call("home") == plain == dict(identity="lin", pending=["review"], more=False, jobs=call("jobs"))
         assert view == dict(identity="lin", pending=["review"], more=False, cursor=cursor,
@@ -121,7 +121,7 @@ fcntl.flock(open("gate"), fcntl.LOCK_SH)
             slot = slots.enter_context((home / f".slot-{n}.lock").open("a"))
             fcntl.flock(slot, fcntl.LOCK_EX)
         job = call("--id", "compile", "--timeout-ms", 30000,
-                   "-c", "python3 -c $1 > secret-file &", producer)["id"]
+                   "--native", "-c", "python3 -c $1 > secret-file &", producer)["id"]
         try:
             queued, = call("home", "--resume")["live"]
             assert queued["key"] == "compile"

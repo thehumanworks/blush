@@ -70,7 +70,7 @@ sys.exit(23)
         for i in range(4):
             lock = slots.enter_context((state / f".slot-{i}.lock").open("a"))
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        first = call(*deadline, "-c", shlex.join(["task", "build", *launch]))
+        first = call(*deadline, "--native", "-c", shlex.join(["task", "build", *launch]))
         assert not first["duplicate"] and first["phase"] == "Queued"
         retry = call(*deadline, "task", "build", *launch, bash=True)
         assert retry["duplicate"] and retry["id"] == first["id"]

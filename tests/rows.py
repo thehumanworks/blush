@@ -40,10 +40,10 @@ with tempfile.TemporaryDirectory() as directory:
     validate = validator(record("describe", "result"))
     env = dict(os.environ, HOME=directory, BLUSH_HOME=str(root / "state"), BLUSH_AS="reader")
     for args in [
-        ["-c", "touch ran"], ["--json"], ["--json", "--private", "-c", "touch ran"],
+        ["--native", "-c", "touch ran"], ["--json"], ["--json", "--private", "--native", "-c", "touch ran"],
         ["--json", "start", "--", "touch", "ran"], ["--json", "cancel", "1"],
         ["--json", "script", "missing"], ["--json", "jobs"], ["--json", "send", "a", "b", "1"],
-        *[["--json", "-c", line] for line in [
+        *[["--json", "--native", "-c", line] for line in [
             "", "touch ran &", "touch ran && true", "send a b 1", "jobs", "%1.out", "%1.out | @a",
         ]],
     ]:
@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert output(job) == payload.encode() and (root / "starts").read_text() == "x\n"
 
     # A retry can also drop --rows. The original snapshot excludes its own job.
-    query = ("--id", "ids", "-c", "jobs --history | records at /jobs | records each | records get id")
+    query = ("--id", "ids", "--native", "-c", "jobs --history | records at /jobs | records each | records get id")
     ids = check(*query, rows=[job])
     assert ids["jobs_snapshot"] and ids["history"] == dict(before=None, next=None, more=False)
     assert record(*query) == dict(ids, duplicate=True, out=dict(ref=f"%{ids['id']}.out", state="eof"))
@@ -73,8 +73,8 @@ with tempfile.TemporaryDirectory() as directory:
     retried = subprocess.check_output([other, "--json", "--rows", *query], env=env, cwd=root,
                                       stdin=subprocess.DEVNULL, timeout=10)
     assert json.loads(retried) == dict(ids, duplicate=True)
-    check("-c", f"%{ids['id']}.out | records count", rows=[1])
-    check("-c", "true", rows=[])
+    check("--native", "-c", f"%{ids['id']}.out | records count", rows=[1])
+    check("--native", "-c", "true", rows=[])
 
     # The cap counts bytes, including the final newline, even for one valid value.
     value = "é" * 8191
@@ -88,13 +88,13 @@ with tempfile.TemporaryDirectory() as directory:
     for tail, state in [(b"\xff\n", "invalid_utf8"), (b"{} []\n", "invalid_json"), (b"\n", "invalid_json"),
                         (br'{"\uD800":1,"\ud801":2}', "invalid_json")]:
         data.write_bytes(b'"prefix-secret"\n' + tail)
-        bad = check("-c", "cat input", state=state)
+        bad = check("--native", "-c", "cat input", state=state)
         assert output(bad["id"]) == data.read_bytes()
     check("run", "--", "printf", "%s", r'["\ud83D\uDE4F","\\ud800","\uFFFD"]', rows=[["🙏", r"\ud800", "�"]])
 
-    redirected = check("-c", "echo 42 > saved-secret", state="redirected")
+    redirected = check("--native", "-c", "echo 42 > saved-secret", state="redirected")
     assert redirected["stdout_redirected"] and (root / "saved-secret").read_bytes() == b"42\n"
-    failure = check("-c", "echo '{}' | records get missing-secret | records count", state="failed", code=1)
+    failure = check("--native", "-c", "echo '{}' | records get missing-secret | records count", state="failed", code=1)
     assert [s["value"] for s in failure["outcome"]["stages"]] == [0, 1, 0]
     jobs = record("jobs")
     assert check("inspect", failure["id"], state="failed") == failure

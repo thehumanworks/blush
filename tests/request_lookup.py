@@ -59,11 +59,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert failed["duplicate"] is False and failed == call("inspect", failed["id"])
     assert call("--rows", "inspect", "--id", numeric)["out"]["rows_state"] == "failed"
     assert call("inspect", "--id", "--rows", who="peer") == peer
-    assert call("-c", "inspect --id $1", "--rows", cwd=other) == first
+    assert call("--native", "-c", "inspect --id $1", "--rows", cwd=other) == first
     script = root / "recover.blush"
     script.write_text("inspect --id $1\n")
     assert call("script", script, numeric, cwd=other) == failed
-    assert call("--rows", "-c", "inspect --id $1", "--rows")["out"]["rows"] == [11]
+    assert call("--rows", "--native", "-c", "inspect --id $1", "--rows")["out"]["rows"] == [11]
     assert not call("complete", "--local", "inspect --id ")["items"]
     call("--id", numeric, "inspect", error="job_options_only")
     call("--id", "different", "inspect", "--id", numeric, error="job_options_only")
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert rows == call("--rows", "inspect", first["id"]) and rows["out"]["rows"] == [11]
     call("inspect", "--id", "bad/key", error="invalid_label")
     call("inspect", "--id", "x" * 97, error="invalid_label")
-    call("--id", "rejected", "-c", "cat < starts", error="keyed_file_input")
+    call("--id", "rejected", "--native", "-c", "cat < starts", error="keyed_file_input")
     missing("rejected")
     missing("never-submitted")
     assert call("home", "--cursor", home="elsewhere") == {"cursor": 0}

@@ -4,7 +4,7 @@ Package {
     ffi: Ffi {
         symbols: ["blush_*"]
         linux: Link { c_sources: ["native/pipeline.c"] }
-        macos: Link { c_sources: ["native/pipeline.c"] }
+        macos: Link { c_sources: ["native/pipeline.c", "native/entry.m"], libs: ["objc"] }
     }
     toolchain: "0.0.28"
     deps: [Dep { name: "kv", source: .Blood, caps: [.Fs] }]

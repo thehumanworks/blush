@@ -135,12 +135,12 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Only an unquoted shell command uses the native stage. Tasks take literal argv.
     (tools / "web").symlink_to(sys.executable)
-    assert call("--rows", "-c", "'web' -c 'print(42)'")["out"]["rows"] == [42]
+    assert call("--rows", "--native", "-c", "'web' -c 'print(42)'")["out"]["rows"] == [42]
     call("task", "literal", "--", "web", "-c", "print(43)")
     assert call("--rows", "task", "literal", "wait")["out"]["rows"] == [43]
     choices = call("complete", "--local", "web --json ")["items"]
     assert {item["value"] for item in choices} == {"search", "read", "shot", "status"}
-    row = call("--rows", "-c", "web --json status | records get renderer")
+    row = call("--rows", "--native", "-c", "web --json status | records get renderer")
     assert row["out"]["rows"] == [status["renderer"]]
     print("Web input, missing dependencies and incompatible browser checks passed.")
 
@@ -188,7 +188,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert shot["file"] == str(path) and "base64" not in shot and len(shot["blake3"]) == 64
             check_png(path, shot)
             # The teammate reading the receipt runs outside Blush's cwd.
-            receipt = call("--rows", "-c", f"web --json shot {start} docs.png")["out"]["rows"][0]
+            receipt = call("--rows", "--native", "-c", f"web --json shot {start} docs.png")["out"]["rows"][0]
             assert receipt["file"] == str(root / "docs.png")
             check_png(Path(receipt["file"]), receipt)
             summary = call("web", "shot", origin + "/missing", "gone.png", raw=True, code=1)
@@ -247,7 +247,7 @@ with tempfile.TemporaryDirectory() as directory:
     if public:
         # One operator-chosen query. Explicit opt-in only, never automatic CI.
         helper.symlink_to(Path(browser).resolve(strict=True))
-        request = ["--id", "public", "-c", 'web --json search "$1"', sys.argv[3]]
+        request = ["--id", "public", "--native", "-c", 'web --json search "$1"', sys.argv[3]]
         report = call(*request)
         helper.unlink()
         original = call("task", "public", "out", raw=True)

@@ -124,7 +124,7 @@ priv fn guidance(error: str) -> str {
         "invalid_stage" => "Use failure or the stage number from the job, starting at 1. Check the pipeline with inspect JOB.",
         "job_options_only" => "Use the global --id KEY and --timeout-ms MS options with a job launch. For a lookup put --id after inspect, as in blush inspect --id KEY.",
         "private_job_only" => "Private mode cannot use saved jobs or guest tasks. If you need isolation or a receipt, stop here. See help task.",
-        "missing_argument" => "Pass the positional argument after the command string or script path. For example, blush -c 'printf %s $$1' VALUE.",
+        "missing_argument" => "Pass the positional argument after the command string or script path. For example, blush --native -c 'printf %s $$1' VALUE.",
         "usage" => "Check the command and arguments with help commands or help NAME. From a shell tool use blush help NAME.",
         "standalone_builtin" => "Use the builtin on its own line in the foreground. See help commands for native forms.",
         "ambiguous_redirection" => "Redirect input once on the first stage and output once on the last. Use PROGRAM < INPUT | FILTER > OUTPUT.",
@@ -191,7 +191,7 @@ priv fn guidance(error: str) -> str {
         "cell_git_unavailable" => "Install Git on PATH to create and review checkouts.",
         "invalid_label" => "Use 1 to 96 ASCII letters, digits, dots, underscores or hyphens. A peer address may start with @.",
         "duplicate_job_name" => "This session already has that job name. Choose another name. The original still refers to the same job.",
-        "job_name_scope" => "Declare job names in a script or prompt. For separate -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
+        "job_name_scope" => "Declare job names in a script or prompt. For separate --native -c calls save the numeric receipt or use --id KEY and inspect --id KEY.",
         "empty_job_set" => "Every candidate was excluded. Use distinct IDs or remove an exclusion.",
         "directory_unavailable" => "cd could not enter the directory. Check each path component and directory permissions. Use cd with an absolute path.",
         "not_directory" => "cd needs a directory. Check the target and any links. For a file, use cd with its parent directory.",
@@ -225,7 +225,7 @@ priv fn guidance(error: str) -> str {
         "stage_not_started" => "This stage never started. For a launch error, inspect the job and read err.ref for the shell diagnostic. This combined log may include other programs' stderr.",
         "stage_truncated" => "Only the end of this stage's stderr is retained. No message was sent.",
         "stage_incomplete" => "The job stopped before capture could be confirmed complete. No message was sent.",
-        "rows_require_json_job" => "Use --json --rows with run, one foreground -c pipeline, inspect, wait, task KEY or task KEY wait. For a launch put --wait immediately after task KEY and keep the remaining arguments, including any cell and network options.",
+        "rows_require_json_job" => "Use --json --rows with run, one foreground --native -c pipeline, inspect, wait, task KEY or task KEY wait. For a launch put --wait immediately after task KEY and keep the remaining arguments, including any cell and network options.",
         _ => "",
     }
 }
@@ -260,7 +260,7 @@ priv struct Session {
     receipt: Option<u64> = .None,
 }
 
-priv fn options(mut args: Vec<str>, direct: bool = false) -> Options fails { Problem } {
+priv fn options(mut args: Vec<str>, entry: Entry, direct: bool = false) -> Options fails { Problem } {
     let opts = Options {}
     while !args.is_empty() {
         match args[0] {
@@ -286,6 +286,14 @@ priv fn options(mut args: Vec<str>, direct: bool = false) -> Options fails { Pro
             _ => break,
         }
         let _ = args.try_remove(0)
+    }
+    if entry == .Conflict { fail bash_conflict(opts) }
+    if entry == .Unsupported {
+        fail Problem { error: "unsupported_shell_option",
+            hint: "Use blush bash -s for Bash input, blush bash -il for login or blush script - for a native script." }
+    }
+    if entry == .NativeLine && args.len() < 3 {
+        fail Problem { error: "usage", command: "--native", hint: "Use blush --native -c LINE [ARG...]." }
     }
     // Native bridge calls have already checked quoting and variable spans.
     // Reinterpreting their expanded argv here would turn data into syntax.
@@ -333,7 +341,7 @@ priv fn open_session(opts: Options, interactive: bool, create: bool = true) -> S
 priv fn check_launch_text(args: Vec<str>, offset: u64) needs { std.sys.Env } fails { Problem } {
     if args.is_empty() { return }
     match args[0] {
-        "run" | "start" | "task" | "-c" | "script" | "scripts" | "batch" => (),
+        "run" | "start" | "task" | "--native" | "script" | "scripts" | "batch" => (),
         "cell" if launches_check(args) => (),
         _ => return,
     }
@@ -346,11 +354,13 @@ priv fn check_launch_text(args: Vec<str>, offset: u64) needs { std.sys.Env } fai
     }
 }
 
-priv fn cli(move args: Vec<str>) -> u8
+priv fn cli(entry: Entry) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
+    if entry == .Bash { return bash_command()? }
+    let args = std.os.args()
     let count = args.len()
-    let opts = options(mut args, true)?
+    let opts = options(mut args, entry, true)?
     check_launch_text(args, count - args.len())?
     if !args.is_empty() && args[0] == "batch" { return batch_command(opts, args)? }
     if !args.is_empty() && args[0].starts_with("%") { return direct_reference(opts, args)? }
@@ -399,7 +409,11 @@ priv fn cli(move args: Vec<str>) -> u8
         (!args.is_empty() && (args[0] == "join" || args[0] == "bash")) {
         return session_command(opts, move args, terminal)?
     }
-    if args.len() == 1 && args[0] == "--native" {
+    if !args.is_empty() && args[0] == "--native" && entry != .NativeLine {
+        if args.len() != 1 {
+            fail Problem { error: "usage", command: "--native",
+                hint: "Use blush --native in a terminal or blush [OPTIONS] --native -c LINE [ARG...]." }
+        }
         if !terminal || opts.json { fail Problem { error: "terminal_required" } }
         let _ = args.try_remove(0)
     }
@@ -434,10 +448,10 @@ priv fn cli(move args: Vec<str>) -> u8
         if opts.ephemeral { fail Problem { error: "private_job_only" } }
         return grant(state_path()?, args)?
     }
-    // Discovery is independent of the home, even when invoked through -c.
-    if !interactive && args[0] == "-c" && args.len() >= 2 {
-        let scope = arguments(args)
-        let parsed = parse_bound(args[1], mut scope)?
+    // Discovery is independent of the home, even when invoked through --native -c.
+    if entry == .NativeLine {
+        let scope = arguments(args, 3)
+        let parsed = parse_bound(args[2], mut scope)?
         if parsed.line.job_binding is .Some(_) { fail Problem { error: "job_name_scope" } }
         if opts.rows && (!parsed.following.is_empty() || !reports_job(parsed.line)) {
             fail Problem { error: "rows_require_json_job" }
@@ -502,7 +516,7 @@ priv fn cli(move args: Vec<str>) -> u8
 
 pub fn main() -> u8 {
     provide { std.sys.Host, Native } {
-        cli(std.os.args()) catch {
+        cli(os_entry()) catch {
             Problem { error, command, line, byte, hint } => report(cli_problem(Problem { error, command, line, byte, hint })),
             kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),
             std.sys.IoError { .. } => report(Problem { error: "io_error" }),

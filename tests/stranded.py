@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as directory:
     target.write_text("original")
     env = dict(os.environ, HOME=str(root), BLUSH_HOME=str(root / "state"), PWD=str(checkout), BLUSH_AS="builder")
     with chdir(checkout):
-        saved = call("--id", "build", "-c", "printf 42")
+        saved = call("--id", "build", "--native", "-c", "printf 42")
         call("send", "builder", "note", "42", who="lead")
         cursor = call("home", "--cursor")
         try:
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as directory:
             call(command, "--id", "build", who="peer", error="request_not_found")
         call("read", "note", who="peer", error="not_found")
 
-        redirect = ("-c", "touch $1 > $2", marker, target)
+        redirect = ("--native", "-c", "touch $1 > $2", marker, target)
         for args in [("cd", ".."), ("run", "--", "touch", marker), ("start", "--", "touch", marker),
                      redirect, ("--private", *redirect)]:
             call(*args, error="no_working_directory")
@@ -127,7 +127,7 @@ wait %task
                 # unusable current directory must not block an absolute cd.
                 locked = root / "denied"
                 locked.mkdir(mode=0o600)
-                p = subprocess.run([binary, "-c", "cd denied || printenv BLUSH_HOME"], env=env,
+                p = subprocess.run([binary, "--native", "-c", "cd denied || printenv BLUSH_HOME"], env=env,
                                    text=True, capture_output=True, timeout=10, check=True)
                 assert p.stdout.strip() == env["BLUSH_HOME"], p
                 locked.chmod(0o700)

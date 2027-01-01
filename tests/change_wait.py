@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     script.write_text("home --wait 0 0\n")
     empty = dict(events=[], next=0, more=False, oldest=0, latest=0, state="timeout")
-    assert call("script", script) == call("-c", "home --wait 0 0") == empty
+    assert call("script", script) == call("--native", "-c", "home --wait 0 0") == empty
     assert call("home", "--wait", 1, 10000)["state"] == "future"
 
     with tempfile.TemporaryFile() as stream:

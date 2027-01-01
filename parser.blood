@@ -90,7 +90,7 @@ priv fn skip_gap(text: str, mut at: u64) -> bool {
     while at < text.len() && gap(text.byte(at)) { at += 1 }
     if at == text.len() || text.byte(at) != '#' { return false }
     // A comment ends at the first line boundary. Leave it for the scanner
-    // so -c cannot silently run only the first line of a pasted script.
+    // so --native -c cannot silently run only the first line of a pasted script.
     while at < text.len() && text.byte(at) != '\r' && text.byte(at) != '\n' && text.byte(at) != 0 { at += 1 }
     true
 }
@@ -121,9 +121,8 @@ priv fn bash_word(word: str) -> bool {
 // including its argument bytes, can become a launch-error receipt.
 priv fn cli_flag(word: str) -> bool {
     match word {
-        "--private" | "--json" | "--rows" | "--script-errors" | "--id" | "--timeout-ms" |
-        "--help" | "--native" | "--version" | "-c" => true,
-        _ => false,
+        "--help" | "--native" | "--version" | "-s" | "--login" => true,
+        _ => global_width(word) != 0 || bash_command_flag(word) || bash_prefix(word),
     }
 }
 

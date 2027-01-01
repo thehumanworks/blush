@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     check_browser(target)
     assert target.read_bytes() == binary.read_bytes()
     check_state("blush")
-    result = json.loads(run("blush", "--json", "--rows", "-c", "jobs | records each | records get id"))
+    result = json.loads(run("blush", "--json", "--rows", "--native", "-c", "jobs | records each | records get id"))
     assert result["out"]["rows"] == [job]
 
     # The cursor proves the installed shell is running. Hold cat on stdin
@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     assert not launched["duplicate"] and launched["id"] == done["id"]
     assert done == json.loads(run(target, "--json", "inspect", "--id", "after-update"))
     assert run(target, "output", str(done["id"])) == b"1\n"
-    repeated = json.loads(run(target, "--json", "--id", "after-update", "-c", command + " &"))
+    repeated = json.loads(run(target, "--json", "--id", "after-update", "--native", "-c", command + " &"))
     assert repeated == dict(done, duplicate=True)
     assert (root / "launches").read_bytes() == b"x\n"
 

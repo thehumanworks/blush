@@ -246,7 +246,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert time.monotonic() < end, "stopped job did not receive SIGHUP"
             time.sleep(.01)
     # Suspension ends the chain even after a one-shot shell hangs up the group.
-    with Terminal("--private", "-c", "interact sh -c 'kill -STOP $$' || touch unexpected") as term:
+    with Terminal("--private", "--native", "-c", "interact sh -c 'kill -STOP $$' || touch unexpected") as term:
         term.until(b"suspended outside a prompt")
         term.until(b"\n")
         assert term.finish() == 128 + signal.SIGSTOP and not (work / "unexpected").exists()

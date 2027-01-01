@@ -306,6 +306,7 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | Gate | Repeatable evidence | Still required |
 | --- | --- | --- |
 | Install, upgrade and remove | `tests/install.py`, [install guide](install.md) | Repeat with two published release versions |
+| Choose the interpreter once | `entry_tests.blood`, `tests/dispatch.py`, `tests/bash_session.py` | Repeat with the installed Bash on both platforms. Keep [account login and rollback](https://github.com/thehumanworks/blush/issues/171) separate. |
 | Discover without execution | `tests/discovery.py`, `tests/skills.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
 | Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/notices.py`, `tests/interact.py`, `tests/release.py` | Repeat the [build](../scripts/build.blush) and [integration](../scripts/integration.blush) scripts on release candidates |
 | Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, `tests/stage_output.py`, `tests/pipe_race.py`, crash fixtures in `tests/shell.py` | Repeat the live upgrade drill across each supported data format |
@@ -337,6 +338,11 @@ architecture, system libraries, installer, skills, row queries, stage
 delivery, prompt and real compiler handoff again.
 
 ## Upgrade rehearsal
+
+For [command strings](../README.md#a-shell-you-can-script), use the syntax
+of the executable at the time of each call. Through rc.7, `-c` runs native
+Blush. On current builds, `--native -c` runs native Blush and `-c` runs Bash.
+Check callers again after rollback.
 
 On both platforms [the installer check](../tests/install.py) holds an
 installed shell open across replacement, then submits a new keyed
@@ -406,16 +412,16 @@ For a minimal filesystem test on Linux with unprivileged user namespaces,
 run these commands from a checkout. The test mounts only the executable,
 the loader, glibc, a disposable work directory, `/dev` and `/proc`. It
 uses the build environment's glibc to exercise a filesystem without
-`/nix`. This complements the native loader check on Ubuntu.
+`/nix` or Bash. Plain `-c` must report missing Bash and exit 127. The
+same command must work with `--native -c`.
 
 ```sh
 mkdir -p .blood
 nix build --out-link .blood/portable .#portable
 dir=$(mktemp -d) || exit 1
-tar -xzf .blood/portable/*.tar.gz -C "$dir" --strip-components=1
+tar -xzf .blood/portable/*.tar.gz -C "$dir" --strip-components=1 --wildcards '*/blush'
 nix develop -c python3 tests/portable.py "$dir/blush"
-rm "$dir/blush" "$dir/install" "$dir/README.md"
-rm "$dir/BLOOD-LICENSE.txt" "$dir/UNICODE-LICENSE.txt"
+rm "$dir/blush"
 rmdir "$dir"
 ```
 

@@ -138,7 +138,8 @@
           if grep -qw avx2 /proc/cpuinfo; then
             env -i "$out/bin/blush" --json web status | grep -q '"browser":"ready"'
           fi
-          test "$(env -i PATH=${pkgs.coreutils}/bin "$out/bin/blush" --private -c 'printf hello')" = hello
+          test "$(env -i PATH=${pkgs.bash}/bin "$out/bin/blush" -c 'printf %s "$1"' tool value)" = value
+          test "$(env -i PATH=${pkgs.coreutils}/bin "$out/bin/blush" --private --native -c 'printf %s "$1"' tool value)" = tool
           runHook postInstallCheck
         '';
         meta.mainProgram = "blush";

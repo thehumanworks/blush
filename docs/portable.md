@@ -24,12 +24,16 @@ for unrecorded foreground work. Enter `bash` to use the Bash on `PATH`
 with `b` for Blush commands. Set `BLUSH_SHELL=bash` for a Bash prompt on
 entry. Blush scripts, literal launches, saved tasks and mail work without Bash.
 
+When upgrading from rc.7, change native command strings to `--native -c`.
+Plain `-c` and `-lc` run the installed Bash without automatic receipts.
+Use `./blush script FILE` for native scripts or `./blush bash FILE` for Bash.
+
 From the extracted directory, try an offline read and a private command.
 
 ```sh
 ./blush --version
 ./blush --json skills
-./blush --private -c 'printf hello'
+./blush --private --native -c 'printf hello'
 ```
 
 Use `./blush join dev` for a named prompt or `./blush join dev -- codex`

@@ -42,7 +42,7 @@ priv const RECORD_OPERATIONS: Vec<RecordSpec> = [
         errors: ["invalid_json", "invalid_utf8", "record_too_large"],
         example: r#"records where status '"??"'"#,
         shell_note: "Replace %41.out with the saved Git change rows' out.ref. Pass the JSON string as $$1.",
-        shell_example: "blush --json -c '%41.out | records where status $$1 | records get path' '\"??\"'",
+        shell_example: "blush --json --native -c '%41.out | records where status $$1 | records get path' '\"??\"'",
     },
     RecordSpec {
         operation: "at", arguments: [RECORD_POINTER],
@@ -72,7 +72,7 @@ priv const RECORD_OPERATIONS: Vec<RecordSpec> = [
         errors: ["invalid_git_status", "incomplete_git_status", "record_too_large", "failed_source", "redirected_source"],
         example: "records git-status",
         shell_note: "Run in a Git checkout. Check the entire job succeeded before using its out.ref.",
-        shell_example: "blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'",
+        shell_example: "blush --json --rows --native -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'",
     },
     RecordSpec {
         operation: "paths0", summary: "Export a checked list of path values as NUL-terminated bytes.",
@@ -81,7 +81,7 @@ priv const RECORD_OPERATIONS: Vec<RecordSpec> = [
         errors: ["invalid_path", "paths_too_large", "binary_terminal", "invalid_json", "invalid_utf8", "record_too_large", "failed_source", "redirected_source"],
         example: "records paths0 | wc -c",
         shell_note: "Replace %42.out with the successful selection's out.ref. Run at the repository root.",
-        shell_example: "blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'",
+        shell_example: "blush --json --native -c '%42.out | records paths0 | git check-attr -z --stdin diff'",
     },
 ]
 

@@ -108,7 +108,7 @@ sys.exit(23)
         assert blush("await", 0, "team", "mail", cell="lin")["source"] == "team"
         # Losing team routing would silently ack the local "answer" instead.
         token = blush("home", "--scope", cell="lin")["scope"]
-        guarded = ("-c", "b home --expect $1 && team ack answer", token)
+        guarded = ("--native", "-c", "b home --expect $1 && team ack answer", token)
         blush(*guarded, cell="lin", without_team=True, error="scope_mismatch")
         fallback = blush("team", "read", "answer", cell="lin", without_team=True)
         assert fallback["pending"] and fallback["message"]["body"] == 2
@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
         assert blush(*args[:3], key, *args[4:], cell="Lin") == dict(id=key, duplicate=True)
         blush(*args[:3], key, 1, args[5] if kind == "output" else 1, cell="lin", who="Lin", error="id_conflict")
 
-    question = blush("-c", "team send @lin + true", cell="Lin")["id"]
+    question = blush("--native", "-c", "team send @lin + true", cell="Lin")["id"]
     assert not blush("send", "lin", question, "false", cell="lin")["duplicate"]
     response = ("team", "reply", question, "+checked", "0")
     answer = blush(*response, cell="lin")["id"]

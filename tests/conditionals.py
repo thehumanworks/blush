@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as directory:
     for prefix in ["true && ex", "true || le"]:
         assert not json.loads(run("--json", "complete", prefix))["items"]
 
-    specs = run("--json", "-c", "help jobs && describe jobs || touch ran")
+    specs = run("--json", "--native", "-c", "help jobs && describe jobs || touch ran")
     assert [json.loads(row)["name"] for row in specs.splitlines()] == ["jobs", "jobs"]
     assert not home.exists() and not (root / "ran").exists()
 
@@ -54,24 +54,24 @@ with tempfile.TemporaryDirectory() as directory:
     for bad in ["touch ran || cat >", "touch ran || echo $missing", "touch ran || jobs | cat",
                 "touch ran || let x ok", "let x ok && touch ran", "touch ran && true &",
                 "touch ran & || true", "touch ran || && true", "touch ran &&", "|| touch ran"]:
-        run("-c", bad, code=1)
+        run("--native", "-c", bad, code=1)
         script.write_text(f"touch ran\n{bad}\n")
         run("script", script.name, code=1)
         assert not (root / "ran").exists(), bad
-    run("--private", "-c", "touch ran || jobs", code=1)
-    run("--id", "build", "-c", "touch ran && true", code=1)
+    run("--private", "--native", "-c", "touch ran || jobs", code=1)
+    run("--id", "build", "--native", "-c", "touch ran && true", code=1)
     assert not (root / "ran").exists()
 
     # Equal precedence means that the final && sees the first success.
-    assert run("--private", "-c", "cd nowhere || printf missing") == b"missing"
-    run("--private", "-c", "sh -c 'exit 125' || touch ran", code=125)
-    assert run("--private", "-c", "true || touch ran && printf yes") == b"yes"
-    assert run("--private", "-c", "false && touch ran || printf recovered") == b"recovered"
-    assert run("--private", "-c", "cat < absent || printf ok > log && cat < log") == b"ok"
-    run("--private", "-c", "sh -c 'exit 19' && touch ran", code=19)
-    run("--private", "-c", "sh -c 'exit 130' || touch ran", code=130)
+    assert run("--private", "--native", "-c", "cd nowhere || printf missing") == b"missing"
+    run("--private", "--native", "-c", "sh -c 'exit 125' || touch ran", code=125)
+    assert run("--private", "--native", "-c", "true || touch ran && printf yes") == b"yes"
+    assert run("--private", "--native", "-c", "false && touch ran || printf recovered") == b"recovered"
+    assert run("--private", "--native", "-c", "cat < absent || printf ok > log && cat < log") == b"ok"
+    run("--private", "--native", "-c", "sh -c 'exit 19' && touch ran", code=19)
+    run("--private", "--native", "-c", "sh -c 'exit 130' || touch ran", code=130)
     literal = r"""printf '<%s>' '&&' "||" \&\& \|\|&&printf '<%s>' "$1" """
-    assert run("--private", "-c", literal, value) == f"<&&><||><&&><||><{value}>".encode()
+    assert run("--private", "--native", "-c", literal, value) == f"<&&><||><&&><||><{value}>".encode()
     assert not (root / "ran").exists()
 
     # A failed build must skip the tests without truncating the last report.
@@ -90,13 +90,13 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Each executed pipeline has exactly one report and one durable job.
     line = "printf x | sh -c 'cat; exit 17' | cat && touch ran || ./missing || printf ok | cat"
-    reports = [json.loads(row) for row in run("--json", "-c", line).splitlines()]
+    reports = [json.loads(row) for row in run("--json", "--native", "-c", line).splitlines()]
     failed, missing, recovered = reports
     assert [r["outcome"]["code"] for r in reports] == [17, 127, 0]
     assert [s["value"] for s in failed["outcome"]["stages"]] == [0, 17, 0]
     assert missing["outcome"]["reason"] == "launch_error"
     assert run("output", str(recovered["id"])) == b"ok"
-    assert run("-c", "%9999999 || cd .") == b""
+    assert run("--native", "-c", "%9999999 || cd .") == b""
     jobs = json.loads(run("--json", "jobs"))
     assert [j["id"] for j in jobs] == [r["id"] for r in reversed(reports)]
     assert not (root / "ran").exists()

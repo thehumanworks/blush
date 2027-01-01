@@ -1,0 +1,66 @@
+namespace blush
+
+// Every exact comparison in select_word has a representative. Empty,
+// unrecognized and child words share one class. End is a separate event.
+// Repeated options and arbitrary tails give cycles, not a length bound.
+priv const ENTRY_WORDS: Vec<str> = [
+    "--json", "--rows", "--private", "--script-errors", "--id", "--timeout-ms",
+    "--native", "-c", "-ic", "-lc", "-i", "-l", "-s", "--login", "task", "",
+]
+
+@derive(Copy, Eq, Hash, Show)
+priv struct EntryState { actual: Entry = .First, expected: Entry = .First }
+
+@derive(Copy)
+priv struct EntryModel { rescan: bool = false }
+
+// Reference grammar. A key/duration always consumes exactly one word.
+// A completed selection is final, including when a child or source starts
+// with something that would have been a valid selector at the beginning.
+priv fn expected_entry(before: Entry, event: u64) -> Entry {
+    if before is .Direct | .NativeLine | .Bash | .Conflict | .Unsupported { return before }
+    if event == ENTRY_WORDS.len() { return if before == .BashFlag { .Unsupported } else { .Direct } }
+    let word = ENTRY_WORDS[event]
+    if before == .Operand { return .Globals }
+    if before == .NativeFlag { return if word == "-c" { .NativeLine } else { .Direct } }
+    if before == .BashFlag { return if word == "-c" { .Bash } else { .Unsupported } }
+    match word {
+        "--id" | "--timeout-ms" => .Operand,
+        "--json" | "--rows" | "--private" | "--script-errors" => .Globals,
+        "--native" => .NativeFlag,
+        "-i" | "-l" if before == .First => .BashFlag,
+        "-c" | "-ic" | "-lc" if before == .First => .Bash,
+        "-c" | "-ic" | "-lc" | "-i" | "-l" => .Conflict,
+        "-s" | "--login" => .Unsupported,
+        _ => .Direct,
+    }
+}
+
+impl verify.Model<EntryState, u64> for EntryModel {
+    fn init(_m: Self, mut out: Vec<EntryState>) { out.push(EntryState {}) }
+    fn actions(_m: Self, _s: EntryState, mut out: Vec<u64>) {
+        for i in 0..(ENTRY_WORDS.len() + 1) { out.push(i) }
+    }
+    fn step(m: Self, s: EntryState, event: u64) -> Option<EntryState> {
+        let before = if m.rescan && s.actual == .Bash { Entry.First } else { s.actual }
+        let actual = if event == ENTRY_WORDS.len() { end_entry(before) }
+                     else { select_word(before, ENTRY_WORDS[event]) }
+        .Some(EntryState { actual, expected: expected_entry(s.expected, event) })
+    }
+    fn check(_m: Self, s: EntryState, mut broken: Vec<verify.FailureId>) {
+        let final = s.expected is .Direct | .NativeLine | .Bash | .Conflict | .Unsupported
+        if s.actual != s.expected || selecting(s.actual) == final {
+            broken.push(verify.FailureId.invariant("entry", .Custom("wrong_interpreter")))
+        }
+    }
+}
+
+test "option values and arbitrary argv tails cannot change or repeat interpreter selection" {
+    let spec = verify.spec<EntryModel, EntryState, u64>(EntryModel {})
+    let verdict = spec.try_explore(.{ name: "entry" }).verdict
+    let assert .Proved { stats: .Graph { states, edges, .. } } = verdict
+    assert states == 10 && edges == 170
+    let fault = verify.spec<EntryModel, EntryState, u64>(EntryModel { rescan: true })
+    verify.breaks("rescan Bash source", fault.try_explore(.{ name: "entry" }).verdict,
+        op: .Some("entry"), kind: .Some(.Custom("wrong_interpreter"))).assert_caught()
+}

@@ -58,7 +58,7 @@ with TemporaryDirectory() as home:
             assert call(*args, "tail", capacity, raw=True) == expected[-capacity:]
             if extra <= capacity:
                 assert data["tail_offset"] is None and data["retained"] == size
-                assert call("-c", f"%{job}.{stream} | tail -c 25", raw=True) == expected[-25:]
+                assert call("--native", "-c", f"%{job}.{stream} | tail -c 25", raw=True) == expected[-25:]
                 continue
             first = validate(call(*args, prefix - 10, 4096), "window")
             assert base64.b64decode(first["base64"]) == expected[prefix - 10:prefix]
@@ -72,7 +72,7 @@ with TemporaryDirectory() as home:
             again = call(*args, start, 1301)
             assert again["state"] == "more" and again["next"] == start + 1301
             assert base64.b64decode(again["base64"]) == expected[start:start + 1301]
-            assert call("-c", f"%{job}.{stream} | cat", code=1)["error"] == "incomplete_stream"
+            assert call("--native", "-c", f"%{job}.{stream} | cat", code=1)["error"] == "incomplete_stream"
             # A pre-upgrade prefix-only capture has no sidecar.
             (Path(home) / f"run-{job}" / f"{stream}.tail").unlink()
             legacy = call(*args, "tail")
@@ -93,6 +93,6 @@ with TemporaryDirectory() as home:
     assert report["outcome"]["stdout_bytes"] > 77234
     lost = call("output", report["id"], "out", "tail", 4)
     assert lost["state"] == "gap" and not lost["base64"]
-    assert call("-c", f"%{report['id']}.out | @lin check")["capture"]["state"] == "gap"
+    assert call("--native", "-c", f"%{report['id']}.out | @lin check")["capture"]["state"] == "gap"
 
 print("Prefix and tail retention, explicit gaps and legacy captures passed.")

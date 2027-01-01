@@ -15,12 +15,12 @@ results or [managed Bash](README.md#move-between-blush-and-bash) to
 save selected work with `b task`. Blood programs run through the
 external `blood` compiler. A `.blush` script uses Blush's own grammar.
 
-The [next seven proposals](https://github.com/thehumanworks/blush/issues/20#issuecomment-8289040333)
-are in priority order. The first two can ship independently.
+The [original proposals](https://github.com/thehumanworks/blush/issues/20#issuecomment-8289040333)
+started with [one shell executable](#one-executable-explicit-command-languages).
+The remaining priorities follow.
 
 | Work | How we'll know it works |
 | --- | --- |
-| [#169 · One shell executable](https://github.com/thehumanworks/blush/issues/169) | `blush` opens the native prompt. `blush -c` and `blush -lc` run Bash. Native command strings use `blush --native -c`. |
 | [#170 · Blush in an existing Bash session](https://github.com/thehumanworks/blush/issues/170) | Load `b` and completion explicitly. A fresh agent recovers a check through `"$BLUSH"` even if its tool drops shell functions. |
 | [#171 · Login and rollback](https://github.com/thehumanworks/blush/issues/171) | Login and SSH work on Linux and Apple Silicon during an interrupted upgrade and with unavailable job storage. **Pass this before recommending an account shell change.** |
 | [#172 · Recording indicators](https://github.com/thehumanworks/blush/issues/172) | Before Enter, the prompt distinguishes recorded work, Bash, private commands and terminal apps. A rejected Bash pipeline explains both recording choices. |
@@ -30,25 +30,22 @@ are in priority order. The first two can ship independently.
 
 ### One executable, explicit command languages
 
-**#169 is a breaking change planned before 1.0.** Today these commands
-both succeed on Linux and Apple Silicon.
+[**#169**](https://github.com/thehumanworks/blush/issues/169) changes
+[command strings on `main`](README.md#a-shell-you-can-script). These calls
+now print `value` and `tool`, respectively.
 
 ```sh
-bash  -c 'printf "%s\n" "$1"' tool value
 blush -c 'printf "%s\n" "$1"' tool value
+blush --native -c 'printf "%s\n" "$1"' tool value
 ```
 
-Bash prints `value`. Blush prints `tool`. After #169 both will print
-`value`. To keep native argument binding and print `tool`, use
-`blush --native -c 'printf "%s\n" "$1"' tool value` once the change ships.
-
-Migrate native callers in the same change, including those using
-`--json`, `--rows` or `--id`. For example, a saved stream query will use
+When upgrading from rc.7, change native callers to `--native -c`, including
+those using `--json`, `--rows` or `--id`. For example, query a saved stream with
 `blush --json --native -c '%41.out | records count'`. Keep `blush script`
 for native scripts, `blush bash` for managed Bash and `blush task` for
-named work. No setting or failed parse will switch the language of `-c`.
+named work. Plain `-c` and `-lc` always select Bash.
 
-Ordinary Bash commands will create no automatic Blush jobs.
+Ordinary Bash commands create no automatic Blush jobs.
 [The native prompt keeps recording by default](https://github.com/thehumanworks/blush/issues/110#issuecomment-8262643703)
 so an agent can recover a failure nobody planned to save.
 

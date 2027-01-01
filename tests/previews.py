@@ -43,7 +43,7 @@ def ready(cell, key="site"):
 
 
 def check(cell, url, expected, code=0):
-    args = ("-c", verify + " && echo Matched", url, json.dumps(url), json.dumps(expected))
+    args = ("--native", "-c", verify + " && echo Matched", url, json.dumps(url), json.dumps(expected))
     if code:
         failure = call(cell, *args, code=code)["outcome"]
         assert failure["reason"] == "finished" and failure["stdout_bytes"] == 0, failure
@@ -65,10 +65,10 @@ def check_saved(body):
     title = json.dumps(json.loads(body)["title"])
     for copies in (0, 1, 2):
         (repo / "saved").write_bytes(body * copies)
-        output = run(binary, "-c", "cat saved" + gate, title, code=0 if copies == 1 else 1)
+        output = run(binary, "--native", "-c", "cat saved" + gate, title, code=0 if copies == 1 else 1)
         assert (b"Matched" in output) == (copies == 1)
     (repo / "saved").write_bytes(body)
-    failure = run(binary, "-c", "sh -c 'cat saved; exit 17'" + gate, title, code=17)
+    failure = run(binary, "--native", "-c", "sh -c 'cat saved; exit 17'" + gate, title, code=17)
     assert failure == b"1\n"  # A match, but the conditional did not run.
 
 

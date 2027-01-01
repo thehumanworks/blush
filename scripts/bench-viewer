@@ -113,19 +113,19 @@ def check_captures():
     (root / "binary").write_bytes(payload)
     raw = (root / "small.blood").read_bytes() + payload
     assert run("--private", "run", "--", "cat", "-", "binary", data=raw[:-len(payload)]) == raw
-    command = ["--json", "--id", "raw", "-c", "cat small.blood binary | cat"]
+    command = ["--json", "--id", "raw", "--native", "-c", "cat small.blood binary | cat"]
     a, b = (json.loads(run(*command)) for _ in range(2))
     assert a["id"] == b["id"] and not a["duplicate"] and b["duplicate"]
-    assert run("-c", a["out"]["ref"]) == raw
+    assert run("--native", "-c", a["out"]["ref"]) == raw
     page = json.loads(run("--json", "output", str(a["id"])))
     assert base64.b64decode(page["base64"], validate=True) == raw
-    run("-c", "cat small.blood binary > saved")
+    run("--native", "-c", "cat small.blood binary > saved")
     assert (root / "saved").read_bytes() == raw
     other = root / "cat"
     other.write_text("#!/bin/sh\nprintf '%s' \"$1\"\nexit 17\n")
     other.chmod(0o700)
     path = str(root) + os.pathsep + env["PATH"]
-    p = subprocess.run([shell, "--private", "-c", "cat --flag"], env=dict(env, PATH=path), cwd=root,
+    p = subprocess.run([shell, "--private", "--native", "-c", "cat --flag"], env=dict(env, PATH=path), cwd=root,
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
     assert p.returncode == 17 and p.stdout == b"--flag"
 

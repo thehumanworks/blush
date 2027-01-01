@@ -50,19 +50,20 @@ with tempfile.TemporaryDirectory() as directory:
     assert suggested["expected"] == "file" and suggested["items"][0]["value"] == "'working dir/'"
     assert not record("complete", "cat > work")["items"]
     assert not home.exists()
-    key = ["--id", "release", "-c", "printf ok >> $1", str(copied)]
+    prefix = ["--id", "release", "--native", "-c"]
+    key = [*prefix, "printf ok >> $1", str(copied)]
     first = record(*key)
     assert first["outcome"]["stdout_bytes"] == 0 and run("output", first["id"]).stdout == b""
     assert record(*key)["duplicate"] and copied.read_bytes() == data + b"endok"
     for changed in [["printf ok > $1", copied], ["printf ok >> $1", "other"], ["printf ok"]]:
-        assert record(*key[:3], *changed, code=1)["error"] == "request_conflict"
+        assert record(*prefix, *changed, code=1)["error"] == "request_conflict"
     assert not (root / "other").exists()
-    assert record("--id", "mutable", "-c", "cat < $1", copied, code=1)["error"] == "keyed_file_input"
-    job = record("-c", "printf saved")["id"]
-    run("--id", "saved", "-c", f"%{job}.out | cat > $1", copied)
+    assert record("--id", "mutable", "--native", "-c", "cat < $1", copied, code=1)["error"] == "keyed_file_input"
+    job = record("--native", "-c", "printf saved")["id"]
+    run("--id", "saved", "--native", "-c", f"%{job}.out | cat > $1", copied)
     assert copied.read_bytes() == b"saved"
-    assert run("-c", "cat < $1", copied, data=b"unrelated").stdout == b"saved"
-    detached = record("-c", "cat < $1 > finish &", copied)
+    assert run("--native", "-c", "cat < $1", copied, data=b"unrelated").stdout == b"saved"
+    detached = record("--native", "-c", "cat < $1 > finish &", copied)
     assert record("wait", detached["id"])["outcome"]["code"] == 0
     assert (root / "finish").read_bytes() == b"saved"
 
@@ -76,7 +77,7 @@ with tempfile.TemporaryDirectory() as directory:
     # program. A polling reader must see neither data nor a writer hangup.
     reader = os.open(root / "fifo", os.O_RDONLY | os.O_NONBLOCK)
     try:
-        run("--private", "-c", "echo blocked > fifo", code=1)
+        run("--private", "--native", "-c", "echo blocked > fifo", code=1)
         poller = select.poll()
         poller.register(reader, select.POLLIN)
         assert not poller.poll(0)
@@ -88,13 +89,13 @@ with tempfile.TemporaryDirectory() as directory:
         ("touch ran > link", "output"), ("touch ran > .", "output"),
         ("touch ran < hard > $1", "output"), ("touch ran < hard >> $1", "output"),
     ]:
-        failure = record("-c", command, copied, code=1)
+        failure = record("--native", "-c", command, copied, code=1)
         assert failure["outcome"]["reason"] == direction + "_error", failure
         assert failure["outcome"]["stages"] == [{"kind": "not_started", "value": 0}]
-        err = run("-c", f"%{failure['id']}.err").stdout
+        err = run("--native", "-c", f"%{failure['id']}.err").stdout
         assert f"could not open {direction} file".encode() in err
         assert copied.read_bytes() == b"saved" and not (root / "ran").exists()
-    result = record("-c", "sh -c 'echo problem >&2; echo value; exit 4' > report", code=4)
+    result = record("--native", "-c", "sh -c 'echo problem >&2; echo value; exit 4' > report", code=4)
     assert run("output", result["id"], "err").stdout == b"problem\n"
     assert (root / "report").read_bytes() == b"value\n"
 

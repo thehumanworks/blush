@@ -29,18 +29,18 @@ def record(*args, **opts):
 
 def query(key, before=None):
     source = "jobs --history" if before is None else f"jobs --history {before}"
-    return record("--rows", "--id", key, "-c", source + filters)
+    return record("--rows", "--id", key, "--native", "-c", source + filters)
 
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
-    oldest = record("-c", "sh -c 'echo output-secret; exit 1' arg-secret", who="builder", code=1)
+    oldest = record("--native", "-c", "sh -c 'echo output-secret; exit 1' arg-secret", who="builder", code=1)
     script = root / "fill.blush"
     script.write_text("true\n" * 47)
     filler = [json.loads(line)["id"] for line in run("--json", "script", script).splitlines()]
-    newest = record("-c", "false", who="peer", code=1)
+    newest = record("--native", "-c", "false", who="peer", code=1)
     assert newest.get("history") is None
-    record("--private", "-c", "false", code=1)
+    record("--private", "--native", "-c", "false", code=1)
 
     # Three full pages and one old failure. The first filter sees other owners'
     # public summaries, never the private failure or the query itself.
@@ -51,8 +51,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert first["pipeline"] == [{"stage": i, "program": "records"} for i in range(1, 5)]
     assert record("--rows", "inspect", first["id"], who="peer") == first
     assert first["out"]["rows"] == [newest["id"]]
-    assert run("-c", first["out"]["ref"], who="peer") == f'{newest["id"]}\n'.encode()
-    record("-c", "false", who="builder", code=1)
+    assert run("--native", "-c", first["out"]["ref"], who="peer") == f'{newest["id"]}\n'.encode()
+    record("--native", "-c", "false", who="builder", code=1)
 
     # No matches still advances by the whole input page.
     middle = query("middle", f"%{cursor}")
@@ -72,8 +72,8 @@ with tempfile.TemporaryDirectory() as directory:
     # A different boundary conflicts even when it would select the same rows.
     for key, source in [("first", "jobs"), ("middle", "jobs --history"),
                         ("middle", f"jobs --history {cursor - 1}")]:
-        run("--json", "--id", key, "-c", source + filters, code=1, conflict=True)
-    run("--json", "--id", "first", "-c", "jobs --history" + filters.replace("code 1", "code 0"),
+        run("--json", "--id", key, "--native", "-c", source + filters, code=1, conflict=True)
+    run("--json", "--id", "first", "--native", "-c", "jobs --history" + filters.replace("code 1", "code 0"),
         code=1, conflict=True)
     assert record("home", "--cursor") == checkpoint
 
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as directory:
     for source in ["jobs --history", f"jobs --history {cursor}", "jobs --history 0",
                    "jobs --history 18446744073709551615"]:
         page = run("--json", *source.split())
-        assert run("-c", source + " | records") == page
+        assert run("--native", "-c", source + " | records") == page
 
     script.write_text("let before $1\njobs --history $before" + filters + " > found\n")
     scripted = record("script", script, f"%{filler[0]}")
@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert query("race") == dict(original, duplicate=True)
     with ThreadPoolExecutor(max_workers=3) as pool:
         before = pool.submit(query, "race")
-        eviction = pool.submit(record, "-c", "true")
+        eviction = pool.submit(record, "--native", "-c", "true")
         after = pool.submit(query, "race")
         eviction.result()
     gone = query("race")

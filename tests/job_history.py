@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("jobs") == call("home")["jobs"] == expected[:16]
 
     first = history()
-    assert first == history(2**64 - 1, who="peer") == call("-c", "jobs --history")
+    assert first == history(2**64 - 1, who="peer") == call("--native", "-c", "jobs --history")
     assert first["next"] == expected[15]["id"]
     cursor = first["next"]
     # Job numbers are store sequences. A cutoff in a gap need not name a job.
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as directory:
     oldest = reports[-64]["id"]
     assert inventory["would_evict"] == inventory["slots"][0]["id"] == oldest
     assert inventory["used"] == inventory["capacity"] == 64
-    subprocess.run([binary, "-c", f"bash -c 'umask 077 && set -C && b %{oldest}.out > proof.bin'"],
+    subprocess.run([binary, "--native", "-c", f"bash -c 'umask 077 && set -C && b %{oldest}.out > proof.bin'"],
                    env=dict(os.environ, BLUSH_HOME=str(root / "state"), BLUSH_AS="reader"),
                    cwd=root, stdin=subprocess.DEVNULL, check=True, timeout=10)
     assert call("home", "--storage") == inventory
@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as directory:
     retained, = [job["id"] for job in found if job["program"] == "printf"]
     assert call("inspect", expired)["out"]["state"] == call("output", expired)["state"] == "expired"
     ref = call("inspect", retained)["out"]["ref"]
-    assert base64.b64decode(call("-c", ref)["base64"], validate=True) == b"retained-secret"
+    assert base64.b64decode(call("--native", "-c", ref)["base64"], validate=True) == b"retained-secret"
     assert (root / "starts").read_text() == "ran\n"
     assert call("home", "--cursor") == checkpoint and call("jobs") == [added] + expected[:15]
 
