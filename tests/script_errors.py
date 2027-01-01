@@ -48,9 +48,35 @@ with tempfile.TemporaryDirectory() as directory:
         p = run("--script-errors", *args, code=1)
         assert not p.stdout and json.loads(p.stderr) == {"error": "script_errors_require_json_script"}
 
+    # Insertion after the last pipe could make the earlier redirect live.
+    # The syntax error must point into the user's UTF-8 source and stop both.
+    for before, after, error, words in [
+        ("", "| cat", "empty_stage", ("command", "operator")),
+        ("printf 雪 | ", "| cat", "empty_stage", ("command", "operator")),
+        ("printf 雪 ", "| # secret", "trailing_pipe", ("after |", "same line")),
+        ("printf 雪 ", "&& # secret", "trailing_condition", ("after", "&&", "||")),
+        ("printf 雪 ", "'secret", "unterminated_single_quote", ("close", "single quote")),
+        ("printf 雪 ", '"secret', "unterminated_double_quote", ("close", "double quote")),
+        ("printf 雪 ", "\\", "dangling_escape", ("backslash", "escape")),
+        ('printf "雪', "\\", "dangling_escape", ("backslash", "double quote")),
+        ("printf 雪 ", "& next", "misplaced_background", ("prompt", "script", "%name")),
+        ("printf 雪 & %work --id key ", "next", "misplaced_background", ("--id", "after the key")),
+        ("true || jobs ", "& next", "misplaced_background", ("outside", "&&", "||")),
+        ("printf 雪 && true ", "&", "conditional_background", ("&", "foreground")),
+    ]:
+        prefix = "printf $1 > stamp && " + before
+        draft = prefix + after
+        source.write_text("touch ran\n" + draft + "\n")
+        p = run("script", source.name, "value-secret", code=1)
+        issue = json.loads(p.stderr)
+        assert not p.stdout and b"secret" not in p.stderr and not home.exists()
+        assert issue == dict(error=error, byte=len(prefix.encode()), line=2, hint=issue["hint"]), issue
+        assert all(word in issue["hint"].lower() for word in words), issue
+        assert not (root / "ran").exists() and not (root / "stamp").exists()
+
     # Even an invalid branch that would be skipped must prevent all effects.
     for bad, error, *guidance in [
-        ("true &&", "trailing_condition"), ("let bad-name $1", "invalid_variable"),
+        ("true &&", "trailing_condition", "after", "&&", "||"), ("let bad-name $1", "invalid_variable"),
         ("true || printf $missing", "undefined_variable", "let", "bash -c"),
         ("true || interact vi", "terminal_options", "--json", "--timeout-ms"),
         ("true || describe | records get secret", "standalone_builtin", "describe name", "b describe | b records each"),

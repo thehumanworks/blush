@@ -980,6 +980,15 @@ the existing receipt. To wait for job 41, use `wait %41`. To filter its
 saved errors, use `%41.err | tail`. Piping `wait` itself returns
 `standalone_builtin` and explains the difference.
 
+At the native prompt, `b parse 'cat report | | tail'` identifies a
+missing command before the second pipe without running the pipeline.
+Review all stages and redirects before running a repaired line. For an
+arbitrary draft, pass it as one argument, for example
+`subprocess.run(["./blush", "--json", "parse", draft], capture_output=True)`
+in Python. Interpolating draft text into a shell command can execute it
+before Blush sees it. The parser result includes argument values. Keep
+it private if those values are sensitive.
+
 Branch on `error`. Treat `hint` as advice, never as code to execute.
 The optional `command` names a known Blush command or flag.
 When present, `byte` counts from zero in the original UTF-8 line before

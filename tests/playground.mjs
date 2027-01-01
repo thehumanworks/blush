@@ -97,7 +97,8 @@ for (const line of [
   "records get | records where code", "records match /state", "wait %41 | tail",
   "inspect --id    # private", "printf 雪 | records where status private",
   "send peer msg invalid || records where code 1", "true || b --id inspect run echo",
-  "exit 256", "task", "jobs | records paths0",
+  "exit 256", "task", "jobs | records paths0", "printf 雪 | | tail", "true && # private",
+  "printf 雪 | # private", "printf 'private", 'echo "private', "echo 雪 \\", "true && cat &",
 ]) {
   const parsed = JSON.parse(call(line));
   const issue = JSON.parse(explain(line));

@@ -312,8 +312,26 @@ priv fn rejected_stage(line: CommandLine, at: u64) -> u64 {
     stage
 }
 
+// These spans name source punctuation, even if no command was parsed.
+// Never propose deleting an operator. Doing so can enable other effects.
+priv fn punctuation_hint(error: str) -> str {
+    match error {
+        "empty_stage" => "A command is missing before this operator. Check the start of the line and the space between operators.",
+        "trailing_pipe" => "Add a stage after | on the same line, before any comment.",
+        "trailing_condition" => "A command is missing after && or ||. Put it on this line before any comment.",
+        "unterminated_single_quote" => "Close the single quote on this line. For a literal apostrophe, put it inside double quotes.",
+        "unterminated_double_quote" => "Close the double quote on this line. For a literal double quote, put it inside single quotes.",
+        "dangling_escape" => "A final backslash needs a character to escape. Use two backslashes for one literal backslash. Close any open double quote on this line.",
+        "misplaced_background" => "A background job must be outside an && or || chain. Only the prompt and scripts allow & %NAME [--id KEY]. No arguments are allowed after the key.",
+        "conditional_background" => "An && or || chain needs foreground results. Use & only on a separate command outside the chain.",
+        _ => "",
+    }
+}
+
 priv fn syntax_problem(parsed: LineInspection, d: ParseDiagnostic) -> Problem {
     let error = d.error
+    let hint = punctuation_hint(error)
+    if !hint.is_empty() { return Problem { error: error.clone(), byte: .Some(d.start), hint } }
     let issue = Problem { error: error.clone() }
     if error == "jobs_requires_records" || error == "foreground_jobs_query" {
         issue.command = "jobs"

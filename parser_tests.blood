@@ -270,6 +270,8 @@ test "every Unicode prefix exposes only valid source ranges" {
         if result.diagnostic is .Some(d) {
             assert d.incomplete
             assert prefix.get_view(d.start, d.end) is .Some(_)
+            let issue = syntax_problem(result, d)
+            assert issue.byte == .Some(d.start) && !issue.hint.is_empty()
         }
         if result.completion is .Some(c) { assert prefix.is_char_boundary(c.start) }
         for op in result.line.operators { assert prefix.get_view(op.start, op.end) is .Some(_) }
