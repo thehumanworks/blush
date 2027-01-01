@@ -1,5 +1,89 @@
 {
   "nodes": {
+    "blood-language-server": {
+      "inputs": {
+        "home-manager": "home-manager",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798739166,
+        "narHash": "sha256-6PTJz2Wtyu7jDIewnKmp3ZvJsY59y7fVnbNWoH6Lwcw=",
+        "owner": "thehumanworks",
+        "repo": "blood-language-server",
+        "rev": "e4631b830fc16e2702d37f2235a1fa01c315f862",
+        "type": "github"
+      },
+      "original": {
+        "owner": "thehumanworks",
+        "repo": "blood-language-server",
+        "type": "github"
+      }
+    },
+    "bloodier": {
+      "inputs": {
+        "home-manager": "home-manager_2",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798739159,
+        "narHash": "sha256-I37/oEZmyBwGsof7EJo51JYfjMIK9+FSbQ3M+AXxQVQ=",
+        "owner": "thehumanworks",
+        "repo": "bloodier",
+        "rev": "1ee54afeddaf6778d118ccd06530bdb69df0a5e2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "thehumanworks",
+        "repo": "bloodier",
+        "type": "github"
+      }
+    },
+    "home-manager": {
+      "inputs": {
+        "nixpkgs": [
+          "blood-language-server",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798734104,
+        "narHash": "sha256-EBfOTNraBMMW7TN1BMB571D4r5aC3E7eRLOfl+CaSck=",
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "rev": "74d075d0d6b249101f52b7c9c2ad9f3967442931",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "type": "github"
+      }
+    },
+    "home-manager_2": {
+      "inputs": {
+        "nixpkgs": [
+          "bloodier",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798734104,
+        "narHash": "sha256-EBfOTNraBMMW7TN1BMB571D4r5aC3E7eRLOfl+CaSck=",
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "rev": "74d075d0d6b249101f52b7c9c2ad9f3967442931",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1798613536,
@@ -15,6 +99,8 @@
     },
     "root": {
       "inputs": {
+        "blood-language-server": "blood-language-server",
+        "bloodier": "bloodier",
         "nixpkgs": "nixpkgs"
       }
     }

@@ -12,6 +12,7 @@ trap 'rm -rf "$build_dir"' EXIT
     blood --frozen test --engine native
     blood --frozen build -o "$1"
 ' check "$build_dir/blush"
+cp "$BLUSH_BROWSER_DIR"/.blush-browser* "$build_dir/"
 python3 tests/pipe_race.py
 "$build_dir/blush" --private script scripts/integration.blush "$build_dir/blush"
 python3 tests/wrapping.py "$build_dir/blush"

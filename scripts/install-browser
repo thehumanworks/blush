@@ -1,5 +1,5 @@
 #!/bin/sh
-# Optional companion only. The shell installer and Blush never run this.
+# Fetch and verify the standalone release, also used by build-macos.
 set -eu
 
 usage() {

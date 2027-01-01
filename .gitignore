@@ -7,5 +7,7 @@
 *.o
 *.obj
 /blush
+/.blush-browser
+/.blush-browser-NOTICES.txt
 /result
 __pycache__/

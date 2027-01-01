@@ -141,10 +141,9 @@
   <div class="guide">
     <section id="quickstart" tabindex="-1">
       <h2>Quickstart</h2>
-      <p>Start in your usual shell. Clone the <a href="#releases">reviewed rc.7 source</a>, then build for your platform. Use a directory where <code>blush</code> does not already exist.</p>
-      <pre data-label="Reviewed source · both platforms"><code>git clone --no-checkout https://github.com/thehumanworks/blush.git &amp;&amp;
-cd blush &amp;&amp;
-git checkout --detach 83bfd06ded6dc1caafbecb0255a3fe54ab71160d</code></pre>
+      <p>Start in your usual shell. Clone <code>main</code> for the bundled browser, or choose the <a href="#releases">reviewed rc.7 source</a> for the earlier release candidate. Use a directory where <code>blush</code> does not already exist.</p>
+      <pre data-label="Current source · both platforms"><code>git clone https://github.com/thehumanworks/blush.git &amp;&amp;
+cd blush</code></pre>
       <div id="platforms">
         <div id="linux">
           <h4>Linux</h4>
@@ -239,13 +238,13 @@ export PATH="$profile/bin:$PATH"</code></pre>
       <p>Use <code>nix profile upgrade --refresh --profile "$profile" blush</code> to update and <code>nix profile rollback --profile "$profile"</code> to restore the previous generation. Back up your Blush home first. Rollback only switches the executable.</p>
 
       <h3 id="install-mac">Install on Apple Silicon</h3>
-      <p>Use the <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#build-the-reviewed-source">reviewed rc.7 checkout</a> to build the same source revision tested on macOS and Linux.</p>
+      <p>Use the <a href="#quickstart">current checkout</a> for bundled web commands. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#build-the-reviewed-source">reviewed rc.7 checkout</a> predates bundling.</p>
       <p>Use macOS 15 or later and Xcode Command Line Tools. Run these commands in that checkout. The build checks the pinned Blood compiler’s digest and removes the temporary toolchain afterward.</p>
       <pre><code>./scripts/build-macos &amp;&amp;
 ./blush --version &amp;&amp;
 ./scripts/install &amp;&amp;
 "$HOME/.local/bin/blush" --private -c 'printf hello'</code></pre>
-      <p>To upgrade, build the next revision and run <code>./scripts/install --replace</code>. Use <code>./scripts/install --remove</code> to remove the executable and checksum receipt. Jobs and mail stay in your home.</p>
+      <p>To upgrade, build the next revision and run <code>./scripts/install --replace</code>. Use <code>./scripts/install --remove</code> to remove the managed files and checksum receipt. Jobs and mail stay in your home.</p>
 
       <h3 id="archives">Portable archives</h3>
       <p>Build a <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#run-on-a-machine-without-nix">Linux archive</a> with Nix for x86-64 systems with glibc 2.39+, <code>/lib64/ld-linux-x86-64.so.2</code> and <code>/proc</code>. On Apple Silicon, <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#move-a-tested-mac-build-to-another-machine">package the Mac build</a> with Python 3.11+. Compare the archive digest with the trusted build’s record before extracting. The Mac archive is unsigned and unnotarized.</p>
@@ -376,11 +375,7 @@ task docs.1 out</code></pre>
       <p>Use <code>web --json shot $site preview.png</code> for a separate screenshot. The receipt includes the file path and digest. Stop your service by key with <code>task site.1 cancel</code> and <code>task site.1 wait</code>. A search timeout leaves the service running.</p>
       <p>Rejoin in the same cell and use <code>task docs.1 out | records get title</code> to recover the earlier title. For a fresh request, choose a new key. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#wait-for-a-readiness-signal">Handle all four search outcomes</a>.</p>
       <h3 id="web">Search and preview the web</h3>
-      <p><a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#add-blood-browser">Install Blood Browser</a> to search, read pages and take screenshots. No API key is required. Run a search once and inspect one saved result at a time.</p>
-      <pre data-label="Bash · from the source checkout"><code>./scripts/install-browser --prefix "$HOME/.local" &amp;&amp;
-export PATH="$HOME/.local/bin:$PATH" &amp;&amp;
-./blush web status</code></pre>
-      <p>Start Blush with this path. After joining an agent, run <code>"$BLUSH" --json web status</code> inside its shell tool too. Check that both <code>search</code> and <code>browser</code> say <code>ready</code>. If the tool resets <code>PATH</code>, see <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#add-blood-browser">how to install them together</a>.</p>
+      <p>Build from <code>main</code> for the <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#bundled-blood-browser">bundled Blood Browser</a>. The pinned rc.7 build predates bundling. On x86-64 Linux the browser needs AVX2. Check readiness offline with <code>web status</code>. Search sends your query to Brave without an API key.</p>
       <pre data-prompt><code>web status
 web --json search 'Blood Browser command line documentation' &amp; %leads --id docs.search
 task docs.search wait

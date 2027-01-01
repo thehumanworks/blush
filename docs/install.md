@@ -12,6 +12,10 @@ scripts that write files.** On rc.1 and rc.5, an empty `cd` can leave a
 script writing in the previous directory. On Linux a redirect can also
 truncate a file after the working directory loses search permission.
 
+For [bundled web commands](#bundled-blood-browser), use a current checkout
+of `main` with the build commands below. The pinned rc.7 checkout predates
+browser bundling.
+
 ### Build the reviewed source
 
 For the 0.1.0-rc.7 source candidate, start in a parent directory with no
@@ -47,7 +51,7 @@ outside this build.
 
 Run `./scripts/install --prefix "$HOME/tools"` to choose another location.
 Use the same prefix for later operations. To upgrade, build the next
-revision and run `./scripts/install --replace`. To remove the executable
+revision and run `./scripts/install --replace`. To remove the bundle
 and its checksum receipt, run `./scripts/install --remove`. Saved jobs and
 mail stay in the home you used.
 
@@ -123,51 +127,24 @@ previous archive for rollback. The same installer supports `--replace`
 and `--remove`. See the [included guide](portable.md) for details.
 The existing 0.1.0-rc.1 tag predates this packaging option.
 
-## Add Blood Browser
+## Bundled Blood Browser
 
-In a checkout of Blush rc.7 or `main`, install the companion for `web search`,
-`web read` and `web shot`.
-Use a prefix you own. Leave its `bin` directory on `PATH` when starting Blush.
+Current builds on `main` include [Blood Browser 0.1.14](https://github.com/context-dot-dev/blood-browser/releases/tag/v0.1.14)
+and its notices. The Linux flake and macOS build verify the release files
+against pinned SHA-256 digests. Nix profiles, checkout builds and extracted
+archives run `web search`, `web read` and `web shot` without a separate
+install or PATH change. On x86-64 Linux the browser requires AVX2.
+The rest of the shell still runs on baseline x86-64 CPUs.
 
-```sh
-./scripts/install-browser --prefix "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"
-./blush web status
-```
+Keep `.blush-browser` and `.blush-browser-NOTICES.txt` beside `blush`.
+Use a directory that is not group or world writable. Blush skips sibling
+executables in shared writable directories. It prefers the bundled browser
+over a legacy `blood-browser` beside the shell or on PATH.
 
-The installer checks the SHA-256 digests of the compressed executable
-and notices from [Blood Browser 0.1.14](https://github.com/context-dot-dev/blood-browser/releases/tag/v0.1.14).
-It checks the version before installing and refuses to replace existing
-files. For an offline install pass a directory containing the release
-`.gz` for your host and `NOTICES.txt` as the final argument.
-The renderer requires Apple Silicon on macOS 15 or newer, or glibc 2.28+
-on Linux with x86-64 AVX2 or ARM64 dot product. On NixOS the launcher
-uses the system loader and a sibling `.blood-browser-0.1.14` file.
-Keep `blood-browser-NOTICES.txt` beside the executable.
-
-A tool can reset `PATH` when it starts a login shell. Run
-`"$BLUSH" --json web status` inside the agent's own shell tool after
-`join`. Look for `"search":"ready"` and `"browser":"ready"`. A successful
-status probe can also report a missing browser. If missing, put its
-absolute directory on that tool's `PATH`. With a standalone binary you
-can install both programs in the same private prefix and join from
-there. From the built checkout, after installing the browser, run
-
-```sh
-./scripts/install --prefix "$HOME/.local" ./blush &&
-"$HOME/.local/bin/blush" join dev -- codex
-```
-
-Use an existing installation if present. The same-prefix approach
-does not apply to the read-only Nix store.
-
-Blush checks first for a companion beside its own binary if the directory
-is not group or world writable, then checks absolute directories on
-`PATH`. Use trusted executables. `web status` runs local version checks.
-It does not test network connectivity or search limits.
-[Search and web previews](../README.md#search-and-preview-the-web) use
-Blood Browser. Queries go to the public Brave Search page. No API key
-is required. The previous curl-only search path was retired.
+Run `./blush web status` or, in a joined agent's shell tool,
+`"$BLUSH" --json web status`. Look for `ready` for both search and browser.
+This checks the local executable offline. [Search](../README.md#search-and-preview-the-web)
+sends queries to Brave without an API key.
 
 ## Probe a build from an agent
 
@@ -336,9 +313,11 @@ Pass the same `--prefix DIR` to each later operation.
 
 To upgrade, update the checkout, repeat the build command and run
 `./scripts/install --replace`. To uninstall, run `./scripts/install --remove`.
-This removes only `bin/blush` and its checksum receipt, `bin/.blush.sha256`,
-under the prefix. Both operations refuse symlinks, missing receipts and
-changed binaries. If the name belongs to another program, choose another prefix.
+Current installers manage `blush`, `.blush-browser`, `.blush-browser-NOTICES.txt`
+and the checksum receipt `.blush.sha256` in the prefix's `bin` directory.
+They accept older shell-only receipts and leave a separate `blood-browser`
+alone. Both operations refuse symlinks, missing receipts and changed
+files. Use a different prefix if a managed name already belongs to another program.
 
 ### Recover an interrupted prefix update
 
@@ -347,28 +326,30 @@ before inspecting the receipt. Concurrent operations on the same prefix
 fail immediately. Retry after the first installer exits. Use one installer
 version throughout an update. Older installers do not honor this lock.
 
-The executable changes with a single rename during replacement. The
-receipt is a separate file. A crash can leave the lock, a partial install
+The installer replaces each changed file with a separate rename and
+publishes the receipt last. A crash can leave the lock, a partial install
 or a mismatched receipt. Blush never takes over an existing lock.
 
 1. Stop all installers for this prefix and confirm none of their children
    remain. Leave the files alone if you cannot establish that.
 2. In a trusted prefix, check that the executable and receipt are regular
    files and the lock is a directory. Reject symlinks. Compare the
-   executable byte for byte with a known build from before or after the
-   interruption, for example `cmp "$prefix/bin/blush" "$dir/blush"`.
-   The receipt may belong to the previous build. Set `known` to its trusted
-   executable and compare all bytes, including the final newline.
+   shell, browser and notices byte for byte with trusted builds from
+   before or after the interruption. The receipt may belong to the previous
+   build. Set `dir` to the trusted bundle directory. For older shell-only
+   receipts, include only `blush` in the loop.
 
    ```sh
    # On macOS use shasum -a 256 in place of sha256sum.
-   sum=$(sha256sum < "$known") &&
-   printf '%s\n' "${sum%% *}" | cmp - "$prefix/bin/.blush.sha256"
+   for name in blush .blush-browser .blush-browser-NOTICES.txt; do
+       sum=$(sha256sum < "$dir/$name") || exit 1
+       printf '%s\n' "${sum%% *}"
+   done | cmp - "$prefix/bin/.blush.sha256"
    ```
 
    If you cannot account for the files, install to a different prefix.
 3. Preserve the interrupted files in a new private directory outside
-   `bin`. Move only the verified `blush`, `.blush.sha256` and
+   `bin`. Move only the verified `blush`, browser files, `.blush.sha256` and
    `.blush-install.lock` entries that exist, moving the lock last.
    Leave unrelated files and `BLUSH_HOME` untouched.
 4. Run `"$dir/install" --prefix "$prefix" "$dir/blush"` from a trusted

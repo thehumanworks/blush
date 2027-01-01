@@ -319,8 +319,10 @@ Use the same clean revision for both native jobs. Linux builds
 `.#portable` during the upgrade drill below. On Apple Silicon use
 `./scripts/build-macos --check`, or `--package NEW_DIR` to keep the
 tested archive and checksum locally. Both paths use the same file list
-and normalize ownership, modes and timestamps. The archive contains the
-executable, installer, guide and upstream Blood and Unicode notices.
+and normalize ownership, modes and timestamps. Current archives include
+Blush, Blood Browser, the installer, the guide and upstream notices.
+On supported CPUs, verify that `env -i ./blush web status` reports both
+services ready in the extracted directory.
 Record each digest from the trusted job. A digest alone cannot identify
 the publisher. Pushes and pull requests leave the files on the temporary
 runner. A maintainer can manually dispatch the checks on an approved ref

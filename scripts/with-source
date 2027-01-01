@@ -3,6 +3,7 @@
 # Blood rejects unrelated symlinks such as Nix's default ./result.
 set -eu
 cd "$(dirname "$0")/.."
+checkout=$PWD
 dir=$(mktemp -d)
 dir=$(cd "$dir" && pwd -P)
 trap 'rm -r "$dir"' EXIT
@@ -28,3 +29,11 @@ else
     blood pkg fetch
 fi
 "$@"
+
+# Include the same private renderer as the package for the documented
+# checkout build. Leave arbitrary compiler commands and test outputs alone.
+if [ "${1-}" = blood ] && [ "${2-}" = --frozen ] && [ "${3-}" = build ] &&
+   [ "${4-}" = -o ] && [ "${5-}" = "$checkout/blush" ]; then
+    install -m755 "$BLUSH_BROWSER_DIR/.blush-browser" "$checkout/.blush-browser"
+    install -m644 "$BLUSH_BROWSER_DIR/.blush-browser-NOTICES.txt" "$checkout/.blush-browser-NOTICES.txt"
+fi

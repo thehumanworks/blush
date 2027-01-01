@@ -8,11 +8,13 @@ import re
 import sys
 import tarfile
 
-bundle, binary, installer, guide, blood, destination = sys.argv[1:]
+bundle, binary, installer, guide, blood, browser, destination = sys.argv[1:]
 if not re.fullmatch(r"blush-[0-9][0-9a-z.-]*-(linux-x86_64|macos-arm64)", bundle):
     raise SystemExit("invalid Blush package name")
 files = {
     "blush": (binary, 0o755),
+    ".blush-browser": (Path(browser) / ".blush-browser", 0o755),
+    ".blush-browser-NOTICES.txt": (Path(browser) / ".blush-browser-NOTICES.txt", 0o644),
     "install": (installer, 0o755),
     "README.md": (guide, 0o644),
     "BLOOD-LICENSE.txt": (Path(blood) / "LICENSE", 0o644),

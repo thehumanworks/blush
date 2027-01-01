@@ -79,7 +79,7 @@ priv fn web_command(opts: Options, args: Vec<str>) -> u8
     }
 }
 
-priv const BROWSER_INSTALL: str = "Install blood-browser 0.1.14 with ./scripts/install-browser --prefix DIR from the Blush source. Add DIR/bin to PATH and check web status."
+priv const BROWSER_INSTALL: str = "Reinstall the full Blush bundle with blood-browser 0.1.14 in a directory only you can write, then run web status."
 
 priv fn web_guidance(error: str) -> str {
     match error {
@@ -97,7 +97,7 @@ priv fn web_guidance(error: str) -> str {
         "web_file_exists" => "Choose a fresh PNG file name. Existing files are never replaced.",
         "web_file_write" => "Check the destination directory, permissions and free space. Use a new file name.",
         "web_browser_missing" => "Missing browser. $BROWSER_INSTALL",
-        "web_browser_version" => "Incompatible browser. Check the copy beside blush first. $BROWSER_INSTALL",
+        "web_browser_version" => "Cannot run the required browser. Linux x86-64 needs AVX2. $BROWSER_INSTALL",
         "web_browser_invalid" => "Unexpected browser output. Check web status and the blood-browser installation.",
         "web_browser_load" => "Check the URL and server. Use a public HTTP(S) address or an explicit loopback origin for local previews.",
         "web_browser_failed" => "The browser could not render the page. Check web status and try a simpler page.",

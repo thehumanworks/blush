@@ -34,6 +34,8 @@ case "$prefix" in /*) ;; *) fail "use an absolute prefix" ;; esac
 bin=$prefix/bin
 target=$bin/blush
 receipt=$bin/.blush.sha256
+browser=.blush-browser
+notices=.blush-browser-NOTICES.txt
 system=$(uname -s)
 digest() {
     if [ "$system" = Darwin ]; then
@@ -47,11 +49,11 @@ digest() {
 }
 
 if [ "$action" = install ]; then
-    mkdir -p "$bin"
+    (umask go-w; mkdir -p "$bin")
 else
     [ -d "$bin" ] || fail "missing $bin"
 fi
-# Keep the receipt check and both changes in one critical section. Never
+# Keep the receipt check and all changes in one critical section. Never
 # reclaim a lock by age or PID. An interrupted install requires inspection.
 stage=$bin/.blush-install.lock
 mkdir -m 700 "$stage" 2>/dev/null || fail "cannot lock $stage (busy, interrupted or unwritable)"
@@ -60,12 +62,15 @@ locked=yes
 # rename or removal. Release only after success or a pre-commit rejection.
 # An EXIT trap could expose a subsequent installation to the old child.
 cleanup() {
-    for path in "$stage/blush" "$stage/receipt"; do
+    for path in "$stage/blush" "$stage/receipt" "$stage/$browser" "$stage/$notices"; do
         if [ -f "$path" ]; then rm "$path"; fi
     done
     rmdir "$stage"
 }
 
+# Before browser bundling the receipt contained only the shell digest.
+# Never adopt pre-existing companions on a first install or legacy upgrade.
+bundled=no
 if [ "$action" = install ]; then
     for path in "$target" "$receipt"; do
         if [ -e "$path" ] || [ -L "$path" ]; then
@@ -77,14 +82,29 @@ else
         [ -f "$path" ] && [ ! -L "$path" ] || fail "unmanaged or missing $path"
     done
     actual=$(digest "$target") || fail "cannot verify $target"
-    printf '%s\n' "$actual" | cmp -s - "$receipt" || fail "$target or its receipt has changed"
-    if [ "$action" = remove ]; then
-        [ "$#" -eq 0 ] || fail "--remove takes no binary"
-        rm "$target" "$receipt"
-        cleanup
-        echo "Removed $target"
-        exit 0
+    if ! printf '%s\n' "$actual" | cmp -s - "$receipt"; then
+        bundled=yes
+        for path in "$bin/$browser" "$bin/$notices"; do
+            [ -f "$path" ] && [ ! -L "$path" ] || fail "unmanaged or missing $path"
+        done
+        renderer=$(digest "$bin/$browser") || fail "cannot verify browser"
+        notice=$(digest "$bin/$notices") || fail "cannot verify notices"
+        printf '%s\n' "$actual" "$renderer" "$notice" | cmp -s - "$receipt" ||
+            fail "Blush bundle or its receipt has changed"
     fi
+fi
+if [ "$bundled" = no ]; then
+    for path in "$bin/$browser" "$bin/$notices"; do
+        if [ -e "$path" ] || [ -L "$path" ]; then fail "$path already exists"; fi
+    done
+fi
+if [ "$action" = remove ]; then
+    [ "$#" -eq 0 ] || fail "--remove takes no binary"
+    rm "$target" "$receipt"
+    if [ "$bundled" = yes ]; then rm "$bin/$browser" "$bin/$notices"; fi
+    cleanup
+    echo "Removed $target"
+    exit 0
 fi
 
 source=${1-./blush}
@@ -93,23 +113,39 @@ case "$source" in -*) source=./$source ;; esac
 install -m 755 "$source" "$stage/blush" || fail "cannot stage $source"
 version=$("$stage/blush" --version) || fail "cannot run $source --version"
 case "$version" in "blush "*) ;; *) fail "unexpected version: $version" ;; esac
-digest "$stage/blush" > "$stage/receipt" || fail "cannot checksum $source"
-
-if [ "$system" = Darwin ]; then
-    # BSD tools use -h to avoid following a destination symlink.
-    if [ "$action" = replace ]; then
-        mv -fh "$stage/blush" "$target"
-        mv -fh "$stage/receipt" "$receipt"
-    else
-        ln -h "$stage/blush" "$target"
-        ln -h "$stage/receipt" "$receipt"
-    fi
-elif [ "$action" = replace ]; then
-    mv -Tf "$stage/blush" "$target"
-    mv -Tf "$stage/receipt" "$receipt"
-else
-    ln -T "$stage/blush" "$target"
-    ln -T "$stage/receipt" "$receipt"
+dir=$(dirname "$source")
+[ -f "$dir/$browser" ] && [ -x "$dir/$browser" ] && [ -s "$dir/$notices" ] ||
+    fail "incomplete Blush bundle in $dir. Build or extract the full distribution."
+install -m 755 "$dir/$browser" "$stage/$browser" || fail "cannot stage bundled browser from $dir"
+install -m 644 "$dir/$notices" "$stage/$notices" || fail "cannot stage browser notices from $dir"
+# The rest of the Linux shell also works on machines without AVX2.
+if [ "$system" = Darwin ] || grep -qw avx2 /proc/cpuinfo; then
+    renderer=$(env -i BLOOD_BROWSER_NO_UPDATE_NOTIFIER=1 "$stage/$browser" --version) ||
+        fail "cannot run bundled browser"
+    [ "$renderer" = 'blood-browser 0.1.14' ] || fail "unexpected browser version"
 fi
+for name in blush "$browser" "$notices"; do
+    digest "$stage/$name" >> "$stage/receipt" || fail "cannot checksum $name"
+done
+
+publish() {
+    if [ "$system" = Darwin ]; then
+        # BSD tools use -h to avoid following a destination symlink.
+        if [ "$3" = yes ]; then mv -fh "$1" "$2"; else ln -h "$1" "$2"; fi
+    elif [ "$3" = yes ]; then
+        mv -Tf "$1" "$2"
+    else
+        ln -T "$1" "$2"
+    fi
+}
+# Leave unchanged browser files in place when updating just the shell.
+for name in "$notices" "$browser"; do
+    if [ "$bundled" = yes ] && [ -x "$bin/$browser" ] && cmp -s "$stage/$name" "$bin/$name"; then continue; fi
+    publish "$stage/$name" "$bin/$name" "$bundled"
+done
+replace=no
+if [ "$action" = replace ]; then replace=yes; fi
+publish "$stage/blush" "$target" "$replace"
+publish "$stage/receipt" "$receipt" "$replace"
 cleanup
 echo "Installed $version at $target"

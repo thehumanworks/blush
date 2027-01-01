@@ -36,13 +36,15 @@ priv fn web_file(file: str) -> bool {
     true
 }
 
-// Prefer a private installation alongside the running shell. Skip shared
+// Prefer the bundle, then a legacy installation beside the shell. Skip shared
 // writable directories (for example a standalone blush under /tmp).
 // std.sys.which ignores empty and relative PATH entries.
 priv fn browser_path() -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let dir = std.path.parent(std.sys.Process.self_path() ?? "") ?? ""
     if dir.starts_with("/") {
         if (try std.sys.Fs.stat(dir)) is .Ok(entry) && (entry.mode & 0o022) == 0 {
+            let bundled = std.sys.which(std.path.join(dir, ".blush-browser"), .BinaryOnly)
+            if bundled.is_some() { return bundled }
             let sibling = std.sys.which(std.path.join(dir, "blood-browser"), .BinaryOnly)
             if sibling.is_some() { return sibling }
         }

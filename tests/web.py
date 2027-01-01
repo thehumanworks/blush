@@ -147,6 +147,11 @@ with tempfile.TemporaryDirectory() as directory:
     browser = os.environ.get("BLUSH_TEST_BROWSER")
     if not browser:
         sys.exit(0)
+    # The bundle must take precedence over incompatible PATH and legacy copies.
+    helper.symlink_to(sys.executable)
+    legacy = root / "blood-browser"
+    legacy.symlink_to(sys.executable)
+    helper = root / ".blush-browser"
     helper.symlink_to(Path(browser).resolve(strict=True))
     assert call("web", "status")["browser"] == "ready"
     stop, release = threading.Event(), threading.Event()
@@ -225,6 +230,8 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Rejoin from another process after both the origin and renderer are gone.
     helper.unlink()
+    legacy.unlink()
+    (tools / "blood-browser").unlink()
     assert call("inspect", "--id", "docs") == done
     saved = json.loads(call("task", "docs", "out", raw=True))
     assert saved["url"] == origin + "/handoff" and saved["text"] == page["text"]

@@ -1,7 +1,7 @@
 # Blush for agents
 
-Each archive contains a standalone shell with built-in skills, an
-optional installer and the notices for Blood and Unicode. Check your
+Each archive contains Blush with built-in skills, Blood Browser 0.1.14,
+an optional installer and third-party notices. Check your
 archive's platform suffix before running it.
 
 - `macos-arm64` requires Apple Silicon and macOS 15 or newer. This build
@@ -11,7 +11,13 @@ archive's platform suffix before running it.
   `/lib64/ld-linux-x86-64.so.2` and a mounted `/proc`. Use the Nix
   package on NixOS. Linux ARM and musl are outside this build.
 
-The extracted executable runs without Blood, Nix or a compiler.
+The extracted shell runs without Blood, Nix or a compiler. Keep the
+hidden files `.blush-browser` and `.blush-browser-NOTICES.txt` beside
+`blush` in a directory that is not group or world writable. The web
+commands find the browser there without a PATH change or a download.
+On Linux these commands require AVX2. Check readiness offline with
+`./blush web status`.
+
 The default terminal runs native Blush. Enter one line at a time. Jobs
 keep arguments and output in plaintext. Use `b --private run -- PROGRAM`
 for unrecorded foreground work. Enter `bash` to use the Bash on `PATH`
@@ -35,22 +41,20 @@ and look up `"$BLUSH" --json task diff.1`. A lookup can succeed for
 a failed command. See `./blush help tools` for outcomes and retries.
 
 Use `./blush skills blush-cells` for separate checkouts and checked
-local branches. The browser and guest launchers are optional and
-installed separately. See the [source guide](https://github.com/thehumanworks/blush/blob/main/docs/install.md).
+local branches. Guest launchers are optional and installed separately. See the [source guide](https://github.com/thehumanworks/blush/blob/main/docs/install.md).
 
 For a user install, run `./install ./blush` in this directory with
 `/bin/sh`, `cmp` and the usual system tools (GNU coreutils on Linux). It
-installs to `$HOME/.local/bin/blush` and
-records the executable checksum. It leaves your login shell and startup
+installs the bundle into `$HOME/.local/bin` and records all three checksums. It leaves your login shell and startup
 files alone. Use `./install --replace` from another extracted version to
 upgrade or roll back. Use `./install --remove` to remove the managed
-executable and its checksum. Pass `--prefix /absolute/path` on each
+bundle and its receipt. Pass `--prefix /absolute/path` on each
 operation to use another prefix. Run one installer at a time.
 
 If an installer fails to lock the prefix, wait for the active installer.
 After an interruption, confirm that no installer or child remains.
 Compare the executable and receipt with trusted builds before moving any
-interrupted files aside. Keep `bin/blush`, `bin/.blush.sha256` and
+interrupted files aside. Keep `bin/blush`, both browser files, `bin/.blush.sha256` and
 `bin/.blush-install.lock` together in a private backup outside `bin`.
 Move the lock last, then install again. If files are unexpected or symlinked, leave them
 alone and use a different prefix.

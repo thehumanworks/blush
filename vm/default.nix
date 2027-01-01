@@ -42,6 +42,7 @@ let
       # Blush only references glibc, already in the tool disk. Rebuilding
       # the shell should not repack the whole compiler and Python.
       install -m755 ${blush}/bin/blush usr/local/bin/
+      cp ${blush}/bin/.blush-browser* usr/local/bin/
     ''}
     cp ${guest.pkgsStatic.busybox}/bin/busybox early/
     ln -s busybox early/sh

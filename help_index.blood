@@ -98,7 +98,7 @@ priv fn cli_help(style: HelpStyle) -> str {
 """)
     help_table(mut out, style, "Web and records", """
   blush web search 'QUERY'\t                 visit Brave Search in Blood Browser
-  blush web read 'URL'\t                     read a page with the optional Blood Browser
+  blush web read 'URL'\t                     read a page with the bundled Blood Browser
   blush web shot 'URL' FILE\t                save a new PNG. See web status
   blush records [each|get|where|at|match|count]\t  filter JSON Lines on stdin
   blush records git-status\t                 decode git status --porcelain=v1 -z

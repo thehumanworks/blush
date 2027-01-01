@@ -60,7 +60,7 @@ For two agents editing the same files, use
 | Inspect a command before running it | Discover [schemas](#learn-the-result-before-launching-work), [built-in skills](#read-a-built-in-agent-skill) and [suggested corrections](#correct-a-rejected-command). [Review a script](#run-a-reviewed-script) and run the checked bytes. |
 | Work with structured data | [Filter JSON Lines](#filter-structured-output), [select Git paths](#filter-changed-git-paths) and [read rows with a receipt](#read-a-small-result-with-its-receipt). |
 | Use existing tools | [Keep Bash functions and arrays](#move-between-blush-and-bash), [give an app the terminal](#give-a-program-the-terminal) or [launch from an agent tool](#run-a-check-from-an-agent-tool). |
-| Search or inspect a preview | With the optional [Blood Browser](#search-and-preview-the-web), search Brave without an API key, read pages and take PNG screenshots. |
+| Search or inspect a preview | With the bundled [Blood Browser](#search-and-preview-the-web), search Brave without an API key, read pages and take PNG screenshots. |
 
 **What gets saved.** Native Blush records ordinary foreground pipelines
 by default. Arguments, output and mail are plaintext. Use a trusted
@@ -573,7 +573,7 @@ build from a checkout with `./scripts/build-macos`. The
 installation and removal.
 
 On x86-64 Linux with Nix and flakes enabled, try
-`nix run 'github:thehumanworks/blush/83bfd06ded6dc1caafbecb0255a3fe54ab71160d#blush'` or [install a profile](docs/install.md).
+`nix run 'github:thehumanworks/blush#blush'` or [install a profile](docs/install.md#install-from-github).
 To follow the examples below, build from a checkout. The flake pins Blood
 0.0.28 and supplies Clang and Python. You can also
 [build a small archive](docs/install.md#run-on-a-machine-without-nix)
@@ -1494,8 +1494,9 @@ with two cells that use the same names.
 
 ## Search and preview the web
 
-[Install Blood Browser](docs/install.md#add-blood-browser) for search,
-page reads and PNGs. `web status` checks the local installation offline.
+Current builds on `main` [bundle Blood Browser](docs/install.md#bundled-blood-browser)
+for search, page reads and PNGs. The pinned rc.7 build predates bundling.
+On x86-64 Linux the browser needs AVX2. `web status` checks readiness offline.
 No search API key is required. If you expect a long manual, see how to
 [save it for later questions](#keep-a-long-reference-for-offline-questions).
 At the native prompt, run one public
@@ -1625,7 +1626,7 @@ as one named task **before your first visit**. A saved excerpt cannot
 recover discarded text. Visiting the URL again can give a different page.
 
 This example uses the [Git reference manual](https://git-scm.com/docs/git-for-each-ref),
-Blood Browser 0.1.14 installed under `$HOME/.local`, and Bash in a joined
+the bundled Blood Browser 0.1.14, and Bash in a joined
 agent's command tool. It disables page scripts and images, restricts
 requests to the chosen origin and blocks private networks. A visit can
 load subresources. The direct command uses the browser's own options
@@ -1635,7 +1636,7 @@ the arguments and the larger result in plaintext.
 ```bash
 url='https://git-scm.com/docs/git-for-each-ref'
 "$BLUSH" --json task manual.1 --wait -- env -i BLOOD_BROWSER_NO_UPDATE_NOTIFIER=1 \
-  "$HOME/.local/bin/blood-browser" markdown --no-images --no-js \
+  "${BLUSH%/*}/.blush-browser" markdown --no-images --no-js \
   --allow-origin https://git-scm.com --block-private-networks \
   --timeout-ms 10000 --json "$url"
 ```

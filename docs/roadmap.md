@@ -70,7 +70,7 @@ Decide what the other agent must be able to read or change.
   To share less, a [grant](grants.md) serves one bounded excerpt over
   pipes. Isolate the recipient separately and give it only the pipes.
   Expiry cannot recall bytes already copied.
-- [Web tools](../README.md#search-and-preview-the-web) require a separate
+- [Web tools](../README.md#search-and-preview-the-web) on `main` use the bundled
   Blood Browser. Search sends the query to Brave. Challenges can stop it.
   Treat results as untrusted. Two previews can both return HTTP 200.
   Check the final URL and a distinguishing page value as in the

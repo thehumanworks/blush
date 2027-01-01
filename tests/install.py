@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     root = Path(tmp)
     prefix = root / "test prefix"
     target = prefix / "bin/blush"
+    browser = target.with_name(".blush-browser")
+    notices = target.with_name(".blush-browser-NOTICES.txt")
     profile = root / ".profile"
     profile.write_text("# keep\n")
     env = dict(os.environ, HOME=tmp, BLUSH_AS="local", BLUSH_HOME=str(root / "state"),
@@ -33,14 +35,24 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
 
     # A local copy also exercises the default source and user prefix.
     shutil.copy(binary, root / "blush")
+    for path in (browser, notices):
+        shutil.copy(binary.with_name(path.name), root / path.name)
     run(installer)
     version = run(root / ".local/bin/blush", "--version")
     assert version.startswith(b"blush ") and not (root / "state").exists()
     skills = json.loads(run(root / ".local/bin/blush", "--json", "skills"))["skills"]
     assert {"blush-triage", "blush-follow"} <= {skill["name"] for skill in skills}
     assert not (root / "state").exists()
+
+    def check_browser(shell):
+        status = json.loads(subprocess.check_output([shell, "--json", "web", "status"],
+                                                    cwd=root, env={"PATH": ""}, timeout=5))
+        if sys.platform == "darwin" or "avx2" in Path("/proc/cpuinfo").read_text().split():
+            assert status["search"] == status["browser"] == "ready", status
+
+    check_browser(root / ".local/bin/blush")
     run(installer, "--remove")
-    assert not (root / ".local/bin/blush").exists()
+    assert not list((root / ".local/bin").iterdir())
 
     # Use a distinct previous checksum without modifying signed Mach-O
     # bytes. An upgrade must refresh the receipt for removal to succeed.
@@ -50,7 +62,25 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
         with (root / "blush").open("ab") as old:
             old.write(b"previous build")
     install = [installer, "--prefix", prefix]
+    target.parent.mkdir(parents=True)
+    browser.symlink_to(root / "missing")
+    run(*install, ok=False)
+    assert browser.is_symlink() and not target.exists()
+    browser.unlink()
+    # A separately installed command remains untouched and cannot shadow the bundle.
+    separate = target.with_name("blood-browser")
+    separate.symlink_to(sys.executable)
     run(*install)
+    check_browser(target)
+    assert notices.read_bytes() == binary.with_name(notices.name).read_bytes()
+    for path in (browser, notices):
+        path.rename(root / "original")
+        path.write_bytes(b"changed")
+        for action in ("--replace", "--remove"):
+            run(*install, action, ok=False)
+            assert path.read_bytes() == b"changed"
+        path.unlink()
+        (root / "original").rename(path)
     assert run("blush", "--version") == version
     job = json.loads(run("blush", "--json", "run", "--", "printf", "saved"))["id"]
     run("blush", "send", "local", "note", '{"keep":true}')
@@ -62,9 +92,13 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
 
     run(*install, binary, ok=False)
     run(*install, "--replace", root / "missing", ok=False)
+    (root / notices.name).rename(root / "hidden")
+    run(*install, "--replace", ok=False)
+    (root / "hidden").rename(root / notices.name)
     run(*install, "--replace", sys.executable, ok=False)
     assert target.read_bytes() == (root / "blush").read_bytes()
     run(*install, "--replace", binary)
+    check_browser(target)
     assert target.read_bytes() == binary.read_bytes()
     check_state("blush")
     result = json.loads(run("blush", "--json", "--rows", "-c", "jobs | records each | records get id"))
@@ -99,7 +133,7 @@ with tempfile.TemporaryDirectory(prefix="blush install ") as tmp:
     receipt = target.parent / ".blush.sha256"
     lock = target.parent / ".blush-install.lock"
     good = receipt.read_bytes()
-    for bad in (b"changed", good + b"\x00", good + b"\n", good[:-1]):
+    for bad in (b"changed", good.splitlines(keepends=True)[0], good + b"\x00", good + b"\n", good[:-1]):
         receipt.write_bytes(bad)
         for action in ("--replace", "--remove"):
             run(*install, action, ok=False)
@@ -172,7 +206,7 @@ print("survived")
         assert target.read_bytes() == (root / "blush").read_bytes()
         saved = root / "quarantine"
         saved.mkdir()
-        for path in (target, receipt, lock):
+        for path in (target, browser, notices, receipt, lock):
             path.rename(saved / path.name)
         run(*install, binary)
         check_state("blush")
@@ -184,6 +218,8 @@ print("survived")
     assert run("blush", "output", str(active)) == b"survived\n"
     assert (root / "effects").read_bytes() == b"x"
     run(*install, "--remove")
+    assert separate.is_symlink() and separate.resolve() == Path(sys.executable).resolve()
+    separate.unlink()
     assert not list(target.parent.iterdir())
     check_state(binary)
     assert profile.read_text() == "# keep\n"

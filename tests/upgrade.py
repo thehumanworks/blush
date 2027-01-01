@@ -2,6 +2,7 @@
 import base64
 from contextlib import ExitStack
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -38,7 +39,10 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
         assert p.returncode == code, (args, p.returncode, p.stdout[:250], p.stderr[:250])
         return json.loads(p.stdout or p.stderr)
 
-    install(old)
+    # Reproduce the shell-only receipt written by the previous installer.
+    target.parent.mkdir(parents=True)
+    shutil.copy(old, target)
+    target.with_name(".blush.sha256").write_text(hashlib.sha256(old.read_bytes()).hexdigest() + "\n")
     old_version = call("--version")["version"]
     assert old_version == sys.argv[3]
     previous = call("describe", "inspect")
@@ -184,6 +188,8 @@ print(Path("main.c").read_text())
             assert time.monotonic() < deadline
             time.sleep(.02)
         install("--replace", new)
+        if sys.platform == "darwin" or "avx2" in Path("/proc/cpuinfo").read_text().split():
+            assert call("web", "status")["browser"] == "ready"
         version = call("--version")["version"]
         assert version != old_version
         if rc7:
@@ -371,7 +377,12 @@ print(Path("main.c").read_text())
 
     # The Linux baseline 787c3c0 predates records, so running its worker would fail.
     late = "./python -c 'print(42)' | records count &"
-    finished = launch_after_swap(old, "after-rollback", late)
+    # Roll back the executable with the current installer's full bundle.
+    rollback = root / "blush"
+    shutil.copy(old, rollback)
+    for name in (".blush-browser", ".blush-browser-NOTICES.txt"):
+        shutil.copy(new.with_name(name), root / name)
+    finished = launch_after_swap(rollback, "after-rollback", late)
     assert base64.b64decode(call("output", finished["id"])["base64"]) == b"1\n"
     assert call("--version")["version"] == old_version
     if rc7:
