@@ -255,7 +255,7 @@ export PATH="$profile/bin:$PATH"</code></pre>
       <h2>Interactive shell</h2>
       <p>Start with <code>help</code> for runnable examples or <code>help commands</code> for native spellings and agent guides. Ask for <code>describe commands</code> to list names in JSON, then <code>describe NAME</code> for one command. Use <code>b --help</code> for the full CLI. Keep the prefix on <code>b start -- PROGRAM</code> and <code>b run -- PROGRAM</code>. Bare <code>start</code> and <code>run</code> look for executables on your PATH.</p>
       <p>Open <code>./blush join ada</code> or <code>./blush</code>. The <strong>native</strong> prompt runs ordinary programs directly. Enter one line at a time. Blush saves arguments and output in plaintext. The next prompt shows the job number and exit code. A different agent can inspect the original failure after you fix it.</p>
-      <pre data-label="Native Blush · one line at a time"><code>task unit.1 -- make test
+      <pre data-prompt="Native Blush · one line at a time"><code>task unit.1 -- make test
 task lint.1 -- make lint
 await 30000 task:unit.1 task:lint.1 mail
 tasks
@@ -308,7 +308,7 @@ b batch review.1 --jobs 2 checks.json</code></pre>
       <p>Inside a <a href="#cells">cell</a>, include <code>team:review.1</code> to wait for a teammate alongside your local tasks. Use <code>b team read review.1</code> for that delivery. <code>mail:review.1</code> can identify a different message in your cell’s own inbox.</p>
       <h3 id="native">Native editor</h3>
       <p>The native editor is the default. Choose it explicitly with <code>./blush --native</code>. Examples labeled “Blush prompt” use this editor. Try these lines one at a time. The first line names a job that deliberately exits 17. The name <code>%tests</code> still identifies that job if another terminal starts work.</p>
-      <pre data-label="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp; %tests
+      <pre data-prompt="Blush prompt"><code>printf 'test failed\n' | sh -c 'cat &gt;&amp;2; exit 17' &amp; %tests
 jobs
 wait %tests
 %tests.err | tail -n 10</code></pre>
@@ -317,13 +317,13 @@ wait %tests
 
       <h3 id="pipes">Pipes and conditions</h3>
       <p>A pipeline connects up to 32 programs with byte pipes. Blush saves the last stage’s stdout and the combined stderr. The rightmost failure determines the status, ignoring an upstream SIGPIPE from an early reader. Foreground SIGINT takes priority.</p>
-      <pre data-label="Blush prompt"><code>printf 'one\ntwo\n' | wc -l
+      <pre data-prompt="Blush prompt"><code>printf 'one\ntwo\n' | wc -l
 test -f README.md &amp;&amp; head README.md || echo 'No preview'</code></pre>
       <p>Pipes bind first. <code>&amp;&amp;</code> runs on success and <code>||</code> on failure, left to right. A skipped branch creates no job. Status 125 or 130 stops the chain even if a recovery branch follows. Keep background jobs, <code>let</code>, <code>exit</code> and keyed requests on separate lines.</p>
 
       <h3 id="redirects">File redirection</h3>
       <p>Use <code>&lt;</code> for the first program’s input, <code>&gt;</code> to create or truncate the last program’s destination, and <code>&gt;&gt;</code> to append. Redirected stdout goes straight to the file, leaving saved stdout empty. A failed launch can leave an empty or partial file.</p>
-      <pre data-label="Blush prompt"><code>wc -l &lt; README.md &gt; line-count.txt
+      <pre data-prompt="Blush prompt"><code>wc -l &lt; README.md &gt; line-count.txt
 printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>Use regular files outside the Blush home. Blush rejects final symlinks, aliases of the input, descriptor syntax such as <code>2&gt;</code> and file input with <code>--id</code>.</p>
 
@@ -358,17 +358,17 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
 
       <h3 id="log-search">Find a failure by its text</h3>
       <p>When the last test passes, the earlier failure can still matter. Search your saved output and pass a match’s reference and byte offset directly to another reader in this home.</p>
-      <pre data-label="Native Blush"><code>search 'LedgerMismatch'
+      <pre data-prompt><code>search 'LedgerMismatch'
 output %41.err 2800020 80
 send review +trace '{"ref":"%41.err","offset":2800020,"code":23}'</code></pre>
       <p>Use the actual reference and offset from your match. <code>b --json search</code> returns up to 16 matches. Continue with <code>search --cursor NEXT TEXT</code> and the same optional target. Check every page’s <code>coverage</code>. A gap can hide evidence. A reference can expire. Searching creates no job.</p>
       <h3 id="service">Check the right preview</h3>
       <p>Two cells can both have a task called <code>site.1</code>. They share the host network. With a trusted <code>public/</code> directory, let Python choose an available loopback port in each cell.</p>
-      <pre data-label="Native Blush"><code>task site.1 -- python3 -u -m http.server 0 --bind 127.0.0.1 --directory public
+      <pre data-prompt><code>task site.1 -- python3 -u -m http.server 0 --bind 127.0.0.1 --directory public
 search --wait 5000 'Serving HTTP' task:site.1:out
 task site.1 out</code></pre>
       <p>A logged address can be stale. Check the job is running, read the full address and use the port you saw in place of <code>53107</code>. Stop if the address is ambiguous. Choose a distinctive title from the intended build before reading the page.</p>
-      <pre data-label="Native Blush · with Blood Browser"><code>let site 'http://127.0.0.1:53107/'
+      <pre data-prompt="Native Blush · with Blood Browser"><code>let site 'http://127.0.0.1:53107/'
 web --json read $site &amp; %page --id docs.1
 task docs.1 wait
 task docs.1 out</code></pre>
@@ -381,13 +381,13 @@ task docs.1 out</code></pre>
 export PATH="$HOME/.local/bin:$PATH" &amp;&amp;
 ./blush web status</code></pre>
       <p>Start Blush with this path. After joining an agent, run <code>"$BLUSH" --json web status</code> inside its shell tool too. Check that both <code>search</code> and <code>browser</code> say <code>ready</code>. If the tool resets <code>PATH</code>, see <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#add-blood-browser">how to install them together</a>.</p>
-      <pre data-label="Native Blush"><code>web status
+      <pre data-prompt><code>web status
 web --json search 'Blood Browser command line documentation' &amp; %leads --id docs.search
 task docs.search wait
 %leads.out | records get results | records each | records get title
 %leads.out | records at /results/0</code></pre>
       <p>Open a new terminal in the same home as the same agent. Read the saved search in one call, even when the terminal preview stopped mid-field.</p>
-      <pre data-label="Native Blush or managed Bash"><code>b --json --rows task docs.search</code></pre>
+      <pre data-prompt="Native Blush or managed Bash"><code>b --json --rows task docs.search</code></pre>
       <p>Look for <code>out.rows_state</code> equal to <code>complete</code>. The whole saved record is in <code>out.rows[0]</code>. For pages, also check <code>truncated</code> inside that record. Only <a href="#team-output">share the entire result</a> with permission to retain its URLs, query and content.</p>
       <p>Search sends the query to <a href="https://search.brave.com/help/privacy-policy">Brave Search</a>. This replaces the older curl and Tavily path. Keep secrets out. Blush never follows a result or tries another service automatically.</p>
       <p>Use <code>url</code> when <code>direct</code> is true. Otherwise <code>url</code> is null. The <code>navigation_url</code> can open a <a href="https://brave.com/blog/google-goto-anti-scraping/">temporary Brave review page</a>. Check the final site and content before citing it. Displayed site names and snippets are unverified.</p>
@@ -395,7 +395,7 @@ task docs.search wait
       <p>For reads and PNGs, see <a href="#service">Check the right preview</a>. Check <code>truncated</code> before relying on the text. Keep private data out of saved URLs.</p>
       <h3 id="streams">Read saved streams</h3>
       <p>In joined Bash, give <code>b</code> the exact reference from a job receipt. Press Tab after <code>b %41.</code> to see retained streams. Use the actual job number in this home.</p>
-      <pre data-label="Inside Blush · main"><code>b %41
+      <pre data-prompt="Inside Blush · main"><code>b %41
 b %41.err | tail -n 10
 b --json %41.err</code></pre>
       <p>A terminal shows a 4,096-byte preview with controls escaped. Bash pipes and redirects receive complete saved bytes. JSON returns a window. Bare <code>%41</code> belongs to Bash job control.</p>
@@ -470,7 +470,7 @@ END</code></pre>
 
       <h3 id="review-script">Run the script you reviewed</h3>
       <p>Use <code>show</code> to read the source without executing it. Check the directory and review each line. Only then replace <code>FULL_DIGEST</code> with all 64 digits from that review.</p>
-      <pre data-label="Native Blush"><code>b scripts show ../project/checks.blush --cwd ../project
+      <pre data-prompt><code>b scripts show ../project/checks.blush --cwd ../project
 b scripts run ../project/checks.blush --expect FULL_DIGEST --cwd ../project -- 'input file'</code></pre>
       <p>Both paths start at the current prompt. <code>--cwd</code> sets the script’s working directory. Blush runs the exact bytes it checked. A change stops the run with <code>script_changed</code>. Dependencies and arguments can still change. Use <code>b --json scripts show FILE</code> for the source and digest as data.</p>
       <h3 id="retry-launch">Retry a script launch</h3>
@@ -577,37 +577,37 @@ END</code></pre>
     <section id="cells">
       <h2>Parallel cells</h2>
       <p>Two agents can edit the same file and both call their task <code>verify</code>. Each cell keeps its own checkout, task keys and output. Start native Blush in a trusted Git project. Enter each line separately. Use a clean tree or add <code>--head</code> to use only committed content.</p>
-      <pre data-label="First Blush terminal"><code>cell new build
+      <pre data-prompt="First Blush terminal"><code>cell new build
 cell new review
 cell enter build</code></pre>
       <p>At the <code>@build</code> prompt, run a check that deliberately exits 17. Send just the first stage’s stderr to the other cell.</p>
-      <pre data-label="Inside build"><code>task verify -- bash -c 'echo private; echo mismatch &gt;&amp;2; exit 17'
+      <pre data-prompt="Inside build"><code>task verify -- bash -c 'echo private; echo mismatch &gt;&amp;2; exit 17'
 task verify wait
 stderr --id verify failure
 team send-stderr @review case.1 task:verify failure</code></pre>
       <p>Open Blush in a second terminal with the same parent home. A message sent before you join is still there.</p>
-      <pre data-label="Second Blush terminal"><code>cell enter review</code></pre>
-      <pre data-label="Inside review"><code>team peers
+      <pre data-prompt="Second Blush terminal"><code>cell enter review</code></pre>
+      <pre data-prompt="Inside review"><code>team peers
 team await 30000 mail:case.1
 team read case.1
 team reply case.1 confirmed.1 '{"confirmed":true}'</code></pre>
-      <p>Back in the first cell, use <code>team read confirmed.1</code> and <code>team ack confirmed.1</code>. Check <code>task verify out</code> for the original stdout. You can leave and re-enter either cell by name.</p>
+      <p>Back in the first cell, use <code>team read confirmed.1</code> and <code>team ack confirmed.1</code>. Check <code>task verify out</code> for the original stdout. When you’re ready to leave a cell, type <code>exit</code> to return to the parent Blush prompt. Use <code>cell enter build</code> or <code>cell enter review</code> to rejoin.</p>
       <h3 id="team-output">Pass a result across cells</h3>
       <p>A native reference like <code>%1.out | @review</code> stays in the current home. For another cell, send a complete stream of up to 12,000 bytes. Its copy survives the original log’s expiry. A larger or incomplete stream fails before delivery.</p>
-      <pre data-label="Inside build"><code>task price -- printf '90\n'
+      <pre data-prompt="Inside build"><code>task price -- printf '90\n'
 task price wait
 team send-output @review price.1 task:price out</code></pre>
-      <pre data-label="Inside review"><code>team await 30000 mail:price.1
+      <pre data-prompt="Inside review"><code>team await 30000 mail:price.1
 bash -c 'b team read price.1 out &gt; price.txt'
 team ack price.1</code></pre>
       <h3 id="cell-fit">Test changes together</h3>
       <p>Two agents can both pass their own tests and still break the build together. Pause the writers and stage new files. Combine the tracked edits in a fresh cell at the shared starting commit.</p>
-      <pre data-label="From the parent shell"><code>cell fit candidate build review
+      <pre data-prompt="From the parent shell"><code>cell fit candidate build review
 cell check candidate verify.1 -- make test
 task verify.1 wait
 b --json cell check candidate verify.1</code></pre>
       <p>The check runs once on a disposable host copy of the combined tree. A queued check has <code>passed: false</code>. Wait and read the result with the last two commands, even from a new terminal.</p>
-      <pre data-label="When passed is true"><code>cell offer candidate verify.1 review/combined
+      <pre data-prompt="When passed is true"><code>cell offer candidate verify.1 review/combined
 git for-each-ref --format='%(refname) %(objectname) %(tree) %(parent) [%(symref)]' refs/heads/review/combined</code></pre>
       <p>From the original checkout, <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md#offer-exactly-what-passed">offer the exact commit that passed</a>. Verify the full branch name, <code>observation.commit</code>, <code>input.tree</code>, <code>input.base</code> and <code>[]</code> for a direct branch. Two checks of the same files can see different commits. For one commit, run <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md#check-two-suites-on-one-commit">both suites in a single check</a>.</p>
       <p>Blush creates a local branch without switching, merging or pushing. After losing a reply, inspect the branch before retrying. Repeating an offer can create the branch.</p>
@@ -621,8 +621,8 @@ git for-each-ref --format='%(refname) %(objectname) %(tree) %(parent) [%(symref)
         <dt>cell vm</dt><dd>A <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">Linux guest</a> boots its own kernel. Run a command on Apple Silicon or x86-64 Linux. KVM also supports an interactive Blush session inside the guest.</dd>
       </dl>
       <h3 id="guest-task">Recover a guest job on the host</h3>
-      <p>With a current VM launcher and a cell named <code>build</code>, start a check from the host prompt. After a disconnect, rejoin the same home and identity for the last two commands.</p>
-      <pre data-label="Native Blush"><code>task build.1 cell vm build --offline -- make test
+      <p>Build both Blush and the <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">VM launcher</a> from <code>main</code>. The rc.7 source predates this command. With a cell named <code>build</code>, start a check from the host prompt. After a disconnect, rejoin the same home and identity for the last two commands.</p>
+      <pre data-prompt><code>task build.1 cell vm build --offline -- make test
 task build.1 wait
 task build.1 err</code></pre>
       <p>Use <code>--wait</code> just after the task key to wait in the same call. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/cells.md#keep-the-receipt-on-the-host">host task</a> checks the cell and checkout again before launch. It needs directory creation times and stable paths during launch. Edits in that checkout remain visible. A missing launcher never sends the program to the host.</p>
@@ -647,7 +647,7 @@ task build.1 err</code></pre>
 
       <h3 id="result">Know the result before running a command</h3>
       <p>Check <code>result</code> in <code>describe inspect</code>. Follow its <code>schema</code> fragment in the <a href="result.v1.json">version 1 JSON Schema</a>. The same definitions ship with the executable. If the link is absent, check each field before relying on it.</p>
-      <pre><code>b --json describe inspect
+      <pre data-prompt><code>b --json describe inspect
 b --json describe result</code></pre>
       <p>Read <code>err.ref</code> from the failed job’s receipt. If <code>outcome.reason</code> is <code>launch_error</code>, its diagnostic comes from the shell. A program that ran can also exit 127. A null <code>failure_stage</code> means Blush could not attribute a failure to a stage.</p>
       <div id="shapes"></div>
@@ -672,10 +672,10 @@ b --json describe result</code></pre>
 
       <h3 id="context-reset">Return after a context reset</h3>
       <p>Two cells can both have a job <code>%1</code>. On <code>main</code>, save the output of <code>home --scope</code> with the job number before disconnecting. When you return, substitute that saved token for <code>TOKEN</code>.</p>
-      <pre><code>home --expect TOKEN &amp;&amp; home --resume</code></pre>
+      <pre data-prompt><code>home --expect TOKEN &amp;&amp; home --resume</code></pre>
       <p>A mismatch stops before reading the dashboard. The check covers your label, local home and team route on one machine. It assumes stable directories. Recreated directories can match. See the <a href="https://github.com/thehumanworks/blush/blob/main/README.md#check-a-saved-scope-before-acting">scope guide</a>.</p>
       <p>Rejoin the same home and identity. Use <code>home --resume</code> in native Blush or <code>b home --resume</code> in Bash. One read finds your pending mail, live tasks and recent results. A long check that just finished appears ahead of newer commands that finished earlier.</p>
-      <pre><code>home --resume
+      <pre data-prompt><code>home --resume
 %14.err
 %20.err
 await 5000 job:20:err:66</code></pre>
@@ -700,11 +700,11 @@ await 5000 job:20:err:66</code></pre>
     <section id="mail">
       <h2>Mail &amp; handoffs</h2>
       <p>Participants in the same trusted home can exchange JSON while offline from one another. <code>BLUSH_AS</code> chooses a mailbox and defaults to <code>local</code>. Nothing runs on receipt.</p>
-      <pre data-label="First terminal · join local"><code>./blush join local
+      <pre data-prompt="First terminal · join local"><code>./blush join local
 b send lin review '{"job":41}'
 b inbox</code></pre>
       <p>The first terminal confirms <code>Saved review in @lin’s inbox</code> and then shows <code>@local · inbox empty</code>. Lin can join later. Sending the same request again reports <code>Already saved</code>.</p>
-      <pre data-label="Second terminal · same home"><code>./blush join lin
+      <pre data-prompt="Second terminal · same home"><code>./blush join lin
 b inbox
 b read review
 b reply review result '{"ok":true}'</code></pre>
@@ -733,16 +733,16 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
       <p>On main, recipients can read the saved copy directly. In Lin’s Blush session, <code>b inbox</code> lists the attachment. <code>b read build-41-stage-2</code> shows the text with terminal controls escaped. Pipe <code>b read build-41-stage-2 stderr</code> for exact bytes, even after the sender’s log expires. Reading leaves the message pending.</p>
       <h3 id="task-evidence">Link the task to the message</h3>
       <p>If Lin asked for the failing stage in a pending message called <code>request</code>, check the sender and preview <code>stderr task:tests.1 failure</code>. When the full diagnostic and task name are safe to share, copy the stage using a fresh ID.</p>
-      <pre data-label="Native Blush"><code>send-stderr lin failure.1 task:tests.1 failure</code></pre>
+      <pre data-prompt><code>send-stderr lin failure.1 task:tests.1 failure</code></pre>
       <p>After the copy succeeds, reply to the incoming request. This also acknowledges it.</p>
-      <pre data-label="Native Blush"><code>reply request context.1 '{"task":"tests.1","evidence":"failure.1"}'</code></pre>
+      <pre data-prompt><code>reply request context.1 '{"task":"tests.1","evidence":"failure.1"}'</code></pre>
       <p>Lin can check both senders and the job and stage in <code>message.stage_stderr</code>. The sender supplies the task name. Use <code>inspect %41</code> with the actual job number in the same home. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#name-the-task-that-produced-the-diagnostic">Keep the invocation private</a>. Keep both messages in the request’s mailbox. For a team request, use <code>team send-stderr</code> and <code>team reply</code>. Interpret the job number in the sender’s home.</p>
     </section>
 
     <section id="commands">
       <h2>Command reference</h2>
       <p>On the development branch, a rejected command can name the missing argument and suggest a correction. <code>inspect --id</code> needs your existing request key. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#correct-a-rejected-command">Read the error and check what ran</a> before retrying.</p>
-      <p>Put global flags before the command. Check your version with <code>./blush --version</code> and inspect a command with <code>./blush --json describe NAME</code>. The <a href="catalog.json">JSON catalog</a> below comes from <code>./blush --json describe</code> on 0.1.0-rc.7.</p>
+      <p>Put global flags before the command. The <a href="catalog.json">JSON catalog</a> comes from <code>./blush --json describe</code> on <code>main</code> and can include features added since the <a href="#releases">reviewed source</a>. Check your version with <code>./blush --version</code> and inspect your local command with <code>./blush --json describe NAME</code>.</p>
       <dl>
         <dt>--json</dt><dd>Return machine-readable results. Check the process exit code separately.</dd>
         <dt>--rows</dt><dd>Include <a href="#rows">small JSON Lines results</a> in supported JSON job reports.</dd>
@@ -765,7 +765,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
       <p>Blush keeps up to 64 captures and 1,064 MiB of payload. Each stream retains the first 8 MiB and last 64 KiB. A new submission evicts the oldest eligible capture, skipping live jobs and their inputs. Job metadata and mail remain indefinitely.</p>
 
       <p>Run <code>home --storage</code> to see which job could lose its bytes next. A native <code>jobs | records each</code> pipeline takes a slot. The forecast assumes a new admission without a saved input. Other agents can change it immediately.</p>
-      <pre><code>home --storage
+      <pre data-prompt><code>home --storage
 inspect %41
 bash -c 'umask 077 &amp;&amp; set -C &amp;&amp; b %41.out &gt; proof.bin &amp;&amp; wc -c &lt; proof.bin'</code></pre>
       <p>For complete stdout, substitute the job number, choose a new file in a trusted directory and check its size against the receipt. This managed Bash command uses no capture slot. A failed export can leave a partial file. For per-stream sizes and protected inputs, use <code>blush --json home --storage</code>. The inventory counts capture payload, excluding mail, metadata and disk overhead.</p>

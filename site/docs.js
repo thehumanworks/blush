@@ -115,13 +115,15 @@ function highlight(code) {
 
 function snippet(pre) {
   const block = element('div', '', 'snippet');
-  const bar = element('div', pre.dataset.label || 'Shell', 'code-bar');
+  const prompt = pre.hasAttribute('data-prompt');
+  const caption = prompt ? pre.dataset.prompt || 'Native Blush' : pre.dataset.label || 'Shell';
+  const bar = element('div', caption, 'code-bar');
   bar.prepend(icon('terminal'));
   const code = pre.querySelector('code');
   pre.replaceWith(block);
   block.append(bar, pre);
   // Blush accepts a single pasted command. Shell heredocs must stay intact.
-  if (pre.dataset.label === 'Blush prompt' && code.textContent.includes('\n')) {
+  if (prompt && code.textContent.includes('\n')) {
     pre.replaceChildren();
     code.textContent.split('\n').forEach((text, index) => {
       const row = element('span', '', 'prompt-row');
@@ -291,7 +293,8 @@ function addCommand(parent, entry) {
     info.append(element('dt', 'JSON fields'), shape);
   }
   const example = element('pre');
-  example.dataset.label = entry.operation ? 'Blush pipeline' : ['cli','external'].includes(entry.kind) ? 'Shell' : 'Blush prompt';
+  if (entry.operation) example.dataset.label = 'Blush pipeline';
+  else if (!['cli','external'].includes(entry.kind)) example.dataset.prompt = 'Blush prompt';
   example.append(element('code', entry.example));
   details.append(info, example);
   snippet(example);
