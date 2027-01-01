@@ -13,7 +13,7 @@ function fresh() {
   return e;
 }
 
-function call(line, data, cap = data === undefined ? 524288 : 262144) {
+function call(line, data, cap = data === undefined ? 524288 : 262144, inspect = "blush_inspect") {
   const e = fresh();
   const allocate = size => {
     const ptr = e.blood_alloc(Math.max(1, size), 16) >>> 0;
@@ -28,7 +28,7 @@ function call(line, data, cap = data === undefined ? 524288 : 262144) {
   };
   const out = allocate(cap);
   const n = data === undefined
-    ? e.blush_inspect(...input(line), out, cap)
+    ? e[inspect](...input(line), out, cap)
     : e.blush_filter(...input(line), ...input(data), out, cap);
   if (n === -1) return null;
   assert.ok(Math.abs(n) <= cap);
@@ -88,6 +88,29 @@ for (const [line, input] of [
     expected = result.stdout;
   }
   assert.deepEqual(call(line, input), expected, line);
+}
+
+// Advice travels separately. The parsed tree, stream errors and copied
+// JSON must stay identical to those of a client that never requests it.
+const explain = (line, cap = 4096) => call(line, undefined, cap, "blush_explain");
+for (const line of [
+  "records get | records where code", "records match /state", "wait %41 | tail",
+  "inspect --id    # private", "printf 雪 | records where status private",
+  "send peer msg invalid || records where code 1", "true || b --id inspect run echo",
+  "exit 256", "task", "jobs | records paths0",
+]) {
+  const parsed = JSON.parse(call(line));
+  const issue = JSON.parse(explain(line));
+  const result = run(["--json", "-c", line]);
+  assert.equal(result.status, 1);
+  assert.deepEqual(issue, JSON.parse(result.stderr), line);
+  assert.equal(parsed.diagnostic.error, issue.error, line);
+  assert.ok(issue.hint && !issue.hint.includes("private"));
+  assert.deepEqual(call(line, "{"), {error: issue.error});
+}
+assert.equal(explain("inspect --id", 1), null);
+for (const line of ["records where code 1", failed, "records", "", [255], "x".repeat(4097)]) {
+  assert.equal(explain(line), "");
 }
 
 assert.equal(call(failed, history), "1\n");

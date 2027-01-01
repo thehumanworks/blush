@@ -45,7 +45,11 @@
 #play-run:hover { background: #ffb4bb; }
 #play-inspect:not([aria-disabled=true]):hover { border-color: var(--rose); }
 .play-actions kbd { color: var(--muted); }
-#play-result { min-height: 56px; white-space: pre-wrap; }
+#play-result {
+  min-height: 56px; white-space: pre-wrap;
+  /* Keep the draft and controls visible above a scrollable answer on short screens. */
+  max-height: clamp(5rem, 100dvh - var(--header) - 12rem, 22rem);
+}
 #play-result[data-state=idle], #play-limits { color: var(--muted); font: 15px/1.5 "Blood Sans", sans-serif; }
 #play-result[data-state=error] { color: var(--rose); }
 #play-result ol { margin: 0 0 10px; padding-left: 30px; }

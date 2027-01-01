@@ -1197,6 +1197,18 @@ seconds. Only the filter mode evaluates operations on pasted JSON Lines.
 Inspect mode parses one native line. It cannot confirm files, environment,
 job IDs or executables. A failed stage discards partial output in the tab.
 
+On a syntax error, the worker can ask the same module for a correction
+through the optional `blush_explain` export. It shares the shell's command
+diagnostics. For example, in `records get | records where code` the first
+filter needs a field. No data rows enter the explanation. If a filter
+instead fails while reading a row, the page shows the stage and row number.
+A cached engine without the export still gives the original error.
+
+The correction is separate from the parser result. **Copy JSON** copies
+the inspected arguments and original parser spans, which can include
+sensitive text. A suggested insertion byte can precede a trailing comment
+even when the original span points to the end of the line.
+
 On x86-64 Linux with Nix, flakes and Node on PATH, serve a staging directory
 outside the checkout. The build compares the module with the native binary,
 checks its imports and limits, and installs the Blood and Unicode notices

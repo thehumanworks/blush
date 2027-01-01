@@ -32,7 +32,7 @@
     stop();
     warning.remove();
     status.textContent = title;
-    note.textContent = title === 'Output' ? '' : [title, text.length < 240 && text].filter(Boolean).join('. ');
+    note.textContent = title === 'Output' ? '' : [title, (state === 'error' || text.length < 240) && text].filter(Boolean).join('. ');
     result.dataset.state = state;
     result.textContent = text;
     result.scrollTop = 0;
@@ -44,41 +44,41 @@
     show('Output', 'Run the filters to see the matching rows.');
   }
 
-  function hint(error, row) {
-    if (error === 'invalid_json' && !row && /(^|\|)\s*records\s+(where|match)\s/.test(line.value)) {
-      return `The filter value must be JSON. For a string, try records where program '"grep"'`;
-    }
-    if (error === 'usage' && /(^|\|)\s*records\s+where(\s+[^|\s]+)?\s*$/.test(line.value)) {
-      return 'records where takes a field and a JSON value. Try records each | records where code 1';
-    }
+  function hint(error, advice) {
     if (error === 'unsupported_syntax' && line.value.includes('\n')) return 'Keep the pipeline on one line.';
+    if (advice?.hint) return advice.hint;
     if (error === 'trailing_pipe') return 'Add a stage after | or remove the pipe.';
     return '';
   }
 
-  function failure({error, stage, line}) {
+  function failure({error, stage, line, advice}) {
     const hints = {
       engine_failure: 'Blush stopped processing this input. Try a smaller example.',
       engine_unavailable: 'Couldn’t load Blush. Retry or use the terminal example below.',
       unsupported_pipeline: 'Run only records filters here. Paste job data into JSON Lines instead of running jobs. Try Inspect syntax for other commands.',
       too_many_stages: 'Use at most 8 filter stages.',
       output_too_large: 'Try fewer rows or a shorter pipeline.',
-      invalid_json: 'Check for a single JSON value per line and valid filter arguments.',
+      invalid_json: line ? 'Each line entering this stage must be a single JSON value.' : 'Check the JSON value in the command arguments.',
       missing_field: 'Check the key or JSON Pointer on this row.',
       expected_array: 'Each input row to records each must be an array.',
-      usage: 'Check the operation and its arguments with Inspect syntax.'
+      usage: 'Check the command and its arguments with Inspect syntax.'
     };
     const location = [stage && 'Stage ' + stage, line && 'Row ' + line].filter(Boolean);
-    show(location.join(' · ') || 'Error', error + '\n' + (hint(error, line) || hints[error] || 'Check the pipeline and try again.'), 'error');
+    if (advice?.byte != null) location.push('UTF-8 byte ' + advice.byte);
+    show(location.join(' · ') || 'Error', error + '\n' + (hint(error, advice) || hints[error] || 'Check the pipeline and try again.'), 'error');
   }
 
-  function syntax(text) {
+  function syntax(text, advice) {
     const report = JSON.parse(text);
     const {line, following, diagnostic} = report;
     if (diagnostic) {
       const {error, start, end, incomplete} = diagnostic;
-      const message = error + ' · UTF-8 byte range [' + start + ', ' + end + ')';
-      show(incomplete ? 'Incomplete syntax' : 'Syntax error', [message, hint(error)].filter(Boolean).join('\n'), 'error');
+      // A parser span can include a trailing comment. Prefer the precise
+      // insertion point, and leave a command-wide error unpositioned.
+      let message = error;
+      if (!advice) message += ' · UTF-8 byte range [' + start + ', ' + end + ')';
+      else if (advice.byte != null) message += ' · UTF-8 byte ' + advice.byte;
+      show(incomplete ? 'Incomplete syntax' : 'Syntax error', [message, hint(error, advice)].filter(Boolean).join('\n'), 'error');
     } else {
       show('Parsed only · Nothing ran', '', 'syntax');
     }
@@ -124,7 +124,7 @@
     if (response.error) return failure(response);
     const text = response.result;
     if (parse) {
-      source = syntax(text);
+      source = syntax(text, response.advice);
     } else {
       if (!text) return show('0 rows', 'The filters produced no output.');
       const rows = text.split('\n').length - 1;

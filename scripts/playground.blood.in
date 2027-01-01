@@ -35,6 +35,20 @@ pub fn blush_inspect(input: [u8], mut output: [u8]) -> i32 {
     playground_write(result, mut output)
 }
 
+// Called only to explain a parser rejection. A zero length means no
+// specific advice. Keep the inspection and row-error formats independent.
+@export("blush_explain")
+pub fn blush_explain(input: [u8], mut output: [u8]) -> i32 {
+    if input.len > PLAYGROUND_LINE { return 0 }
+    let text = std.text.from_utf8_slice(input) catch { _ => return 0 }
+    let parsed = inspect_line(text)
+    let .Some(diagnostic) = parsed.diagnostic else { return 0 }
+    let issue = syntax_problem(parsed, diagnostic)
+    if issue.hint.is_empty() { issue.hint = guidance(issue.error) }
+    if issue.hint.is_empty() { return 0 }
+    playground_write(std.json.encode(issue), mut output)
+}
+
 // Use exactly the same stdin and stream filter as a native records command.
 // Stop on failure. Never forward a partial stream to the next stage.
 priv fn playground_stage(args: Vec<str>, data: str, stage: u64) -> str fails { PlaygroundError } {
