@@ -1,5 +1,11 @@
 # Blush for agents
 
+Verify your archive against the trusted
+[0.1.0-rc.8 release](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)
+before running anything. In a directory containing only the archive and
+its matching checksum file, run `sha256sum --check ./*.tar.gz.sha256` on
+Linux or `shasum -a 256 -c ./*.tar.gz.sha256` on macOS.
+
 Each archive contains Blush with built-in skills, Blood Browser 0.1.14,
 an optional installer and third-party notices. Check your
 archive's platform suffix before running it.
@@ -24,8 +30,10 @@ for unrecorded foreground work. Enter `bash` to use the Bash on `PATH`
 with `b` for Blush commands. Set `BLUSH_SHELL=bash` for a Bash prompt on
 entry. Blush scripts, literal launches, saved tasks and mail work without Bash.
 
-When upgrading from rc.7, change native command strings to `--native -c`.
-Plain `-c` and `-lc` run the installed Bash without automatic receipts.
+When upgrading from rc.7 or earlier, change native command strings to `--native -c`.
+Plain `-c` and `-lc` run the installed Bash from `PATH` without automatic receipts.
+After rolling back to rc.7 or earlier, restore native `-c` and invoke Bash
+directly for Bash commands. Check `./blush --help` before resuming automation.
 Use `./blush script FILE` for native scripts or `./blush bash FILE` for Bash.
 
 From the extracted directory, try an offline read and a private command.
@@ -45,15 +53,20 @@ and look up `"$BLUSH" --json task diff.1`. A lookup can succeed for
 a failed command. See `./blush help tools` for outcomes and retries.
 
 Use `./blush skills blush-cells` for separate checkouts and checked
-local branches. Guest launchers are optional and installed separately. See the [source guide](https://github.com/thehumanworks/blush/blob/main/docs/install.md).
+local branches. Guest launchers are optional and installed separately. See the [source guide](https://github.com/thehumanworks/blush/blob/v0.1.0-rc.8/docs/install.md).
 
 For a user install, run `./install ./blush` in this directory with
 `/bin/sh`, `cmp` and the usual system tools (GNU coreutils on Linux). It
-installs the bundle into `$HOME/.local/bin` and records all three checksums. It leaves your login shell and startup
-files alone. Use `./install --replace` from another extracted version to
-upgrade or roll back. Use `./install --remove` to remove the managed
-bundle and its receipt. Pass `--prefix /absolute/path` on each
-operation to use another prefix. Run one installer at a time.
+installs the bundle into `$HOME/.local/bin` and records all three checksums. It
+leaves your login shell and startup files alone. Keep the previous
+archive and back up your workspace. Run `./install --replace` from the
+new bundle to upgrade or from a previous browser bundle to roll back.
+To roll back to a shell-only release, run
+`./install --remove` from rc.8, then install the old version with its
+own installer. Restart open sessions after either change. Removing the
+bundle and its receipt leaves workspace changes in place. Pass
+`--prefix /absolute/path` on each operation to use another prefix. Run one
+installer at a time.
 
 If an installer fails to lock the prefix, wait for the active installer.
 After an interruption, confirm that no installer or child remains.

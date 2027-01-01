@@ -8,24 +8,22 @@ acceptance checks.
 
 ## Which build to use
 
-- **Recommended source** is [rc.7](install.md#build-the-reviewed-source)
-  at [`83bfd06`](https://github.com/thehumanworks/blush/commit/83bfd06ded6dc1caafbecb0255a3fe54ab71160d).
-  [Both native and package jobs](https://github.com/thehumanworks/blush/actions/runs/53062579481)
-  passed on x86-64 Linux and Apple Silicon. Start from the
-  [guide](../README.md)
-  and [release record](release.md#source-candidate-for-010-rc7).
-  The [live playbooks](../playbooks/) use real agents and are opt-in.
-- **Development** on `main` passed [13 live playbooks with 17 agents](https://github.com/thehumanworks/blush/issues/20#issuecomment-8273133001)
-  at [`1ab40de`](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a).
-  It adds a [scope check](../README.md#check-a-saved-scope-before-acting),
+- **Prerelease** · [rc.8](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)
+  targets x86-64 Linux and Apple Silicon. [Download or build the tag](install.md).
+  Ordinary `-c` calls now use Bash. Change native lines to `--native -c`
+  before upgrading. The [release record](release.md#prerelease-010-rc8)
+  explains how to test both modes. The [live playbooks](../playbooks/)
+  use real agents and are opt-in.
+- **Earlier development** · [13 live playbooks with 17 agents](https://github.com/thehumanworks/blush/issues/20#issuecomment-8273133001)
+  passed at [`1ab40de`](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a).
+  That build added a [scope check](../README.md#check-a-saved-scope-before-acting),
   [command-specific diagnostics](../README.md#correct-a-rejected-command),
   [guest tasks that keep the receipt on the host](cells.md#keep-the-receipt-on-the-host)
   and guidance in `help tools` for [keeping a terminal across calls](../README.md#keep-a-terminal-across-tool-calls).
   Test a [live upgrade from rc.7](https://github.com/thehumanworks/blush/issues/152#issuecomment-8270837025)
-  with the [release checks](#verify-and-deliver). A source upgrade still
-  leaves the [public release comparison](https://github.com/thehumanworks/blush/issues/20) open.
-- **Public prerelease** is [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-  for Linux only. It predates the [directory fixes](release.md#directory-fixes).
+  with the [release checks](#verify-and-deliver).
+- **Older release** · [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+  was Linux only. It predates the [directory fixes](release.md#directory-fixes).
   Use the reviewed source for scripts that write files.
 
 ## Start a fresh session

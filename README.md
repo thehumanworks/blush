@@ -11,7 +11,7 @@ Start `./blush` for the native prompt, `./blush bash` for a persistent Bash
 session, or `./blush join ada -- codex` to bring an installed agent into a
 named session. Blush runs the commands. Your agent chooses what to do next.
 
-**Breaking change on `main`** · `blush -c` now runs the Bash on `PATH`.
+**Breaking change in [0.1.0-rc.8](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)** · `blush -c` now runs the Bash on `PATH`.
 For native command strings, change `-c` to [`--native -c`](#a-shell-you-can-script)
 when upgrading. Check `blush --help` for the syntax your build accepts.
 Native scripts still use `blush script`.
@@ -80,21 +80,24 @@ to disconnect a guest.
 
 ## Choose a build
 
-- **Reviewed source** · [Build 0.1.0-rc.7](docs/install.md#build-the-reviewed-source)
-  on Apple Silicon or x86-64 Linux, or [run the Linux pin](docs/install.md#pin-a-tested-revision).
-  [Both platforms passed the release checks](docs/release.md#source-candidate-for-010-rc7).
-- **Development** · [Build `main`](#build-from-a-checkout) for the new
-  command syntax. Build the optional launchers from the same revision.
+- **Prerelease** · [Download 0.1.0-rc.8](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)
+  for Apple Silicon (macOS 15+) or x86-64 Linux (glibc 2.39+). Check
+  [the installation requirements](docs/install.md) and the archive digest.
+  The Mac build has no Developer ID signature or notarization.
+- **Source** · [Build the release tag](docs/install.md#build-the-reviewed-source),
+  [run the Linux pin](docs/install.md#pin-a-tested-revision) or
+  [build `main`](#build-from-a-checkout). Build any optional guest
+  launchers from the same revision.
   On [an earlier revision](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a)
   with command diagnostics, scope checks and host receipts for guest tasks,
   [13 live playbooks with 17 agents](https://github.com/thehumanworks/blush/issues/20#issuecomment-8273133001)
   passed on Linux. The same report covers 100 waiting clients per platform.
-- **Public prerelease** · [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+- **Older versions** · [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
   is Linux-only. It and the withheld rc.5 candidate predate the
   [directory fixes](docs/release.md#directory-fixes). An empty `cd` can
   leave a script writing in the previous directory. On Linux a redirect
   can truncate a file after the directory loses search permission.
-  Use the reviewed source for scripts that write files.
+  Use rc.8 or newer for scripts that write files.
 
 See the [architecture](docs/architecture.md), [release criteria](docs/release.md)
 and [design sketch](VISION.md) for the reasoning behind Blush.
@@ -1534,8 +1537,8 @@ with two cells that use the same names.
 
 ## Search and preview the web
 
-Current builds on `main` [bundle Blood Browser](docs/install.md#bundled-blood-browser)
-for search, page reads and PNGs. The pinned rc.7 build predates bundling.
+Starting with rc.8, Blush [bundles Blood Browser](docs/install.md#bundled-blood-browser)
+for search, page reads and PNGs.
 On x86-64 Linux the browser needs AVX2. `web status` checks readiness offline.
 No search API key is required. If you expect a long manual, see how to
 [save it for later questions](#keep-a-long-reference-for-offline-questions).

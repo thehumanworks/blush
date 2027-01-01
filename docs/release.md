@@ -5,10 +5,27 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
+## Prerelease 0.1.0-rc.8
+
+The [release page](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)
+lists the source revision, native jobs, downloads and checksums. Follow
+the [install guide](install.md) for Linux x86-64 and Apple Silicon.
+The archives include Blood Browser 0.1.14 and its notices. The Mac
+build has no Developer ID signature or notarization.
+
+**Migrate native command strings before upgrading.** Plain `blush -c`
+now runs Bash with its own argument binding and pipeline status. Use
+`blush --native -c` for the old native behavior, or `blush script` for
+whole-document preflight. The default prompt remains native. See the
+[invocation table](../README.md#a-shell-you-can-script) and the
+[interpreter selection checks](https://github.com/thehumanworks/blush/pull/176).
+Keep your current account shell pending
+[login and rollback testing](https://github.com/thehumanworks/blush/issues/171).
+
 ## Source candidate for 0.1.0-rc.7
 
 Build [the reviewed revision](https://github.com/thehumanworks/blush/commit/83bfd06ded6dc1caafbecb0255a3fe54ab71160d)
-with the [install guide](install.md#build-the-reviewed-source). On
+with the [rc.7 install guide](https://github.com/thehumanworks/blush/blob/8fa70bef3bb85e3ca00e592cc73f419ef211c9e8/docs/install.md#build-the-reviewed-source). On
 [x86-64 Linux](https://github.com/thehumanworks/blush/actions/runs/53062579481/job/164310863683)
 and [Apple Silicon on macOS 15](https://github.com/thehumanworks/blush/actions/runs/53062579481/job/164310863341),
 137 Blood tests and 56 integration suites passed. Both hosts exercised
@@ -128,7 +145,7 @@ passed [both native checks](https://github.com/thehumanworks/blush/actions/runs/
 It targeted x86-64 Linux and Apple Silicon on macOS 15 or
 newer. Check [the candidate record](https://github.com/thehumanworks/blush/issues/51)
 for the exact commit, native results and publication decision. The public
-prerelease remains [0.1.0-rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
+prerelease at the time was [0.1.0-rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
 for Linux.
 
 ### Recover a disconnected agent's work
@@ -369,7 +386,8 @@ Start a keyed task under rc.7 with `--rows`. After each swap, look up
 the task, check the captured rows against the installed shell’s result
 schema and retry with the same key. The receipt must keep the original
 job ID and a file outside the store must record exactly one launch.
-A rehearsal with two published releases remains open.
+For a comparison between published Linux versions, use the rc.1 and
+rc.8 tags. The first Apple Silicon release has only source baselines.
 
 On Apple Silicon, run `./scripts/build-macos --with-upgrade --check`
 from a trusted clone with history. The Mac CI job uses

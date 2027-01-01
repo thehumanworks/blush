@@ -91,17 +91,17 @@ and repeat the [two-agent handoff](playbooks/diagnose.md).
 
 [**#20 · Release checks**](https://github.com/thehumanworks/blush/issues/20)
 
-Keep [rc.7](docs/install.md#build-the-reviewed-source) as the reviewed
-source while preparing the next Linux and Apple Silicon packages.
+Use [rc.8](docs/install.md#build-the-reviewed-source) for both the
+Linux and Apple Silicon packages.
 An installed agent should be able to tell which shell, guest launchers
 and browser are available before scheduling work.
 
 **Ship when** a fresh install, upgrade and rollback preserve an active
 job, its original result and a pending handoff. Repeat the
 [archive and upgrade checks](docs/release.md#release-gates) on the exact
-artifacts. The public upgrade comparison needs two published versions.
-Only [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
-has been published so far.
+artifacts. Compare the published Linux tags starting with
+[rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1).
+On Apple Silicon use rc.8 as the first public baseline.
 
 ### Measure parallel work under load
 

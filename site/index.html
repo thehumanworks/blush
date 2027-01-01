@@ -49,7 +49,7 @@
       <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
     </button>
     <a class="brand" href="#overview"><img src="blush.svg" width="29" height="33" alt="">Blush</a>
-    <a class="version" href="#releases" title="Source candidate and releases">0.1.0-rc.7</a>
+    <a class="version" href="#releases" title="Prerelease and downloads">0.1.0-rc.8</a>
     <div class="links">
       <a href="#quickstart">Guide</a>
       <a href="#commands">Commands</a>
@@ -141,8 +141,8 @@
   <div class="guide">
     <section id="quickstart" tabindex="-1">
       <h2>Quickstart</h2>
-      <p>Start in your usual shell. Clone <code>main</code> for the bundled browser and the <a href="#command-strings">command syntax</a> in this guide. The <a href="#releases">reviewed rc.7 source</a> still uses plain <code>-c</code> for native lines. Use a directory where <code>blush</code> does not already exist.</p>
-      <pre data-label="Current source · both platforms"><code>git clone https://github.com/thehumanworks/blush.git &amp;&amp;
+      <p>Start in your usual shell. Choose a <a href="#archives">portable archive</a> or build the tagged source below in a directory where <code>blush</code> does not already exist. If you’re upgrading, check the <a href="#command-strings">new meaning of <code>-c</code></a> before running saved commands.</p>
+      <pre data-label="v0.1.0-rc.8 · both platforms"><code>git clone --branch v0.1.0-rc.8 --single-branch https://github.com/thehumanworks/blush.git &amp;&amp;
 cd blush</code></pre>
       <div id="platforms">
         <div id="linux">
@@ -225,21 +225,20 @@ BLUSH_AS=lin ./blush reply review result '{"ok":true}'
       <p>These examples use <code>./blush</code> from a <a href="#quickstart">source checkout</a>. Substitute the installed path if you use one of the options below.</p>
 
       <h3 id="public">Try a pinned Linux build</h3>
-      <p>On x86-64 Linux with Nix and flakes enabled, launch the 0.1.0-rc.7 source candidate. Enter <code>exit</code> to leave. It includes the <a href="#directory">directory fixes</a>. On rc.1 and rc.5 an empty <code>cd</code> can leave a script writing in the previous directory, and an absolute redirect can truncate a file after the directory loses search permission.</p>
-      <pre><code>nix run 'github:thehumanworks/blush/83bfd06ded6dc1caafbecb0255a3fe54ab71160d#blush'</code></pre>
+      <p>On x86-64 Linux with Nix and flakes enabled, launch Blush 0.1.0-rc.8. Enter <code>exit</code> to leave. It includes the <a href="#directory">directory fixes</a>. On rc.1 and rc.5 an empty <code>cd</code> can leave a script writing in the previous directory, and an absolute redirect can truncate a file after the directory loses search permission.</p>
+      <pre><code>nix run 'github:thehumanworks/blush/v0.1.0-rc.8#blush'</code></pre>
 
       <h3 id="profile">Install a Linux profile</h3>
-      <p>A dedicated Nix profile keeps the binary and its dependencies together. This one tracks <code>main</code>. Add the profile to your current shell’s path after checking the version.</p>
-      <pre><code>profile="$HOME/.local/state/nix/profiles/blush"
+      <p>A dedicated Nix profile keeps the binary and its dependencies together. This one pins <code>v0.1.0-rc.8</code>. Add the profile to your current shell’s path after checking the version.</p>
+      <pre><code>profile="$HOME/.local/state/nix/profiles/blush-v0.1.0-rc.8"
 mkdir -p "$(dirname "$profile")"
-nix profile add --profile "$profile" github:thehumanworks/blush#blush
+nix profile add --profile "$profile" 'github:thehumanworks/blush/v0.1.0-rc.8#blush'
 "$profile/bin/blush" --version
 export PATH="$profile/bin:$PATH"</code></pre>
-      <p>Use <code>nix profile upgrade --refresh --profile "$profile" blush</code> to update and <code>nix profile rollback --profile "$profile"</code> to restore the previous generation. Back up your Blush home first. Rollback only switches the executable.</p>
+      <p>To change versions, back up your Blush home and install the desired tag in a new profile. For an existing profile with multiple generations, <code>nix profile rollback --profile "$profile"</code> restores the previous generation. Your jobs and mail stay in the same home.</p>
 
       <h3 id="install-mac">Install on Apple Silicon</h3>
-      <p>Use the <a href="#quickstart">current checkout</a> for these commands. For the earlier candidate, follow the <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#build-the-reviewed-source">reviewed rc.7 instructions</a>.</p>
-      <p>Use macOS 15 or later and Xcode Command Line Tools. Run these commands in that checkout. The build checks the pinned Blood compiler’s digest and removes the temporary toolchain afterward.</p>
+      <p>Use macOS 15 or later and Xcode Command Line Tools. Run these commands in the <a href="#quickstart">tagged checkout</a>. The build checks the pinned Blood compiler’s digest and removes the temporary toolchain afterward.</p>
       <pre><code>./scripts/build-macos &amp;&amp;
 ./blush --version &amp;&amp;
 ./scripts/install &amp;&amp;
@@ -247,7 +246,18 @@ export PATH="$profile/bin:$PATH"</code></pre>
       <p>To upgrade, build the next revision and run <code>./scripts/install --replace</code>. Use <code>./scripts/install --remove</code> to remove the managed files and checksum receipt. Jobs and mail stay in your home.</p>
 
       <h3 id="archives">Portable archives</h3>
-      <p>Build a <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#run-on-a-machine-without-nix">Linux archive</a> with Nix for x86-64 systems with glibc 2.39+, <code>/lib64/ld-linux-x86-64.so.2</code> and <code>/proc</code>. On Apple Silicon, <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#move-a-tested-mac-build-to-another-machine">package the Mac build</a> with Python 3.11+. Compare the archive digest with the trusted build’s record before extracting. The Mac archive is unsigned and unnotarized.</p>
+      <p>Download the archive for your platform and its <code>.sha256</code> file from the <a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8">Blush v0.1.0-rc.8 prerelease</a>. Place both files in an empty directory and verify the checksum before extracting.</p>
+      <dl>
+        <dt>Linux x86-64</dt><dd><code>blush-0.1.0-rc.8-linux-x86_64.tar.gz</code> requires glibc 2.39+, <code>/lib64/ld-linux-x86-64.so.2</code> and <code>/proc</code>. The browser needs AVX2. On NixOS, use the <a href="#profile">Nix profile</a>.</dd>
+        <dt>Apple Silicon · macOS 15+</dt><dd><code>blush-0.1.0-rc.8-macos-arm64.tar.gz</code> has no Developer ID signature or notarization. If macOS blocks it, <a href="#install-mac">build from source</a>.</dd>
+      </dl>
+      <pre data-label="Linux"><code>sha256sum --check ./*.tar.gz.sha256 &amp;&amp;
+tar -xzf ./*.tar.gz &amp;&amp;
+cd blush-0.1.0-rc.8-linux-x86_64</code></pre>
+      <pre data-label="macOS"><code>shasum -a 256 -c ./*.tar.gz.sha256 &amp;&amp;
+tar -xzf ./*.tar.gz &amp;&amp;
+cd blush-0.1.0-rc.8-macos-arm64</code></pre>
+      <p>Run <code>./blush --version</code> and <code>./blush web status</code> in the extracted directory. Keep the hidden browser files beside <code>blush</code> or run <code>./install</code> to install the bundle.</p>
     </section>
 
     <section id="shell">
@@ -266,7 +276,7 @@ task unit.1 err | tail -n 20</code></pre>
       <p>For an unrecorded foreground program use <code>b --private run -- PROGRAM</code>. To select a program whose name is also a Blush command, quote it as in <code>'task' build</code>. This is an ordinary <em>recorded</em> program.</p>
 
       <h3 id="command-strings">Choose a command language</h3>
-      <p>On <code>main</code>, <code>./blush -c</code> runs the Bash on <code>PATH</code>. When upgrading from rc.7, use <code>--native -c</code> for native lines, including saved references and calls with Blush options such as <code>--json</code>. Try both from your usual shell.</p>
+      <p>In rc.8, <code>./blush -c</code> runs the Bash on <code>PATH</code> without saving a job. When upgrading from rc.7 or earlier, use <code>--native -c</code> for native lines, including saved references and calls with Blush options such as <code>--json</code>. Try both from your usual shell.</p>
       <pre><code>./blush -c 'printf "%s\n" "$1"' tool value
 ./blush --native -c 'printf "%s\n" "$1"' tool value</code></pre>
       <p>Bash prints <samp>value</samp> because <code>tool</code> is <code>$0</code>. Native Blush prints <samp>tool</samp> and saves the pipeline. The same choice applies through <code>b</code>, <code>blush</code> and <code>"$BLUSH"</code>. No setting or failure changes the language.</p>
@@ -358,7 +368,7 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p><code>wait</code> returns the job’s exit status. Interrupting the wait leaves the job running. Use <code>./blush cancel 41</code> to request cancellation. Descendants that leave the process group can survive.</p>
 
       <h3 id="wait-any">Rejoin parallel checks</h3>
-      <p>On <code>main</code>, take the exact IDs from your start receipts. Job numbers can skip. Replace the example IDs below with 1 to 20 jobs in the same home.</p>
+      <p>Take the exact IDs from your start receipts. Job numbers can skip. Replace the example IDs below with 1 to 20 jobs in the same home.</p>
       <pre><code>./blush --json wait --any 2000 41 53 62</code></pre>
       <p>This gives all three jobs one two-second wait. If several results are ready, the first argument wins. Save the report on stdout even when the job failed. Remove its <code>id</code> from your list before waiting again. Other readers can still retrieve it.</p>
       <p>With empty stdout, check stderr. <code>wait_timeout</code> means no result was ready. <code>store_busy</code> means the lock was unavailable. Both exit 1 and leave the jobs alone. Use <code>0</code> for a single attempt.</p>
@@ -383,7 +393,7 @@ task docs.1 out</code></pre>
       <p>Use <code>web --json shot $site preview.png</code> for a separate screenshot. The receipt includes the file path and digest. Stop your service by key with <code>task site.1 cancel</code> and <code>task site.1 wait</code>. A search timeout leaves the service running.</p>
       <p>Rejoin in the same cell and use <code>task docs.1 out | records get title</code> to recover the earlier title. For a fresh request, choose a new key. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#wait-for-a-readiness-signal">Handle all four search outcomes</a>.</p>
       <h3 id="web">Search and preview the web</h3>
-      <p>Build from <code>main</code> for the <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#bundled-blood-browser">bundled Blood Browser</a>. The pinned rc.7 build predates bundling. On x86-64 Linux the browser needs AVX2. Check readiness offline with <code>web status</code>. Search sends your query to Brave without an API key.</p>
+      <p>Blush rc.8 includes the <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#bundled-blood-browser">Blood Browser bundle</a>. On x86-64 Linux the browser needs AVX2. Check readiness offline with <code>web status</code>. Search sends your query to Brave without an API key.</p>
       <pre data-prompt><code>web status
 web --json search 'Blood Browser command line documentation' &amp; %leads --id docs.search
 task docs.search wait
@@ -624,7 +634,7 @@ git for-each-ref --format='%(refname) %(objectname) %(tree) %(parent) [%(symref)
         <dt>cell vm</dt><dd>A <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">Linux guest</a> boots its own kernel. Run a command on Apple Silicon or x86-64 Linux. KVM also supports an interactive Blush session inside the guest.</dd>
       </dl>
       <h3 id="guest-task">Recover a guest job on the host</h3>
-      <p>Build both Blush and the <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">VM launcher</a> from <code>main</code>. The rc.7 source predates this command. With a cell named <code>build</code>, start a check from the host prompt. After a disconnect, rejoin the same home and identity for the last two commands.</p>
+      <p>Build the <a href="https://github.com/thehumanworks/blush/blob/main/docs/microvm.md">VM launcher</a> from the <a href="#quickstart">tagged checkout</a>. With a cell named <code>build</code>, start a check from the host prompt. After a disconnect, rejoin the same home and identity for the last two commands.</p>
       <pre data-prompt><code>task build.1 cell vm build --offline -- make test
 task build.1 wait
 task build.1 err</code></pre>
@@ -674,7 +684,7 @@ b --json describe result</code></pre>
       </dl>
 
       <h3 id="context-reset">Return after a context reset</h3>
-      <p>Two cells can both have a job <code>%1</code>. On <code>main</code>, save the output of <code>home --scope</code> with the job number before disconnecting. When you return, substitute that saved token for <code>TOKEN</code>.</p>
+      <p>Two cells can both have a job <code>%1</code>. Save the output of <code>home --scope</code> with the job number before disconnecting. When you return, substitute that saved token for <code>TOKEN</code>.</p>
       <pre data-prompt><code>home --expect TOKEN &amp;&amp; home --resume</code></pre>
       <p>A mismatch stops before reading the dashboard. The check covers your label, local home and team route on one machine. It assumes stable directories. Recreated directories can match. See the <a href="https://github.com/thehumanworks/blush/blob/main/README.md#check-a-saved-scope-before-acting">scope guide</a>.</p>
       <p>Rejoin the same home and identity. Use <code>home --resume</code> in native Blush or <code>b home --resume</code> in Bash. One read finds your pending mail, live tasks and recent results. A long check that just finished appears ahead of newer commands that finished earlier.</p>
@@ -744,8 +754,8 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
 
     <section id="commands">
       <h2>Command reference</h2>
-      <p>On the development branch, a rejected command can name the missing argument and suggest a correction. <code>inspect --id</code> needs your existing request key. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#correct-a-rejected-command">Read the error and check what ran</a> before retrying.</p>
-      <p>Put global flags before the command. The <a href="catalog.json">JSON catalog</a> comes from <code>./blush --json describe</code> on <code>main</code> and can include features added since the <a href="#releases">reviewed source</a>. Check your version with <code>./blush --version</code> and inspect your local command with <code>./blush --json describe NAME</code>.</p>
+      <p>A rejected command can name the missing argument and suggest a correction. <code>inspect --id</code> needs your existing request key. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#correct-a-rejected-command">Read the error and check what ran</a> before retrying.</p>
+      <p>Put global flags before the command. The <a href="catalog.json">JSON catalog</a> comes from <code>./blush --json describe</code> on <code>main</code> and can differ from your installed version. Check your version with <code>./blush --version</code> and inspect your local command with <code>./blush --json describe NAME</code>.</p>
       <dl>
         <dt>--json</dt><dd>Return machine-readable results. Check the process exit code separately.</dd>
         <dt>--rows</dt><dd>Include <a href="#rows">small JSON Lines results</a> in supported JSON job reports.</dd>
@@ -780,10 +790,11 @@ bash -c 'umask 077 &amp;&amp; set -C &amp;&amp; b %41.out &gt; proof.bin &amp;&a
     <section id="releases">
       <img class="ruby" src="assets/ruby.webp" width="4096" height="4096" alt="" loading="lazy">
       <h2>Releases</h2>
-      <p>The <a href="https://github.com/thehumanworks/blush/commit/83bfd06ded6dc1caafbecb0255a3fe54ab71160d">0.1.0-rc.7 source candidate</a> adds <a href="#agent-tools">one-call task results</a>, <a href="#cells">independent checkouts</a>, <a href="#cell-fit">checked branches</a> and <a href="#web">keyless browser search</a>. The <a href="https://github.com/thehumanworks/blush/actions/runs/53062579481">Linux and macOS checks</a> passed. The <a href="#quickstart">quickstart</a> uses the exact source revision. No rc.7 binaries have been published.</p>
+      <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8">Blush 0.1.0-rc.8</a> bundles <a href="#web">Blood Browser</a> for x86-64 Linux and Apple Silicon on macOS 15+. See <a href="#archives">portable archives</a> for platform requirements and checksum verification.</p>
+      <p><strong>Breaking change.</strong> <code>blush -c</code> now runs Bash. Change native command strings to <a href="#command-strings"><code>blush --native -c</code></a> before upgrading.</p>
       <p>The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.6 source candidate</a> targets x86-64 Linux and Apple Silicon on macOS 15+. It adds <a href="#recover-names">job recovery inside scripts</a>, <a href="#diagnostics">failed stage diagnostics by key</a> and <a href="#invocation">saved invocation lookup</a>. Queued jobs <a href="#directory">refuse a replacement checkout</a>.</p>
       <p>The 0.1.0-rc.5 source candidate is withheld. Use a <a href="#public">build with the directory fixes</a> for scripts that write files.</p>
-      <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> is the public prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>
+      <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> was an earlier prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>
       <p>Contributors can start with the <a href="https://github.com/thehumanworks/blush/blob/main/docs/handover.md">handover</a> and <a href="https://github.com/thehumanworks/blush/blob/main/ROADMAP.md">proposed features</a>. See the <a href="https://github.com/thehumanworks/blush/blob/main/docs/architecture.md">architecture guide</a>, <a href="https://github.com/thehumanworks/blush/blob/main/docs/benchmarks.md">benchmarks</a> and <a href="https://github.com/thehumanworks/blush">source repository</a> for details.</p>
     </section>
 

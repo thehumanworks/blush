@@ -1,42 +1,74 @@
 # Install Blush on macOS or Linux
 
-Install only from a repository or revision you trust. Run Blush alongside
-your usual shell. The installer leaves your login shell and startup files
-alone. The published 0.1.0-rc.1 prerelease is Linux-only. The following
-macOS and portable Linux instructions apply to the reviewed source
-revision below. The [release record](release.md) distinguishes tested builds
-from published downloads.
+Install only from a source you trust. Run Blush alongside your usual shell.
+The installer leaves your login shell and startup files alone.
+For **0.1.0-rc.8**, [download an archive](#download-an-archive),
+[build from source](#build-the-reviewed-source) or [install with Nix](#install-from-github).
+The [release record](release.md) distinguishes tested builds from published
+downloads. The rc.1 prerelease was Linux-only.
+
+**Update command strings before upgrading.** Through rc.7, `-c` runs native
+Blush. On rc.8, use [`--native -c`](../README.md#a-shell-you-can-script)
+for native commands. Plain `-c` and `-lc` run Bash from `PATH` without
+automatic receipts. If you roll back to rc.7 or earlier, restore native
+`-c` and call Bash directly for Bash commands. Development builds on both
+sides of this change can report `0.1.0-rc.8-dev`. Check `blush --help`
+before resuming automation. Keep your current account shell while
+[login and rollback testing](https://github.com/thehumanworks/blush/issues/171)
+is pending.
 
 **Use a build with the [directory fixes](release.md#directory-fixes) for
 scripts that write files.** On rc.1 and rc.5, an empty `cd` can leave a
 script writing in the previous directory. On Linux a redirect can also
 truncate a file after the working directory loses search permission.
 
-For [bundled web commands](#bundled-blood-browser), use a current checkout
-of `main` with the build commands below. The pinned rc.7 checkout predates
-browser bundling.
+## Download an archive
 
-**Command strings changed on `main`.** The reviewed rc.7 checks below use
-`-c` for native Blush. On current builds, use [`--native -c`](../README.md#a-shell-you-can-script)
-for those checks. Plain `-c` now runs Bash on `PATH` without automatic
-receipts. Development builds on both sides of this change can report
-`0.1.0-rc.8-dev`. Check `blush --help` for the accepted syntax before
-running commands after an upgrade or rollback. Keep your current account
-shell while [login and rollback testing](https://github.com/thehumanworks/blush/issues/171)
-is pending.
+Save both files for your platform from the
+[rc.8 prerelease](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)
+in an empty directory. Compare the SHA-256 digest with a trusted release
+record before extracting. A checksum beside the archive alone cannot
+establish who built it.
 
-### Build the reviewed source
+- **x86-64 Linux** · [archive](https://github.com/thehumanworks/blush/releases/download/v0.1.0-rc.8/blush-0.1.0-rc.8-linux-x86_64.tar.gz)
+  and [SHA-256](https://github.com/thehumanworks/blush/releases/download/v0.1.0-rc.8/blush-0.1.0-rc.8-linux-x86_64.tar.gz.sha256).
+  Requires glibc 2.39 or newer, `GLIBC_ABI_DT_RELR`,
+  `/lib64/ld-linux-x86-64.so.2` and a mounted `/proc`. Only the
+  [web commands](#bundled-blood-browser) need AVX2. Use the Nix profile on NixOS.
 
-For the 0.1.0-rc.7 source candidate, start in a parent directory with no
-`blush-rc7` checkout. This creates a separate clone and leaves any existing
-working tree alone. Verify that the [hosted checks](https://github.com/thehumanworks/blush/actions/runs/53062579481)
-cover this exact revision. Use this checkout for either platform’s build or archive
-commands below.
+  ```sh
+  bundle=blush-0.1.0-rc.8-linux-x86_64
+  sha256sum --check "$bundle.tar.gz.sha256" &&
+  tar -xzf "$bundle.tar.gz" && cd "$bundle"
+  ```
+
+- **Apple Silicon, macOS 15 or newer** · [archive](https://github.com/thehumanworks/blush/releases/download/v0.1.0-rc.8/blush-0.1.0-rc.8-macos-arm64.tar.gz)
+  and [SHA-256](https://github.com/thehumanworks/blush/releases/download/v0.1.0-rc.8/blush-0.1.0-rc.8-macos-arm64.tar.gz.sha256).
+  The build has no Developer ID signature or notarization. If macOS blocks
+  it, [build from source](#apple-silicon-on-macos).
+
+  ```sh
+  bundle=blush-0.1.0-rc.8-macos-arm64
+  shasum -a 256 -c "$bundle.tar.gz.sha256" &&
+  tar -xzf "$bundle.tar.gz" && cd "$bundle"
+  ```
+
+After verification and extraction, run `./blush --version` and
+`./blush --private --native -c 'printf hello'`. Keep the hidden browser
+files beside the shell. To install in `$HOME/.local/bin`, run `./install`
+from this directory. See the [included guide](portable.md) for upgrades
+and rollback.
+
+## Build the reviewed source
+
+Start in a parent directory with no `blush-rc8` checkout. This creates a
+separate clone and leaves any existing working tree alone. Use this
+checkout for either platform’s build or archive commands below.
 
 ```sh
-git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc7 &&
-cd blush-rc7 &&
-git checkout --detach 83bfd06ded6dc1caafbecb0255a3fe54ab71160d
+git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc8 &&
+cd blush-rc8 &&
+git checkout --detach refs/tags/v0.1.0-rc.8
 ```
 
 ## Apple Silicon on macOS
@@ -49,7 +81,7 @@ Use macOS 15 or newer and Xcode Command Line Tools. From the
 ./blush --version
 ./blush skills
 ./scripts/install
-"$HOME/.local/bin/blush" --private -c 'printf hello'
+"$HOME/.local/bin/blush" --private --native -c 'printf hello'
 ```
 
 The build downloads the pinned [Blood compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
@@ -127,7 +159,7 @@ sha256sum --check ./*.tar.gz.sha256 &&
 tar -xzf ./*.tar.gz &&
 cd blush-*-linux-x86_64 &&
 ./blush --json skills &&
-./blush --private -c 'printf hello'
+./blush --private --native -c 'printf hello'
 ```
 
 Use the executable in place or run `./install --prefix "$HOME/tools"`.
@@ -138,7 +170,7 @@ The existing 0.1.0-rc.1 tag predates this packaging option.
 
 ## Bundled Blood Browser
 
-Current builds on `main` include [Blood Browser 0.1.14](https://github.com/context-dot-dev/blood-browser/releases/tag/v0.1.14)
+Blush 0.1.0-rc.8 includes [Blood Browser 0.1.14](https://github.com/context-dot-dev/blood-browser/releases/tag/v0.1.14)
 and its notices. The Linux flake and macOS build verify the release files
 against pinned SHA-256 digests. Nix profiles, checkout builds and extracted
 archives run `web search`, `web read` and `web shot` without a separate
@@ -176,7 +208,7 @@ Look for `--id` in the `options` array from `describe inspect` and
 `--any` in the array from `describe wait`. Keep the numeric ID returned
 at submission so you can still use `wait JOB` on older builds.
 
-On rc.7, run `./blush --json describe task` and look for `--wait` in
+Run `./blush --json describe task` and look for `--wait` in
 the `action` argument’s `choices`. Use `./blush help tools` to choose
 between a single result in a tool call and background work. Use
 `./blush --json describe cell` and `./blush --json describe web` for
@@ -202,9 +234,43 @@ workspace in place.
 Use x86-64 Linux and a recent Nix with `nix-command` and `flakes` enabled.
 
 Give Blush its own Nix profile so upgrades and rollbacks affect only Blush.
-Run these commands in your usual shell, from any directory. They track
-development on `main`. A profile pinned to the rc.1 tag stays on that tag
-when upgraded. Use a separate profile below to try the fixes.
+A profile pinned to a tag stays on that tag when upgraded. Use a separate
+profile for each release so you can switch back by using its full path.
+
+### Pin a tested revision
+
+Run these commands in your usual shell from any directory. The probes
+leave the job store alone.
+
+```sh
+pin="$HOME/.local/state/nix/profiles/blush-v0.1.0-rc.8"
+mkdir -p "$(dirname "$pin")" &&
+nix profile add --profile "$pin" 'github:thehumanworks/blush/v0.1.0-rc.8#blush' &&
+"$pin/bin/blush" --json --version &&
+"$pin/bin/blush" --json skills &&
+"$pin/bin/blush" --json describe task &&
+"$pin/bin/blush" --json describe web &&
+"$pin/bin/blush" --json describe cell &&
+"$pin/bin/blush" --json describe cd &&
+"$pin/bin/blush" --json describe invocation &&
+printf '%s\n' 'printf %s $1' | "$pin/bin/blush" --private script - 'ready'
+```
+
+Check for `directory_replaced` and `no_working_directory` in the
+`cd` summary. To remove the package from this profile, run
+`nix profile remove --profile "$pin" blush`.
+
+The first build needs network access for uncached inputs. Nix pins the Blood
+compiler, Nixpkgs and a verified cache of the dependencies in `package.lock`.
+Compilation runs offline with `blood --frozen`. The installed profile keeps
+the executable, loader and libraries alive across Nix garbage collection.
+You can close the build shell. Commands you run in Blush still need to be
+available on your own `PATH`.
+
+## Upgrade, roll back or remove
+
+Back up the workspace before changing versions. To track development on
+`main`, create a separate profile in your usual shell.
 
 ```sh
 profile="$HOME/.local/state/nix/profiles/blush"
@@ -218,42 +284,7 @@ Keep using the full path or run `export PATH="$profile/bin:$PATH"` in the
 shell where you want to use `blush`. In a new terminal set `profile` again.
 These commands leave your login shell and startup files alone.
 
-### Pin a tested revision
-
-This pin is the [0.1.0-rc.7 source candidate](release.md#source-candidate-for-010-rc7).
-On x86-64 Linux with Nix and flakes enabled, the following probe uses a
-separate profile and leaves the job store alone.
-
-```sh
-rev=83bfd06ded6dc1caafbecb0255a3fe54ab71160d
-pin="$HOME/.local/state/nix/profiles/blush-$rev"
-mkdir -p "$(dirname "$pin")" &&
-nix profile add --profile "$pin" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&
-"$pin/bin/blush" --json --version &&
-"$pin/bin/blush" --json skills &&
-"$pin/bin/blush" --json describe task &&
-"$pin/bin/blush" --json describe web &&
-"$pin/bin/blush" --json describe cell &&
-"$pin/bin/blush" --json describe cd &&
-"$pin/bin/blush" --json describe invocation &&
-printf '%s\n' 'printf %s $1' | "$pin/bin/blush" --private script - 'ready'
-```
-
-Check for `directory_replaced` and `no_working_directory` in the
-`cd` summary. Use `"$pin"` as the profile path to list or remove this generation.
-The upgrade commands below apply to the separate profile tracking `main`.
-
-The first build needs network access for uncached inputs. Nix pins the Blood
-compiler, Nixpkgs and a verified cache of the dependencies in `package.lock`.
-Compilation runs offline with `blood --frozen`. The installed profile keeps
-the executable, loader and libraries alive across Nix garbage collection.
-You can close the build shell. Commands you run in Blush still need to be
-available on your own `PATH`.
-
-## Upgrade, roll back or remove
-
-Back up the workspace before changing development versions. To pick up
-the current default branch, run the following commands.
+To update this development profile, run the following commands.
 
 ```sh
 profile="$HOME/.local/state/nix/profiles/blush"
