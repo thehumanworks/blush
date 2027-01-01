@@ -412,16 +412,16 @@ For a minimal filesystem test on Linux with unprivileged user namespaces,
 run these commands from a checkout. The test mounts only the executable,
 the loader, glibc, a disposable work directory, `/dev` and `/proc`. It
 uses the build environment's glibc to exercise a filesystem without
-`/nix`. This complements the native loader check on Ubuntu.
+`/nix` or Bash. Plain `-c` must report missing Bash and exit 127. The
+same command must work with `--native -c`.
 
 ```sh
 mkdir -p .blood
 nix build --out-link .blood/portable .#portable
 dir=$(mktemp -d) || exit 1
-tar -xzf .blood/portable/*.tar.gz -C "$dir" --strip-components=1
+tar -xzf .blood/portable/*.tar.gz -C "$dir" --strip-components=1 --wildcards '*/blush'
 nix develop -c python3 tests/portable.py "$dir/blush"
-rm "$dir/blush" "$dir/install" "$dir/README.md"
-rm "$dir/BLOOD-LICENSE.txt" "$dir/UNICODE-LICENSE.txt"
+rm "$dir/blush"
 rmdir "$dir"
 ```
 
