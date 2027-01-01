@@ -37,6 +37,13 @@ int32_t blush_mcp_watch(void) {
 int32_t blush_mcp_stdio_leader(uint64_t parent, const uint8_t *words, size_t len, uint64_t argc) {
     if (getpgrp() != getpid() || !parent || parent != (uint64_t)getppid() ||
         !words || !len || len > PTRDIFF_MAX || !argc || argc > len || *words != '/') return -1;
+    struct sigaction act = {.sa_handler = stop_waiting};
+    sigemptyset(&act.sa_mask);
+    if (sigaction(SIGTERM, &act, NULL)) return -1;
+    sigset_t term;
+    sigemptyset(&term);
+    sigaddset(&term, SIGTERM);
+    if (sigprocmask(SIG_UNBLOCK, &term, NULL)) return -1;
     const uint8_t *end = words + len;
     char **argv = calloc(argc + 1, sizeof(*argv));
     if (!argv) return -1;
@@ -49,15 +56,25 @@ int32_t blush_mcp_stdio_leader(uint64_t parent, const uint8_t *words, size_t len
     if (rc) return -1;
     close(STDIN_FILENO);
     close(STDOUT_FILENO);
-    for (;;) {
-        if (parent != (uint64_t)getppid()) {
-            kill(-getpid(), SIGKILL);
-            return -1;
-        }
-        int status;
-        pid_t done = TEMP_FAILURE_RETRY(waitpid(pid, &status, WNOHANG));
-        if (done != 0) return done > 0 && WIFEXITED(status) && !WEXITSTATUS(status) ? 0 : -1;
-        const struct timespec delay = {.tv_nsec = 20000000};
-        nanosleep(&delay, NULL);
+    // A package runner may exit and leave its server using the pipes.
+    // Remain the group leader until the client explicitly finishes or
+    // disappears. No unrelated group can acquire this PID in the meantime.
+    int reaped = 0, status;
+    const struct timespec tick = {.tv_nsec = 10000000};
+    while (!waiting_interrupt && parent == (uint64_t)getppid()) {
+        if (!reaped) reaped = TEMP_FAILURE_RETRY(waitpid(pid, &status, WNOHANG)) != 0;
+        nanosleep(&tick, NULL);
     }
+    // Allow a cooperative server to handle EOF. Reap even a stubborn
+    // direct child before the client's separate group cleanup deadline.
+    for (int i = 0; !reaped && i < 6 && parent == (uint64_t)getppid(); ++i) {
+        reaped = TEMP_FAILURE_RETRY(waitpid(pid, &status, WNOHANG)) != 0;
+        if (!reaped) nanosleep(&tick, NULL);
+    }
+    if (!reaped) {
+        kill(pid, SIGKILL);
+        TEMP_FAILURE_RETRY(waitpid(pid, &status, 0));
+    }
+    if (parent != (uint64_t)getppid()) kill(-getpid(), SIGKILL);
+    return 0;
 }

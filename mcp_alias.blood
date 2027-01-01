@@ -124,6 +124,16 @@ priv fn mcp_activate(servers: Vec<McpServer>) needs { std.sys.Env, std.sys.Fs, s
         names.sort()
         let binary = std.sys.Process.self_path()?
         let bin = mcp_bin(binary, names)?
+        let path = mcp_host_path(inherited ?? "/usr/bin:/bin", bin)
+        // Joined programs may run Blush again in a read-only mount or
+        // user namespace. A matching inherited PATH needs no cache writes.
+        if inherited == .Some("$path:$bin") && (std.sys.Env.var("_BLUSH_MCP_BIN") ?? "") == bin &&
+           Native.mcp_directory("$bin\x00", 0) == 0 && mcp_bin_names(bin)? == names {
+            for name in names {
+                if std.sys.Fs.read_link("$bin/$name")? != binary { fail Problem { error: "mcp_alias_cache" } }
+            }
+            return
+        }
         if Native.mcp_directory("$bin\x00", 1) != 0 { fail Problem { error: "mcp_alias_cache" } }
         for name in names {
             let link = "$bin/$name"
@@ -142,7 +152,6 @@ priv fn mcp_activate(servers: Vec<McpServer>) needs { std.sys.Env, std.sys.Fs, s
             hook = "${std.path.parent(bin) ?? ""}/bash-env"
             if !mcp_hook_current(hook) { std.sys.Fs.write_atomic(hook, MCP_BASH_ENV)? }
         }
-        let path = mcp_host_path(inherited ?? "/usr/bin:/bin", bin)
         if Native.mcp_environment("$path:$bin\x00$bin\x00$hook\x00") != 0 {
             fail Problem { error: "mcp_alias_cache" }
         }

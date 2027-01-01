@@ -135,6 +135,10 @@ Review the server and the intended effect before calling a tool.
    needs its own configuration. Blush uses `$XDG_CACHE_HOME/blush-mcp-v1`
    (by default `~/.cache/blush-mcp-v1`) for the links and a Bash hook to
    restore PATH after login. An existing `BASH_ENV` takes precedence.
+   Agents with read-only access can reuse the inherited command directory
+   when the binary, configuration path, server names and directory identity
+   still match. They need read access to the config and permission to run
+   the chosen program or contact the endpoint.
    If the cache is unavailable or a program resets PATH, use the explicit
    form. The config file is read afresh for each command.
 2. Validate the operation and JSON input before contacting the chosen
@@ -177,7 +181,9 @@ Review the server and the intended effect before calling a tool.
 uses one UTF-8 JSON-RPC message per line with no embedded line breaks.
 Keep child stderr separate. Ignore notifications while waiting for the
 matching reply. On timeout try to cancel outstanding work, close stdin,
-give the server a bounded chance to exit, then stop and reap it.
+give the server a bounded chance to exit, then stop and reap it. A local
+group leader watches the client even after a launcher hands its pipes to
+a child. Programs that leave their process group can escape that cleanup.
 
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 uses one POST per message and accepts JSON or SSE. Parse a stream
@@ -246,3 +252,18 @@ For an offline check with no SDK, run `python3 tests/mcp_commands.py ./blush`,
 | No credentials appear in local discovery | Sentinel values in local environment and headers, stderr and subprocess argv inspection |
 | A new agent can use the interface | Give an agent only shell access and a task. Verify its discovery path, exact inputs and outputs against a server log |
 | Both published host targets can run it | Offline fixtures on Linux and Apple Silicon plus separate interoperability checks against a real SDK |
+
+### Fresh agent check
+
+During development, six fresh agents used only a joined shell and its
+built-in help to find one shipment. Each pair used a local stdio server
+and a loopback HTTP server built with the Python SDK. The first pair used
+the explicit `blush mcp call` form. The second pair used server names and
+typed flags. The last pair repeated that task in read-only Linux user
+namespaces with the literal docket `F-119 | spare`.
+
+All six inspected the schema first, returned the correct storage bay and
+matched a separately generated receipt. Each server recorded exactly one
+lookup with the expected string, integer and Boolean. These checks exercise
+discovery and argument handling. They do not measure third-party service
+latency or availability.

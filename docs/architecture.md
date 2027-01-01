@@ -123,14 +123,17 @@ own executable to PATH. A login profile can replace PATH. A small
 `BASH_ENV` file restores that last entry when the user has no hook. The
 executable checks the operating system's invocation path before consuming
 any command flags. It verifies the private directory, link target and key
-for that executable, config path and set of names. A stale alias cannot
+for that executable, config path and set of names. To reuse a directory
+in a Linux user namespace with unmapped ancestors, it also compares the
+inherited device and inode. Creating links still requires a verified
+path from the root. A stale alias cannot
 run its arguments as Bash. The [MCP client](../mcp_client.blood) permits
 a single call after complete discovery and an exact tool match. Both
 transports check each outgoing method against the same transition rules.
 
 Each stdio server gets its own process group so a deadline reaches both a
-package launcher and its server. For Blush jobs and inherited aliases a
-small [group leader](../native/mcp.h) also watches the client. It tears
+package launcher and its server. A small [group leader](../native/mcp.h)
+watches the client even if the launcher exits early. It tears
 down that group if a supervisor kills the client before it can close the
 connection. A program that starts another session can escape group cleanup.
 

@@ -24,20 +24,17 @@ priv fn mcp_stdio_leader(args: Vec<str>) -> u8 needs { Native } {
     if Native.mcp_stdio_leader(parent, words.view_of(), args.len() - 2) == 0 { 0 } else { 1 }
 }
 
-priv fn mcp_stdio_command(server: McpServer, supervised: bool = false) -> std.sys.Command
+priv fn mcp_stdio_command(server: McpServer) -> std.sys.Command
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem } {
     // An env override sets the server's PATH after selecting its executable.
     let path = mcp_host_path(std.sys.Env.var("PATH") ?? "/usr/bin:/bin")
     let .Some(program) = mcp_which(server.command, path) else { fail Problem { error: "mcp_spawn" } }
-    // A supervisor can kill the client before it can run cleanup. Watch
-    // the client from inside the dedicated server group in that case.
-    let cmd = if supervised {
-        let parent = std.sys.Process.pid()
-        let leader = std.sys.Process.self_path() catch { _ => fail Problem { error: "mcp_spawn" } }
-        let wrapper = std.sys.command(leader)
-        wrapper.args = ["__mcp_stdio", "$parent", move program]
-        move wrapper
-    } else { std.sys.command(program) }
+    // An agent or a supervisor can kill the client without letting it run
+    // cleanup. Watch that client from inside the dedicated server group.
+    let parent = std.sys.Process.pid()
+    let leader = std.sys.Process.self_path() catch { _ => fail Problem { error: "mcp_spawn" } }
+    let cmd = std.sys.command(leader)
+    cmd.args = ["__mcp_stdio", "$parent", move program]
     for arg in server.args { cmd.args.push(arg.clone()) }
     cmd.cwd = server.cwd.clone()
     cmd.env = .Some(server.env.clone())
@@ -151,9 +148,7 @@ priv fn mcp_stdio_cancel(mut child: std.sys.IoChild, mut state: McpExchange) {
 
 priv fn mcp_stdio(server: McpServer, mut state: McpExchange)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, Native } fails { Problem } {
-    let supervised = std.sys.Env.var_bytes("BLUSH_WORKER").is_some() ||
-                     std.sys.Env.var_bytes("_BLUSH_MCP_BIN").is_some()
-    let cmd = mcp_stdio_command(server, supervised)?
+    let cmd = mcp_stdio_command(server)?
     let opts = std.sys.SpawnOptions.piped()
     // A wrapper (e.g. a package runner) may start the actual server as a
     // child. Keep the entire server group separate for local deadlines.
@@ -166,7 +161,11 @@ priv fn mcp_stdio(server: McpServer, mut state: McpExchange)
         mcp_stdio_cancel(mut child, mut state)
     }
     child.close_stdin()
-    let _ = child.wait_within(100_000_000) catch { std.sys.IoError { .. } => .None }
+    // Signal only the live leader. It can reap a wrapper after EOF while
+    // still watching for supervisor death. abort covers the rest of its group.
+    if (try std.sys.Process.kill(child.pid().to_u64(), std.os.SIGTERM)).is_ok() {
+        let _ = child.wait_within(150_000_000) catch { std.sys.IoError { .. } => .None }
+    }
     // Abort also reaps a stubborn leader and stops surviving group members.
     child.abort()
     if move result is .Err(err) { fail err }

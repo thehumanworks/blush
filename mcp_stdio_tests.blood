@@ -5,8 +5,9 @@ test "MCP stdio requires absolute search paths and passes literal launch setting
         let srv = McpServer { name: "local", command: "/bin/sh", cwd: "/",
                               args: ["*", ";"], env: ["PATH=/nonexistent", "K=V"] }
         let cmd = mcp_stdio_command(srv)?
-        assert cmd.program == "/bin/sh" && cmd.cwd == "/"
-        assert cmd.env == .Some(srv.env) && cmd.args == srv.args
+        assert cmd.program == std.sys.Process.self_path()? && cmd.cwd == "/"
+        assert cmd.env == .Some(srv.env)
+        assert cmd.args == ["__mcp_stdio", "${std.sys.Process.pid()}", "/bin/sh", "*", ";"]
         assert mcp_which("sh", ".:relative:") is .None
         assert mcp_which("/bin/sh", "") == .Some("/bin/sh")
     }

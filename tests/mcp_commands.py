@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -196,6 +197,20 @@ print(json.dumps(request(tool["name"], "--text", "$(touch wrong)")))
     output = run("join", "dev", "--", sys.executable, "-I", "-c", agent, alias, env["PATH"])
     check(output, starts=3, text="$(touch wrong)")
 
+    # A Linux agent may inherit the validated directory through a read-only
+    # mount, with root-owned ancestors now reported under an unmapped uid.
+    # Some hosts disable unprivileged user namespaces.
+    bwrap = shutil.which("bwrap") if sys.platform == "linux" else None
+    if bwrap:
+        box = [bwrap, "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/",
+               "--dev", "/dev", "--proc", "/proc", "--"]
+        probe = subprocess.run([*box, sys.executable, "-I", "-S", "-c", "pass"],
+                               env=env, capture_output=True, timeout=5)
+        if probe.returncode == 0:
+            for args in [(alias, "--help"), (binary, "-c", f"{alias} --help")]:
+                assert "tools" in run("join", "dev", "--", *box, *args)
+            print("Read-only agent namespace inherited MCP commands.")
+
     check(run("-c", f"{alias} echo --text bash"), text="bash")
     profile = root / ".bash_profile"
     profile.write_text('export PATH="$HOME/bin"\nexport XDG_CACHE_HOME="$HOME/other"\nexport PROFILE=login\n')
@@ -235,13 +250,17 @@ pathlib.Path("started").touch()
 time.sleep(1.6)
 pathlib.Path("late_child").touch()
 '''])
+if len(sys.argv) > 1:
+    sys.exit(0)
 time.sleep(1.6)
 pathlib.Path('late').touch()
 """
     wrapper = dict(command=sys.executable, args=["-I", "-S", "-c", delayed])
-    configure({"slow": wrapper, "limited": dict(wrapper, timeoutMs=950)})
+    configure({"slow": wrapper, "limited": dict(wrapper, timeoutMs=950),
+               "delegated": dict(wrapper, args=[*wrapper["args"], "exit-early"])})
     commands = [(124, ["--timeout-ms", "950", "task", "stop", "--wait", "--", "slow", "tools"]),
                 (124, ["--timeout-ms", "950", "--private", "--native", "-c", "slow tools"]),
+                (124, ["--timeout-ms", "950", "--private", "--native", "-c", "delegated tools"]),
                 (1, ["-c", "limited tools"]),
                 (1, ["task", "limited", "--wait", "--", "limited", "tools"])]
     for i, (expected, command) in enumerate(commands):
@@ -249,6 +268,19 @@ pathlib.Path('late').touch()
         place.mkdir()
         child = subprocess.run([binary, *command], cwd=place, env=env, capture_output=True, timeout=8)
         assert child.returncode == expected and (place / "started").exists(), child
+    # A package runner can hand its streams to the server, then exit.
+    # Kill the client while that descendant is the only process replying.
+    with subprocess.Popen([binary, "mcp", "tools", "delegated"], cwd=root, env=env,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            until = time.monotonic() + 3
+            while not (root / "started").exists():
+                assert time.monotonic() < until and proc.poll() is None
+                time.sleep(0.01)
+            time.sleep(0.1)
+        finally:
+            proc.kill()
+            proc.wait(timeout=3)
     time.sleep(1.65)
     assert not list(root.rglob("late*")), "A child outlived a timed-out MCP stage."
 
