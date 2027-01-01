@@ -130,6 +130,35 @@ def interrupt_reservation(tty, home, env):
     assert [e["kind"] for e in events] == ["queued", "cancelled"], events
 
 
+# Bare CLI verbs still search PATH. Advice belongs only to the prompt.
+with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd:
+    env = dict(HOME=cwd, PATH=cwd, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm", NO_COLOR="1")
+    tty = Terminal(env, cwd=cwd)
+    try:
+        missing = tty.command(b"parse private-argument")
+        saved = b"blush: stage 1: parse: command or interpreter not found (errno 2)"
+        assert saved in missing and b"b parse" in missing and b"help parse" in missing
+        assert b"private-argument" not in missing
+        job = re.search(rb"%(\d+)", missing)[1].decode()
+        assert subprocess.check_output([binary, "output", job, "err"], env=env, timeout=5) == saved + b"\n"
+        request = b"run -- /bin/sh -c ': > replayed'"
+        assert b"b run" in tty.command(request)
+        for cmd in (b"'run'", b"./run", b"run | parse", b"run > file", b"run || parse", b"unknown"):
+            result = tty.command(cmd)
+            assert b"command or interpreter not found" in result and b"If you meant Blush" not in result
+        tool = Path(cwd) / "run"
+        tool.write_text("#!/bin/sh\nprintf x >> launched\nexit 127\n")
+        denied = tty.command(request)
+        assert b"permission denied" in denied and b"b run" not in denied
+        tool.chmod(0o700)
+        assert b"b run" not in tty.command(request)
+        assert (Path(cwd) / "launched").read_bytes() == b"x"
+        assert not (Path(cwd) / "replayed").exists()
+        assert b"b run --" in tty.command(b"help run")
+    finally:
+        tty.close(clean=True)
+
+
 # Follow the native help on first use, with a real request in the inbox.
 with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd:
     env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm", NO_COLOR="1")

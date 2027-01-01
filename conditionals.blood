@@ -102,7 +102,7 @@ priv fn execute_chain(mut session: Session, opts: Options, parsed: LineInspectio
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if opts.script_errors { session.failure = ScriptFailure { branch: .Some(1) } }
-    if parsed.following.is_empty() { return execute_line(mut session, opts, parsed.line)? }
+    if parsed.following.is_empty() { return execute_line(mut session, opts, parsed.line, true)? }
     session.suspended = false
     let status = execute_branch(mut session, opts, parsed.line)?
     if stop_chain(status, session.suspended) { return status }

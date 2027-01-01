@@ -85,7 +85,7 @@ priv enum LaunchMode { Foreground, Detached, WaitTask }
 priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, source: Option<Saved>,
                    files: Redirects, mode: LaunchMode, jobs_snapshot: bool = false,
                    history: Option<HistoryRequest> = .None, local_filters: Vec<u64> = [],
-                   binding: Option<JobBinding> = .None) -> u8
+                   binding: Option<JobBinding> = .None, bare_prompt: bool = false) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     let background = mode != .Foreground
@@ -141,6 +141,13 @@ priv fn launch_job(mut session: Session, opts: Options, stages: Vec<Vec<str>>, s
     } else if job.outcome is .Some(result) && result.reason != "finished" {
         if setup_failed(result.reason) {
             std.sys.Stdio.eprintln("%${job.id}  ${launch_message(job.plan, result)}")
+            // PATH gets the first and only launch. Keep advice out of saved stderr.
+            if bare_prompt && result.reason == "launch_error" && result.setup_error.is_empty() &&
+               result.stages.len() == 1 && result.stages[0].kind == "launch_error" &&
+               result.stages[0].value == std.os.ENOENT && std.sys.Stdio.is_tty(2) {
+                let name = stages[0][0]
+                if cli_only(name) { std.sys.Stdio.eprintln("  If you meant Blush, start with b $name. See help $name.") }
+            }
         } else if std.sys.Stdio.is_tty(2) {
             // Do not re-enter a blocking pipe after the supervisor has
             // stopped a job because the reader stalled past its deadline.

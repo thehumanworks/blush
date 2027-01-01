@@ -68,7 +68,7 @@ priv fn line_options(defaults: Options, line: CommandLine) -> Options {
     opts
 }
 
-priv fn execute_line(mut session: Session, defaults: Options, line: CommandLine) -> u8
+priv fn execute_line(mut session: Session, defaults: Options, line: CommandLine, standalone: bool = false) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if line.stages.is_empty() { return 0 }
@@ -81,9 +81,13 @@ priv fn execute_line(mut session: Session, defaults: Options, line: CommandLine)
         return guest_session(mut session, defaults, call.argv, true)?
     }
     let opts = line_options(defaults, line)
-    if line.job_refs.is_empty() { return execute_resolved(mut session, opts, line, line.stages[0])? }
+    // Only suggest the b bridge where the prompt can actually use it.
+    let bare_prompt = standalone && session.interactive && !opts.ephemeral && opts.timeout == 0 &&
+        line.bridge is .None && !line.background && line.stages.len() == 1 &&
+        line.targets.is_empty() && !line.words[0][0].quoted
+    if line.job_refs.is_empty() { return execute_resolved(mut session, opts, line, line.stages[0], bare_prompt)? }
     let first = resolve_jobs(session.locals, line)?
-    execute_resolved(mut session, opts, line, first)?
+    execute_resolved(mut session, opts, line, first, bare_prompt)?
 }
 
 // The envelope is per pipeline. Never carry a script's key to another
@@ -94,7 +98,7 @@ priv fn launch_options(opts: Options, line: CommandLine) -> Options {
     launch
 }
 
-priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine, first: Vec<str>) -> u8
+priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine, first: Vec<str>, bare_prompt: bool) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if !line.background && line.job_binding is .Some(binding) {
@@ -179,7 +183,8 @@ priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine,
         }
     }
     let mode: LaunchMode = if line.background { .Detached } else { .Foreground }
-    launch_job(mut session, launch_options(opts, line), stages, source, line.files, mode, snapshot, history, local_filters, line.job_binding)?
+    launch_job(mut session, launch_options(opts, line), stages, source, line.files, mode,
+               snapshot, history, local_filters, line.job_binding, bare_prompt)?
 }
 
 priv fn repl(mut session: Session, opts: Options) -> u8

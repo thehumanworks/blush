@@ -5,7 +5,10 @@ namespace blush
 priv fn cli_entry(line: CommandLine) -> bool {
     if line.bridge is .None || line.stages.is_empty() { return false }
     let name = line.stages[0][0]
-    if name.starts_with("-") { return true }
+    name.starts_with("-") || cli_only(name)
+}
+
+priv fn cli_only(name: str) -> bool {
     for spec in COMMANDS { if spec.name == name { return spec.kind == "cli" } }
     false
 }
