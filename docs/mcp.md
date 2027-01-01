@@ -4,6 +4,8 @@
 an ordinary shell the same tools as a person at the prompt. The user picks the
 server names. Each name is an executable command. Server-reported names, tool
 descriptions and result text are data. They never install commands or run code.
+Use a development build after rc.8. Check `blush help mcp` or
+[try the example server](#try-the-official-python-sdk) with no account or API key.
 
 ## Configure a server
 
@@ -12,7 +14,9 @@ to `$HOME/.config/blush/mcp.json`. Set `BLUSH_MCP_CONFIG` to an absolute
 filename for a separate set of servers. Set it to an empty string to opt
 out. Blush never searches the working directory or a checkout. Treat the
 file like an executable startup file. Own it, keep it private and use a
-trusted parent directory. A missing default file means no servers.
+trusted parent directory. Use a regular file you own, without group or world
+write permission or a final symlink. Mode `0600` is recommended. A missing
+default file means no servers.
 
 ```json
 {
@@ -38,7 +42,8 @@ trusted parent directory. A missing default file means no servers.
   `bash` and `mcp` are reserved.
 - Give one `command` (stdio) or one `url` (Streamable HTTP). The optional
   `type` must agree. A command is an absolute executable or a name on the
-  host PATH. Arguments are separate literal strings. A local server starts
+  host PATH. Only absolute PATH entries participate in lookup. An `env.PATH`
+  override applies to the child. Arguments are separate literal strings. A local server starts
   in the caller's directory unless you supply an absolute `cwd`. It gets
   basic home, path, temporary directory and locale settings, plus `env`.
 - In `env` and `headers`, `${NAME}` takes a value from the invoking
@@ -46,8 +51,10 @@ trusted parent directory. A missing default file means no servers.
   server. A missing variable fails before launch. Use environment references
   for credentials. Blush owns framing, routing and session headers.
 - Use HTTPS for remote servers. Plain HTTP is for loopback development.
-  HTTP uses the host's `curl` executable and normal certificate checks.
+  HTTP uses the host's `curl` executable, proxy environment and normal certificate checks.
   Redirects and automatic retries are disabled. Stdio needs no HTTP client.
+  For an authenticated endpoint, provide headers. Blush does not start an
+  OAuth flow, store tokens or refresh them.
 - `timeoutMs` bounds the whole operation, including negotiation and all
   pages. The default is 30,000 ms, with a range of 1 to 300,000.
   `protocol` defaults to `auto`. Set it to `legacy` to start with the
@@ -100,8 +107,10 @@ Calls accept one of the following inputs.
 
 1. Omit arguments for `{}`.
 2. Pass one JSON object as one literal argument, or `-` to read a bounded
-   object from a pipe or file. Never take arguments from a terminal or
-   silently consume the next line of a script.
+   object from a pipe or file. Blush rejects a terminal or the source of a
+   native `script -` as argument input. Under another interpreter that
+   reads commands from stdin, such as `bash -s`, supply a separate pipe or
+   redirect the file explicitly.
 3. Pass pairs of `--property VALUE`. A schema string takes its literal
    value. For other types use JSON values, including arrays and objects.
    Use the object form for complex schemas, unusual keys or ambiguous
@@ -123,7 +132,11 @@ Review the server and the intended effect before calling a tool.
    `"$BLUSH" mcp call NAME TOOL ...` to name a configured server explicitly.
    No configured servers means no new PATH entries, startup hooks or cache.
    A program that replaces its environment or enters an isolated guest
-   needs its own configuration. An existing Bash startup hook takes precedence.
+   needs its own configuration. Blush uses `$XDG_CACHE_HOME/blush-mcp-v1`
+   (by default `~/.cache/blush-mcp-v1`) for the links and a Bash hook to
+   restore PATH after login. An existing `BASH_ENV` takes precedence.
+   If the cache is unavailable or a program resets PATH, use the explicit
+   form. The config file is read afresh for each command.
 2. Validate the operation and JSON input before contacting the chosen
    server. One CLI invocation owns one connection to one server. An HTTP
    connection here means a logical exchange of requests to the same URL.
@@ -137,7 +150,10 @@ Review the server and the intended effect before calling a tool.
    fall back **only while probing**. Offer `2025-11-25` in `initialize`,
    check the negotiated version, then send `notifications/initialized`.
    Never treat a modern protocol error, authentication failure, rate
-   limit or failed tool request as permission to switch protocols.
+   limit or failed tool request as permission to switch protocols. The client
+   accepts handshake revisions `2025-11-25`, `2025-06-18`, `2025-03-26`
+   and, over stdio only, `2024-11-05`. Legacy HTTP+SSE with a separate
+   POST endpoint is outside this interface.
 5. Follow [tools/list](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
    cursors until absent, including an empty string. Bound pages (128),
    total tools (4,096) and catalog bytes (8 MiB). Reject cycles, duplicate
@@ -170,9 +186,11 @@ priming events, notifications and multiline data. Close the stream on
 completion or cancellation. Set `MCP-Protocol-Version`, `Mcp-Method` and,
 on modern calls, `Mcp-Name`. Project `x-mcp-header` annotations reachable
 through object properties into `Mcp-Param-*` headers. Reject invalid
-annotations per tool. Use the specified Base64 envelope for unsafe or
+annotations per tool. Listing tools reports a warning on stderr with the
+number excluded. Use the specified Base64 envelope for unsafe or
 ambiguous values. On a legacy session carry its ID only to the original
-endpoint and make a bounded best-effort DELETE on exit. Keep secrets out
+endpoint. On interruption, try to cancel a pending legacy request before
+a bounded best-effort DELETE on exit. Keep secrets out
 of subprocess argv, server listings and transport diagnostics.
 
 The message limit is 8 MiB and the argument limit is 1 MiB. Success exits
@@ -180,6 +198,42 @@ The message limit is 8 MiB and the argument limit is 1 MiB. Success exits
 A result needing further input exits 3 with the result on stdout.
 Usage, configuration, RPC or transport failures produce a diagnostic on
 stderr and a nonzero exit. No automatic retry follows any of these exits.
+
+## Try the official Python SDK
+
+From a checkout with `./blush` already built, install the example server in
+a disposable environment. The SDK is only for this test. It starts local
+servers and exercises stdio, HTTP JSON and HTTP event streams, with both
+modern discovery and the older handshake.
+
+```sh
+demo=$(mktemp -d)
+python3 -m venv "$demo/env"
+"$demo/env/bin/python" -m pip install 'mcp==2.4.1'
+"$demo/env/bin/python" -I tests/mcp_sdk.py ./blush
+```
+
+To try the same server by hand, point just one shell at a temporary config.
+
+```sh
+"$demo/env/bin/python" - "$demo/mcp.json" <<'PY'
+import json, pathlib, sys
+server = {"command": sys.executable,
+          "args": ["-I", str(pathlib.Path("tests/mcp_sdk.py").resolve()), "--serve", "stdio"]}
+pathlib.Path(sys.argv[1]).write_text(json.dumps({"mcpServers": {"sample": server}}))
+PY
+chmod 600 "$demo/mcp.json"
+BLUSH_MCP_CONFIG="$demo/mcp.json" ./blush -c '
+  sample tools &&
+  sample echo --help &&
+  sample echo --message "hello world" --count 2
+'
+```
+
+The final result includes `"structuredContent":{"message":"hello world","count":2}`.
+The shell starts a fresh server process for each of those three commands.
+For an offline check with no SDK, run `python3 tests/mcp_commands.py ./blush`,
+`python3 tests/mcp_stdio.py ./blush` and `python3 tests/mcp_http.py ./blush`.
 
 ## Verification obligations
 

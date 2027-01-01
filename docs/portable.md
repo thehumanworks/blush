@@ -1,8 +1,8 @@
 # Blush for agents
 
-Verify your archive against the trusted
-[0.1.0-rc.8 release](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.8)
-before running anything. In a directory containing only the archive and
+Verify your archive against its [release](https://github.com/thehumanworks/blush/releases)
+or the exact development build that produced it before running anything.
+In a directory containing only the archive and
 its matching checksum file, run `sha256sum --check ./*.tar.gz.sha256` on
 Linux or `shasum -a 256 -c ./*.tar.gz.sha256` on macOS.
 
@@ -21,6 +21,11 @@ The extracted shell runs without Blood, Nix or a compiler. Keep the
 hidden files `.blush-browser` and `.blush-browser-NOTICES.txt` beside
 `blush` in a directory that is not group or world writable. The web
 commands find the browser there without a PATH change or a download.
+
+Use `./blush help mcp` to configure local or remote tools. Run
+`./blush mcp servers` to list names offline. The shell and agents it
+launches can run each configured name as a command. A local server needs
+its own executable. Streamable HTTP uses the host's `curl` on PATH.
 On Linux these commands require AVX2. Check readiness offline with
 `./blush web status`.
 
