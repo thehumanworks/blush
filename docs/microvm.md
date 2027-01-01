@@ -74,9 +74,24 @@ use 125. The lower-level form is
 `blush-vm [--offline] /absolute/disposable-project -- PROGRAM [ARG...]`.
 
 On Linux with KVM, `b cell vm ada` without a command opens interactive
-Blush as `@local`. Use `exit` to shut down. A task started **inside** this
-terminal belongs to the guest and ends with it. Its receipts disappear.
-The Apple launcher requires an explicit program. Blush runs on the Mac.
+Blush as `@local`. Start in the native prompt. Enter `bash` to switch to
+managed Bash and `exit` to return to native Blush. Both prompts share
+the guest's jobs. For example, try these lines one at a time.
+
+```text
+bash
+v=check
+b task "$v" -- sh -c 'exit 17'
+b task check wait
+exit
+task check wait
+```
+
+Both waits report the same failed task. At the native prompt, `exit 0`
+shuts down the guest. A task started **inside** the guest ends with it
+and its receipts disappear. To retain a receipt, launch the VM under
+a task on the host as above. The Apple launcher requires an explicit
+program. Blush runs on the Mac.
 
 ## What crosses the boundary
 

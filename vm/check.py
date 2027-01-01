@@ -35,27 +35,48 @@ def interactive(interrupt=False):
     try:
         with subprocess.Popen([launcher, "--offline", work], env=env,
                               stdin=slave, stdout=slave, stderr=slave) as proc:
+            pending = b""
+            mark = "❯ ".encode()
+
             def until(expected):
-                data = b""
+                nonlocal pending
                 deadline = time.monotonic() + 25
-                while expected not in data:
-                    timeout = max(0, deadline - time.monotonic())
-                    assert select.select([master], [], [], timeout)[0], data[-512:]
-                    data += os.read(master, 65536)
-                return data
+                while expected not in pending:
+                    timeout = deadline - time.monotonic()
+                    assert timeout > 0 and select.select([master], [], [], timeout)[0], pending[-512:]
+                    block = os.read(master, 65536)
+                    assert block, pending[-512:]
+                    pending += block
+                before, _, pending = pending.partition(expected)
+                return before
+
+            def line(text):
+                os.write(master, text + b"\r")
+                # Ignore redraws of the input line, which also contain the prompt.
+                until(b"\n")
+                return until(mark)
 
             try:
-                assert b"@local" in until("❯".encode())
+                native = "native·rec @local".encode()
+                assert native in until(mark)
                 if interrupt:
                     proc.terminate()
                     assert proc.wait(timeout=10) == 143
                 else:
-                    os.write(master, b"v=check; type -t b\r")
-                    until(b"function")
-                    os.write(master, b'b task "$v" -- sh -c "exit 17"\r')
-                    until(b"queued")
-                    os.write(master, b"b task check wa\t\r")
-                    until(b"exit 17")
+                    assert b"bash @local" in line(b"bash")
+                    assert b"function" in line(b"v=check; type -t b")
+                    queued = line(b'b task "$v" -- sh -c "exit 17"')
+                    assert b"%1" in queued and b"queued" in queued, queued
+                    bash = line(b"b task check wa\t")
+                    assert b"%1" in bash and b"exit 17" in bash, bash
+                    assert native in line(b"exit")
+                    # A job notice can redraw the first native prompt. Cross
+                    # the submit sequence before looking for the actual result.
+                    os.write(master, b"task check wait\r")
+                    until(b"\x1b[?2004l")
+                    saved = until(b"\x1b[?2004h")
+                    assert b"%1" in saved and b"exit 17" in saved, saved
+                    assert native in until(mark)
                     os.write(master, b"exit 23\r")
                     assert proc.wait(timeout=10) == 23
             finally:
@@ -204,4 +225,4 @@ sys.exit(37)
     else:
         interactive()
         interactive(interrupt=True)
-        print("Managed Bash, Tab, exit, interruption and terminal restoration passed")
+        print("Native prompt, Bash, Tab, guest task recovery, exit, interruption and terminal restoration passed")
