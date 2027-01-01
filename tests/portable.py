@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
         return result.stdout
 
     skills = json.loads(run("--json", "skills"))["skills"]
-    assert {"blush-triage", "blush-follow"} <= {s["name"] for s in skills}
+    assert {"blush-triage", "blush-follow", "blush-mcp"} <= {s["name"] for s in skills}
     for skill in skills:
         assert run("skills", skill["name"]).startswith(b"---\n")
     # Only the extracted executable is installed. A plain -c must fail
@@ -37,6 +37,18 @@ with tempfile.TemporaryDirectory() as tmp:
     missing = subprocess.run([*command, "-c", line], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     assert missing.returncode == 127 and not missing.stdout and b"Bash unavailable" in missing.stderr, missing
     assert run("--private", "--native", "-c", line) == run("--version")
+    # A native session needs neither Bash nor curl to expose server names,
+    # list transports or explain how a server command is used.
+    config = work / ".config/blush/mcp.json"
+    config.parent.mkdir(mode=0o700, parents=True)
+    config.write_text(json.dumps({"mcpServers": {"notes": {"url": "https://example.invalid/mcp"}}}))
+    config.chmod(0o600)
+    assert json.loads(run("mcp", "servers")) == {"servers": [{"name": "notes", "transport": "http"}]}
+    assert b"notes tools" in run("--private", "--native", "-c", "notes --help")
+    http = subprocess.run([*command, "mcp", "tools", "notes"], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=5)
+    assert http.returncode == 1 and json.loads(http.stderr)["error"] == "mcp_curl_missing", http
+    config.unlink()
     assert not (work / "state").exists()
 
     # A private outer shell keeps the PID namespace alive. A new launcher
@@ -61,4 +73,4 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not first["duplicate"] and first["out"]["rows"] == [failed["id"]]
     assert json.loads(run(*query)) == dict(first, duplicate=True)
 
-print("Missing Bash, skills, private execution, detached work and retries passed without /nix.")
+print("Missing Bash and curl, MCP commands, skills, private execution, detached work and retries passed without /nix.")

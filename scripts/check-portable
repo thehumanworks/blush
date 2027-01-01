@@ -41,6 +41,6 @@ if [ "$(uname -s)" = Darwin ] || grep -qw avx2 /proc/cpuinfo; then
     python3 tests/brave_page.py "$dir/.blush-browser"
     python3 tests/previews.py "$binary" "$dir/.blush-browser"
 fi
-for suite in dispatch skills rows stage_output stage_handoff terminal interact script_stdin request_lookup invocation directory stranded wait_any named_jobs keyed_launches recover_names queue_wait nested select_jobs git_status release; do
+for suite in dispatch mcp_commands mcp_stdio mcp_http skills rows stage_output stage_handoff terminal interact script_stdin request_lookup invocation directory stranded wait_any named_jobs keyed_launches recover_names queue_wait nested select_jobs git_status release; do
     python3 "tests/$suite.py" "$binary"
 done

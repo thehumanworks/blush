@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
         # Replays cross both upgrades and rollbacks at the same path. Select
         # the syntax of the installed build before submitting the request.
         build = installed if binary == target else binary
-        command = ("--native", "-c") if build == new else ("-c",)
+        command = ("--native", "-c") if build == new or old_version == "0.1.0-rc.8" else ("-c",)
         return call("--id", key, *command, line, *args, binary=binary, code=code)
 
     # Reproduce the shell-only receipt written by the previous installer.
@@ -61,8 +61,8 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
     previous = call("describe", "inspect")
     link = call("describe", "inspect", binary=new)["result"]
     validate = validator(call(*link["describe"], binary=new))
-    rc7 = old_version == "0.1.0-rc.7"
-    if rc7:
+    has_results = old_version in ("0.1.0-rc.7", "0.1.0-rc.8")
+    if has_results:
         # Both builds advertise the schema. Validate the report against
         # the schema of the reader, allowing later builds to add fields.
         assert previous["result"] == link
@@ -157,7 +157,7 @@ print("built")
         body = dict(job=saved, stream="err", note="Review failure")
         handoff = ("before", f"%{saved}.err | @reader 'Review failure'")
 
-    compiler_handoff = rc7 or old_version == "0.1.0-rc.6"
+    compiler_handoff = has_results or old_version == "0.1.0-rc.6"
     if compiler_handoff:
         # Leave an actual compiler diagnostic pending through both swaps.
         clang = shutil.which("clang")
@@ -206,7 +206,7 @@ print(Path("main.c").read_text())
             assert call("web", "status")["browser"] == "ready"
         version = call("--version")["version"]
         assert version != old_version
-        if rc7:
+        if has_results:
             recover_task(validate)
         if compiler_handoff:
             check_compiler()
@@ -399,7 +399,7 @@ print(Path("main.c").read_text())
     finished = launch_after_swap(rollback, "after-rollback", late)
     assert base64.b64decode(call("output", finished["id"])["base64"]) == b"1\n"
     assert call("--version")["version"] == old_version
-    if rc7:
+    if has_results:
         recover_task(validate_old)
     assert call("inspect", job)["outcome"]["code"] == 17
     assert call("read", "diagnostic", who="reader")["message"]["body"] == preview
@@ -420,7 +420,7 @@ print(Path("main.c").read_text())
     else:
         replace(new)
     assert call("--version")["version"] == version
-    if rc7:
+    if has_results:
         recover_task(validate)
     assert keyed("after-rollback", late) == dict(finished, duplicate=True)
     assert call("inspect", "--id", "release-test") == result

@@ -192,6 +192,7 @@
           pkgs.clang
           pkgs.git
           pkgs.bubblewrap
+          pkgs.curl
           pkgs.tmux
           (pkgs.python3.withPackages (p: [ p.jsonschema ]))
         ];
