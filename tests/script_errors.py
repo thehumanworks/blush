@@ -42,11 +42,14 @@ with tempfile.TemporaryDirectory() as directory:
     home = root / "state"
     env = dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS="dev")
     source = root / "source-secret.blush"
-    assert not check(None, code=1, error="io_error")
+    assert not check(None, code=1, error="io_error", guidance=("script", "caller", "absolute path"))
     source.write_text("touch ran\n")
-    for args in [("script", source.name), ("--json", "-c", "touch ran")]:
+    for args in [("script", source.name), ("--json", "-c", "touch ran"), ("--json", "scripts", "show", source.name)]:
         p = run("--script-errors", *args, code=1)
-        assert not p.stdout and json.loads(p.stderr) == {"error": "script_errors_require_json_script"}
+        issue = json.loads(p.stderr)
+        assert not p.stdout and issue["error"] == "script_errors_require_json_script"
+        assert "--json --script-errors" in issue["hint"] and "scripts show" in issue["hint"]
+        assert b"secret" not in p.stderr
 
     # A native CLI child cannot inherit flags on the outer invocation.
     # Its own verb can also appear as a key or a value in the draft.

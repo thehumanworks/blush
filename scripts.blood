@@ -36,13 +36,18 @@ priv fn scripts_form(opts: Options, args: Vec<str>) -> ScriptsForm fails { Probl
 @derive(std.Json)
 priv struct ScriptPreview { path: str, cwd: str, bytes: u64, digest: str, source: str }
 
+priv fn script_directory_problem(error: str) -> Problem {
+    Problem { error: error.clone(), command: "scripts",
+        hint: "Check the execution directory and search permission. Resolve --cwd DIR from the caller's directory or use an absolute path. Check FILE separately." }
+}
+
 // Resolve only the parent. Following the last component here would defeat
 // the no-follow open. The bounded reader also checks its own descriptor.
 priv fn script_preview(file: str, directory: str) -> ScriptPreview
     needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    let cwd = std.sys.Fs.resolve(directory) catch { _ => fail Problem { error: "directory_unavailable" } }
-    let target = std.sys.Fs.stat(cwd) catch { _ => fail Problem { error: "directory_unavailable" } }
-    if !(target.kind is .Dir) { fail Problem { error: "not_directory" } }
+    let cwd = std.sys.Fs.resolve(directory) catch { _ => fail script_directory_problem("directory_unavailable") }
+    let target = std.sys.Fs.stat(cwd) catch { _ => fail script_directory_problem("directory_unavailable") }
+    if !(target.kind is .Dir) { fail script_directory_problem("not_directory") }
     if file.ends_with("/") { fail Problem { error: "script_not_regular" } }
     let name = std.path.file_name(file) catch { _ => fail Problem { error: "script_not_regular" } }
     let parent = std.path.parent(file) ?? "."

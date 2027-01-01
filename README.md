@@ -940,11 +940,17 @@ b scripts show ../project/checks.blush --cwd ../project
 
 Review the source, working directory and arguments. Copy all 64 lowercase
 digits of the BLAKE3 digest into the next command in place of `FULL_DIGEST`.
-You can send the digest and path to a second agent for the same check.
+For a handoff in the same checkout, share the digest and the resolved
+`path` and `cwd` from `b --json scripts show FILE --cwd DIR`.
+A relative path can name a different file from the second agent’s directory.
 
 ```text
 b scripts run ../project/checks.blush --expect FULL_DIGEST --cwd ../project -- 'input file'
 ```
+
+With ordinary `b script FILE --cwd DIR`, the script receives `--cwd` as
+its first argument and `DIR` as its second. Use the reviewed form above
+to set the working directory.
 
 Both paths start from your current directory. `--cwd` sets the script’s
 starting directory. The argument after `--` arrives as `$1`. A run reads

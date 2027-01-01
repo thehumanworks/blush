@@ -32,8 +32,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert not run(*flags, "script", "-").stdout
     with open(os.devnull, "wb") as write_only:
         failed = run(*flags, "script", "-", data=write_only, code=1)
-        assert not failed.stdout and json.loads(failed.stderr) == dict(
-            error="io_error", line=None, branch=None, stage=None, job=None, code=1, hint=None)
+        issue = json.loads(failed.stderr)
+        assert "stdin" in issue["hint"] and "readable" in issue["hint"]
+        assert not failed.stdout and issue == dict(
+            error="io_error", line=None, branch=None, stage=None, job=None, code=1, hint=issue["hint"])
     assert not home.exists()
 
     # A canonical terminal may silently cut off a long source line.
@@ -91,7 +93,10 @@ with tempfile.TemporaryDirectory() as directory:
                           (b"true || interact vi", "terminal_options"),
                           (b"#" + b"x" * limit, "script_too_large")]:
         bad = run(*flags, "script", "-", data=b"touch ran\n" + suffix, code=1)
-        assert not bad.stdout and json.loads(bad.stderr)["error"] == error
+        issue = json.loads(bad.stderr)
+        assert not bad.stdout and issue["error"] == error
+        if error in ("invalid_utf8", "script_too_large"):
+            assert issue["line"] is None and ("UTF-8" if error == "invalid_utf8" else "1 MiB") in issue["hint"]
     nested = run("script", "-", data=b"touch ran\nb script -", code=1)
     assert not nested.stdout and json.loads(nested.stderr)["error"] == "script_input_error"
     for suffix in (b"interact test", b"true || fg"):

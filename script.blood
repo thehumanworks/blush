@@ -51,7 +51,23 @@ priv fn waited_status(mut session: Session, opts: Options, job: Job) -> u8 {
 }
 
 priv fn script_text(data: [u8]) -> str fails { Problem } {
-    std.text.from_utf8_slice(data) catch { _ => fail Problem { error: "invalid_utf8" } }
+    std.text.from_utf8_slice(data) catch {
+        _ => fail Problem { error: "invalid_utf8", hint: "The script source contains invalid UTF-8. Check its encoding and review the complete text." },
+    }
+}
+
+// Keep these catches on the source read. An I/O error during execution
+// or while writing a reply can follow a successful launch.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn script_file_problem(kind: std.sys.IoKind, reviewed: bool) -> Problem {
+    if reviewed && kind is .NotFound { return Problem { error: "script_not_found" } }
+    let hint = match kind {
+        .NotFound => "Cannot find script FILE. Check the caller's working directory or use an absolute path.",
+        .NotDir => "Check the directory components of FILE from the caller's working directory. One is not a directory.",
+        .Denied | .NotPermitted => "Script access denied. Check read permission on FILE and search permission on its parent directories.",
+        _ => "Could not read script FILE. Check for a readable regular file of at most 1 MiB.",
+    }
+    Problem { error: "io_error", command: if reviewed { "scripts" } else { "script" }, hint }
 }
 
 priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: ScriptsForm, mut position: u64) -> u8
@@ -63,7 +79,7 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: Scr
     let directory = ""
     let text = if args[0] == "scripts" {
         let preview = script_preview(args[2], form.cwd)? catch {
-            std.sys.IoError { kind: .NotFound, .. } => fail Problem { error: "script_not_found" },
+            std.sys.IoError { kind, .. } => fail script_file_problem(kind, true),
             _ => ?,
         }
         if args[1] == "show" {
@@ -74,8 +90,17 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: Scr
         if form.cwd != "." { directory = move preview.cwd }
         move preview.source
     } else {
-        let data = if from_stdin { read_script_input(SCRIPT_LIMIT)? }
-                   else { std.sys.Fs.read_regular_bounded(args[1], SCRIPT_LIMIT)? }
+        let data = if from_stdin {
+            read_script_input(SCRIPT_LIMIT)? catch {
+                std.sys.IoError { .. } => fail Problem { error: "io_error", command: "script",
+                    hint: "Could not read script - from stdin. Provide a readable pipe or file and close the writer after the complete source." },
+                _ => ?,
+            }
+        } else {
+            std.sys.Fs.read_regular_bounded(args[1], SCRIPT_LIMIT) catch {
+                std.sys.IoError { kind, .. } => fail script_file_problem(kind, false),
+            }
+        }
         script_text(data.view_of())?
     }
     let lines = script_lines(text, arguments(args, form.first), mut position) catch {
@@ -92,7 +117,13 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: Scr
     position = 0
     if from_stdin && Native.end_script_input() != 0 { fail Problem { error: "script_input_error" } }
     session = open_session(opts, false)?
-    if !directory.is_empty() { let _ = builtin(mut session, opts, ["cd", move directory])? }
+    if !directory.is_empty() {
+        let _ = builtin(mut session, opts, ["cd", move directory]) catch {
+            Problem { error } if error == "directory_unavailable" || error == "not_directory" =>
+                fail script_directory_problem(error),
+            _ => ?,
+        }
+    }
     for step in lines {
         position = step.number
         let status = execute_chain(mut session, opts, step.parsed)?
