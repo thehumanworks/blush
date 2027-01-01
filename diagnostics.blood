@@ -55,7 +55,7 @@ priv fn launch_syntax(error: str, args: Vec<str>, opts: Options) -> Problem requ
 priv fn argument_error(error: str) -> bool {
     match error {
         "usage" | "team_usage" | "await_usage" | "invalid_json" | "invalid_pointer" | "invalid_stream" |
-        "invalid_number" | "invalid_stage" => true,
+        "invalid_number" | "invalid_stage" | "invalid_variable" => true,
         _ => false,
     }
 }
@@ -147,6 +147,9 @@ priv fn value_hint(spec: CommandSpec, error: str, args: Vec<str>) -> str require
     let team = name == "team" && args.len() > 1
     if team && args[1] == "await" {
         return "team await accepts only mail selectors. Use team await TIMEOUT_MS mail or team await TIMEOUT_MS mail:ID with a decimal timeout."
+    }
+    if error == "invalid_variable" {
+        return "Use let NAME VALUE. Start NAME with an ASCII letter or underscore, then use ASCII letters, digits or underscores."
     }
     if error == "invalid_stream" {
         if team && args[1] == "send-output" {

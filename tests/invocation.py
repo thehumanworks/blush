@@ -66,8 +66,13 @@ with tempfile.TemporaryDirectory() as directory:
     other = expected(second, [["python3", "-O", "check.py"], ["cat"]], cwd=str(checkout))
     assert call("invocation", job) == call("-c", "invocation --id $1", "--rows") == original
     assert call("invocation", "--id", numeric) == call("invocation", f"%{second['id']}") == other
-    assert call("invocation", job, who="peer", error="job_not_found") == call(
-        "invocation", 999999, who="peer", error="job_not_found")
+    # The same recovery instructions must work without disclosing a hidden invocation.
+    hidden = call("invocation", job, who="peer", error="job_not_found")
+    assert hidden == call("invocation", 999999, who="peer", error="job_not_found")
+    missing = call("-c", f"%{job}.err | cat", home="empty", error="job_not_found")
+    assert all(term in missing["hint"] for term in ("BLUSH_HOME", "jobs --history", "inspect --id KEY"))
+    assert "owner" in hidden["hint"] and "secret" not in str(hidden)
+    assert call("jobs", home="empty") == []
     for who in ["builder", "peer"]:
         assert not call("complete", "--local", "invocation %", who=who)["items"]
         assert not call("complete", "--local", "invocation --id ", who=who)["items"]

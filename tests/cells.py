@@ -37,7 +37,7 @@ def blush(*args, cell=None, error=None, code=0, cwd=None, who=None):
                        input=b"", capture_output=True, timeout=20)
     if error:
         assert p.returncode == 1 and not p.stdout and json.loads(p.stderr)["error"] == error, p
-        return
+        return json.loads(p.stderr)
     assert p.returncode == code and not p.stderr, p
     return json.loads(p.stdout)
 
@@ -222,6 +222,14 @@ with tempfile.TemporaryDirectory(prefix="blush cells ") as directory:
         assert sum(not r["duplicate"] for r in replies) == 1
     assert blush("await", 0, "mail:failure", cell="lin", code=124)["state"] == "timeout"
     assert blush("team", "await", 0, "mail:failure", cell="lin")["pending"]
+    # A hidden letter and a missing ID get the same advice. Only the recipient can ack.
+    direct = blush("read", "failure", cell="lin", error="not_found")
+    assert "team read ID" in direct["hint"]
+    hidden = blush("team", "read", "failure", cell="lin", who="guest", error="not_found")
+    assert hidden == blush("team", "read", "absent", cell="lin", who="guest", error="not_found")
+    denied = blush("team", "ack", "failure", cell="Lin", error="not_in_inbox")
+    assert denied == blush("team", "ack", "absent", cell="Lin", error="not_in_inbox")
+    assert "recipient" in denied["hint"] and "team inbox" in denied["hint"]
     origin = blush("team", "read", "failure", cell="lin")["message"]["stage_stderr"]
     assert origin == dict(job=1, stage=1, cell="Lin", base=head, instance=cells["Lin"]["instance"])
     # Even adopting the same sender label cannot convert a different

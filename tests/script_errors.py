@@ -100,7 +100,8 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Even an invalid branch that would be skipped must prevent all effects.
     for bad, error, *guidance in [
-        ("true &&", "trailing_condition", "after", "&&", "||"), ("let bad-name $1", "invalid_variable"),
+        ("true &&", "trailing_condition", "after", "&&", "||"),
+        ("let bad-name $1", "invalid_variable", "let", "ascii", "digit"),
         ("true || printf $missing", "undefined_variable", "let", "bash -c"),
         ("true || interact vi", "terminal_options", "--json", "--timeout-ms"),
         ("true || b --json parse $value", "terminal_options", "--json", "parse line"),
@@ -162,9 +163,12 @@ with tempfile.TemporaryDirectory() as directory:
     assert unopened["outcome"]["reason"] == "input_error"
 
     # A builtin failure must not inherit the preceding job or leak a recovered diagnostic.
-    assert not check("cd $1\n", "dir-secret", code=1, line=1, branch=1, error="directory_unavailable")
+    assert not check("cd $1\n", "dir-secret", code=1, line=1, branch=1,
+                     error="directory_unavailable", guidance=("cd", "absolute"))
+    assert not check("cd $1\n", "path-secret", code=1, line=1, branch=1,
+                     error="not_directory", guidance=("cd", "directory"))
     prior, = check("false || cd $1 && touch ran\n", "dir-secret", code=1, line=1, branch=2,
-                   error="directory_unavailable")
+                   error="directory_unavailable", guidance=("cd", "absolute"))
     assert prior["outcome"]["code"] == 1
     rows = check("cd $1 || true\nfalse && touch ran || true\ntrue\n", "dir-secret")
     assert [r["outcome"]["code"] for r in rows] == [0, 1, 0, 0]
@@ -176,6 +180,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert not old.stderr and (root / "literal").read_text() == "--script-errors"
     assert [json.loads(row)["outcome"]["code"] for row in old.stdout.splitlines()] == [0, 1]
     source.write_text("cd nowhere || true\n")
-    assert json.loads(run("--json", "script", source.name).stderr) == {"error": "directory_unavailable"}
+    eager = json.loads(run("--json", "script", source.name).stderr)
+    assert eager == dict(error="directory_unavailable", hint=eager["hint"])
+    assert "cd" in eager["hint"] and "nowhere" not in eager["hint"]
 
 print("Script errors, branch and stage attribution, preflight, privacy and legacy behavior passed.")
