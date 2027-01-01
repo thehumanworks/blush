@@ -485,7 +485,15 @@ Use "$$BLUSH" --json jobs to see live work across names in this home.
 --timeout-ms limits execution. The queue can take longer.
 For parallel checks use --json batch NAME PLAN in one call where workers
 can run. Inspect with batch NAME alone, then inspect each numeric job ID.
-Batch keys are separate. Repeating the plan can start pending checks.\n
+Batch keys are separate. Repeating the plan can start pending checks.
+
+For a persistent terminal, start "$$BLUSH" --native in tty mode. Reuse
+one session ID with one writer. Send one line per fresh native prompt.
+Read partial output with empty input. Echo, silence and a prompt drawn by
+a child can mislead you. If ownership is unclear, stop typing.
+If the native editor shows "Input paused." finish any write and paste
+frame, then send Ctrl-C alone. Wait for a fresh prompt. Check effects
+separately before retrying.\n
 """
     }
     if spec.name == MAIL_TOPIC.name {

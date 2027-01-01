@@ -124,7 +124,8 @@ digests cover fresh random page content absent from the marker files.
 This tests recovery and handoff. The addresses are historical.
 
 Some command tools reap detached descendants at the end of a call.
-Use a persistent PTY for the interactive playbooks. Except in service,
+Use a [persistent PTY](../README.md#keep-a-terminal-across-tool-calls)
+for the interactive playbooks. Except in service,
 rejoin and preview, a cancelled receipt is a failed run. Changing the
 key to try again would hide that failure.
 

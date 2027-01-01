@@ -18,7 +18,12 @@ mail. Each agent owns its reasoning, credentials and retry decisions.
    [one call](../README.md#run-a-check-from-an-agent-tool). Six more
    reported the missing evidence when the whole tool stopped. Compare
    that with [the initial failures](https://github.com/thehumanworks/blush/issues/136#issuecomment-8267951281)
-   before changing discovery or the default task behavior.
+   before changing discovery or the default task behavior. For error
+   messages, [compare first corrections on six rejected commands](https://github.com/thehumanworks/blush/issues/147#issuecomment-8270254017).
+   The [interactive comparison](https://github.com/thehumanworks/blush/issues/151#issuecomment-8270636779)
+   found no reason to change ordinary help or add output to `b parse`.
+   Before adding a readiness signal, [identify a terminal client](https://github.com/thehumanworks/blush/issues/155)
+   that can act on it while draining output.
 3. **Defer script discovery** in
    [#90](https://github.com/thehumanworks/blush/issues/90). For a
    known path you can already [review a script and run the checked bytes](../README.md#run-a-reviewed-script).

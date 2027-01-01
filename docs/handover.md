@@ -14,6 +14,11 @@ Some runners stop background work as soon as a command returns. The
   [guide](../README.md)
   and [release record](release.md#source-candidate-for-010-rc7).
   The [live playbooks](../playbooks/) use real agents and are opt-in.
+- **Development** on `main` adds [command-specific diagnostics](../README.md#correct-a-rejected-command)
+  and guidance in `help tools` for [keeping a terminal across calls](../README.md#keep-a-terminal-across-tool-calls).
+  Test a [live upgrade from rc.7](https://github.com/thehumanworks/blush/issues/152#issuecomment-8270837025)
+  with the [release checks](#verify-and-deliver). A source upgrade still
+  leaves the [public release comparison](https://github.com/thehumanworks/blush/issues/20) open.
 - **Public prerelease** is [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
   for Linux only. It predates the [directory fixes](release.md#directory-fixes).
   Use the reviewed source for scripts that write files.

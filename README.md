@@ -253,6 +253,38 @@ submission. If the outcome is `Unknown`, investigate before doing more
 work. An interrupted child may still have effects. See
 `"$BLUSH" help tools` for cancellation and retry rules.
 
+### Keep a terminal across tool calls
+
+Use a persistent PTY when the next line needs the same directory,
+bindings or Bash state. In a joined agent, a tool with `exec_command`
+and `write_stdin` can make the following calls. The first call returns
+a session ID. Reuse that ID as `sid`. Make each write separately, after
+the native editor has returned to an empty prompt.
+
+```text
+exec_command(cmd='exec "$BLUSH" --native', tty=true, yield_time_ms=250)
+write_stdin(session_id=sid, chars="let shade crimson\n")
+write_stdin(session_id=sid, chars="echo $shade\n")
+write_stdin(session_id=sid, chars="exit\n")
+```
+
+The first write sets a local binding. The next prints `crimson` and
+records one job by default. The 250 ms wait only controls when the tool
+can return. If the response is partial, read more with
+`write_stdin(session_id=sid, chars="")`. A newline would send a key.
+
+Use one writer. A tool timeout, silence, an echo or a redraw can all
+occur while a line is unfinished. A foreground program can print an
+identical prompt and receive the next line itself. **If you cannot tell
+who owns the terminal, stop sending input**, including Ctrl-C. Check
+jobs and effects separately before considering a retry. A task lookup
+cannot establish terminal ownership.
+
+If the **native editor** shows `Input paused.`, finish any pending
+write and close any open paste frame. Send Ctrl-C alone as
+`write_stdin(session_id=sid, chars="\u0003")` and wait for a fresh
+prompt. A discarded paste can leave the previous draft intact.
+
 ## Give each agent its own checkout
 
 Open native Blush in a trusted Git project. A cell starts at a
@@ -812,11 +844,11 @@ submit it. Blush ignores Return queued with the paste. You can insert a
 fragment into an existing draft if it has no line ending. Multiline input,
 controls and pastes over 64 KiB including the ending leave the draft intact.
 
-**Driving a terminal from an agent?** Use one writer. Send one line
-and wait for the next prompt or `Input paused.` If Blush detects raw
-multiline or unsafe input it pauses. Ordinary text and Return cannot
-resume it. Finish the pending write, send Ctrl-C (byte `03`) alone and
-wait for a fresh prompt. Ctrl-D (byte `04`) exits instead. These keys
+When [driving a terminal from an agent](#keep-a-terminal-across-tool-calls),
+use one writer. Raw multiline or unsafe input can trigger `Input paused.`
+in the native editor. Ordinary text and Return cannot resume it.
+After the write and any paste frame have finished, Ctrl-C (byte `03`)
+alone restores the prompt. Ctrl-D (byte `04`) exits instead. Both keys
 are inert inside a paste frame. `TERM=dumb` disables bracketed paste.
 
 A raw terminal stream has no message boundaries. The first line can
