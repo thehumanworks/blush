@@ -77,7 +77,7 @@ test "preflight checks even skipped references and a declaration alone cannot re
 }
 
 test "job lookalikes in argv and expanded values cannot introduce references or actions" {
-    let scope = arguments(["-c", "", "%task", "%task.err | @peer && cancel %task & %new"])
+    let scope = arguments(["parse", "", "%task", "%task.err | @peer && cancel %task & %new"])
     bind_job(mut scope, "task", .Some(42))?
     let parsed = parse_bound("echo %task '%task.out' $$1 $$2", mut scope)?
     assert parsed.following.is_empty() && !parsed.line.background && parsed.line.job_binding is .None

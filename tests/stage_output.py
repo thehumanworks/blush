@@ -28,7 +28,7 @@ def check(job, n, data, *selector):
     assert base64.b64decode(page.pop("base64"), validate=True) == data[-limit:]
     assert page == dict(id=job, stage=n, offset=max(0, len(data)-limit), total=len(data),
                         truncated=len(data) > limit)
-    raw = run("-c", "stderr " + " ".join(map(str, selector)), plain=True)
+    raw = run("--native", "-c", "stderr " + " ".join(map(str, selector)), plain=True)
     assert raw.stdout == data[-limit:] and not raw.stderr
 
 
@@ -49,15 +49,15 @@ sys.exit(int(code))
     for i, data in enumerate(parts):
         (root / str(i)).write_bytes(data)
     pipeline = " | ".join(f"python3 noisy.py {i} {17 if i == 2 else 0}" for i in range(len(parts)))
-    report = run("--id", "build", "-c", pipeline, code=17)
+    report = run("--id", "build", "--native", "-c", pipeline, code=17)
     job = report["id"]
     result = report["outcome"]
     assert result["stage_stderr_bytes"] == list(map(len, parts))
     assert result["stderr_bytes"] == sum(map(len, parts))
-    assert run("-c", f"%{job}.out", plain=True).stdout == b"x" * len(parts)
-    merged = run("-c", f"%{job}.err", plain=True).stdout
+    assert run("--native", "-c", f"%{job}.out", plain=True).stdout == b"x" * len(parts)
+    merged = run("--native", "-c", f"%{job}.err", plain=True).stdout
     assert len(merged) == result["stderr_bytes"] and Counter(merged) == Counter(b"".join(parts))
-    assert run("--id", "build", "-c", pipeline, code=17)["duplicate"]
+    assert run("--id", "build", "--native", "-c", pipeline, code=17)["duplicate"]
     for i, data in enumerate(parts, 1):
         check(job, i, data)
     assert report["failure_stage"] == 3
@@ -71,20 +71,20 @@ sys.exit(int(code))
         assert run("stderr", job, n, code=1)["error"] == "invalid_stage"
     assert run("jobs")[0]["id"] == job
     # Live echo stays lossless even with limited reader throughput.
-    proc = run("--private", "-c", pipeline, code=17, plain=True)
+    proc = run("--private", "--native", "-c", pipeline, code=17, plain=True)
     assert proc.stdout == b"x" * len(parts) and Counter(proc.stderr) == Counter(merged)
-    single = run("-c", "python3 noisy.py 0 0")["id"]
+    single = run("--native", "-c", "python3 noisy.py 0 0")["id"]
     check(single, 1, parts[0])
     assert run("stderr", single, "failure", code=1)["error"] == "no_failure_stage"
     assert not (home / f"run-{single}" / "stages.err").exists()
-    missing = run("-c", "true | ./missing-stage | cat", code=127)["id"]
+    missing = run("--native", "-c", "true | ./missing-stage | cat", code=127)["id"]
     assert run("stderr", missing, 2, code=1)["error"] == "stage_not_started"
     launch = run("stderr", missing, "failure", code=1)
     assert launch["error"] == "stage_not_started" and "combined log" in launch["hint"]
-    assert b"stage 2:" in run("-c", f"%{missing}.err", plain=True).stdout
+    assert b"stage 2:" in run("--native", "-c", f"%{missing}.err", plain=True).stdout
     assert run("stderr", missing, 3, code=1)["error"] == "stage_not_started"
     # A stalled stderr consumer must not keep the CLI alive after timeout.
-    with subprocess.Popen([binary, "--timeout-ms", "150", "-c", "sh -c 'yes >&2' | sh -c 'yes >&2'"],
+    with subprocess.Popen([binary, "--timeout-ms", "150", "--native", "-c", "sh -c 'yes >&2' | sh -c 'yes >&2'"],
                           cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                           stderr=subprocess.PIPE) as blocked:
         try:
@@ -108,10 +108,10 @@ sys.exit(int(code))
 
     # Recover two failures using only literal script arguments. The second key
     # also names a different job, and the later upstream SIGPIPE is benign.
-    first = run("--id", "--rows", "-c", "sh -c 'printf a >> starts; printf one >&2; exit 7'", code=7)
+    first = run("--id", "--rows", "--native", "-c", "sh -c 'printf a >> starts; printf one >&2; exit 7'", code=7)
     key = str(first["id"])
     assert run("stderr", "--id", key, "failure", code=1)["error"] == "request_not_found"
-    second = run("--id", key, "-c", "sh -c 'printf b >> starts; printf wrong >&2; exit 8' | "
+    second = run("--id", key, "--native", "-c", "sh -c 'printf b >> starts; printf wrong >&2; exit 8' | "
                  "sh -c 'printf two >&2; exit 9' | sh -c 'kill -PIPE $$' | "
                  "sh -c 'printf unrelated >&2; printf private'", code=9)
     assert (first["failure_stage"], second["failure_stage"]) == (1, 2)
@@ -159,7 +159,8 @@ sys.exit(int(code))
     # Simulate failed publication by occupying the name before the adapter
     # writes its sidecar. A matching file length alone is insufficient.
     env["BLUSH_HOME"] = str(root / "other")
-    failed = run("-c", "sh -c 'printf original >&2; printf occupied' | cat > other/run-1/stages.err", code=125)
+    failed = run("--native", "-c", "sh -c 'printf original >&2; printf occupied' | cat > other/run-1/stages.err",
+                 code=125)
     assert failed["outcome"]["reason"] == "io_error"
     assert run("stderr", 1, 1, code=1)["error"] == "stage_unavailable"
     assert run("stderr", 1, "failure", code=1)["error"] == "no_failure_stage"

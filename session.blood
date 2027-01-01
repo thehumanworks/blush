@@ -40,12 +40,19 @@ __blush_prompt() {
   fi
 }
 __blush_complete() {
-  local cur=${COMP_WORDS[COMP_CWORD]-} word mode= opts= n=$COMP_CWORD at=1 arg= rows=
+  local -a w
+  w=("${COMP_WORDS[@]}")
+  local cur=${w[COMP_CWORD]-} word mode= opts= n=$COMP_CWORD at=1 arg= rows=
   while (( at < n )); do
-    case ${COMP_WORDS[at]-} in --json) ;; --rows) rows=1 ;; *) break ;; esac
+    case ${w[at]-} in
+      --json|--private) ;;
+      --rows) rows=1 ;;
+      --id|--timeout-ms) ((at++)) ;;
+      *) break ;;
+    esac
     ((at++))
   done
-  local cmd=${COMP_WORDS[at]-} op=${COMP_WORDS[at+1]-}
+  local cmd=${w[at]-} op=${w[at+1]-}
   n=$((n-at+1))
   COMPREPLY=()
   if [[ $n == 2 && ! $rows && $cur == --h* && --help == "$cur"* ]] &&
@@ -57,10 +64,12 @@ __blush_complete() {
       if [[ $cur == %* ]]; then
         mode=__refs; arg=$cur
         [[ $rows ]] && mode=__ids
-      elif [[ $rows ]]; then opts='inspect wait task run -c'
+      elif [[ $rows ]]; then opts='inspect wait task run --native'
       else mode=__commands
       fi ;;
     *:*:*) return 0 ;;
+    2:--native) opts=-c ;;
+    2:-i|2:-l) ((at==1)) && opts=-c ;;
     2:help|2:describe) mode=__topics ;;
     3:records) [[ ! $rows && $op == --help ]] && mode=__ops ;;
     3:help|3:describe) [[ ! $rows && $op == records ]] && mode=__ops ;;
@@ -80,14 +89,14 @@ __blush_complete() {
       [[ $rows ]] && opts='--wait wait' ;;
     *:task)
       ((at+=2))
-      if [[ ${COMP_WORDS[at]} == --wait ]]; then ((at++))
+      if [[ ${w[at]} == --wait ]]; then ((at++))
       elif [[ $rows ]]; then return 0; fi
-      case ${COMP_WORDS[at]-}:$((COMP_CWORD-at)) in
+      case ${w[at]-}:$((COMP_CWORD-at)) in
         *:0) opts="-- ${cur:+cell}" ;;
         cell:1) opts='vm box' ;;
         cell:2) mode=__cells ;;
         cell:3) opts='--offline --' ;;
-        cell:4) [[ ${COMP_WORDS[at+3]} == --offline ]] && opts=-- ;;
+        cell:4) [[ ${w[at+3]} == --offline ]] && opts=-- ;;
       esac ;;
     *:stderr)
       case $op:$n in
@@ -97,12 +106,12 @@ __blush_complete() {
       esac ;;
     2:team) opts='peers inbox await read send send-output send-stderr reply ack' ;;
     *)
-      if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${COMP_WORDS[at+2]-}; ((n--))
+      if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${w[at+2]-}; ((n--))
       else mode=__peers
       fi
       [[ $op == @ && $n -gt 2 ]] && ((n--))
       if [[ $cmd == send-stderr && $n -ge 4 ]]; then
-        if [[ $cur == task:* || $cur == : || ${COMP_WORDS[COMP_CWORD-1]} == : ]]; then
+        if [[ $cur == task:* || $cur == : || ${w[COMP_CWORD-1]} == : ]]; then
           cur=${2-}; mode=__keys
         elif (( n == 5 || n == 7 )); then mode=; opts=failure
         else return 0; fi
@@ -112,6 +121,7 @@ __blush_complete() {
   esac
   if [[ $mode ]]; then
     while IFS= read -r word; do
+      [[ $mode == __commands && $at != 1 && $word == -[cil]* ]] && continue
       [[ $cur == @* ]] && word=@$word
       [[ $word == "$cur"* && $word != "${COMPREPLY[0]-}" ]] && COMPREPLY+=("$word")
     done < <("$BLUSH" "$mode" ${arg:+"$arg"})

@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as directory:
             path.chmod(0o700)
     for args in [("task", "key", "--wait", "--", raw), ("task", "key", "--", literal, raw),
                  ("--id", "key", "run", "--", literal, raw), ("start", "--", raw),
-                 ("-c", "touch effects && printf %s $1", raw), ("batch", "set", raw),
+                 ("--native", "-c", "touch effects && printf %s $1", raw), ("batch", "set", raw),
                  ("cell", "check", "example", "key", "--", raw)]:
         problem = run(*args, error="invalid_utf8")
         assert "secret" not in str(problem)
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as directory:
     accepted = run("task", "key", "--wait", "--", literal)
     assert not accepted["duplicate"] and (root / "effects").read_text() == "literal\n"
     assert run("invocation", "--id", "key")["stages"] == [[literal]]
-    copied = run("-c", f"{accepted['out']['ref']} | cat")
+    copied = run("--native", "-c", f"{accepted['out']['ref']} | cat")
     assert (home / f"run-{copied['id']}" / "out").read_bytes() == b"\xff\0"
 
 
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
     for flags in [(), ("--script-errors",)]:
         problem = run(*flags, "--id", "global", "script", "-", data=data, error="script_request_id")
         assert "%tests --id $1.tests" in problem["hint"]
-    run("-c", "true & %task --id check", error="job_name_scope")
+    run("--native", "-c", "true & %task --id check", error="job_name_scope")
     assert not list(root.iterdir())
 
     other = root / "other directory"

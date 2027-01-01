@@ -55,8 +55,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert not list(root.iterdir())
     for args, data, error in [
         (("--private", "script", "-"), b"touch ran\ntrue & %a", "private_background"),
-        (("-c", "touch ran & %task"), b"", "job_name_scope"),
-        (("-c", "touch ran || cancel %task"), b"", "unknown_job_name"),
+        (("--native", "-c", "touch ran & %task"), b"", "job_name_scope"),
+        (("--native", "-c", "touch ran || cancel %task"), b"", "unknown_job_name"),
     ]:
         p = run(*args, data=data, code=1)
         assert not p.stdout and json.loads(p.stderr)["error"] == error and not list(root.iterdir())

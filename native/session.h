@@ -154,11 +154,57 @@ int32_t blush_prepare(const uint8_t *words, size_t len) {
     return session_environment(binary, home, who);
 }
 
+// Blood 0.0.28 fills closed standard descriptors with /dev/null and
+// installs crash handlers. Remember just the inherited state which exec
+// would otherwise lose. Never alter it for a managed session or a job.
+static unsigned closed_streams;
+static const int crash_signals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT };
+static sigset_t ignored_at_entry;
+
+__attribute__((constructor(101)))
+static void remember_entry(void) {
+    for (int i = 0; i < 3; ++i)
+        if (fcntl(i, F_GETFD) < 0 && errno == EBADF) closed_streams |= 1u << i;
+    sigemptyset(&ignored_at_entry);
+    for (size_t i = 0; i < sizeof(crash_signals) / sizeof(crash_signals[0]); ++i) {
+        struct sigaction action;
+        int sig = crash_signals[i];
+        if (!sigaction(sig, NULL, &action) && action.sa_handler == SIG_IGN)
+            sigaddset(&ignored_at_entry, sig);
+    }
+}
+
+static int restore_bash_entry(void) {
+    for (int i = 0; i < 3; ++i)
+        if ((closed_streams & (1u << i)) && fcntl(i, F_SETFD, FD_CLOEXEC) < 0 && errno != EBADF)
+            return -1;
+    struct sigaction ignore = { .sa_handler = SIG_IGN };
+    sigemptyset(&ignore.sa_mask);
+    for (size_t i = 0; i < sizeof(crash_signals) / sizeof(crash_signals[0]); ++i) {
+        int sig = crash_signals[i];
+        if (sigismember(&ignored_at_entry, sig) && sigaction(sig, &ignore, NULL)) return -1;
+    }
+    return 0;
+}
+
 int32_t blush_replace(const uint8_t *words, size_t len, uint64_t argc, const uint8_t *init, size_t size) {
-    if (!words || !len || len > PTRDIFF_MAX || !argc || argc > 65536) return EINVAL;
+    if (!words || !len || len > PTRDIFF_MAX || !argc || argc > len) return EINVAL;
     const uint8_t *end = words + len;
     char *binary = word(&words, end), *home = word(&words, end), *who = word(&words, end);
-    if (!binary || !*binary || !home || !who) return EINVAL;
+    if (!binary || !home || !who) return EINVAL;
+#ifdef __linux__
+    // The command-string entry requests the raw path. Going through
+    // Blood's text self_path would reject a non-UTF-8 installation path.
+    char self[PATH_MAX + 1];
+    if (!*binary && !*home && !*who && !size) {
+        ssize_t n = TEMP_FAILURE_RETRY(readlink("/proc/self/exe", self, sizeof self));
+        if (n < 0) return errno;
+        if ((size_t)n == sizeof self) return ENAMETOOLONG;
+        self[n] = 0;
+        binary = self;
+    }
+#endif
+    if (binary[0] != '/') return EINVAL;
     char **argv = calloc(argc + 5, sizeof(*argv));
     if (!argv) return ENOMEM;
     int error = EINVAL, source = -1;
@@ -167,6 +213,7 @@ int32_t blush_replace(const uint8_t *words, size_t len, uint64_t argc, const uin
         if (!(argv[i] = word(&words, end))) goto done;
     if (words != end || !*argv[0]) goto done;
     if (session_environment(binary, home, who)) goto failed;
+    if (!size && !*who && !strcmp(argv[0], "bash") && restore_bash_entry()) goto failed;
     if (size) {
         if (argc != 1 || strcmp(argv[0], "bash")) goto done;
         // An inherited POSIX mode can select a different startup file.

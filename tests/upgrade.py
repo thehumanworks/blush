@@ -32,6 +32,11 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
         subprocess.run([installer, "--prefix", prefix, *args], cwd=root, env=dict(env, PATH=os.environ["PATH"]),
                        check=True, timeout=10)
 
+    def replace(binary):
+        global installed
+        install("--replace", binary)
+        installed = binary
+
     def call(*args, binary=target, who="builder", code=0, source=None):
         p = subprocess.run([binary, "--json", *map(str, args)], cwd=root,
                            env=dict(env, BLUSH_AS=who), capture_output=True, input=source,
@@ -39,9 +44,17 @@ with tempfile.TemporaryDirectory(prefix="blush upgrade ") as directory:
         assert p.returncode == code, (args, p.returncode, p.stdout[:250], p.stderr[:250])
         return json.loads(p.stdout or p.stderr)
 
+    def keyed(key, line, *args, binary=target, code=0):
+        # Replays cross both upgrades and rollbacks at the same path. Select
+        # the syntax of the installed build before submitting the request.
+        build = installed if binary == target else binary
+        command = ("--native", "-c") if build == new else ("-c",)
+        return call("--id", key, *command, line, *args, binary=binary, code=code)
+
     # Reproduce the shell-only receipt written by the previous installer.
     target.parent.mkdir(parents=True)
     shutil.copy(old, target)
+    installed = old
     target.with_name(".blush.sha256").write_text(hashlib.sha256(old.read_bytes()).hexdigest() + "\n")
     old_version = call("--version")["version"]
     assert old_version == sys.argv[3]
@@ -88,9 +101,10 @@ sys.exit(17)
     effects.touch()
 
     def pipeline(key, mode, path=report):
-        return ["--id", key, "-c", f"./python compile.py {key} | ./python report.py {mode} $1 &", path]
+        return (key, f"./python compile.py {key} | ./python report.py {mode} $1 &", path)
 
     (root / "python").symlink_to(sys.executable)
+    submit = call if legacy else keyed
     if legacy:
         request = ["--id", "release-test", "start", "--", sys.executable, "-c", worker, "release-test"]
     else:
@@ -108,7 +122,7 @@ print("built")
     def rejoin():
         # Recreate the old CLI plan from a new script. The local name is
         # deliberately absent from the original submission.
-        line = f"{shlex.quote(sys.executable)} -c $1 release-test &" if legacy else request[3]
+        line = f"{shlex.quote(sys.executable)} -c $1 release-test &" if legacy else request[1]
         source = f"{line} %build --id release-test\n".encode()
         return call("script", "-", worker if legacy else report, source=source)
 
@@ -118,7 +132,7 @@ print("built")
         # The development baseline did not publish per-stage counts.
         assert outcome["stage_stderr_bytes"] == ([] if legacy else list(map(len, errors)))
         for binary in binaries:
-            receipt = call(*request, binary=binary)
+            receipt = submit(*request, binary=binary)
             assert receipt["duplicate"] and receipt["id"] == job
             viewed = call("inspect", job, binary=binary)["outcome"]
             assert receipt["outcome"] == viewed
@@ -137,11 +151,11 @@ print("built")
     else:
         # Publish a complete capture before starting the live upgrade.
         saved_request = pipeline("saved", ">>", "saved-report")
-        saved = call(*saved_request)["id"]
+        saved = keyed(*saved_request)["id"]
         saved_outcome = call("wait", saved, code=17)["outcome"]
         verify(saved, saved_request, saved_outcome, target)
         body = dict(job=saved, stream="err", note="Review failure")
-        handoff = ["--id", "before", "-c", f"%{saved}.err | @reader 'Review failure'"]
+        handoff = ("before", f"%{saved}.err | @reader 'Review failure'")
 
     compiler_handoff = rc7 or old_version == "0.1.0-rc.6"
     if compiler_handoff:
@@ -157,8 +171,8 @@ print(Path("main.c").read_text())
         source_file = root / "main.c"
         source_file.write_text("int main(void) { return MISSING; }")
         build = f"./python prepare.py | {shlex.quote(clang)} -x c -S -emit-llvm -o - -"
-        broken = ("--id", "broken", "-c", build)
-        failed = call(*broken, code=1)
+        broken = ("broken", build)
+        failed = keyed(*broken, code=1)
         assert failed["failure_stage"] == 2 and not failed["duplicate"]
         invocation = call("invocation", "--id", "broken")
         assert invocation["id"] == failed["id"] and invocation["stages"] == [
@@ -169,7 +183,7 @@ print(Path("main.c").read_text())
         assert call(*send) == dict(id="compiler", duplicate=False)
 
         def check_compiler():
-            assert call(*broken, code=1) == dict(failed, duplicate=True)
+            assert keyed(*broken, code=1) == dict(failed, duplicate=True)
             assert call("invocation", "--id", "broken") == invocation
             assert call("stderr", failed["id"], 2) == diagnostic
             mail = call("read", "compiler", who="reader")
@@ -180,14 +194,14 @@ print(Path("main.c").read_text())
             assert call("read", "compiler", who="reader") == mail
 
     cursor = call("home", "--cursor")["cursor"]
-    assert call(*handoff) == dict(id="before", duplicate=False)
-    job = call(*request)["id"]
+    assert submit(*handoff) == dict(id="before", duplicate=False)
+    job = submit(*request)["id"]
     try:
         deadline = time.monotonic() + 10
         while "release-test" not in effects.read_text().splitlines():
             assert time.monotonic() < deadline
             time.sleep(.02)
-        install("--replace", new)
+        replace(new)
         if sys.platform == "darwin" or "avx2" in Path("/proc/cpuinfo").read_text().split():
             assert call("web", "status")["browser"] == "ready"
         version = call("--version")["version"]
@@ -211,7 +225,7 @@ print(Path("main.c").read_text())
         history = call("jobs", "--history")
         assert history["jobs"] == call("jobs", binary=old)
         assert history["jobs"][0]["id"] == job and history["next"] is None
-        receipt = call(*request)
+        receipt = submit(*request)
         assert receipt["duplicate"] and receipt["id"] == job
         assert rejoin() == receipt
         before = call("read", "before", who="reader")
@@ -220,7 +234,7 @@ print(Path("main.c").read_text())
             verify(saved, saved_request, saved_outcome, target)
             assert call("inspect", saved)["failure_stage"] == 1
             assert (root / "saved-report").read_text() == "built\n"
-        assert call(*handoff) == dict(id="before", duplicate=True)
+        assert submit(*handoff) == dict(id="before", duplicate=True)
         call("reply", "before", "after", '{"status":"watching"}', who="reader")
     finally:
         (root / "finish").touch()
@@ -240,7 +254,7 @@ print(Path("main.c").read_text())
         assert [(e["kind"], e["job"]) for e in events] == [
             ("sent", 0), ("queued", job), ("running", job), ("replied", 0), ("done", job),
         ]
-    query = call("-c", f"%{job}.err | records get stage")
+    query = call("--native", "-c", f"%{job}.err | records get stage")
     assert query["outcome"]["code"] == 0
     stages = base64.b64decode(call("output", query["id"])["base64"]).splitlines()
     assert sorted(map(json.loads, stages)) == [json.loads(e)["stage"] for e in errors]
@@ -257,13 +271,13 @@ print(Path("main.c").read_text())
         # Changing only the mode or path must conflict in either direction.
         def conflicts(binary, key, mode, changed):
             for attempt in [pipeline(key, changed), pipeline(key, mode, "elsewhere")]:
-                assert call(*attempt, binary=binary, code=1)["error"] == "request_conflict"
+                assert keyed(*attempt, binary=binary, code=1)["error"] == "request_conflict"
             assert not (root / "elsewhere").exists()
 
         conflicts(target, "release-test", ">>", ">")
         assert report.read_text() == "prior\nbuilt\n"
         request = pipeline("next", ">")
-        next_job = call("script", "-", report, source=f"{request[3]} %next --id next\n".encode())["id"]
+        next_job = call("script", "-", report, source=f"{request[1]} %next --id next\n".encode())["id"]
         next_result = call("wait", next_job, code=17, binary=old)
         assert report.read_text() == "built\n"
         # A second truncation could otherwise leave identical bytes.
@@ -276,16 +290,16 @@ print(Path("main.c").read_text())
 
         # RC.1 ignores new plan fields. It must still distinguish an
         # ordinary records pipeline from a query with the same filters.
-        key = ("--id", "jobs-snapshot", "-c")
+        key = "jobs-snapshot"
         query = "jobs | records count"
-        snapshot = call(*key, query)
-        assert snapshot["jobs_snapshot"] and call(*key, query) == dict(snapshot, duplicate=True)
-        assert call(*key, "records count", binary=old, code=1)["error"] == "request_conflict"
+        snapshot = keyed(key, query)
+        assert snapshot["jobs_snapshot"] and keyed(key, query) == dict(snapshot, duplicate=True)
+        assert keyed(key, "records count", binary=old, code=1)["error"] == "request_conflict"
         assert call("inspect", snapshot["id"])["jobs_snapshot"]
 
         # Force a nonempty continuation, then freeze its upper bound.
         for _ in range(17):
-            newest = call("-c", "records count")
+            newest = call("--native", "-c", "records count")
         boundary = newest["id"]
         page = call("jobs", "--history", boundary)
         assert page["more"] and page["next"]
@@ -297,7 +311,7 @@ print(Path("main.c").read_text())
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             prior = boundary
             for key, command in [("cancel-query", query), ("cancel-page", f"jobs --history {boundary} | records count")]:
-                request = ["--id", key, "-c", command]
+                request = ["--id", key, "--native", "-c", command]
                 with subprocess.Popen([target, "--json", *request], cwd=root, env=env, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pending:
                     try:
@@ -364,7 +378,7 @@ print(Path("main.c").read_text())
         with subprocess.Popen([target, "--json", "--script-errors", "script", "-"], cwd=root, env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as live:
             try:
-                install("--replace", replacement)
+                replace(replacement)
                 source = f"{line} %late --id {key}\nwait %late\n".encode()
                 out, err = live.communicate(source, timeout=10)
             finally:
@@ -396,19 +410,19 @@ print(Path("main.c").read_text())
         source_file.write_text("int main(void) { return 0; }")
         fixed = launch_after_swap(new, "fixed", build + " &")
         for binary in (target, old):
-            assert call("--id", "fixed", "-c", build + " &", binary=binary) == dict(fixed, duplicate=True)
-            assert call("--id", "fixed", "-c", build, binary=binary, code=1)["error"] == "request_conflict"
+            assert keyed("fixed", build + " &", binary=binary) == dict(fixed, duplicate=True)
+            assert keyed("fixed", build, binary=binary, code=1)["error"] == "request_conflict"
         output = call("output", fixed["id"])
         assert b"@main(" in base64.b64decode(output["base64"])
         assert call("output", fixed["id"], binary=old) == output
         check_compiler()
         assert (root / "launches").read_text() == "xx"
     else:
-        install("--replace", new)
+        replace(new)
     assert call("--version")["version"] == version
     if rc7:
         recover_task(validate)
-    assert call("--id", "after-rollback", "-c", late) == dict(finished, duplicate=True)
+    assert keyed("after-rollback", late) == dict(finished, duplicate=True)
     assert call("inspect", "--id", "release-test") == result
     assert call(*forward) == dict(id="diagnostic", duplicate=True)
     # A single write by the old client must wake the new reader, even

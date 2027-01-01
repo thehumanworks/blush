@@ -25,7 +25,7 @@ def fresh_mail(run, inbox):
     for name in ["note.m9", "note.m9.1"]:
         run("a", "send", "b", name, "1")
     parent = "note.m9.2"
-    assert run("a", "-c", "send @b +note 1") == dict(id=parent, duplicate=False)
+    assert run("a", "--native", "-c", "send @b +note 1") == dict(id=parent, duplicate=False)
     assert run("a", "send", "b", parent, "1") == dict(id=parent, duplicate=True)
     inbox("b", "note.m9", "note.m9.1", parent)
 

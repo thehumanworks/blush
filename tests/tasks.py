@@ -169,7 +169,7 @@ sys.exit(19)
     assert json.loads(call("task", "--wait", "out", raw=True)) == ["--wait", *words]
     assert sorted((root / "effects").read_text().splitlines()) == ["--wait", "lost"]
     line = "b --json --rows --timeout-ms 2000 task rows --wait -- printf '[7]'"
-    report = json.loads(call("-c", line, raw=True))
+    report = json.loads(call("--native", "-c", line, raw=True))
     assert report["out"]["rows"] == [[7]]
     assert call("--rows", "task", "rows", "wait") == report
 

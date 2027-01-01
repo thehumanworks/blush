@@ -44,7 +44,8 @@ with tempfile.TemporaryDirectory() as directory:
     source = root / "source-secret.blush"
     assert not check(None, code=1, error="io_error", guidance=("script", "caller", "absolute path"))
     source.write_text("touch ran\n")
-    for args in [("script", source.name), ("--json", "-c", "touch ran"), ("--json", "scripts", "show", source.name)]:
+    for args in [("script", source.name), ("--json", "--native", "-c", "touch ran"),
+                 ("--json", "scripts", "show", source.name)]:
         p = run("--script-errors", *args, code=1)
         issue = json.loads(p.stderr)
         assert not p.stdout and issue["error"] == "script_errors_require_json_script"
@@ -63,7 +64,7 @@ with tempfile.TemporaryDirectory() as directory:
     # Its own verb can also appear as a key or a value in the draft.
     draft = "echo 'secret red' && touch marker"
     for flags in [("--json",), ("--id", "secret"), ("--timeout-ms", "25"), ("--private",)]:
-        p = run(*flags, "-c", 'b --json parse "$1"', draft, code=1)
+        p = run(*flags, "--native", "-c", 'b --json parse "$1"', draft, code=1)
         assert not p.stdout and b"secret" not in p.stderr
         problem = json.loads(p.stderr)
         assert problem["error"] == ("private_job_only" if flags[0] == "--private" else "terminal_options")
@@ -73,7 +74,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert not check("touch ran\n" + launch, private=True, code=1, line=2, error="private_job_only",
                          guidance=("foreground", "request keys", "stop"))
     tree = run("--private", "--json", "parse", draft)
-    native = run("-c", 'b parse "$1"', draft)
+    native = run("--native", "-c", 'b parse "$1"', draft)
     assert not native.stderr and not tree.stderr and tree.stdout == native.stdout
     parsed = json.loads(tree.stdout)
     assert parsed["line"]["stages"] == [["echo", "secret red"]]

@@ -46,8 +46,8 @@ with tempfile.TemporaryDirectory() as directory:
         source = root / "commands"
         source.write_text("touch ran\nlet plan -\ntrue || batch check --jobs 2 $plan\n")
         for args in [(*flags, "script", "-"), ("batch", "check", "-"),
-                     ("-c", "batch check -"), ("-c", "touch ran && b script -"),
-                     ("-c", "touch ran && b --timeout-ms 1000 batch check -"),
+                     ("--native", "-c", "batch check -"), ("--native", "-c", "touch ran && b script -"),
+                     ("--native", "-c", "touch ran && b --timeout-ms 1000 batch check -"),
                      (*flags, "script", source)]:
             failed = run(*args, data=terminal, code=1)
             issue = json.loads(failed.stderr)
@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as directory:
         # File scripts still pass the original terminal to foreground jobs.
         source.write_text("head -n 1\n")
         assert run("--private", "script", source, data=terminal).stdout == b"queued input\n"
-    assert run("-c", "b --private script -", data=b"printf piped").stdout == b"piped"
+    assert run("--native", "-c", "b --private script -", data=b"printf piped").stdout == b"piped"
 
     # The bytes are already in the reader. No line may run before EOF,
     # even when a UTF-8 scalar and the final bad line span writes.
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert not bad.stdout and issue["error"] == "empty_directory" and issue["line"] == 4
         assert issue["branch"] is issue["job"] is issue["stage"] is None and "cd ." in issue["hint"]
         assert not home.exists() and not list(package.iterdir())
-    for args in [("cd", ""), ("--private", "cd", ""), ("-c", 'cd "" && touch ran')]:
+    for args in [("cd", ""), ("--private", "cd", ""), ("--native", "-c", 'cd "" && touch ran')]:
         bad = run(*args, code=1)
         assert not bad.stdout and json.loads(bad.stderr)["error"] == "empty_directory"
     assert not home.exists() and not (root / "ran").exists()

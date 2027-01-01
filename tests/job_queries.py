@@ -86,11 +86,11 @@ with tempfile.TemporaryDirectory() as directory:
         run("script", script, reject=True)
     script.write_text(f"touch ran\ntrue || {query}\n")
     run("--private", "script", script, reject=True)
-    run("--private", "-c", query, reject=True)
-    run("--private", "-c", "jobs --history | records", reject=True)
+    run("--private", "--native", "-c", query, reject=True)
+    run("--private", "--native", "-c", "jobs --history | records", reject=True)
     script.write_text("touch ran\nfalse && jobs --history $1 | records\n")
     run("script", script, "1 | touch ran", reject=True)
-    run("--json", "-c", "jobs $1 | records", "--history", reject=True)
+    run("--json", "--native", "-c", "jobs $1 | records", "--history", reject=True)
     assert not (root / "ran").exists() and not home.exists()
 
     assert record("parse", query)["diagnostic"] is None
@@ -101,23 +101,23 @@ with tempfile.TemporaryDirectory() as directory:
         assert [item["value"] for item in record("complete", prefix)["items"]] == ["records"]
     run("--json", "complete", "--local", "jobs | ./", reject=True)
     assert not home.exists()
-    assert run("-c", "jobs | records") == b"[]\n"
-    failed = record("-c", "sh -c 'echo output-secret; exit 1' arg-secret", code=1)
+    assert run("--native", "-c", "jobs | records") == b"[]\n"
+    failed = record("--native", "-c", "sh -c 'echo output-secret; exit 1' arg-secret", code=1)
     assert not failed["jobs_snapshot"]
     expected = str(failed["id"]).encode()
     before = run("--json", "jobs")
-    assert json.loads(before) == record("-c", "jobs") and len(json.loads(before)) == 2
-    snapshot = run("-c", "jobs | records")
+    assert json.loads(before) == record("--native", "-c", "jobs") and len(json.loads(before)) == 2
+    snapshot = run("--native", "-c", "jobs | records")
     assert snapshot == before and b"secret" not in snapshot
     at_prompt(expected)
 
     # Neither an open writer nor queued bytes may block or feed a query.
-    request = ("--id", "failures", "-c", query)
+    request = ("--id", "failures", "--native", "-c", query)
     reader, writer = os.pipe()
     with os.fdopen(reader, "rb") as source:
         with os.fdopen(writer, "wb", buffering=0) as producer:
             producer.write(b"unrelated\n")
-            assert run("-c", query, stdin=source) == expected + b"\n"
+            assert run("--native", "-c", query, stdin=source) == expected + b"\n"
             before = record("jobs")
             first = record(*request, stdin=source)
         assert source.read() == b"unrelated\n"
@@ -128,9 +128,9 @@ with tempfile.TemporaryDirectory() as directory:
     new, *previous = record("jobs")
     assert new["id"] == first["id"] and previous == before
     assert record("inspect", first["id"]) == first
-    assert run("-c", first["out"]["ref"]) == expected + b"\n"
+    assert run("--native", "-c", first["out"]["ref"]) == expected + b"\n"
 
-    later = record("-c", "false", code=1)
+    later = record("--native", "-c", "false", code=1)
     checkpoint = record("home", "--cursor")
     retry = record(*request)
     assert retry == dict(first, duplicate=True)
@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     # A literal executable with the same argv as the first filter must
     # never opt into reading workspace state or alias the query.
-    single = record("--id", "single", "-c", "jobs | records count")
+    single = record("--id", "single", "--native", "-c", "jobs | records count")
     literal = ("run", "--", "/proc/self/exe" if sys.platform == "linux" else binary, "--private", "records", "count")
     run("--id", "single", *literal, reject=True)
     plain = record(*literal)
@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory() as directory:
     script.write_text("let code $1\n" + query.replace("code 1", "code $code") + " > ids\n")
     assert not run("script", script, "1")
     assert (root / "ids").read_bytes().splitlines() == [str(later["id"]).encode(), expected]
-    failure = record("-c", "jobs | records each | records get missing-secret | records count", code=1)
+    failure = record("--native", "-c", "jobs | records each | records get missing-secret | records count", code=1)
     assert "secret" not in json.dumps(failure)
     assert [s["value"] for s in failure["outcome"]["stages"]] == [0, 1, 0]
     assert json.loads(run("stderr", failure["id"], 2))["line"] == 1
@@ -164,7 +164,7 @@ with tempfile.TemporaryDirectory() as directory:
     script.write_text("true\n" * 16)
     run("script", script)
     window = record("jobs")
-    assert len(window) == 16 and json.loads(run("-c", "jobs | records")) == window
+    assert len(window) == 16 and json.loads(run("--native", "-c", "jobs | records")) == window
 
     # A consumer that never drains stdout cannot pin the worker or store.
     reader, writer = os.pipe()
@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory() as directory:
         while sink.write(b"x" * 4096):
             pass
         os.set_blocking(writer, True)
-        timed = subprocess.run([binary, "--timeout-ms", "150", "-c", "jobs | records"],
+        timed = subprocess.run([binary, "--timeout-ms", "150", "--native", "-c", "jobs | records"],
                                cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=sink,
                                stderr=subprocess.PIPE, timeout=5)
         assert timed.returncode == 124 and not timed.stderr, timed

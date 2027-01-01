@@ -306,6 +306,7 @@ A passing test covers its stated boundary. Incomplete capabilities stay visible.
 | Gate | Repeatable evidence | Still required |
 | --- | --- | --- |
 | Install, upgrade and remove | `tests/install.py`, [install guide](install.md) | Repeat with two published release versions |
+| Choose the interpreter once | `entry_tests.blood`, `tests/dispatch.py`, `tests/bash_session.py` | Repeat with the installed Bash on both platforms. Keep [account login and rollback](https://github.com/thehumanworks/blush/issues/171) separate. |
 | Discover without execution | `tests/discovery.py`, `tests/skills.py`, `suggestions_tests.blood`, `tests/terminal.py` | Expand real-world command coverage while retaining explicit opt-in for tool schemas |
 | Run normal developer work | `tests/shell.py`, `tests/terminal.py`, `tests/notices.py`, `tests/interact.py`, `tests/release.py` | Repeat the [build](../scripts/build.blush) and [integration](../scripts/integration.blush) scripts on release candidates |
 | Leave and resume | `lifecycle_tests.blood`, `tests/inputs.py`, `tests/changes.py`, `tests/tails.py`, `tests/stage_output.py`, `tests/pipe_race.py`, crash fixtures in `tests/shell.py` | Repeat the live upgrade drill across each supported data format |
@@ -337,6 +338,11 @@ architecture, system libraries, installer, skills, row queries, stage
 delivery, prompt and real compiler handoff again.
 
 ## Upgrade rehearsal
+
+For [command strings](../README.md#a-shell-you-can-script), use the syntax
+of the executable at the time of each call. Through rc.7, `-c` runs native
+Blush. On current builds, `--native -c` runs native Blush and `-c` runs Bash.
+Check callers again after rollback.
 
 On both platforms [the installer check](../tests/install.py) holds an
 installed shell open across replacement, then submits a new keyed

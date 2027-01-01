@@ -17,6 +17,25 @@ priv fn report(move problem: Problem) -> u8 needs { std.sys.Stdio } {
     problem_status(problem.error)
 }
 
+// Describe only fixed option names. The key, duration, source and all
+// following words may be private. Do not suggest losing a protection.
+priv fn bash_conflict(opts: Options) -> Problem {
+    let prefix = "blush"
+    if opts.json || opts.rows { prefix.push(" --json") }
+    if opts.rows { prefix.push(" --rows") }
+    if opts.ephemeral { prefix.push(" --private") }
+    if !opts.key.is_empty() { prefix.push(" --id KEY") }
+    if opts.timeout > 0 { prefix.push(" --timeout-ms MS") }
+    let hint = if opts.script_errors {
+        "Bash command strings do not accept Blush options. --script-errors requires --json and a native script. Check privacy, deadlines and request keys before running it."
+    } else if opts.ephemeral && (opts.rows || !opts.key.is_empty()) {
+        "Private commands cannot save rows or use a request key. Check the options before using --native -c LINE."
+    } else {
+        "Bash command strings do not accept Blush options. For a native line use $prefix --native -c LINE."
+    }
+    Problem { error: "bash_options", command: "-c", hint }
+}
+
 // Only a failed direct invocation needs its argv again. Native input has
 // already been diagnosed against its original tokens in parse_bound.
 priv fn cli_problem(move problem: Problem) -> Problem needs { std.sys.Env } {
@@ -24,12 +43,13 @@ priv fn cli_problem(move problem: Problem) -> Problem needs { std.sys.Env } {
     let mode = problem.error == "job_options_only" || problem.error == "private_job_only"
     if !mode && !argument_error(problem.error) { return move problem }
     let args = std.os.args()
-    let opts = options(mut args, true) catch { Problem { .. } => return move problem }
+    let entry = text_entry(args)
+    let opts = options(mut args, entry, true) catch { Problem { .. } => return move problem }
     if args.is_empty() { return move problem }
-    // A command inside a script or -c is not an argument of the outer
+    // A command inside a script or --native -c is not an argument of the outer
     // invocation. Do not turn runtime errors into outer usage errors.
     let name = args[0]
-    if (name == "-c" || name == "script" || name == "scripts") && args.len() > 1 { return move problem }
+    if (entry == .NativeLine || name == "script" || name == "scripts") && args.len() > 1 { return move problem }
     if (name == "run" || name == "start") && (args.len() < 3 || args[1] != "--") {
         return launch_syntax(problem.error, args, opts)
     }
@@ -246,7 +266,7 @@ priv fn placement_hint(name: str, line: CommandLine, stage: u64) -> str {
         "let" if args.len() > 1 && args[1] == "--id" => "Bind the task on its own line with let --id %NAME KEY.",
         "let" if args.len() > 1 && args[1] == "--any" => "Put let --any %NAME TIMEOUT_MS JOB... on its own line.",
         "let" => "Put let NAME VALUE on its own line in the prompt or script before using the variable.",
-        "exit" => "Use exit [STATUS] on its own at the prompt. Scripts and -c return the last status.",
+        "exit" => "Use exit [STATUS] on its own at the prompt. Scripts and --native -c return the last status.",
         "jobs" => "Run jobs in the foreground. To filter the list use jobs | records each.",
         "wait" => "Use wait JOB for the exit status. To filter saved output, try %41.out | cat or %41.err | tail.",
         "task" => "A task launch already queues work. Wait with task KEY wait. For a pipe, start with task KEY out or task KEY err.",
@@ -283,7 +303,8 @@ priv fn child_options(error: str, opts: Options, verb: str) -> Problem {
 // rejected operand, so never guess a byte position here.
 priv fn bridge_problem(error: str, line: CommandLine) -> Problem {
     let rest = bridge_argv(line)
-    let opts = options(mut rest) catch {
+    let entry = text_entry(rest)
+    let opts = options(mut rest, entry) catch {
         Problem { command, hint } => return Problem { error: error.clone(), command, hint },
     }
     if rest.is_empty() {
@@ -295,10 +316,14 @@ priv fn bridge_problem(error: str, line: CommandLine) -> Problem {
     if name == "task" && opts.ephemeral { return private_task_problem(error, rest) }
     if error == "usage" && (name == "run" || name == "start") { return launch_syntax(error, rest, opts) }
     if error == "native_prefix" && name == "--native" {
-        return Problem { error: error.clone(), command: "--native", hint: "Start a native prompt with blush --native alone in a terminal. Omit --json." }
+        return Problem { error: error.clone(), command: "--native", hint: "Use blush --native alone in a terminal or blush [OPTIONS] --native -c LINE [ARG...]." }
+    }
+    if error == "native_prefix" && entry == .Bash {
+        return Problem { error: error.clone(), command: name.clone(),
+            hint: "Pass Bash code as one argument after the selector. For example, b -c CODE [NAME ARG...]." }
     }
     if error == "native_prefix" && rest.len() == 1 &&
-       (name == "script" || name == "parse" || name == "-c" || name == "--id" || name == "--timeout-ms") {
+       (name == "script" || name == "parse" || name == "--id" || name == "--timeout-ms") {
         let issue = argument_problem("usage", rest)
         issue.error = error.clone()
         return move issue
@@ -371,7 +396,7 @@ priv fn syntax_problem(parsed: LineInspection, d: ParseDiagnostic) -> Problem {
         issue.hint = "A jobs pipeline runs in the foreground and accepts only unquoted records filters. Use jobs | records each or jobs --history | records at /jobs | records each."
         return move issue
     }
-    if !argument_error(error) && error != "private_job_only" && error != "standalone_builtin" && error != "native_prefix" &&
+    if error != "bash_options" && error != "unsupported_shell_option" && !argument_error(error) && error != "private_job_only" && error != "standalone_builtin" && error != "native_prefix" &&
         error != "invalid_redirection" && error != "invalid_timeout" { return move issue }
     let line = pipeline_at(parsed, parsed.following.len())
     let stage = rejected_stage(line, d.start)

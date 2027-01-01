@@ -11,6 +11,11 @@ Start `./blush` for the native prompt, `./blush bash` for a persistent Bash
 session, or `./blush join ada -- codex` to bring an installed agent into a
 named session. Blush runs the commands. Your agent chooses what to do next.
 
+**Breaking change on `main`** · `blush -c` now runs the Bash on `PATH`.
+For native command strings, change `-c` to [`--native -c`](#a-shell-you-can-script)
+when upgrading. Check `blush --help` for the syntax your build accepts.
+Native scripts still use `blush script`.
+
 ## Try a handoff
 
 These examples use [a local build](#build-from-a-checkout). If you installed
@@ -78,9 +83,10 @@ to disconnect a guest.
 - **Reviewed source** · [Build 0.1.0-rc.7](docs/install.md#build-the-reviewed-source)
   on Apple Silicon or x86-64 Linux, or [run the Linux pin](docs/install.md#pin-a-tested-revision).
   [Both platforms passed the release checks](docs/release.md#source-candidate-for-010-rc7).
-- **Development** · Use [the tested revision](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a)
-  for the newer diagnostics, scope checks and host receipts for guest tasks.
-  Build the optional launchers from the same revision.
+- **Development** · [Build `main`](#build-from-a-checkout) for the new
+  command syntax. Build the optional launchers from the same revision.
+  On [an earlier revision](https://github.com/thehumanworks/blush/commit/1ab40de0bf465803a774845478117fe0fc7ed55a)
+  with command diagnostics, scope checks and host receipts for guest tasks,
   [13 live playbooks with 17 agents](https://github.com/thehumanworks/blush/issues/20#issuecomment-8273133001)
   passed on Linux. The same report covers 100 waiting clients per platform.
 - **Public prerelease** · [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
@@ -144,13 +150,13 @@ The saved task still reports 130. Detached tasks continue after you leave.
 
 The status must be decimal digits from 0 through 255. A typo like `exit 256`
 keeps the prompt open with status 1. Use `exit` on its own line at the
-prompt. Native scripts and `-c` return the status of their work.
+prompt. Native scripts and `--native -c` return the status of their work.
 
 ### Move between Blush and Bash
 
 | Where you are | Start a check | Find the result |
 | --- | --- | --- |
-| Native prompt, `-c` or Blush script | `task test.1 -- make test` | `task test.1 err` |
+| Native prompt, `--native -c` or Blush script | `task test.1 -- make test` | `task test.1 err` |
 | Managed or joined Bash | `b task test.1 -- make test` | `b task test.1 err` |
 | A tool with no shell functions | `"$BLUSH" task test.1 -- make test` | `"$BLUSH" task test.1 err` |
 
@@ -261,15 +267,15 @@ requires a decision, and even a readable prefix from an unknown job
 cannot prove success. To wait for another message, add `mail` again after
 handling and acknowledging the first one.
 
-Blush uses the Bash on `PATH`. Its interactive startup file comes from
-the Blush executable. It leaves your personal Bash setup alone and keeps
-line history in memory. Explicit `blush bash` arguments use Bash's own
+Managed Bash uses an interactive startup file from the Blush executable.
+It leaves your personal Bash setup alone and keeps line history in memory.
+`blush -c` and explicit `blush bash` arguments use Bash's own
 [startup rules](https://www.gnu.org/software/bash/manual/html_node/Bash-Startup-Files.html).
-Run `./blush bash ./script.sh` or `./blush bash -c 'echo "$BASH_VERSION"'`.
+Run `./blush bash ./script.sh` or `./blush -c 'echo "$BASH_VERSION"'`.
 This targets the installed Bash version, including its version-specific
 features.
 
-**Native Blush syntax** is available with `./blush --native`, `./blush -c`
+**Native Blush syntax** is available with `./blush --native`, `./blush --native -c`
 and `./blush script`. This is the editor with live mail notices, saved
 streams like `%41.err` and automatic job receipts for external pipelines.
 Examples below that use bare Blush commands at a prompt refer to this
@@ -608,10 +614,10 @@ Back in your original shell, use the same home for each invocation.
 ```sh
 BLUSH_AS=dev ./blush home
 BLUSH_AS=dev ./blush --json wait 1 || test "$?" -eq 17
-BLUSH_AS=dev ./blush --id review -c '%1.err | @lin "Find the failure"'
+BLUSH_AS=dev ./blush --id review --native -c '%1.err | @lin "Find the failure"'
 
 BLUSH_AS=lin ./blush inbox
-BLUSH_AS=lin ./blush -c '%1.err | head'
+BLUSH_AS=lin ./blush --native -c '%1.err | head'
 BLUSH_AS=lin ./blush reply review evidence '{"job":1,"stage":1,"exit":17}'
 BLUSH_AS=dev ./blush read evidence
 ```
@@ -725,7 +731,7 @@ replace `%41.out` with the scan's `out.ref`. Pass the JSON string as a
 single argument so the quotes around `??` reach the filter.
 
 ```sh
-blush --json -c '%41.out | records where status $1 | records get path' '"??"'
+blush --json --native -c '%41.out | records where status $1 | records get path' '"??"'
 ```
 
 For a list, `./blush --json describe records` includes all eight entries
@@ -795,7 +801,7 @@ can still write files, use the network and maintain its own history.
 The automatic rule matches one foreground command by executable basename,
 including quoted paths and **all** arguments. Even `codex exec` alone runs
 unsaved. Pipes, redirects, `&&`, `||`, background work, tasks, scripts and
-`-c` keep their normal behavior. A command can therefore become recorded
+`--native -c` keep their normal behavior. A command can therefore become recorded
 as you edit it. Watch for `native·tty` or `native·rec` before pressing Enter.
 Blush never retries a failed command on a different kind of terminal.
 
@@ -837,24 +843,58 @@ codes, expand tabs or change line breaks. See the [viewer comparison](docs/bench
 
 ## A shell you can script
 
+The invocation chooses the language before Blush reads the command string.
+These two calls print `value` and `tool`, respectively.
+
+```sh
+./blush -c 'printf "%s\n" "$1"' tool value
+./blush --native -c 'printf "%s\n" "$1"' tool value
+```
+
+In Bash, `tool` is `$0`. Native Blush starts at `$1` and checks the line
+before execution. Pipeline status differs too. With Bash's default settings,
+`./blush -c 'false | true'` exits 0. `./blush --native -c 'false | true'`
+exits 1 and saves a receipt. Neither `BLUSH_SHELL` nor a failed command
+switches the interpreter. The same rules apply when invoking the CLI
+through `b`, `blush` or `"$BLUSH"`.
+
 | Invocation | Behavior |
 | --- | --- |
-| `./blush` | Native prompt with recorded foreground jobs, task keys and live notices. |
+| `./blush` | Native prompt by default in a terminal. Shows help with redirected input or output. |
 | `./blush join NAME -- PROGRAM ARG...` | Start an existing agent under a mailbox label. |
-| `./blush bash` | Interactive Bash with `b` for Blush operations. |
-| `./blush bash -c 'printf "%s\n" *.sh'` | Run Bash source. Arguments after the program supply Bash’s `$0`, `$1` and so on. |
+| `./blush bash` | Start managed Bash with `b` in a terminal. With piped input, Bash reads source from stdin. |
+| `./blush -c CODE [NAME ARG...]` | Run Bash with the caller’s streams and environment. Bash gets the absolute Blush path in `BLUSH`. |
+| `./blush -lc CODE` or `./blush -l -c CODE` | Run a login Bash command with the usual startup files. |
+| `./blush -ic CODE` or `./blush -i -c CODE` | Run a command in interactive Bash with its own startup files. |
+| `./blush bash FILE [ARG...]` | Run a Bash script. Use `./blush bash -s` to read Bash source from stdin. |
 | `./blush --native` | Native editor with live notices and receipt history. Ctrl-D on an empty line leaves the prompt. |
 | `./blush run -- PROGRAM ARG...` | Forward literal arguments directly to an executable. |
 | `./blush start -- PROGRAM ARG...` | Start a detached job with closed input and return its receipt. |
-| `./blush -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the native editor. Append `&` for background work. |
+| `./blush --native -c 'printf hello \| wc -c'` | Parse one line with the same grammar as the native editor. Append `&` for background work. |
 | `./blush --json parse LINE` | Inspect arguments, UTF-8 byte spans, diagnostics and completion position without opening state or executing anything. |
 | `./blush script FILE [ARG...]` | Parse the whole UTF-8 file first, then run one line at a time. Stop at the first foreground failure. |
 | `./blush script - [ARG...]` | Pipe in trusted source or redirect from a file. Close the writer to start execution. |
 | `./blush --private run -- PROGRAM` | Run in the foreground without creating or accessing Blush state. |
 | `./blush --json --id tests --timeout-ms 30000 start -- make test` | Submit a retryable request with a 30-second execution deadline. |
 
-Put options before the command. Native shell words support single quotes, double
-quotes and backslash escapes. Quote wildcard characters to pass them literally.
+Ordinary Bash calls need Bash on `PATH` and work without the job store.
+They create no automatic receipt. Save a check explicitly with
+`./blush task check.1 --wait -- bash -c 'make test'`. After the program
+name, flags like `-c` belong to the child. In either language a command
+string leaves stdin available for data, for example `printf hello | ./blush -c 'cat'`.
+
+Use `script FILE` or `bash FILE` to choose a script language. Blush rejects
+a bare script path and standalone `-s`, `-i` or `-l`. For an interactive
+login Bash use `./blush bash -il` in a terminal. Keep your current account
+shell pending [login and rollback testing](https://github.com/thehumanworks/blush/issues/171).
+
+Put Blush options before `--native -c`, for example
+`./blush --json --native -c 'printf hello'`. Combining `--json`, `--rows`,
+`--id`, `--timeout-ms` or `--private` with plain `-c` fails before launch.
+An option value stays a value, so `--id -c` sets the request key to `-c`.
+
+Native shell words support single quotes, double quotes and backslash
+escapes. Quote wildcard characters to pass them literally.
 In native syntax, quote a program name to resolve it on `PATH`, for example
 `'task' build` or `'time' make`. This matters when upgrading an older script
 that used an executable named `task`, `b`, `blush`, `cell`, `join`, `bash`,
@@ -961,7 +1001,7 @@ clang -std=c11 ./$source -o probe
 env BUILD_MODE=$mode ./probe
 ```
 
-Use `$1`, `$2` and so on in a script or with `-c`. Preview the same arguments
+Use `$1`, `$2` and so on in a script or with `--native -c`. Preview the same arguments
 with `./blush --json parse 'printf %s $1' 'a | b'`. One word stays one word,
 even when a value is empty, contains line breaks or looks like Blush syntax.
 Double quotes allow substitution. Single quotes and an escaped dollar keep
@@ -1205,7 +1245,7 @@ jobs | records each | records where code 1 | records get id
 From another shell, pass the code as data with `$1`.
 
 ```sh
-./blush -c 'jobs | records each | records where code $1 | records get id' 1
+./blush --native -c 'jobs | records each | records where code $1 | records get id' 1
 ```
 
 The first filter receives the same JSON array as `blush --json jobs`, even
@@ -1243,7 +1283,7 @@ around strings. Use ordinary byte pipes when spelling or whitespace matters.
 
 For nested data, `match POINTER JSON` keeps the entire matching row and
 `at POINTER` emits just the selected value. Suppose `reports.jsonl` contains
-one `blush --json -c` report per line. Find the stderr reference for each
+one `blush --json --native -c` report per line. Find the stderr reference for each
 job whose second stage exited with code 17. Check the stage kind first
 because a signal can have the same numeric value.
 
@@ -1275,7 +1315,7 @@ Pipe it into `records git-status` to get one JSON object per change.
 This runs the Git executable on your path. The filter itself reads only stdin.
 
 ```sh
-./blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'
+./blush --json --rows --native -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'
 ```
 
 | Field | Meaning |
@@ -1305,7 +1345,7 @@ END
 
 Use the exact `out.ref` from a receipt in another shell. If it is
 `%41.out`, use `./blush --json --rows inspect 41` for the array or
-`./blush -c '%41.out | records count'` to count the saved rows. The
+`./blush --native -c '%41.out | records count'` to count the saved rows. The
 capture holds JSON Lines, so skip `each`. For a saved **raw** Git scan
 use `%41.out | records git-status` first. Do not decode the same stream twice.
 
@@ -1329,7 +1369,7 @@ current `diff` attribute of each saved path. The set of names stays fixed
 even if the checkout changes.
 
 ```sh
-./blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'
+./blush --json --native -c '%42.out | records paths0 | git check-attr -z --stdin diff'
 ```
 
 `records paths0` accepts one JSON string or an object containing only
@@ -1354,12 +1394,12 @@ or disable a tool's option or pattern handling.
 ### Read a small result with its receipt
 
 On `main`, add `--rows` to `--json` for a durable `run`, a single foreground
-`-c` pipeline, `inspect`, `wait`, `task KEY`, `task KEY wait` or
+`--native -c` pipeline, `inspect`, `wait`, `task KEY`, `task KEY wait` or
 `task KEY --wait -- PROGRAM`. For example, get the IDs of recent jobs
 that exited with code 1.
 
 ```sh
-./blush --json --rows -c 'jobs | records each | records where code 1 | records get id'
+./blush --json --rows --native -c 'jobs | records each | records where code 1 | records get id'
 ```
 
 Check `out.rows_state`. On `complete`, `out.rows` is an array of every
@@ -1380,7 +1420,7 @@ In every other state, `out.rows` is null.
 | `invalid_utf8`, `invalid_json` | Read the original bytes via `out.ref`. |
 | `gap`, `expired`, `unknown` | Check stream retention and job status before drawing conclusions. |
 
-For large results, `blush -c '%41.out'` reads a complete stream. With
+For large results, `blush --native -c '%41.out'` reads a complete stream. With
 `--json output`, start at offset zero, carry unfinished lines across byte
 windows and resume at each window's `next`. Stop on a gap. Use raw bytes
 when exact whitespace, escaping or duplicate keys matter.
@@ -1478,7 +1518,7 @@ A Bash tool can pass the token as a literal argument and get just the
 requested JSON on stdout. Here `saved` came from the earlier checkpoint.
 
 ```sh
-"$BLUSH" --json -c 'home --expect $1 && inspect --id $2' "$saved" validate
+"$BLUSH" --json --native -c 'home --expect $1 && inspect --id $2' "$saved" validate
 ```
 
 The check compares the label, local home and effective team route on
@@ -1759,7 +1799,8 @@ filters = " | records at /jobs | records each | records where code 1 | records g
 while True:
     source = "jobs --history" if before is None else "jobs --history $1"
     bound = [] if before is None else [str(before)]
-    request = ["./blush", "--json", "--rows", "--id", f"{scan}-{before}", "-c", source + filters, *bound]
+    request = ["./blush", "--json", "--rows", "--id", f"{scan}-{before}",
+               "--native", "-c", source + filters, *bound]
     receipt = json.loads(subprocess.check_output(request))
     if receipt["out"]["rows"] is None:
         raise RuntimeError(receipt["out"]["rows_state"])
@@ -1784,7 +1825,7 @@ program’s stderr in one call. Try this from a checkout with a fresh
 `BLUSH_HOME`. The first command deliberately exits 17.
 
 ```sh
-./blush --json --id demo.compile -c "sh -c 'echo progress >&2; echo test' | sh -c 'cat >&2; exit 17'"
+./blush --json --id demo.compile --native -c "sh -c 'echo progress >&2; echo test' | sh -c 'cat >&2; exit 17'"
 ```
 
 Start another session with the same `BLUSH_HOME` and `BLUSH_AS`.
@@ -1838,16 +1879,16 @@ def blush(*args, status=0):
     assert result.returncode == status, result.stderr
     return json.loads(result.stdout)
 
-build = blush("-c", "printf src | sh -c 'cat >&2; exit 17' | cat", status=17)
+build = blush("--native", "-c", "printf src | sh -c 'cat >&2; exit 17' | cat", status=17)
 stage = build["failure_stage"]
 assert stage == 2
 diagnostic = blush("stderr", str(build["id"]), str(stage))
 assert diagnostic["total"] == 3 and not diagnostic["truncated"]
 
 if build["err"]["state"] == "eof":
-    excerpt = blush("-c", build["err"]["ref"] + " | tail -n 10")
+    excerpt = blush("--native", "-c", build["err"]["ref"] + " | tail -n 10")
     assert excerpt["source"] == build["err"]["ref"]
-    blush("-c", excerpt["out"]["ref"] + " | @lin 'Review this failure'")
+    blush("--native", "-c", excerpt["out"]["ref"] + " | @lin 'Review this failure'")
 ```
 
 The first report identifies `sh` as stage 2. The filter creates a second
@@ -1856,7 +1897,7 @@ back to the first job's stderr. Inspecting or sharing a saved reference
 doesn't rerun either command. Only insert Blush-generated references into
 shell source. Pass arbitrary data as arguments.
 
-- `out.ref` and `err.ref` are ready to use with `-c`. Their `state` describes
+- `out.ref` and `err.ref` are ready to use with `--native -c`. Their `state` describes
   retention when Blush made the report. `eof` means the saved stream is
   complete, even when empty. Check `outcome.stdout_bytes` and
   `outcome.stderr_bytes` for sizes. `stdout_redirected` records a requested
@@ -2080,7 +2121,7 @@ gets a numeric reference. A script stops on an unhandled failure.
   local binding limit. Tab offers current names and retained streams.
   To probe support without launching anything, check that
   `./blush --json parse 'true & %probe'` reports `line.job_binding.name`.
-- For separate `-c` calls, record the numeric ID or use a request key.
+- For separate `--native -c` calls, record the numeric ID or use a request key.
   Replaying the script can launch the programs again. Naming a job
   does not extend output retention or make a script safe to retry.
 
@@ -2294,7 +2335,7 @@ flag changes what they tested. Python’s `-O`, for example, skips
 `assert` statements. From the checkout, run this once with a fresh key.
 
 ```sh
-./blush --json --id demo.flags -c "python3 -O -c 'print(__debug__)' | cat"
+./blush --json --id demo.flags --native -c "python3 -O -c 'print(__debug__)' | cat"
 ```
 
 In another session, use the same `BLUSH_HOME` and `BLUSH_AS`. The first
@@ -2352,7 +2393,7 @@ A keyed foreground job reads a saved stream, a `jobs` snapshot or EOF.
 When the source would be stdin, Blush rejects nonempty or still-open piped
 input before submission. A terminal is left untouched. To
 process bytes once and retry safely, capture them in a job, then use its ID
-in a command such as `./blush --id count -c '%1.out | wc -c'`. An unkeyed
+in a command such as `./blush --id count --native -c '%1.out | wc -c'`. An unkeyed
 foreground pipeline inherits stdin unless it names an input source.
 
 The environment is inherited at launch and
@@ -2363,8 +2404,8 @@ reservation produces `Unknown` on reconciliation. An effect may have occurred,
 and a child may still be alive. Investigate before issuing a new request.
 Cancellation targets the process group and direct children. Descendants
 that leave the group can survive. Captured jobs and interactive programs have different lifetimes.
-The native script grammar is deliberately small. Use the Bash engine
-for Bash code and keep `-c` input in the dialect selected by the caller.
+The native script grammar is deliberately small. Use `blush -c` for Bash
+code and `blush --native -c` for a native line.
 
 The default home is `$XDG_STATE_HOME/blush` or `$HOME/.local/state/blush`.
 Use a trusted local directory private to your OS account. First use

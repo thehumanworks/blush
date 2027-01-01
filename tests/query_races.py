@@ -22,7 +22,7 @@ def call(*args, code=0):
 
 def query(key):
     source = "jobs --history" if key.startswith("history-") else "jobs"
-    return ["--json", "--rows", "--id", key, "-c", source + " | records"]
+    return ["--json", "--rows", "--id", key, "--native", "-c", source + " | records"]
 
 
 def start(key):
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
     home = Path(directory) / "state"
     env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS="builder")
     options = dict(cwd=directory, env=env, stdin=subprocess.DEVNULL)
-    call("--json", "-c", "true")
+    call("--json", "--native", "-c", "true")
     seed = call("--json", "jobs")
 
     with ExitStack() as slots:
@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory() as directory, ExitStack() as children:
         assert reader.returncode == 0 and not err, (reader.args, out, err)
         report = json.loads(out)
         assert not report["duplicate"]
-        snapshot = call("-c", report["out"]["ref"])
+        snapshot = call("--native", "-c", report["out"]["ref"])
         assert report["out"]["rows"] == [snapshot]
         prior = expected.pop(report["id"])
         if "--history" in reader.args[-1]:

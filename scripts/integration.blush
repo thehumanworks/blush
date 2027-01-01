@@ -5,6 +5,7 @@ python3 tests/shell.py $shell
 python3 tests/native_process.py $shell
 python3 tests/terminal.py $shell
 python3 tests/bash_session.py $shell
+python3 tests/dispatch.py $shell
 python3 tests/cells.py $shell
 python3 tests/cell_fit.py $shell
 python3 tests/cell_check.py $shell

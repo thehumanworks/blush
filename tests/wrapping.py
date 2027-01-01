@@ -1,6 +1,7 @@
 """Check physical rows and cursor positions in a private, narrow terminal."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,21 @@ def submit(command, stream, output, visible=None):
     assert request("output", str(job["id"]), stream) == output.encode()
 
 
+def pane_command(shell):
+    # A single command string makes tmux invoke its default shell with -c.
+    tmux("set-option", "default-shell", shell)
+    code = '[[ -t 0 && -t 1 ]] && printf "%s\\n" "${BASH_VERSION:+bash-tty}"; read -r reply'
+    pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", code).strip()
+    deadline = time.monotonic() + 5
+    while True:
+        screen = tmux("capture-pane", "-t", pane, "-p").rstrip("\n")
+        if "bash-tty" in screen:
+            tmux("kill-pane", "-t", pane)
+            return screen
+        assert time.monotonic() < deadline, (shell, screen)
+        time.sleep(.02)
+
+
 # Keep the socket under Darwin's path limit even with a long TMPDIR.
 # The directory name must still be too wide to show in the prompt.
 with tempfile.TemporaryDirectory(prefix="blush wrapping ", dir="/tmp") as root:
@@ -93,12 +109,13 @@ with tempfile.TemporaryDirectory(prefix="blush wrapping ", dir="/tmp") as root:
     home = Path(root) / "user"
     home.mkdir()
     env = dict(os.environ, HOME=str(home), BLUSH_HOME=str(home / "state"), BLUSH_AS="reader")
-    for name in ("TMUX", "TMUX_PANE", "NO_COLOR"):
+    for name in ("TMUX", "TMUX_PANE", "NO_COLOR", "BASH_ENV"):
         env.pop(name, None)
     transcript = []
     tmux("new-session", "-d", "-x", "16", "-y", "24", "env", binary, "--native")
     try:
         expect()
+        assert pane_command(shutil.which("bash")) == pane_command(binary) == "bash-tty"
         start, tail = "echo abcdefghi", "jklmnopqrstuvwxyz01234"
         tmux("send-keys", "-l", start)
         expect(start)

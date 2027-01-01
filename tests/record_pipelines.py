@@ -47,8 +47,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert json.loads(run("--json", "complete", "cat f | records w"))["items"][0]["value"] == "where"
     assert not json.loads(run("--json", "complete", "jobs | records git-"))["items"]
     assert json.loads(run("--json", "complete", "records git-status "))["expected"] == "end of command"
-    assert run("--private", "-c", "'records' count") == b"external"
-    assert run("--private", "-c", "records count", data=b"42\n") == b"1\n"
+    assert run("--private", "--native", "-c", "'records' count") == b"external"
+    assert run("--private", "--native", "-c", "records count", data=b"42\n") == b"1\n"
     assert not home.exists()
 
     # A compiler emits a Unicode filename and literal shell text via the build reporter.
@@ -63,81 +63,81 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "valid.c").write_text("int ok;\n")
     build = "python3 build.py valid.c '" + name + "'"
     filters = "records where code 1 | records get path"
-    assert json.loads(run("-c", build + " | " + filters)) == name
-    report = json.loads(run("--json", "-c", build))
+    assert json.loads(run("--native", "-c", build + " | " + filters)) == name
+    report = json.loads(run("--json", "--native", "-c", build))
     saved = f"%{report['id']}.out | {filters}"
-    assert json.loads(run("-c", saved)) == name
-    assert run("-c", saved + " | records count") == b"1\n"
-    keyed = ["--json", "--id", "select", "-c", saved]
+    assert json.loads(run("--native", "-c", saved)) == name
+    assert run("--native", "-c", saved + " | records count") == b"1\n"
+    keyed = ["--json", "--id", "select", "--native", "-c", saved]
     first = json.loads(run(*keyed))
     again = json.loads(run(*keyed))
     assert first["program"] == "records" and again["duplicate"] and first["id"] == again["id"]
     run(*keyed[:-1], saved.replace("code 1", "code 0"), code=1)
     assert not (root / "injected").exists()
 
-    bad = json.loads(run("--json", "-c", "echo malformed | records | records count", code=1))
+    bad = json.loads(run("--json", "--native", "-c", "echo malformed | records | records count", code=1))
     assert [s["value"] for s in bad["outcome"]["stages"]] == [0, 1, 0]
-    assert json.loads(run("-c", f"%{bad['id']}.err")) == {"error": "invalid_json", "line": 1}
+    assert json.loads(run("--native", "-c", f"%{bad['id']}.err")) == {"error": "invalid_json", "line": 1}
     jobs = run("--json", "jobs")
-    ids = run("--private", "-c", "records each | records where code 1 | records get id", data=jobs)
+    ids = run("--private", "--native", "-c", "records each | records where code 1 | records get id", data=jobs)
     assert ids.splitlines() == [str(bad["id"]).encode()], ids
 
     # A saved producer's failure is outside the new pipeline. Never turn
     # its valid-looking prefix (or redirected stdout) into a clean report.
     raw = b"?? staged\0"
-    failed = json.loads(run("--json", "-c", "sh -c 'cat; exit 17'", data=raw, code=17))
-    redirected = json.loads(run("--json", "-c", "cat > redirected", data=raw))
-    assert run("-c", failed["out"]["ref"] + " | cat") == raw
+    failed = json.loads(run("--json", "--native", "-c", "sh -c 'cat; exit 17'", data=raw, code=17))
+    redirected = json.loads(run("--json", "--native", "-c", "cat > redirected", data=raw))
+    assert run("--native", "-c", failed["out"]["ref"] + " | cat") == raw
     for job, message in [(failed, "failed_source"), (redirected, "redirected_source")]:
         for prefix in ["", "cat | "]:
             query = job["out"]["ref"] + " | " + prefix + "records git-status | records count"
-            run("--json", "--rows", "--id", "unused", "-c", query, error=message)
+            run("--json", "--rows", "--id", "unused", "--native", "-c", query, error=message)
             query = job["out"]["ref"] + " | " + prefix + "records paths0 | touch leaked"
-            run("--json", "--id", "unused", "-c", query, error=message)
+            run("--json", "--id", "unused", "--native", "-c", query, error=message)
     assert not (root / "leaked").exists()
     run("--json", "inspect", "--id", "unused", error="request_not_found")
-    partial = json.loads(run("--json", "--rows", "-c", "cat | records git-status",
+    partial = json.loads(run("--json", "--rows", "--native", "-c", "cat | records git-status",
                              data=raw + b"R  incomplete\0", code=1))
     assert partial["failure_stage"] == 2 and partial["out"]["rows_state"] == "failed"
     assert partial["out"]["rows"] is None
     ref = partial["out"]["ref"]
-    run("--json", "--rows", "-c", ref + " | records count", error="failed_source")
-    assert json.loads(run("-c", ref + " | cat"))["path"] == "staged"
-    assert run("-c", ref + " | 'records' count") == b"external"
-    assert run("-c", partial["err"]["ref"] + " | records get line") == b"2\n"
-    accepted = json.loads(run("--json", "-c", "cat", data=raw))
+    run("--json", "--rows", "--native", "-c", ref + " | records count", error="failed_source")
+    assert json.loads(run("--native", "-c", ref + " | cat"))["path"] == "staged"
+    assert run("--native", "-c", ref + " | 'records' count") == b"external"
+    assert run("--native", "-c", partial["err"]["ref"] + " | records get line") == b"2\n"
+    accepted = json.loads(run("--json", "--native", "-c", "cat", data=raw))
     capture = home / f"run-{accepted['id']}/out"
     query = accepted["out"]["ref"] + " | records git-status"
-    key = ["--json", "--rows", "--id", "saved-status", "-c", query]
+    key = ["--json", "--rows", "--id", "saved-status", "--native", "-c", query]
     result = json.loads(run(*key))
     capture.write_bytes(raw[:-2])
-    run("--json", "-c", query, error="incomplete_stream")
+    run("--json", "--native", "-c", query, error="incomplete_stream")
     assert json.loads(run(*key)) == dict(result, duplicate=True)
 
     # Only the producer knows whether EOF followed a successful exit.
-    failed = json.loads(run("--json", "-c", "sh -c 'cat; exit 17' | records paths0",
+    failed = json.loads(run("--json", "--native", "-c", "sh -c 'cat; exit 17' | records paths0",
                             data=b'"kept"\n', code=17))
     assert failed["failure_stage"] == 1
-    assert run("-c", failed["out"]["ref"] + " | cat") == b"kept\0"
-    run("--json", "-c", failed["out"]["ref"] + " | records count", error="failed_source")
-    paths = json.loads(run("--json", "--rows", "-c", "cat | records paths0", data=b'"ok"\n'))
+    assert run("--native", "-c", failed["out"]["ref"] + " | cat") == b"kept\0"
+    run("--json", "--native", "-c", failed["out"]["ref"] + " | records count", error="failed_source")
+    paths = json.loads(run("--json", "--rows", "--native", "-c", "cat | records paths0", data=b'"ok"\n'))
     assert paths["out"]["rows_state"] == "invalid_json" and paths["out"]["rows"] is None
-    assert run("-c", paths["out"]["ref"] + " | cat") == b"ok\0"
+    assert run("--native", "-c", paths["out"]["ref"] + " | cat") == b"ok\0"
 
     # A foreground filter sees a supervisor pipe even if the shell echoes
     # its output to a terminal. Check direct and supervised output.
     master, slave = os.openpty()
     try:
         control = br'"\u001b[2J"'
-        for args, data in [(["records", "paths0"], control), (["-c", "cat | records paths0"], control),
-                           (["-c", "touch ran && 'cat' | records paths0"], control),
+        for args, data in [(["records", "paths0"], control), (["--native", "-c", "cat | records paths0"], control),
+                           (["--native", "-c", "touch ran && 'cat' | records paths0"], control),
                            (["script", "-"], b"touch ran\ncat | records paths0\n")]:
             p = subprocess.run([binary, *args], cwd=root, env=env, input=data,
                                stdout=slave, stderr=subprocess.PIPE, timeout=5)
             assert p.returncode == 1 and b"binary_terminal" in p.stderr, p
             assert not (root / "ran").exists()
             assert not select.select([master], [], [], 0)[0]
-        subprocess.run([binary, "-c", "cat | records paths0 > names"], cwd=root, env=env,
+        subprocess.run([binary, "--native", "-c", "cat | records paths0 > names"], cwd=root, env=env,
                        input=control, stdout=slave, stderr=subprocess.PIPE, timeout=5, check=True)
         assert (root / "names").read_bytes() == b"\x1b[2J\0"
     finally:

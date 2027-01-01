@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as d:
     for round_no in range(12):
         for case, args in cases:
             begin = time.monotonic_ns()
-            data = subprocess.check_output([binary, "--private", "-c", *args], cwd=repo, env=env, timeout=10)
+            data = subprocess.check_output([binary, "--private", "--native", "-c", *args], cwd=repo, env=env, timeout=10)
             elapsed = (time.monotonic_ns() - begin) / 1e6
             if case == "raw":
                 assert data == raw

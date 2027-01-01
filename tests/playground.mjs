@@ -50,6 +50,8 @@ for (const line of [
   "", failed, "%1.err | @review", "echo 'hello 🌎' | cat", "task verify -- make test",
   "echo \"oops", "wait %", "echo $1", "cd ''", "echo a |", "echo x > ./out",
   "make check && printf ok || echo oops", "echo bad; exit", "b --json tasks",
+  "b -c 'printf %s $1' tool value", "blush --native -c 'printf %s $1' tool value",
+  "b --id -c run -- bash -c 'echo ok'",
   "task test --wait cell vm work --offline -- make test", "task k cell box lab -- echo --wait",
   "home --scope", "home --expect s1.0123456789abcdef0123456789abcdef && ack ticket",
   "exit '0255'", "exit 256", "exit 0 && true",
@@ -99,6 +101,7 @@ for (const line of [
   "records get | records where code", "records match /state", "wait %41 | tail",
   "inspect --id    # private", "printf 雪 | records where status private",
   "send peer msg invalid || records where code 1", "true || b --id inspect run echo",
+  "b --json -c 'echo private'", "blush --id private -lc 'echo private'",
   '"$BLUSH" --json task private', "task private -- $program",
   "task k cell vm work --offline", "task k cell nope secret", "task k cell box lab -- $program",
   "home --expect private && ack ticket", "let bad-name private", "exit 256", "task", "jobs | records paths0", "printf 雪 | | tail", "true && # private",
@@ -106,7 +109,7 @@ for (const line of [
 ]) {
   const parsed = JSON.parse(call(line));
   const issue = JSON.parse(explain(line));
-  const result = run(["--json", "-c", line]);
+  const result = run(["--json", "--native", "-c", line]);
   assert.equal(result.status, 1);
   assert.deepEqual(issue, JSON.parse(result.stderr), line);
   assert.equal(parsed.diagnostic.error, issue.error, line);

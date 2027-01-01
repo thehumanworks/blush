@@ -16,6 +16,15 @@ For [bundled web commands](#bundled-blood-browser), use a current checkout
 of `main` with the build commands below. The pinned rc.7 checkout predates
 browser bundling.
 
+**Command strings changed on `main`.** The reviewed rc.7 checks below use
+`-c` for native Blush. On current builds, use [`--native -c`](../README.md#a-shell-you-can-script)
+for those checks. Plain `-c` now runs Bash on `PATH` without automatic
+receipts. Development builds on both sides of this change can report
+`0.1.0-rc.8-dev`. Check `blush --help` for the accepted syntax before
+running commands after an upgrade or rollback. Keep your current account
+shell while [login and rollback testing](https://github.com/thehumanworks/blush/issues/171)
+is pending.
+
 ### Build the reviewed source
 
 For the 0.1.0-rc.7 source candidate, start in a parent directory with no
@@ -202,7 +211,7 @@ profile="$HOME/.local/state/nix/profiles/blush"
 mkdir -p "$(dirname "$profile")"
 nix profile add --profile "$profile" github:thehumanworks/blush#blush
 "$profile/bin/blush" --version
-"$profile/bin/blush" --private -c 'printf hello'
+"$profile/bin/blush" --private --native -c 'printf hello'
 ```
 
 Keep using the full path or run `export PATH="$profile/bin:$PATH"` in the

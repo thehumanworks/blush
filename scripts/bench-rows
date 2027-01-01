@@ -28,14 +28,14 @@ def scan(key, inline, retry):
     flags = ["--rows"] if inline else []
     start = time.perf_counter_ns()
     while before is not None:
-        data = call("--json", *flags, "--id", f"{key}-{before}", "-c", query, str(before))
+        data = call("--json", *flags, "--id", f"{key}-{before}", "--native", "-c", query, str(before))
         size += len(data)
         report = json.loads(data)
         assert report["duplicate"] == retry and report["history"]["before"] == before
         if inline:
             pages.append(report["out"]["rows"])
         else:
-            raw = call("-c", report["out"]["ref"])
+            raw = call("--native", "-c", report["out"]["ref"])
             size += len(raw)
             pages.append([json.loads(line) for line in raw.splitlines()])
         before = report["history"]["next"]
@@ -46,10 +46,10 @@ def scan(key, inline, retry):
 
 with tempfile.TemporaryDirectory() as root:
     env = dict(os.environ, HOME=root, BLUSH_HOME=f"{root}/state", BLUSH_AS="reader")
-    first = json.loads(call("--json", "-c", "false", code=1))["id"]
+    first = json.loads(call("--json", "--native", "-c", "false", code=1))["id"]
     Path(root, "fill.blush").write_text("true\n" * 33)
     call("script", "fill.blush")
-    last = json.loads(call("--json", "-c", "false", code=1))["id"]
+    last = json.loads(call("--json", "--native", "-c", "false", code=1))["id"]
     samples = {(inline, retry): [] for inline in [False, True] for retry in [False, True]}
     for i in range(12):
         for inline in [i % 2 == 1, i % 2 == 0]:

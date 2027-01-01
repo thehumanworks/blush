@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as directory:
     # A missing argument belongs before a trailing comment, even after
     # expansion or a multi-byte word in the prior stage.
     prefix = "printf 雪 | records get"
-    assert not run("-c", prefix + "   # secret", error="usage", guidance=("missing", "field"),
+    assert not run("--native", "-c", prefix + "   # secret", error="usage", guidance=("missing", "field"),
                    byte=len(prefix.encode()))
 
     key = "雪 | touch injected &"
@@ -114,19 +114,19 @@ with tempfile.TemporaryDirectory() as directory:
     assert json.loads(out) == value and not (root / "injected").exists() and not home.exists()
 
     # A reviewer can locate the middle stage's failure from the saved reports alone.
-    good = run("--json", "-c", "true | cat")
-    failed = run("--json", "-c", "printf %s $1 | sh -c 'cat >&2; exit 17' | cat", value, code=17)
+    good = run("--json", "--native", "-c", "true | cat")
+    failed = run("--json", "--native", "-c", "printf %s $1 | sh -c 'cat >&2; exit 17' | cat", value, code=17)
     reports = good + failed
     pointer = "/outcome/stages/1/value"
     selected = run("records", "match", pointer, "17", data=reports)
     assert json.loads(selected) == json.loads(failed)
     saved = json.loads(run("--json", "run", "--", "printf", "%s", reports.decode()))
-    sent = json.loads(run("--json", "-c", saved["out"]["ref"] + " | @lin"))
+    sent = json.loads(run("--json", "--native", "-c", saved["out"]["ref"] + " | @lin"))
     mail = run("--json", "read", sent["id"], who="lin")
     job = json.loads(run("records", "at", "/message/body/job", data=mail, who="lin"))
     pipeline = f"%{job}.out | records match {pointer} 17 | records at /err/ref"
-    ref = json.loads(run("-c", pipeline, who="lin"))
+    ref = json.loads(run("--native", "-c", pipeline, who="lin"))
     assert ref == json.loads(failed)["err"]["ref"]
-    assert run("-c", ref, who="lin") == value.encode() and not (root / "injected").exists()
+    assert run("--native", "-c", ref, who="lin") == value.encode() and not (root / "injected").exists()
 
 print("Nested records, pointer diagnostics, script bindings and saved report handoff passed.")

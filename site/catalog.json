@@ -221,7 +221,7 @@
     "schema_version": 1,
     "name": "bash",
     "kind": "builtin",
-    "summary": "Enter the Bash on PATH in the same directory, home and identity. Type exit to return to native Blush. Bash state stays in that child. Type b for home or b help for Blush commands. For one line, use bash -c 'COMMAND'.",
+    "summary": "Enter the Bash on PATH in the same directory, home and identity. Type exit to return to native Blush. Bash state stays in that child. Type b for home or b help for Blush commands. For one line, use blush -c CODE.",
     "options": [],
     "arguments": [
       {
@@ -233,28 +233,49 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "Terminal, stdin, script or arguments for Bash. Use blush bash -c 'COMMAND' for Bash syntax.",
+    "input": "Terminal for managed Bash. Use blush bash FILE for a script or blush bash -s to read stdin.",
     "output": "Bash stdout, stderr and status. In a joined session use b for durable commands. Standalone scripts can invoke the absolute BLUSH executable.",
     "effects": [
       "execute Bash input without a Blush job"
     ],
-    "example": "bash -c 'printf hello'"
+    "example": "bash"
   },
   {
     "schema_version": 1,
     "name": "--native",
     "kind": "cli",
-    "summary": "Open the Blush editor with live notifications, Tab completion, local %names and saved pipes. At the native prompt, b --native opens another prompt. Use exit to leave.",
-    "options": [],
+    "summary": "Open the native prompt or preflight and run one Blush line. At the native prompt type the line directly or use b --native -c LINE. Pipe a saved reference like %41.err to a filter or @peer.",
+    "options": [
+      "-c"
+    ],
     "arguments": [],
-    "arguments_with_option": [],
-    "input": "Terminal. This editor shares the Blush script grammar and -c syntax.",
-    "output": "Interactive job output, receipts and notices.",
+    "arguments_with_option": [
+      {
+        "name": "line",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "input": "Terminal for the editor. With --native -c the first argument after LINE is $1. Put Blush options before --native.",
+    "output": "Ordinary pipelines save receipts unless private. With --json, one durable foreground pipeline returns a job report with out.ref and err.ref. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "effects": [
-      "execute input",
+      "execute native input",
       "save jobs unless private"
     ],
-    "example": "blush --native"
+    "example": "blush --native -c 'printf \"%s\" \"$1\"' tool value",
+    "forms": [
+      "--native",
+      "[OPTIONS] --native -c LINE [ARG...]"
+    ]
   },
   {
     "schema_version": 1,
@@ -494,12 +515,19 @@
     "schema_version": 1,
     "name": "-c",
     "kind": "cli",
-    "summary": "Run a native Blush line. At the native prompt use b -c or type the line directly. Pipe a saved ref to a filter, then pipe that job's out.ref directly to @peer to share the result. For Bash use blush bash -c.",
+    "summary": "Run CODE once in Bash on PATH. At the native prompt use b -c CODE. For Blush syntax or options use --native -c LINE.",
     "options": [],
     "arguments": [
       {
-        "name": "line",
+        "name": "code",
         "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "name",
+        "required": false,
         "choices": [],
         "hints": [],
         "variadic": false
@@ -513,12 +541,101 @@
       }
     ],
     "arguments_with_option": [],
-    "input": "depends on command",
-    "output": "command result. Row reports require one durable foreground pipeline. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "input": "NAME becomes $0 and the next argument becomes $1. Bash inherits stdin and receives the absolute BLUSH path.",
+    "output": "Bash stdout, stderr and exit status. No automatic receipt. For a saved check use blush task KEY --wait -- bash -c CODE.",
     "effects": [
-      "execute line"
+      "execute Bash input without a Blush job"
     ],
-    "example": "blush -c 'printf hello | wc -c'"
+    "example": "blush -c 'printf \"%s\" \"$1\"' tool value",
+    "forms": [
+      "-c CODE [NAME [ARG...]]",
+      "-lc CODE [NAME [ARG...]]",
+      "-l -c CODE [NAME [ARG...]]",
+      "-ic CODE [NAME [ARG...]]",
+      "-i -c CODE [NAME [ARG...]]"
+    ]
+  },
+  {
+    "schema_version": 1,
+    "name": "-lc",
+    "kind": "cli",
+    "summary": "Run CODE in login Bash with its usual startup files. At the native prompt use b -lc CODE or b -l -c CODE.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "code",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "name",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "NAME becomes $0 and the next argument becomes $1. Bash inherits stdin and receives the absolute BLUSH path.",
+    "output": "Bash stdout, stderr and exit status. No automatic receipt. For a saved check use blush task KEY --wait -- bash -c CODE.",
+    "effects": [
+      "run login startup files and Bash input without a Blush job"
+    ],
+    "example": "blush -lc 'printf hello'",
+    "forms": [
+      "-lc CODE [NAME [ARG...]]",
+      "-l -c CODE [NAME [ARG...]]"
+    ]
+  },
+  {
+    "schema_version": 1,
+    "name": "-ic",
+    "kind": "cli",
+    "summary": "Run CODE in interactive Bash with its usual startup files. At the native prompt use b -ic CODE or b -i -c CODE.",
+    "options": [],
+    "arguments": [
+      {
+        "name": "code",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "name",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      },
+      {
+        "name": "arg",
+        "required": false,
+        "choices": [],
+        "hints": [],
+        "variadic": true
+      }
+    ],
+    "arguments_with_option": [],
+    "input": "NAME becomes $0 and the next argument becomes $1. Bash inherits stdin and receives the absolute BLUSH path.",
+    "output": "Bash stdout, stderr and exit status. No automatic receipt. For a saved check use blush task KEY --wait -- bash -c CODE.",
+    "effects": [
+      "run interactive startup files and Bash input without a Blush job"
+    ],
+    "example": "blush -ic 'printf hello'",
+    "forms": [
+      "-ic CODE [NAME [ARG...]]",
+      "-i -c CODE [NAME [ARG...]]"
+    ]
   },
   {
     "schema_version": 1,
@@ -844,7 +961,7 @@
           "record_too_large"
         ],
         "example": "records where status '\"??\"'",
-        "shell_example": "blush --json -c '%41.out | records where status $1 | records get path' '\"??\"'",
+        "shell_example": "blush --json --native -c '%41.out | records where status $1 | records get path' '\"??\"'",
         "shell_note": "Replace %41.out with the saved Git change rows' out.ref. Pass the JSON string as $1."
       },
       {
@@ -937,7 +1054,7 @@
           "redirected_source"
         ],
         "example": "records git-status",
-        "shell_example": "blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'",
+        "shell_example": "blush --json --rows --native -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'",
         "shell_note": "Run in a Git checkout. Check the entire job succeeded before using its out.ref."
       },
       {
@@ -959,7 +1076,7 @@
           "redirected_source"
         ],
         "example": "records paths0 | wc -c",
-        "shell_example": "blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'",
+        "shell_example": "blush --json --native -c '%42.out | records paths0 | git check-attr -z --stdin diff'",
         "shell_note": "Replace %42.out with the successful selection's out.ref. Run at the repository root."
       }
     ]
@@ -968,7 +1085,7 @@
     "schema_version": 1,
     "name": "interact",
     "kind": "builtin",
-    "summary": "Give a program your terminal. No job, output capture or prompt history. Ctrl-Z stops it and fg resumes it. The native prompt does this automatically for a single foreground command named codex, claude, opencode, gemini, aider, vi, vim, nvim, hx, nano, emacs, less, more, man, top, htop, btop, tmux. Paths and arguments count, even codex exec. Add basenames to BLUSH_INTERACTIVE separated by colons. Use b run -- PROGRAM to record. Pipes, redirects, chains, background work, -c and scripts keep normal job behavior.",
+    "summary": "Give a program your terminal. No job, output capture or prompt history. Ctrl-Z stops it and fg resumes it. The native prompt does this automatically for a single foreground command named codex, claude, opencode, gemini, aider, vi, vim, nvim, hx, nano, emacs, less, more, man, top, htop, btop, tmux. Paths and arguments count, even codex exec. Add basenames to BLUSH_INTERACTIVE separated by colons. Use b run -- PROGRAM to record. Pipes, redirects, chains, background work, --native -c and scripts keep normal job behavior.",
     "options": [
       "--"
     ],
@@ -1186,7 +1303,7 @@
       }
     ],
     "input": "none",
-    "output": "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
+    "output": "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use --native -c for a filtered history report with history.next and history.more. With --json --rows, only a successful job with complete JSON Lines up to 16 KiB can populate out.rows. A failed pipeline returns out.rows_state=failed and out.rows=null even for valid JSON. Inspect retained bytes via out.ref.",
     "effects": [
       "reconcile jobs",
       "submit a foreground job when piped"

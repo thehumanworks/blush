@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as directory:
     binary_input = b"\x00\xff\n"
     for data in (b"first", b"changed", binary_input, bytes((8 << 20) + 1)):
         reject(*command, input=data)
-    reject("--id", "pipeline", "-c", "touch effects | cat", input=b"data")
+    reject("--id", "pipeline", "--native", "-c", "touch effects | cat", input=b"data")
     for path in (["/dev/zero", "/proc/version"] if sys.platform == "linux" else ["/dev/zero"]):
         with open(path, "rb") as stream:
             reject(*command, stdin=stream)
@@ -81,12 +81,12 @@ with tempfile.TemporaryDirectory() as directory:
     # Unkeyed jobs still stream. Explicit saved input is part of the request
     # and takes precedence over whatever stdin the caller happens to have.
     source = run("run", "--", "cat", input=binary_input)["id"]
-    saved = ("--id", "saved", "-c", f"%{source}.out | cat")
+    saved = ("--id", "saved", "--native", "-c", f"%{source}.out | cat")
     derived = run(*saved, input=b"ignored")
     assert (home / f"run-{derived['id']}" / "out").read_bytes() == binary_input
     retry = run(*saved, input=b"also ignored")
     assert retry["duplicate"] and retry["id"] == derived["id"]
-    changed = run("--id", "saved", "-c", f"%{source}.err | cat", code=1)
+    changed = run("--id", "saved", "--native", "-c", f"%{source}.err | cat", code=1)
     assert changed["error"] == "request_conflict"
     background = run("--id", "detached", "start", "--", "cat", input=b"ignored")
     assert run("wait", background["id"])["outcome"]["stdout_bytes"] == 0

@@ -53,7 +53,7 @@ def miss(ref, state):
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     home = root / "state"
-    assert call("search", "lost") == call("-c", "search lost") == dict(
+    assert call("search", "lost") == call("--native", "-c", "search lost") == dict(
         matches=[], coverage=[], partial=False, scanned=0, next=None)
     assert call("search", "lost", "task:never:err", reject=True) == "request_not_found"
     assert not home.exists()
@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as directory:
     failure = call("task", "compile", "wait", code=17)
     log.unlink()
     original = failure["err"]["ref"]
-    filtered = call("-c", f"{original} | cat")["out"]["ref"]
+    filtered = call("--native", "-c", f"{original} | cat")["out"]["ref"]
     call("run", "--", "printf", "%s", "--E7x 雪", needle.lower())
     other = call("--id", "compile", "run", "--", "printf", "%s", needle, who="builder2")
 
@@ -73,7 +73,7 @@ with tempfile.TemporaryDirectory() as directory:
     # expression match nor another owner's output should be returned.
     before = call("home", "--cursor")
     page = call("search", "--", needle)
-    assert page == call("-c", "search -- $1", needle)
+    assert page == call("--native", "-c", "search -- $1", needle)
     assert not page["partial"] and page["next"] is None, page
     assert not {other[s]["ref"] for s in ("out", "err")} & {c["ref"] for c in page["coverage"]}
     copy, hit = page["matches"]
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as directory:
     # The recipient can pass the exact reference and offsets back without
     # splitting the string or translating it into legacy job arguments.
     assert call("output", original, hit["offset"], hit["end"] - hit["offset"], who="builder2") == window
-    assert call("-c", "output --wait 0 $1 $2 $3", original, hit["offset"], len(needle.encode())) == window
+    assert call("--native", "-c", "output --wait 0 $1 $2 $3", original, hit["offset"], len(needle.encode())) == window
     script = b"let --id %check compile\noutput %check.err tail 4\nsearch -- $1 %check.err\n"
     lines = call("--json", "script", "-", needle, data=script, raw=True).splitlines()
     bound, named, named_match = map(json.loads, lines)
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert all(line.isprintable() for line in human.decode().split("\n")) and b"private-suffix" not in human
     assert call("output", original, 0, len(prefix), raw=True) == prefix
     assert call("search", "--", needle, "task:compile:err")["matches"] == [hit]
-    assert call("-c", f"search -- $1 {original}", needle, who="builder2")["matches"] == [hit]
+    assert call("--native", "-c", f"search -- $1 {original}", needle, who="builder2")["matches"] == [hit]
     assert call("search", "--", needle, "task:compile:err", who="builder2")["matches"] == []
     assert call("search", "absent", "%999999.out", reject=True) == "job_not_found"
     assert call("search", "absent", "task:missing:out", reject=True) == "request_not_found"
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as directory:
                  ("text", "%1.out", "extra"), ("雪" * 342,)]:
         line = " ".join(("search", *args))
         call("search", *args, reject=True)
-        call("-c", line, reject=True)
+        call("--native", "-c", line, reject=True)
         assert call("parse", line, code=1)["diagnostic"]
         call("script", "-", data=f"touch ran\n{line}\n".encode(), reject=True)
     call("search", "", reject=True)
@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert not page["matches"] and page["partial"] and page["coverage"][0]["state"] == "unknown"
         wait = call("search", "--wait", 0, text, job["out"]["ref"], code=125)
         assert wait["state"] == "inconclusive" and wait["coverage"] == "unknown" and not wait["preview"]
-    miss(call("-c", "printf absent > redirected")["out"]["ref"], "redirected")
+    miss(call("--native", "-c", "printf absent > redirected")["out"]["ref"], "redirected")
 
     # Cross read boundaries. A fake hit straddles the lost
     # region. Every hit, including the one in the suffix, uses original offsets.

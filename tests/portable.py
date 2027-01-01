@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert {"blush-triage", "blush-follow"} <= {s["name"] for s in skills}
     for skill in skills:
         assert run("skills", skill["name"]).startswith(b"---\n")
-    assert run("--private", "-c", "blush --version") == run("--version")
+    assert run("--private", "--native", "-c", "blush --version") == run("--version")
     assert not (work / "state").exists()
 
     # A private outer shell keeps the PID namespace alive. A new launcher
@@ -48,7 +48,8 @@ blush --json wait 1
     assert json.loads(run("output", "1"))["events"]
 
     failed = json.loads(run("--json", "run", "--", "blush", "skills", "missing", code=1))
-    query = ("--json", "--rows", "--id", "scan", "-c", "jobs | records each | records where code 1 | records get id")
+    query = ("--json", "--rows", "--id", "scan", "--native", "-c",
+             "jobs | records each | records where code 1 | records get id")
     first = json.loads(run(*query))
     assert not first["duplicate"] and first["out"]["rows"] == [failed["id"]]
     assert json.loads(run(*query)) == dict(first, duplicate=True)

@@ -141,7 +141,7 @@
   <div class="guide">
     <section id="quickstart" tabindex="-1">
       <h2>Quickstart</h2>
-      <p>Start in your usual shell. Clone <code>main</code> for the bundled browser, or choose the <a href="#releases">reviewed rc.7 source</a> for the earlier release candidate. Use a directory where <code>blush</code> does not already exist.</p>
+      <p>Start in your usual shell. Clone <code>main</code> for the bundled browser and the <a href="#command-strings">command syntax</a> in this guide. The <a href="#releases">reviewed rc.7 source</a> still uses plain <code>-c</code> for native lines. Use a directory where <code>blush</code> does not already exist.</p>
       <pre data-label="Current source · both platforms"><code>git clone https://github.com/thehumanworks/blush.git &amp;&amp;
 cd blush</code></pre>
       <div id="platforms">
@@ -175,9 +175,9 @@ printf 'Blush home %s\n' "$BLUSH_HOME" &amp;&amp;
 
       <h3 id="first-handoff">Hand it off</h3>
       <p>Send a reference to job 1’s stdout. Switch to the <code>lin</code> mailbox in the same home to read the note and pipe those saved bytes to another program.</p>
-      <pre><code>./blush --id review -c '%1.out | @lin "Check the output"'
+      <pre><code>./blush --id review --native -c '%1.out | @lin "Check the output"'
 BLUSH_AS=lin ./blush inbox
-BLUSH_AS=lin ./blush -c '%1.out | head'
+BLUSH_AS=lin ./blush --native -c '%1.out | head'
 BLUSH_AS=lin ./blush reply review result '{"ok":true}'
 ./blush read result</code></pre>
       <p>The reply acknowledges <code>review</code>. You can return to this temporary home while it exists. Use a <a href="#trust">trusted, persistent directory</a> for work you need to keep.</p>
@@ -213,7 +213,7 @@ BLUSH_AS=lin ./blush reply review result '{"ok":true}'
       </div>
       <div id="play-fallback">
         <p>In Blush, put <code>jobs |</code> before the example to filter your history. From <a href="#installation">another shell</a>, run the full command.</p>
-        <pre><code>blush --json --rows -c 'jobs | records each | records where code 1 | records get id'</code></pre>
+        <pre><code>blush --json --rows --native -c 'jobs | records each | records where code 1 | records get id'</code></pre>
       </div>
       <p>Change <code>1</code> to <code>0</code> to find successful jobs, or replace <code>id</code> with <code>program</code> to see what ran.</p>
       <p>JSON Lines holds a saved <code>blush --json jobs</code> array. <code>each</code> splits it into rows, <code>where</code> filters by exit code and <code>get</code> returns the job ID.</p>
@@ -238,12 +238,12 @@ export PATH="$profile/bin:$PATH"</code></pre>
       <p>Use <code>nix profile upgrade --refresh --profile "$profile" blush</code> to update and <code>nix profile rollback --profile "$profile"</code> to restore the previous generation. Back up your Blush home first. Rollback only switches the executable.</p>
 
       <h3 id="install-mac">Install on Apple Silicon</h3>
-      <p>Use the <a href="#quickstart">current checkout</a> for bundled web commands. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#build-the-reviewed-source">reviewed rc.7 checkout</a> predates bundling.</p>
+      <p>Use the <a href="#quickstart">current checkout</a> for these commands. For the earlier candidate, follow the <a href="https://github.com/thehumanworks/blush/blob/main/docs/install.md#build-the-reviewed-source">reviewed rc.7 instructions</a>.</p>
       <p>Use macOS 15 or later and Xcode Command Line Tools. Run these commands in that checkout. The build checks the pinned Blood compiler’s digest and removes the temporary toolchain afterward.</p>
       <pre><code>./scripts/build-macos &amp;&amp;
 ./blush --version &amp;&amp;
 ./scripts/install &amp;&amp;
-"$HOME/.local/bin/blush" --private -c 'printf hello'</code></pre>
+"$HOME/.local/bin/blush" --private --native -c 'printf hello'</code></pre>
       <p>To upgrade, build the next revision and run <code>./scripts/install --replace</code>. Use <code>./scripts/install --remove</code> to remove the managed files and checksum receipt. Jobs and mail stay in your home.</p>
 
       <h3 id="archives">Portable archives</h3>
@@ -265,6 +265,14 @@ task unit.1 err | tail -n 20</code></pre>
       <p>A task key can recover an old pass after the files change. Use <code>invocation --id unit.1</code> to confirm the command. Check inputs separately before claiming the current checkout passed. Type <code>help task</code> for the workflow.</p>
       <p>For an unrecorded foreground program use <code>b --private run -- PROGRAM</code>. To select a program whose name is also a Blush command, quote it as in <code>'task' build</code>. This is an ordinary <em>recorded</em> program.</p>
 
+      <h3 id="command-strings">Choose a command language</h3>
+      <p>On <code>main</code>, <code>./blush -c</code> runs the Bash on <code>PATH</code>. When upgrading from rc.7, use <code>--native -c</code> for native lines, including saved references and calls with Blush options such as <code>--json</code>. Try both from your usual shell.</p>
+      <pre><code>./blush -c 'printf "%s\n" "$1"' tool value
+./blush --native -c 'printf "%s\n" "$1"' tool value</code></pre>
+      <p>Bash prints <samp>value</samp> because <code>tool</code> is <code>$0</code>. Native Blush prints <samp>tool</samp> and saves the pipeline. The same choice applies through <code>b</code>, <code>blush</code> and <code>"$BLUSH"</code>. No setting or failure changes the language.</p>
+      <p>Use <code>./blush -lc CODE</code> or <code>./blush -l -c CODE</code> for login Bash and <code>./blush -ic CODE</code> for an interactive Bash command. Bash uses its own startup rules. To save a Bash check, run <code>./blush task check.1 --wait -- bash -c 'make test'</code>.</p>
+      <p>With piped input, <code>./blush</code> alone shows help. For native source use <code>./blush script -</code> or <code>./blush script FILE</code>. For Bash use <code>./blush bash -s</code> or <code>./blush bash FILE</code>. To start interactive login Bash use <code>./blush bash -il</code> in a terminal. Keep your current account shell pending <a href="https://github.com/thehumanworks/blush/issues/171">login and rollback tests</a>.</p>
+
       <h3 id="bash">Bring a Bash program</h3>
       <p>Enter <code>bash</code> or <code>b bash</code> for persistent Bash in the same directory, home and identity. Use <code>exit</code> to return. For one unrecorded command, try <code>bash -c 'printf "%s\n" *.py'</code> and keep Bash pipes and redirects inside the quotes. For a saved Bash task, use <code>task KEY -- bash -c 'COMMAND'</code>.</p>
       <p>Open <code>./blush bash</code> to start there, or set <code>BLUSH_SHELL=bash</code> for all new terminals, named joins and cell prompts. Inside Bash, <code>b</code> opens your home and <code>b help</code> lists commands. Bash keeps its variables, functions and job control. A tool PTY without a controlling terminal can still use Blush tasks.</p>
@@ -276,7 +284,7 @@ b tasks
 b task demo.two wait
 b task demo.two out | tr a-z A-Z</code></pre>
       <p>Leave with <code>exit</code>. Join as <code>ada</code> again in the same home and run <code>b task demo.two out</code> to recover the result. To repeat the work after an edit, choose a new key. Ordinary Bash commands and Bash background jobs stay outside Blush’s job store.</p>
-      <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. Its Bash tools inherit <code>b</code>. Tools that drop functions can call <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush bash -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
+      <p>Use <code>./blush join lin -- PROGRAM ARG...</code> to start an existing agent with the same interface. The child inherits <code>BLUSH_HOME</code>, <code>BLUSH_AS</code> and the executable path <code>BLUSH</code>. Its Bash tools inherit <code>b</code>. Tools that drop functions can call <code>"$BLUSH" --json tasks</code> from any directory. Use <code>./blush -c 'echo "$BASH_VERSION"'</code> to run Bash source directly.</p>
       <h3 id="agent-tools">Run a check from an agent tool</h3>
       <p>After <code>./blush join lin -- codex</code>, point the agent at <code>"$BLUSH" --help</code>. Some tools end every descendant when the call returns. In the agent’s Bash tool, keep the call open for the result.</p>
       <pre data-label="Agent’s Bash tool"><code>"$BLUSH" --json task diff.1 --wait -- git diff --check</code></pre>
@@ -329,7 +337,7 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <h3 id="interact">Give a program the terminal</h3>
       <p>Type <code>codex</code>, <code>vim README.md</code> or <code>less build.log</code>. The prompt changes to <code>native·tty</code>. Blush hands over the terminal, skips prompt history and saves no job. The app can still save its own history. Ctrl-Z suspends it and <code>fg</code> resumes it.</p>
       <p>Run <code>help interact</code> to find the default apps. Blush matches the executable basename with all arguments, including <code>codex exec</code>. Add names with <code>BLUSH_INTERACTIVE=my-agent:my-editor</code> before starting Blush. Use <code>interact PROGRAM</code> once for any other tool.</p>
-      <p>Use <code>b run -- codex exec "check formatting"</code> for a recorded job. Pipes, redirects, conditional chains, tasks, background work, scripts and <code>-c</code> keep normal recording behavior. Check the prompt before you press Enter.</p>
+      <p>Use <code>b run -- codex exec "check formatting"</code> for a recorded job. Pipes, redirects, conditional chains, tasks, background work, scripts and <code>--native -c</code> keep normal recording behavior. Check the prompt before you press Enter.</p>
       <pre><code>./blush interact -- less README.md</code></pre>
       <p>Blush needs foreground ownership on all three standard streams. A tool PTY without job control can still enter <code>bash</code> with limited signal support. <code>interact</code> rejects JSON, deadlines, request keys, pipes and background execution.</p>
 
@@ -394,9 +402,9 @@ task docs.search wait
 b %41.err | tail -n 10
 b --json %41.err</code></pre>
       <p>A terminal shows a 4,096-byte preview with controls escaped. Bash pipes and redirects receive complete saved bytes. JSON returns a window. Bare <code>%41</code> belongs to Bash job control.</p>
-      <p>In the native editor or <code>-c</code>, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its saved stdout and stderr. Piping a complete reference to a native filter creates a new job with <code>source</code> pointing back to the original.</p>
+      <p>In the native editor or <code>--native -c</code>, <code>%41</code> inspects a job. <code>%41.out</code> and <code>%41.err</code> read its saved stdout and stderr. Piping a complete reference to a native filter creates a new job with <code>source</code> pointing back to the original.</p>
       <p>Use the ID on the failed job’s row. If <code>jobs</code> shows <code>%15  launch failed 127  %15.err  @local  make</code>, read <code>%15.err</code>. Job <code>%1</code> could be a successful <code>clear</code> with empty stderr. An <code>exit 127</code> row means the program ran and returned 127. Agents can check <code>outcome.reason</code>, <code>err.ref</code> and <code>err.state</code> in the JSON report.</p>
-      <pre><code>./blush -c '%41.err | tail -n 10'
+      <pre><code>./blush --native -c '%41.err | tail -n 10'
 ./blush output 41 err tail 4096
 ./blush --json output --wait 2000 41 out 0 4096</code></pre>
       <p><code>output</code> reads a byte window. The default is 4,096 bytes from stdout at offset zero and the maximum is 65,536 bytes. In JSON, decode <code>base64</code>, retain incomplete lines and resume at <code>next</code>. A reader owns its own offset.</p>
@@ -410,7 +418,7 @@ b --json %41.err</code></pre>
 
       <h3 id="diagnostics">Read just the failed stage</h3>
       <p>Both programs write to stderr. The second deliberately exits 17. Run this once with a fresh key.</p>
-      <pre><code>./blush --json --id demo.compile -c "sh -c 'echo progress &gt;&amp;2; echo test' | sh -c 'cat &gt;&amp;2; exit 17'"</code></pre>
+      <pre><code>./blush --json --id demo.compile --native -c "sh -c 'echo progress &gt;&amp;2; echo test' | sh -c 'cat &gt;&amp;2; exit 17'"</code></pre>
       <p>From a new session with the same <code>BLUSH_HOME</code> and <code>BLUSH_AS</code>, recover the diagnostic with just the key.</p>
       <pre><code>./blush --json stderr task:demo.compile failure</code></pre>
       <p>The preview identifies the job and stage 2. Its <code>base64</code> field decodes to <code>test\n</code>. The progress message stays out. The preview covers up to the last 16 KiB. Before <a href="#send-stderr">sharing</a>, check that <code>truncated</code> is false and <code>outcome.reason</code> is <code>finished</code>. An interrupted job may have missed bytes.</p>
@@ -426,7 +434,7 @@ b --json %41.err</code></pre>
 
       <h3 id="invocation">Verify a saved invocation</h3>
       <p>Identical exit codes can hide a changed flag. Python’s <code>-O</code> skips assertions. Try a pipeline with a fresh key.</p>
-      <pre><code>./blush --json --id demo.flags -c "python3 -O -c 'print(__debug__)' | cat"</code></pre>
+      <pre><code>./blush --json --id demo.flags --native -c "python3 -O -c 'print(__debug__)' | cat"</code></pre>
       <p>From another session with the same home and identity, recover the outcome and the original request.</p>
       <pre><code>./blush --json inspect --id demo.flags
 ./blush --json invocation --id demo.flags</code></pre>
@@ -443,7 +451,7 @@ b --json %41.err</code></pre>
       <h2>Scripts &amp; arguments</h2>
       <p>Use <code>run --</code> to pass literal arguments directly to an executable. For a Blush line, keep the source fixed and pass data separately as <code>$1</code>, <code>$2</code> and so on. Even text containing pipes stays a single argument.</p>
       <pre><code>./blush --json parse 'printf %s $1' 'a | b'
-./blush -c 'printf %s $1' 'a | b'</code></pre>
+./blush --native -c 'printf %s $1' 'a | b'</code></pre>
       <p>Double quotes allow substitution. Single quotes keep the dollar literal. <code>let name $1</code> binds a value for subsequent lines in this native script or prompt. Use the Bash session for environment expansion, globbing, command substitution and semicolon separators.</p>
 
       <p>Pass a nonempty path to <code>cd "$1"</code>. An empty value stops the whole script before any effects, even in a skipped branch. Use <code>cd .</code> to stay here. A missing nonempty directory fails at execution, so <code>cd project || pwd</code> can handle it.</p>
@@ -525,7 +533,7 @@ END</code></pre>
     <section id="records">
       <h2>JSON records</h2>
       <p><code>records</code> filters JSON Lines. Use it directly without a home, inside a pipeline or on a saved stream. This query returns IDs of recent jobs with exit code 1.</p>
-      <pre><code>./blush --json --rows -c 'jobs | records each | records where code 1 | records get id'</code></pre>
+      <pre><code>./blush --json --rows --native -c 'jobs | records each | records where code 1 | records get id'</code></pre>
       <p>Blush takes the job snapshot before queuing the query. Only built-in JSON <code>records</code> filters may follow <code>jobs</code>. A keyed retry recovers the same snapshot’s receipt.</p>
       <dl>
         <dt>each</dt><dd>Expand one array level into individual rows.</dd>
@@ -538,7 +546,7 @@ END</code></pre>
 
       <h3 id="git-status">Filter changed Git paths</h3>
       <p>Run this in a checkout. The filter reads <a href="https://git-scm.com/docs/git-status#_porcelain_format_version_1">Git porcelain v1 with NUL delimiters</a> and emits one JSON object per change. Leave out branch headers.</p>
-      <pre><code>./blush --json --rows -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'</code></pre>
+      <pre><code>./blush --json --rows --native -c 'git status --porcelain=v1 -z --untracked-files=all --renames | records git-status'</code></pre>
       <dl>
         <dt>status</dt><dd>Keep both characters. <code>" M"</code> means a worktree edit, <code>"M "</code> a staged edit, <code>"UU"</code> a conflict and <code>"??"</code> an untracked file.</dd>
         <dt>path</dt><dd>Repository-relative path, or the destination for a rename or copy.</dd>
@@ -558,13 +566,13 @@ END</code></pre>
 
       <h3 id="paths0">Pass selected paths to a tool</h3>
       <p>Replace <code>%42.out</code> with the successful selection job’s <code>out.ref</code>. Run this at the same repository root to read the current <code>diff</code> attribute of each saved path.</p>
-      <pre><code>./blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'</code></pre>
+      <pre><code>./blush --json --native -c '%42.out | records paths0 | git check-attr -z --stdin diff'</code></pre>
       <p><code>records paths0</code> accepts one string or an object containing only <code>base64</code> per JSON line. It writes each name followed by a NUL, preserving every byte, duplicate and newline. <a href="https://git-scm.com/docs/git-check-attr">Git reads the names from stdin</a>. Its output contains NUL-separated triples of path, attribute and value. Use the new <code>out.ref</code> for those bytes.</p>
       <p>The filter checks the entire list before writing. Empty names, embedded NULs, invalid values and lists over 1 MiB including terminators fail. An empty selection writes nothing.</p>
       <p>Before any side effects, check the saved selection and each path’s scope. A live producer can emit valid rows and then fail. A reader can start on empty input. Choose a tool that reads names literally.</p>
 
       <h3 id="rows">Read rows with a receipt</h3>
-      <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>-c</code> pipeline, <code>inspect</code>, <code>wait</code> or a task lookup or wait. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
+      <p>Use <code>--json --rows</code> with a durable <code>run</code>, a single foreground <code>--native -c</code> pipeline, <code>inspect</code>, <code>wait</code> or a task lookup or wait. When <code>out.rows_state</code> is <code>complete</code>, <code>out.rows</code> contains every value, up to 16 KiB of original stdout. Empty output gives <code>[]</code>. A single JSON null gives <code>[null]</code>.</p>
       <p>Other states return <code>null</code> for the entire array. A failed pipeline can still print valid JSON. When <code>out.rows_state</code> is <code>failed</code>, check <code>failure_stage</code> and use <code>out.ref</code> to inspect the retained bytes.</p>
       <p>Wait on a live job, read the destination file for redirected output, or use <code>out.ref</code> for a result that’s too large or invalid.</p>
     </section>

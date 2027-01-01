@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as root:
     call("lead", "ack", answer)
     assert call("lead", "ack", answer)["duplicate"]
     mail = since("lin", 0)
-    assert mail == since("lead", 0) == call("lin", "-c", "home --since 0")
+    assert mail == since("lead", 0) == call("lin", "--native", "-c", "home --since 0")
     assert [(e["sequence"], e["kind"], e["message"], e["reply_to"]) for e in mail["events"]] == [
         (1, "sent", "request", None), (2, "replied", answer, "request"),
         (3, "acknowledged", answer, None),

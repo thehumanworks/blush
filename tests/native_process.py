@@ -26,14 +26,14 @@ with tempfile.TemporaryDirectory() as directory:
 
     for path in [Path(os.devnull), root / "output"]:
         with path.open("wb") as output:
-            subprocess.run([binary, "-c", "printf hello"], stdout=output, check=True, timeout=8, **options)
+            subprocess.run([binary, "--native", "-c", "printf hello"], stdout=output, check=True, timeout=8, **options)
     assert (root / "output").read_bytes() == b"hello"
 
     # Force many handovers of the echo buffer, including a short final
     # chunk. A slow reader must see exactly the bytes that were captured.
     data = bytes(range(256)) * 4096 + b"tail\xff"
     (root / "binary").write_bytes(data)
-    with subprocess.Popen([binary, "-c", "cat binary"], stdout=subprocess.PIPE, **options) as proc:
+    with subprocess.Popen([binary, "--native", "-c", "cat binary"], stdout=subprocess.PIPE, **options) as proc:
         try:
             assert select.select([proc.stdout], [], [], 5)[0]
             time.sleep(.08)
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as directory:
             if proc.poll() is None:
                 proc.kill()
     jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], **options))
-    assert subprocess.check_output([binary, "-c", f"%{jobs[0]['id']}.out"], **options, timeout=10) == data
+    assert subprocess.check_output([binary, "--native", "-c", f"%{jobs[0]['id']}.out"], **options, timeout=10) == data
 
     # A pipe with a disappearing reader is an echo failure. No caller
     # should wait for a blocked writer after the last read end closes.

@@ -135,7 +135,7 @@ print('#include "main.c"')
     assert failed["stage_stderr_bytes"] == [9 * 32768, len(error), 0]
 
     # Reverse roles. The agent loses its first receipt and retries the same build.
-    retry = ("--id", "reproduce", "-c", build)
+    retry = ("--id", "reproduce", "--native", "-c", build)
     agent(*retry, code=1, discard=True)
     original = agent("jobs")[0]
     again = agent(*retry, code=1)
@@ -161,7 +161,7 @@ print('#include "main.c"')
         assert b"read reproduced" in dev("ack reproduced")
         assert json.loads(dev("b --json ack diagnostic")) == dict(id="diagnostic", duplicate=False)
         assert b"MISSING" in dev("read diagnostic stderr")
-    fixed = agent("-c", build)
+    fixed = agent("--native", "-c", build)
     assert [s["value"] for s in fixed["outcome"]["stages"]] == [0, 0, 0]
     assert launches.read_text() == "xxx"
     agent("script", "check.blush", discard=True)

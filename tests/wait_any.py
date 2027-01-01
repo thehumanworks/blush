@@ -169,7 +169,7 @@ with tempfile.TemporaryDirectory() as directory:
         timeout = call("--script-errors", "script", "check.blush", *jobs, code=1)
         assert timeout == dict(error="wait_timeout", line=1, branch=1, code=1, job=None, stage=None, hint=None)
         assert not (root / "advanced").exists()
-        retry = ("-c", "wait --any 0 $1 || cd .", slow)
+        retry = ("--native", "-c", "wait --any 0 $1 || cd .", slow)
         assert call(*retry)["error"] == "wait_timeout"
         store = home / "mail-v1"
         with (home / ".mail-v1.lock").open("rb") as lock:
@@ -225,7 +225,7 @@ with tempfile.TemporaryDirectory() as directory:
         problem(start("wait", "--any", 0, slow, 999999), "job_not_found")
         problem(start("wait", "--any", 0, slow, "bad"), "invalid_number")
         rows = call("--rows", "wait", "--any", 0, f"%{slow}")
-        assert call("--rows", "-c", "wait --any 0 $1 $2", *jobs) == rows
+        assert call("--rows", "--native", "-c", "wait --any 0 $1 $2", *jobs) == rows
         assert rows == call("--rows", "wait", slow) and rows["out"]["rows"] == [42]
         assert call("home", "--since", 0) == events
 

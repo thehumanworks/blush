@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "noise").write_bytes(b"x" * 16385)
     pipeline = ("sh -c 'cat noise >&2; echo private-output' | "
                 "sh -c 'cat failure >&2; cat; exit 17' | sh -c 'echo unrelated >&2; cat'")
-    job = call("--id", "build", "-c", pipeline, who="dev", code=17)["id"]
+    job = call("--id", "build", "--native", "-c", pipeline, who="dev", code=17)["id"]
     body = stage(job, 2, raw)
     assert call("stderr", job, 1)["truncated"]
     assert call("stderr", job, "failure") == body
@@ -98,18 +98,19 @@ with tempfile.TemporaryDirectory() as directory:
     small = b"a" * 12231
     (root / "fits").write_bytes(small)
     (root / "over").write_bytes(small + b"b")
-    sizes = call("--id", "build", "-c", "sh -c 'cat fits >&2' | cat | sh -c 'cat over >&2'", who="docs")["id"]
+    sizes = call("--id", "build", "--native", "-c", "sh -c 'cat fits >&2' | cat | sh -c 'cat over >&2'",
+                 who="docs")["id"]
     fits = stage(sizes, 1, small)
     over = stage(sizes, 3, small + b"b")
     empty = stage(sizes, 2, b"")
     assert len(compact(fits)) <= 16384 < len(compact(over))
     # Both requests exist in this home. Only dev's pipeline failed.
     assert call("stderr", "task:build", "failure", who="dev") == body
-    assert call("-c", "stderr task:build 2", who="dev") == body
+    assert call("--native", "-c", "stderr task:build 2", who="dev") == body
     assert call("stderr", "task:build", 1, who="docs") == fits
     assert call("stderr", "task:build", "failure", who="docs", reject=True) == "no_failure_stage"
     assert call("stderr", "task:build", "failure", reject=True) == "request_not_found"
-    missing = call("-c", "true | ./missing-stage | cat", code=127)["id"]
+    missing = call("--native", "-c", "true | ./missing-stage | cat", code=127)["id"]
     jobs = call("jobs")
     cursor = call("home", "--cursor")
     for source, number, reason in [
@@ -163,7 +164,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     fresh = ("send-stderr", "docs", "+trace", job, "failure")
     trace = call(*fresh)["id"]
-    assert call("-c", f"send-stderr docs +trace {job} 2")["id"] != trace
+    assert call("--native", "-c", f"send-stderr docs +trace {job} 2")["id"] != trace
     assert call("read", trace, "stderr", who="docs") == body
     assert call("read", trace, who="docs")["message"]["stage_stderr"] == dict(job=job, stage=2)
     call("ack", trace, who="docs")
@@ -179,7 +180,7 @@ with tempfile.TemporaryDirectory() as directory:
     finally:
         call("cancel", live)
         call("wait", live, code=130)
-    timeout = call("--timeout-ms", 100, "-c", "sleep 10", code=124)["id"]
+    timeout = call("--timeout-ms", 100, "--native", "-c", "sleep 10", code=124)["id"]
     for source in (live, timeout):
         assert call("team", "send-stderr", "dev", "stopped", source, "failure", reject=True) == "no_failure_stage"
     assert call("send-stderr", "dev", "timeout", timeout, 1, reject=True) == "stage_incomplete"
@@ -198,7 +199,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert not call("team", "ack", "example", who="docs")["duplicate"]
     # Redirected output never entered the capture. An actual empty
     # stderr on the same job is a valid result.
-    redirected = call("-c", "echo secret > private")["id"]
+    redirected = call("--native", "-c", "echo secret > private")["id"]
     forward_file = ("team", "send-output", "docs", "file", redirected)
     assert call(*forward_file, "out", reject=True) == "redirected_source"
     assert not call(*forward_file, "err")["duplicate"]
@@ -218,7 +219,7 @@ with tempfile.TemporaryDirectory() as directory:
     with ThreadPoolExecutor(max_workers=3) as pool:
         reader = pool.submit(call, "stderr", job, 2, may_expire=True)
         delivery = pool.submit(call, *forward, may_expire=True)
-        pool.submit(call, "-c", "true").result()
+        pool.submit(call, "--native", "-c", "true").result()
     assert reader.result() in (body, None)
     assert call("stderr", job, 2, reject=True) == "expired"
     assert call("stderr", "task:build", "failure", who="dev", reject=True) == "expired"
@@ -244,7 +245,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert base64.b64decode(stored["base64"]) == b"private-output\n"
     assert not call("team", "read", "example", who="docs")["pending"]
     assert call("read", "report", "stderr", who="dev") == body
-    for args in (["read", "report", "stderr"], ["-c", "read report stderr"]):
+    for args in (["read", "report", "stderr"], ["--native", "-c", "read report stderr"]):
         attached = subprocess.check_output([binary, *args], cwd=root,
                                            env=dict(os.environ, BLUSH_HOME=str(home), BLUSH_AS="dev"),
                                            timeout=8)

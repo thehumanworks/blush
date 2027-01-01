@@ -37,24 +37,37 @@ with tempfile.TemporaryDirectory() as directory:
     assert "inspect --id KEY" in intro["identity"]
     catalog = call("describe")
     assert intro == call("describe", "commands") == call("help", "commands")
-    assert intro == call("--private", "-c", "describe commands")
+    assert intro == call("--private", "--native", "-c", "describe commands")
     assert values("help comm") == values("describe comm") == ["commands"]
     assert "commands" not in intro["commands"] and not values("comm")
     guide = call("help", "commands", plain=True).decode()
-    assert guide == call("--private", "-c", "help commands", plain=True).decode()
+    assert guide == call("--private", "--native", "-c", "help commands", plain=True).decode()
     assert "skills blush-triage" in guide and "help result" in guide and "b --json inspect" in guide
     for entry in catalog:
         spelling = ("b " if entry["kind"] == "cli" else "") + entry["name"]
         assert f"  {spelling}  " in guide.split("home --resume")[0].replace("\n", "  "), spelling
     mail = call("describe", "mail")
-    assert mail == call("--private", "-c", "help mail") == call("help", "mail")
+    assert mail == call("--private", "--native", "-c", "help mail") == call("help", "mail")
     assert mail["kind"] == "topic" and "mail" not in intro["commands"]
     assert values("help ma") == values("describe ma") == ["mail"]
     tools = call("describe", "tools")
-    assert tools == call("--private", "-c", "help tools")
+    assert tools == call("--private", "--native", "-c", "help tools")
     assert tools["kind"] == "topic" and tools["example"] in call("--help", plain=True).decode()
     assert values("help too") == values("describe too") == ["tools"]
     assert not values("ma") and not values("b ma")
+    native = call("describe", "--native")
+    bash = call("describe", "-c")
+    assert native == call("help", "--native") and bash == call("help", "-c")
+    assert any("--native -c LINE" in form for form in native["forms"])
+    assert any("-c CODE" in form and "NAME" in form for form in bash["forms"])
+    assert "Bash" in bash["summary"] and "--rows" not in bash["output"]
+    for prefix in ("b ", "blush "):
+        assert "-c" in values(prefix)
+        for flags in ("--json ", "--json --rows "):
+            options = values(prefix + flags)
+            assert "--native" in options and "-c" not in options
+            assert values(prefix + flags + "--native ") == ["-c"]
+        assert values(prefix + "--native ") == ["-c"]
     for entry in catalog:
         if entry["kind"] == "cli":
             assert entry["example"].startswith("blush " + entry["name"])
@@ -63,16 +76,16 @@ with tempfile.TemporaryDirectory() as directory:
     # the supplied spelling, including offsets after the CLI prefix.
     for name in ("inbox", "jobs", "web", "exit", "fg", "run", "scripts", "grant"):
         spec = call("help", name)
-        assert call(name, "--help") == call("--private", "-c", f"b {name} --help") == spec
-        assert json.loads(call("-c", f"b --json {name} --help", plain=True)) == spec
+        assert call(name, "--help") == call("--private", "--native", "-c", f"b {name} --help") == spec
+        assert json.loads(call("--native", "-c", f"b --json {name} --help", plain=True)) == spec
         source = f"b {name} --help"
         parsed = call("parse", source)["line"]
         assert parsed["stages"] == [[name, "--help"]]
         assert parsed["words"][0][1]["start"] == source.index("--help")
-    assert call("-c", "inbox --help || exit --help") == call("describe", "inbox")
-    assert call("-c", "help --h || help inbox") == call("describe", "inbox")
-    assert call("-c", "inbox $1", "--help", code=1)["command"] == "inbox"
-    assert call("-c", "b run $1", "--help", code=1)["command"] == "run"
+    assert call("--native", "-c", "inbox --help || exit --help") == call("describe", "inbox")
+    assert call("--native", "-c", "help --h || help inbox") == call("describe", "inbox")
+    assert call("--native", "-c", "inbox $1", "--help", code=1)["command"] == "inbox"
+    assert call("--native", "-c", "b run $1", "--help", code=1)["command"] == "run"
     assert call("--id", "test", "inbox", "--help", code=1)["error"] == "job_options_only"
     assert call("--rows", "wait", "--help", code=1)["error"] == "rows_require_json_job"
     assert values("inbox --h") == values("true && b --json run --he") == ["--help"]
@@ -84,7 +97,7 @@ with tempfile.TemporaryDirectory() as directory:
     # Discover before opening a home or choosing an executable to run.
     link = call("describe", "inspect")["result"]
     schema = call(*link["describe"])
-    assert schema == call("--private", "-c", "help result") == call("help", "result")
+    assert schema == call("--private", "--native", "-c", "help result") == call("help", "result")
     assert schema["x-blush-result-version"] == link["version"] == 1 and schema["$ref"] == link["schema"]
     assert {"--scope", "--expect", "--wait", "--since", "--storage", "--resume", "--cursor"} <= set(values("home --"))
     assert call("complete", "home --expect ")["expected"] == "token"
@@ -129,9 +142,9 @@ with tempfile.TemporaryDirectory() as directory:
             (name, op["summary"]) for name, op in operations.items()]
     assert not values("help git ") and not values("describe records count ")
     for name, op in operations.items():
-        assert call("describe", "records", name) == call("-c", "help records " + name) == op
+        assert call("describe", "records", name) == call("--native", "-c", "help records " + name) == op
         assert call("--private", "records", "--help", name) == op
-        assert call("-c", "records --help " + name) == op
+        assert call("--native", "-c", "records --help " + name) == op
         text = call("help", "records", name, plain=True)
         for key in ("summary", "input", "output", "example", "shell_example"):
             assert op[key].encode() in text
@@ -143,7 +156,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("--id", "test", *form, "where", code=1)["error"] == "job_options_only"
     assert call("--timeout-ms", "50", "records", "count", code=1)["error"] == "job_options_only"
     # A lookup works with no home or search path and leaves stdin untouched.
-    for args in (["describe", "records", "where"], ["-c", "help records where"],
+    for args in (["describe", "records", "where"], ["--native", "-c", "help records where"],
                  ["records", "--help", "where"]):
         with tempfile.TemporaryFile() as source:
             source.write(b'{"x":1}\n')
@@ -172,7 +185,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert "blush %JOB.err" in call("describe", "refs")["forms"]
     assert call("describe", "refs") == call("help", "%tests.err")
     assert "duplicate=true" in call("describe", "refs")["output"]
-    assert b"--id ci42.note -c" in call("help", "--id", plain=True)
+    assert b"--id ci42.note --native -c" in call("help", "--id", plain=True)
     assert "& %tests" in call("describe", "script")["summary"]
     line = "printf 雪 & %tests"
     job = call("parse", line)["line"]
@@ -235,19 +248,20 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("complete", "--local", bad + " ", code=1)["error"] == "no_completion"
     # A rejected guest request must never suggest running the program on the host.
     guest = "task secret.key cell vm secret.cell --offline -- echo secret.arg"
-    for args in (("--private", *guest.split()), ("--private", "-c", guest), ("-c", "b --private " + guest)):
+    for args in (("--private", *guest.split()), ("--private", "--native", "-c", guest),
+                 ("--native", "-c", "b --private " + guest)):
         issue = call(*args, code=1)
         assert issue["error"] == "private_job_only" and "secret" not in str(issue)
         assert "guest" in issue["hint"] and "run --" not in issue["hint"]
     for rejected in ("b --private " + guest + " | wc", "b --timeout-ms 10 " + guest + " > result"):
-        issue = call("-c", rejected, code=1)
+        issue = call("--native", "-c", rejected, code=1)
         assert issue["error"] == "guest_standalone" and "secret" not in str(issue)
         assert "privacy" in issue["hint"] and "task KEY --" not in issue["hint"]
     host = call("--private", "task", "test", "--", "echo", code=1)
     assert "blush --private run -- PROGRAM" in host["hint"]
     for args in (("task", "secret.key", "cell", "box"),
-                 ("-c", "task test cell secret.backend tests -- echo"),
-                 ("-c", "b --timeout-ms 1000 task test --wait cell vm tests --secret -- echo")):
+                 ("--native", "-c", "task test cell secret.backend tests -- echo"),
+                 ("--native", "-c", "b --timeout-ms 1000 task test --wait cell vm tests --secret -- echo")):
         issue = call(*args, code=1)
         assert issue["error"] == "task_usage" and issue["command"] == "task" and "secret" not in str(issue)
         assert "cell vm|box NAME [--offline] -- PROGRAM" in issue["hint"] and "KEY -- PROGRAM" not in issue["hint"]
@@ -321,9 +335,9 @@ with tempfile.TemporaryDirectory() as directory:
     bad = call("parse", line, code=1)["diagnostic"]
     assert bad["error"] == "invalid_exclusion" and line[bad["start"]:bad["end"]] == "333"
     assert values("help ref") == ["refs"] and "refs" not in values("ref")
-    problem = call("-c", "%41.err | tail | @lin", code=1)
+    problem = call("--native", "-c", "%41.err | tail | @lin", code=1)
     assert problem["error"] == "invalid_reference" and "out.ref" in problem["hint"]
-    assert call("--private", "-c", "%1.out | cat", code=1)["error"] == "private_job_only"
+    assert call("--private", "--native", "-c", "%1.out | cat", code=1)["error"] == "private_job_only"
     script_help = call("describe", "script")
     assert "--script-errors" in intro["options"] and "--script-errors" in script_help["summary"]
     assert "let src $1" in script_help["input"] and "$src" in script_help["input"]
@@ -353,7 +367,7 @@ with tempfile.TemporaryDirectory() as directory:
         spec = call("describe", name)
         assert spec == call("help", name)
         assert spec["example"].encode() in call("help", name, plain=True)
-    assert call("-c", "help git") == call("describe", "git")
+    assert call("--native", "-c", "help git") == call("describe", "git")
     assert values("git st") == ["status"]
     assert "git-status" in call("describe", "git")["summary"]
     git_rows = "git status --porcelain=v1 -z | records git-status | records "
@@ -408,7 +422,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("describe", "jobs")["arguments_with_option"][0]["name"] == "before"
     assert "history.next" in call("describe", "jobs")["output"]
     assert "--rows" in intro["options"]
-    for name in ["run", "-c", "jobs", "inspect", "wait"]:
+    for name in ["run", "--native", "jobs", "inspect", "wait"]:
         output_help = call("describe", name)["output"]
         assert "--rows" in output_help
         assert all(term in output_help for term in ("16 KiB", "out.rows_state=failed", "out.rows=null", "out.ref"))
@@ -487,7 +501,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("script", script.name, plain=True) == b"".join(
         call("help", verb, plain=True) for verb in ["exit", "let", "inbox"])
     assert call("jobs") == []
-    assert call("-c", "cat " + replacement, plain=True) == b"safe"
+    assert call("--native", "-c", "cat " + replacement, plain=True) == b"safe"
     assert not (root / "injected").exists()
     job = call("jobs")[0]["id"]
     assert values("jobs --history %", local=True) == values("inspect %", local=True) == [f"%{job}"]
@@ -509,9 +523,9 @@ with tempfile.TemporaryDirectory() as directory:
     call("send", "reader", "--hello", "true")
     assert set(values("reply --he", local=True)) == {"--help", "--hello"}
     assert values("reply --help ") == values("reply review ")
-    assert call("-c", "read --help")["message"]["id"] == "--help"
+    assert call("--native", "-c", "read --help")["message"]["id"] == "--help"
     assert call("ack", "--help")["id"] == "--help"
-    assert call("-c", "ack --hello")["id"] == "--hello"
+    assert call("--native", "-c", "ack --hello")["id"] == "--hello"
     assert call("home")["pending"] == ["review"]
 
     # Local keys come from the current identity, including requests made
@@ -538,6 +552,6 @@ with tempfile.TemporaryDirectory() as directory:
     (root / "check.py").write_text("print(42)")
     for name in ("start", "run", "mail"):
         (root / name).symlink_to(sys.executable)
-        assert call("-c", f"{name} -- check.py", plain=True) == b"42\n"
+        assert call("--native", "-c", f"{name} -- check.py", plain=True) == b"42\n"
 
 print("Safe command discovery, local completion and whole-script preflight passed.")

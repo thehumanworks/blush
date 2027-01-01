@@ -43,20 +43,20 @@ with tempfile.TemporaryDirectory() as directory:
     check = checkout / "check.py"
     program = 'with open("../starts", "a") as f: print("start", file=f)\n'
     check.write_text(program + 'assert True\nprint("output-secret")\n')
-    plain = ("--id", "--rows", "-c", "python3 check.py | cat")
+    plain = ("--id", "--rows", "--native", "-c", "python3 check.py | cat")
     first = call(*plain, cwd=checkout)
     job = first["id"]
     numeric = str(job)
     call("invocation", "--id", numeric, error="request_not_found")
     check.write_text(program + 'assert False\nprint("output-secret")\n')
     optimized = "python3 -O check.py | cat"
-    second = call("--id", numeric, "-c", optimized, cwd=checkout)
+    second = call("--id", numeric, "--native", "-c", optimized, cwd=checkout)
     assert first["pipeline"] == second["pipeline"] and job != second["id"]
     assert first["outcome"] == second["outcome"] and first["outcome"]["code"] == 0
-    assert call("-c", "python3 check.py | cat", cwd=checkout, code=1)["failure_stage"] == 1
+    assert call("--native", "-c", "python3 check.py | cat", cwd=checkout, code=1)["failure_stage"] == 1
     cursor = call("home", "--cursor")
     assert call(*plain, cwd=checkout) == dict(first, duplicate=True)
-    conflict = call("--id", "--rows", "-c", optimized, cwd=checkout, error="request_conflict")
+    conflict = call("--id", "--rows", "--native", "-c", optimized, cwd=checkout, error="request_conflict")
     assert "invocation --id KEY" in conflict["hint"] and "check.py" not in json.dumps(conflict)
     call(*plain, error="request_conflict")
     check.unlink()
@@ -64,12 +64,12 @@ with tempfile.TemporaryDirectory() as directory:
 
     original = expected(first, [["python3", "check.py"], ["cat"]], cwd=str(checkout))
     other = expected(second, [["python3", "-O", "check.py"], ["cat"]], cwd=str(checkout))
-    assert call("invocation", job) == call("-c", "invocation --id $1", "--rows") == original
+    assert call("invocation", job) == call("--native", "-c", "invocation --id $1", "--rows") == original
     assert call("invocation", "--id", numeric) == call("invocation", f"%{second['id']}") == other
     # The same recovery instructions must work without disclosing a hidden invocation.
     hidden = call("invocation", job, who="peer", error="job_not_found")
     assert hidden == call("invocation", 999999, who="peer", error="job_not_found")
-    missing = call("-c", f"%{job}.err | cat", home="empty", error="job_not_found")
+    missing = call("--native", "-c", f"%{job}.err | cat", home="empty", error="job_not_found")
     assert all(term in missing["hint"] for term in ("BLUSH_HOME", "jobs --history", "inspect --id KEY"))
     assert "owner" in hidden["hint"] and "secret" not in str(hidden)
     assert call("jobs", home="empty") == []
@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("invocation", "--id", "--rows", who="peer") == expected(failed, [argv])
     assert call("invocation", "--id", "--rows") == original
     call("invocation", failed["id"], error="job_not_found")
-    for args in [("invocation", job), ("-c", f"invocation %{job}")]:
+    for args in [("invocation", job), ("--native", "-c", f"invocation %{job}")]:
         call("--rows", *args, error="rows_require_json_job")
         call("--private", *args, error="private_job_only")
         call("--id", "global", *args, error="job_options_only")
@@ -109,15 +109,15 @@ with tempfile.TemporaryDirectory() as directory:
 
     path = "path-secret > &"
     source = done["out"]["ref"]
-    copy = ("--id", "copy-secret", "-c", f"{source} | cat >> $1", path)
+    copy = ("--id", "copy-secret", "--native", "-c", f"{source} | cat >> $1", path)
     saved = call(*copy)
     cursor = call("home", "--cursor")
     assert call(*copy) == dict(saved, duplicate=True)
-    call("--id", "copy-secret", "-c", f"{source} | cat > $1", path, error="request_conflict")
+    call("--id", "copy-secret", "--native", "-c", f"{source} | cat > $1", path, error="request_conflict")
     assert call("invocation", "--id", "copy-secret") == expected(
         saved, [["cat"]], source=source, files=dict(input="", output=path, mode="append"))
     assert call("home", "--cursor") == cursor and (root / path).read_bytes() == b"ready\n"
-    copied = call("-c", "cat < $1 > result", path)
+    copied = call("--native", "-c", "cat < $1 > result", path)
     (root / path).unlink()
     assert call("invocation", copied["id"]) == expected(
         copied, [["cat"]], files=dict(input=path, output="result", mode="write"))
@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as directory:
     head = "records" if mac else "/proc/self/exe"
     for suffix, history in [("", None), (" --history", dict(before=None)),
                             (f" --history %{job}", dict(before=job))]:
-        query = call("-c", f"jobs{suffix} | records | records count")
+        query = call("--native", "-c", f"jobs{suffix} | records | records count")
         flags = ["--private"] if history is None else ["--private", "--json"]
         stages = [[head, *flags, "records"], [head, "records", "count"]]
         assert call("invocation", query["id"]) == expected(

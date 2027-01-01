@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as directory:
     index = record("skills")
     assert index["source"] == "builtin" and index["schema_version"] == 1
     assert index["version"] == intro["version"] and not spec["effects"]
-    assert record("--private", "-c", "skills") == index
+    assert record("--private", "--native", "-c", "skills") == index
     choices = record("complete", "skills ")["items"]
     assert [item["value"] for item in choices] == spec["arguments"][0]["choices"]
     assert [(item["value"], item["summary"]) for item in choices] == [
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert b"stderr --id KEY failure" in raw and b"stderr JOB failure" in raw
             assert b"directory_unavailable" in raw and b"invocation JOB" in raw
             assert b"directory_replaced" in raw and b"no_working_directory" in raw
-        assert raw == doc["markdown"].encode() == run("--private", "-c", "skills $1", name)
+        assert raw == doc["markdown"].encode() == run("--private", "--native", "-c", "skills $1", name)
         assert raw.endswith(b"\n") and b"\x1b" not in raw and b"Project content" not in raw
         # The portable file uses YAML plain names and JSON-quoted descriptions.
         header, body = raw.decode().removeprefix("---\n").split("\n---\n\n", 1)
@@ -88,9 +88,9 @@ with tempfile.TemporaryDirectory() as directory:
     # Rehearse a real handoff using the skill's contract. Stage 1's
     # diagnostic stays out of the message and a retried send has one ID.
     cmd = "sh -c 'echo unrelated >&2; echo x >> launches' | sh -c 'echo failure >&2; exit 17' | cat"
-    build = record("--id", "ci.test", "-c", cmd, who="builder", code=17)
+    build = record("--id", "ci.test", "--native", "-c", cmd, who="builder", code=17)
     report = record("inspect", build["id"], who="reviewer")
-    combined = record("-c", report["err"]["ref"], who="reviewer")
+    combined = record("--native", "-c", report["err"]["ref"], who="reviewer")
     assert sorted(base64.b64decode(combined["base64"]).splitlines()) == [b"failure", b"unrelated"]
     number = report["failure_stage"]
     assert number == build["failure_stage"] == 2

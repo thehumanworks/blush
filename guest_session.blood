@@ -59,22 +59,25 @@ priv fn bridge_argv(line: CommandLine) -> Vec<str> {
 
 priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
     let argv = bridge_argv(line)
+    let words = line.words[0]
+    let offset = argv.len() - words.len()
+    let entry = Entry.First
+    for i in 0..argv.len() {
+        if !selecting(entry) { break }
+        // The bridge supplies literal --json/--rows before the source
+        // spans. A key or timeout is data even if it spells a selector.
+        if i >= offset && entry != .Operand && variable_word(words[i - offset]) {
+            fail Problem { error: "dynamic_command" }
+        }
+        entry = select_word(entry, argv[i])
+    }
+    entry = end_entry(entry)
     let rest = argv.clone()
-    let opts = options(mut rest)?
+    let opts = options(mut rest, entry)?
     if rest.is_empty() { fail Problem { error: "native_prefix" } }
     let before = line.stages[0].len() - rest.len()
-    let words = line.words[0]
-    let i = 0u64
-    while i < before {
-        if variable_word(words[i]) { fail Problem { error: "dynamic_command" } }
-        let option = line.stages[0][i]
-        // Consume the operand by position. A valid request key can
-        // itself be "--id" and must never hide the verb from this check.
-        i += if option == "--timeout-ms" || option == "--id" { 2 } else { 1 }
-    }
-    if variable_word(words[before]) { fail Problem { error: "dynamic_command" } }
     let name = rest[0]
-    if !opts.key.is_empty() && name != "run" && name != "start" && name != "-c" {
+    if !opts.key.is_empty() && name != "run" && name != "start" && entry != .NativeLine {
         fail Problem { error: "job_options_only" }
     }
     let n = rest.len()
@@ -116,7 +119,9 @@ priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
                 if i % 2 == 1 && variable_word(words[before + i]) { fail Problem { error: "dynamic_command" } }
             }
         }
-        "-c" | "script" if n >= 2 => call.reads_source = name == "script" && rest[1] == "-",
+        "script" if n >= 2 => call.reads_source = rest[1] == "-",
+        "--native" if entry == .NativeLine => (),
+        _ if entry == .Bash && n >= (if bash_prefix(name) { 3u64 } else { 2u64 }) => (),
         _ if opts.timeout > 0 => fail Problem { error: "job_options_only" },
         "--native" if n == 1 && !opts.json => call.prompt = true,
         "--help" | "--version" if n == 1 => (),

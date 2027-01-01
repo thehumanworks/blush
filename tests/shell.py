@@ -61,16 +61,16 @@ def pipeline():
     literal = ["", "a b", "x\ny", ";", "$(exit 1)", "*", '"quoted"', "☃"]
     result = run("run", "--", "printf", "<%s>", *literal, raw=True)
     assert result.stdout.decode() == "".join(f"<{s}>" for s in literal)
-    assert run("-c", "cat | cat", raw=True, input=b"\xff\0abc").stdout == b"\xff\0abc"
-    early = run("-c", "yes | head -c 1")["outcome"]
+    assert run("--native", "-c", "cat | cat", raw=True, input=b"\xff\0abc").stdout == b"\xff\0abc"
+    early = run("--native", "-c", "yes | head -c 1")["outcome"]
     assert early["stages"][0] == {"kind": "signal", "value": 13}
     assert early["stdout_bytes"] == 1
-    failure = run("-c", "printf x | sh -c 'cat; exit 17' | cat", code=17)["outcome"]
+    failure = run("--native", "-c", "printf x | sh -c 'cat; exit 17' | cat", code=17)["outcome"]
     assert [s["value"] for s in failure["stages"]] == [0, 17, 0]
     missing = run("run", "--", "./no-blush-executable", code=127)["outcome"]
     assert missing["reason"] == missing["stages"][0]["kind"] == "launch_error"
     assert run("run", "--", "sh", "-c", "exit 127", code=127)["outcome"]["reason"] == "finished"
-    assert run("--timeout-ms", "80", "-c", "sleep 10 | cat", code=124)["outcome"]["reason"] == "timeout"
+    assert run("--timeout-ms", "80", "--native", "-c", "sleep 10 | cat", code=124)["outcome"]["reason"] == "timeout"
     # Deadline must still fire if the caller never drains the echo pipe.
     proc = subprocess.Popen(
         [BIN, "--private", "--timeout-ms", "100", "run", "--", "yes"],
@@ -91,7 +91,7 @@ def pipeline():
     assert silent.wait(timeout=2) == 0, silent.stderr.read()
     silent.stderr.close()
     before = run("jobs")
-    assert run("--private", "-c", "printf ephemeral", raw=True).stdout == b"ephemeral"
+    assert run("--private", "--native", "-c", "printf ephemeral", raw=True).stdout == b"ephemeral"
     assert run("jobs") == before
     script = root / "file.blush"
     script.write_text("touch unexpected\necho |\n")
@@ -102,7 +102,7 @@ def pipeline():
     (root / "two words").mkdir()
     script.write_text("# comment\ncd 'two words'\npwd | cat\nprintf 'ok'\n")
     assert run("script", script, cwd=root, raw=True).stdout == f"{root}/two words\nok".encode()
-    assert run("-c", "pwd", cwd=root, raw=True).stdout == f"{root}\n".encode()
+    assert run("--native", "-c", "pwd", cwd=root, raw=True).stdout == f"{root}\n".encode()
     script.write_text("cd 'two words'\nprintenv PWD\n")
     assert run("--timeout-ms", 500, "script", script, cwd=root, raw=True).stdout == f"{root}/two words\n".encode()
     # Two foreground callers share the outcome, even while the first is active.
@@ -125,37 +125,37 @@ def saved_errors():
     silent = run("run", "--", "true")["id"]
     run("run", "--", "printf", "another job")
     missing = "./missing-blush-fixture"
-    job = run("-c", f"{missing} private-argument &", cwd=root)["id"]
+    job = run("--native", "-c", f"{missing} private-argument &", cwd=root)["id"]
     done = run("wait", job, code=127)
     assert done["outcome"]["reason"] == "launch_error"
     assert done["program"] == missing
     before = run("jobs")
     assert before[0]["id"] == job and before[0]["reason"] == "launch_error"
-    assert run("-c", f"%{job}") == run("inspect", job)
-    assert run("-c", f"%{silent}")["program"] == "true"
-    empty = run("-c", f"%{silent}.err", raw=True)
+    assert run("--native", "-c", f"%{job}") == run("inspect", job)
+    assert run("--native", "-c", f"%{silent}")["program"] == "true"
+    empty = run("--native", "-c", f"%{silent}.err", raw=True)
     assert (empty.stdout, empty.stderr) == (b"", b"")
-    error = run("-c", f"%{job}.err", raw=True)
+    error = run("--native", "-c", f"%{job}.err", raw=True)
     assert not error.stderr and b"not found" in error.stdout and missing.encode() in error.stdout
     assert b"private-argument" not in error.stdout
     assert done["outcome"]["stderr_bytes"] == len(error.stdout)
     assert (home / f"run-{job}/err").stat().st_mode & 0o077 == 0
     record, data = page(job, stream="err")
     assert data == error.stdout and record["state"] == "eof"
-    assert run("-c", f"%{job}.err") == record
+    assert run("--native", "-c", f"%{job}.err") == record
     assert run("jobs") == before  # inspecting and reading cannot launch another process
-    assert run("-c", f"%{job}.err | tail -n 20", raw=True).stdout == data
-    assert run("-c", f"%{silent}.err | wc -c", raw=True).stdout.strip() == b"0"
+    assert run("--native", "-c", f"%{job}.err | tail -n 20", raw=True).stdout == data
+    assert run("--native", "-c", f"%{silent}.err | wc -c", raw=True).stdout.strip() == b"0"
 
     # A real exit 127 must preserve the program's own stderr byte for byte.
     actual = run("run", "--", "sh", "-c", "printf original >&2; exit 127", code=127)
     assert actual["outcome"]["reason"] == "finished"
-    assert run("-c", f"%{actual['id']}.err", raw=True).stdout == b"original"
-    later = run("-c", f"printf x | {missing} | cat", cwd=root, code=127)
+    assert run("--native", "-c", f"%{actual['id']}.err", raw=True).stdout == b"original"
+    later = run("--native", "-c", f"printf x | {missing} | cat", cwd=root, code=127)
     assert later["outcome"]["stages"][1]["kind"] == "launch_error"
     assert b"stage 2: ./missing-blush-fixture" in page(later["id"], stream="err")[1]
     large = run("run", "--", "head", "-c", 150000, "/dev/zero")["id"]
-    assert run("-c", f"%{large}.out", raw=True).stdout == bytes(150000)
+    assert run("--native", "-c", f"%{large}.out", raw=True).stdout == bytes(150000)
     for flags in ([], ["--private"]):
         result = run(*flags, "run", "--", missing, code=127, raw=True, cwd=root)
         assert result.stderr.endswith(data) and not result.stdout
@@ -201,8 +201,8 @@ sys.exit(17)
     assert done["phase"] == "Done" and done["outcome"]["stderr_bytes"] == size
     assert done["outcome"]["stdout_bytes"] == size + 13 and counter.read_bytes() == b"x"
     text = f"%{job}.out | @lin 'look at the end'"
-    run("--id", "review", "-c", text, discard=True)
-    assert run("--id", "review", "-c", text) == {"id": "review", "duplicate": True}
+    run("--id", "review", "--native", "-c", text, discard=True)
+    assert run("--id", "review", "--native", "-c", text) == {"id": "review", "duplicate": True}
     assert run("home", who="lin")["pending"] == ["review"]
     body = run("read", "review", who="lin")["message"]["body"]
     assert body == {"job": job, "stream": "out", "note": "look at the end"}
@@ -211,15 +211,15 @@ sys.exit(17)
     first, data = page(job, limit=64)
     assert data == bytes(range(64)) and first["state"] == "more"
     assert page(job, first["next"], 2)[1] == b"@A"
-    assert run("-c", f"%{job}.out | tail -c 13", raw=True, who="lin").stdout == b"late failure\n"
+    assert run("--native", "-c", f"%{job}.out | tail -c 13", raw=True, who="lin").stdout == b"late failure\n"
     reply = ("reply", "review", "proof", json.dumps({"bytes": 4096, "offset": tail["offset"]}))
     run(*reply, who="lin", discard=True)
     assert run(*reply, who="lin")["duplicate"]
     assert run("inbox")["messages"][0]["reply_to"] == "review"
-    ref = run("-c", text)["id"]
-    assert run("-c", text) == {"id": ref, "duplicate": True}
-    assert run("-c", text, who="pat")["id"] != ref
-    assert run("-c", text.replace("end", "start"))["id"] != ref
+    ref = run("--native", "-c", text)["id"]
+    assert run("--native", "-c", text) == {"id": ref, "duplicate": True}
+    assert run("--native", "-c", text, who="pat")["id"] != ref
+    assert run("--native", "-c", text.replace("end", "start"))["id"] != ref
     assert counter.read_bytes() == b"x"
     rng = random.Random(41)
     for _ in range(12):
@@ -234,11 +234,11 @@ sys.exit(17)
     cap = 8 << 20
     last, data = page(big["id"], cap - 8)
     assert last["state"] == "gap" and data == bytes(8) and last["total"] == 9 << 20
-    assert run("-c", f"%{big['id']}.out | cat", code=1)["error"] == "incomplete_stream"
+    assert run("--native", "-c", f"%{big['id']}.out | cat", code=1)["error"] == "incomplete_stream"
     assert page(big["id"], cap)[1] == b""
     assert last["tail_offset"] == (9 << 20) - 65536
     assert page(big["id"], last["tail_offset"], 65536)[1] == bytes(65536)
-    assert run("-c", f"%{big['id']}.out | @lin 'partial'")["capture"]["state"] == "gap"
+    assert run("--native", "-c", f"%{big['id']}.out | @lin 'partial'")["capture"]["state"] == "gap"
     assert run("output", job, "out", 0, 65537, code=1)["error"] == "invalid_limit"
 
 
@@ -432,7 +432,7 @@ def supervision():
 def retention():
     first = run("--id", "first", "run", "--", "printf", "first")["id"]
     second = run("run", "--", "head", "-c", 9 << 20, "/dev/zero")["id"]
-    handoff = ("--id", "large", "-c", f"%{second}.out | @lin 'check tail'")
+    handoff = ("--id", "large", "--native", "-c", f"%{second}.out | @lin 'check tail'")
     assert run(*handoff)["capture"]["tail_offset"] == (9 << 20) - 65536
     suffix = home / f"run-{second}/out.tail"
     assert suffix.stat().st_size == 65536
@@ -441,12 +441,12 @@ def retention():
         run("run", "--", "true")
     streams = run("complete", "--local", f"%{first}.")["items"]
     assert [s["value"] for s in streams] == [f"%{first}.out", f"%{first}.err"]
-    derived = ("--id", "derived", "-c", f"%{first}.out | cat")
+    derived = ("--id", "derived", "--native", "-c", f"%{first}.out | cat")
     assert run(*derived, raw=True).stdout == b"first"
     assert page(second)[0]["state"] == "expired" and not suffix.exists()
     repeated = run(*handoff)
     assert repeated["duplicate"] and repeated["capture"]["state"] == "expired"
-    assert run("-c", f"%{second}.out | @bob new", code=1)["error"] == "expired"
+    assert run("--native", "-c", f"%{second}.out | @bob new", code=1)["error"] == "expired"
     run("run", "--", "true")
     assert page(first)[0]["state"] == "expired"
     assert run("inspect", "--id", "first") == run("inspect", first)
@@ -456,7 +456,7 @@ def retention():
     assert run("output", "--wait", 3000, first)["state"] == "expired"
     assert run("wait", "--any", 0, first, second) == run("wait", first)
     assert run(*derived)["duplicate"]
-    assert run("-c", f"%{first}.out | cat", code=1)["error"] == "expired"
+    assert run("--native", "-c", f"%{first}.out | cat", code=1)["error"] == "expired"
     assert run("--id", "first", "run", "--", "printf", "first")["duplicate"]
     assert len(list(home.glob("run-*/out"))) == 64
 

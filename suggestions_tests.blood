@@ -31,6 +31,36 @@ test "quoted words never turn into special shell operations on Tab" {
     }
 }
 
+test "CLI completion distinguishes Bash flags, native selectors and option values" {
+    provide { std.sys.MemFs } {
+        let session = no_state()
+        for line in ["b --json --rows --n", "blush --private --n", "b --id --native ",
+                     "b --id -l ", "b --id -c ", "b --timeout-ms 20 --n"] {
+            let result = suggest(session, line, line.len(), false)?
+            assert result.items.len() == 1 && result.items[0].value == "--native"
+        }
+        for line in ["b -l ", "b -i -", "b --native ", "blush --json --rows --native ",
+                     "b --id -c --native -", "b --timeout-ms 20 --native "] {
+            let result = suggest(session, line, line.len(), false)?
+            assert result.items.len() == 1 && result.items[0].value == "-c"
+        }
+        for line in ["b -", "b --json -", "b --json --rows -"] {
+            let flags = suggest(session, line, line.len(), false)?
+            let found: Vec<str> = []
+            for item in flags.items { found.push(item.value.clone()) }
+            assert found.contains("--native")
+            for flag in ["-c", "-lc", "-ic"] { assert found.contains(flag) == (line == "b -") }
+        }
+        for line in ["b --native # note", "b --id key # note ", "b --id key &&", "b --native ;", "b -l # "] {
+            let absent: Option<Suggestions> = try suggest(session, line, line.len(), false)
+            assert absent is .None
+        }
+        for line in ["b run -- echo --native ", "b -c --native ", "b --native -c --native "] {
+            assert suggest(session, line, line.len(), false)?.items.is_empty()
+        }
+    }
+}
+
 test "output wait completion follows the argument positions without expanding bindings" {
     provide { std.sys.MemFs } {
         let session = no_state()
