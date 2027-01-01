@@ -256,7 +256,7 @@ priv fn guidance(error: str) -> str {
         "interactive_job_stopped" => "Use fg to resume the stopped program. Exit it before starting another terminal program.",
         "bash_syntax" | "unsupported_syntax" | "unsupported_descriptor" => "In native Blush, enter bash or use bash -c 'COMMAND' for unrecorded Bash. Quote a program name to run it literally. For private argv use b --private run -- PROGRAM.",
         "undefined_variable" => "Native variables come from let. For Bash variables or environment expansion enter bash or use bash -c 'COMMAND'.",
-        "dynamic_command" => "Use literal command and program names. Pass variables as data after the name.",
+        "dynamic_command" => "Use literal command and program names. Pass variables as data. At the native prompt, use b for Blush itself, as in b --json tasks. After task KEY -- supply an executable name or path.",
         "guest_standalone" => "This command changes sessions without recording input. Put redirects and pipes inside a quoted bash -c program or use task KEY -- bash -c PROGRAM for a durable job.",
         "native_prefix" => "Use b with a Blush command from help commands. To run a program on PATH, omit b and its flags. Quote the program name if it matches a builtin.",
         "invalid_command" => "Give a nonempty program name. Each pipeline stage can have up to $MAX_STAGE_WORDS words including the program.",

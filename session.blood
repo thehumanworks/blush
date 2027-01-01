@@ -194,7 +194,12 @@ priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
     if status == std.os.ENOENT {
         if args[0] == "bash" {
             std.sys.Stdio.eprintln("blush: Bash unavailable. Install bash on PATH or use blush --native.")
-        } else { std.sys.Stdio.eprintln("blush: program or interpreter not found") }
+        } else {
+            std.sys.Stdio.eprintln("blush: program or interpreter not found")
+            if !who.is_empty() && raw is .Some(_) && (args[0] == "b" || args[0] == "blush") {
+                std.sys.Stdio.eprintln("If you meant Blush, pass its absolute path after --. In joined Bash use \"$$BLUSH\".")
+            }
+        }
         return 127
     }
     std.sys.Stdio.eprintln("blush: cannot enter session (errno $status)")

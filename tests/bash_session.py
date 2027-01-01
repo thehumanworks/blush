@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix="blush boundary ") as directory:
         assert probe.returncode == 0 and probe.stdout.startswith(b"in\x00put"), probe
         assert json.loads(probe.stdout[6:])["identity"] == "ada"
         for bad in ("bash -c 'echo CANARY' | cat", "bash -c 'echo CANARY' > wrong",
-                    "task old --", "task key -- $1", "peers extra", "batch bad --jobs 0 plan",
+                    '"$BLUSH" --json task CANARY', "task old --", "task key -- $1", "peers extra", "batch bad --jobs 0 plan",
                     "team send @dev id 'bad JSON'", "cell fit retry left left", "await 20 invalid"):
             source = ("touch wrong\n" + prefix + bad + "\n").encode()
             p = run(binary, "script", "-", "touch", data=source)
@@ -162,6 +162,8 @@ b task check wait || blush task check err
             assert json.loads(run(binary, "peers").stdout)["peers"] == ["ada"]
             assert b"guest_standalone" in sh.command("bash -c 'echo CANARY' | cat")
             assert b"terminal_options" in sh.command("b --json interact -- touch wrong")
+            problem = sh.command('"$BLUSH" --json task check')
+            assert b"dynamic_command" in problem and b"b --json tasks" in problem, problem
             assert b"CANARY" in sh.command("b --private run -- printf CANARY")
             assert b"CANARY" in sh.command("bash -c 'printf CANARY'")
             assert b"bash @ada" in sh.command(entry)
@@ -276,6 +278,24 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
     assert result.returncode and not (root / "ran").exists() and not home.exists()
     missing = run(binary, "bash", "-c", "echo bad", env=dict(environment, PATH=directory))
     assert missing.returncode == 127 and b"--native" in missing.stderr
+    # After -- even b is a program. Distinguish failure to start from
+    # a running program that happens to return the same status.
+    for name in ("b", "blush", "unrelated"):
+        args = (binary, "join", "review", "--", name, "CANARY")
+        child = run(*args, env=dict(environment, PATH=directory))
+        assert child.returncode == 127 and b"CANARY" not in child.stderr, child
+        assert (b"absolute path" in child.stderr) == (name != "unrelated"), child
+    path = root / "b"
+    args = (binary, "join", "review", "--", "b")
+    path.write_text("#!/bin/sh\nprintf ran\nexit 127\n")
+    denied = run(*args, env=dict(environment, PATH=directory))
+    assert denied.returncode == 126 and b"absolute path" not in denied.stderr, denied
+    path.chmod(0o700)
+    child = run(*args, env=dict(environment, PATH=directory))
+    assert (child.returncode, child.stdout, child.stderr) == (127, b"ran", b""), child
+    path.write_text("#!/missing/blush-interpreter\n")
+    missing = run(*args, env=dict(environment, PATH=directory))
+    assert missing.returncode == 127 and b"interpreter not found" in missing.stderr, missing
     plain = root / "plain"
     plain.write_text("echo ran > ran\n")
     plain.chmod(0o700)

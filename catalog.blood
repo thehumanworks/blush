@@ -77,11 +77,12 @@ priv const MAIL_TOPIC: CommandSpec = CommandSpec {
     example: r#"reply review + '{"ok":true}'"#,
 }
 
+priv const TASK_CHECK: str = "task build.1 --wait -- make"
 priv const TOOL_CHECK: str = r#""$BLUSH" --json task build.1 --wait -- make"#
 priv const TOOLS_TOPIC: CommandSpec = CommandSpec {
     name: "tools", kind: "topic",
     summary: "Keep a check in one tool call. A tool can stop background tasks at return.",
-    input: "Use the absolute BLUSH executable from join. A task receives EOF. Keep BLUSH_HOME and BLUSH_AS across calls.",
+    input: "In a joined shell tool use the absolute BLUSH executable. At the native prompt use b --json task KEY --wait -- PROGRAM. A task receives EOF. Keep BLUSH_HOME and BLUSH_AS across calls.",
     forms: ["--json task KEY --wait -- PROGRAM [ARG...]", "--json inspect --id KEY", "task KEY err", "--json invocation --id KEY"],
     output: "Check phase and outcome in the saved job. A null outcome gives no program status. Inspecting a job can succeed even if the check failed.",
     example: TOOL_CHECK,
@@ -244,7 +245,7 @@ priv const COMMANDS: Vec<CommandSpec> = [
         forms: ["task KEY --wait -- PROGRAM [ARG...]", "task KEY -- PROGRAM [ARG...]", "task KEY [wait|out|err|cancel]"],
         output: "--wait and wait return the job status. A launch without --wait returns the receipt immediately. out and err return a terminal preview, a byte-exact pipe or a JSON window. Use --rows with task KEY or either waiting form. $ROW_OUTPUT",
         effects: ["execute program only after --", "save job", "reconcile jobs", "read capture", "cancel job"],
-        example: "task build.1 --wait -- make" },
+        example: TASK_CHECK },
     CommandSpec { name: "tasks",
         summary: "List my keyed jobs in byte order. Pass the last key as an exclusive lower bound for the next page. Includes requests made with --id.",
         arguments: [ArgumentSpec { name: "after", required: false }],
@@ -452,20 +453,23 @@ priv fn command_usage(spec: CommandSpec) -> str {
     text
 }
 
+priv fn check_examples() -> str {
+    "At the native prompt or in managed Bash\n  b --json $TASK_CHECK\nIn a joined Bash tool\n  $TOOL_CHECK\n"
+}
+
 priv fn command_help(spec: CommandSpec) -> str {
     if spec.name == TOOLS_TOPIC.name {
         return """
 ${spec.summary}
-Run in a shell tool after join. Pick a key for this check.
-
-  ${spec.example}
-
+Pick a key for this check and choose one form.
+${check_examples()}
 The caller waits on a background task. This gives one receipt. A duplicate
 returns the original task's result. Direct callers use the absolute BLUSH
 path as argv[0] and pass ["--json","task","build.1","--wait","--","make"].
 A task receives EOF. Arguments and output are saved in plaintext.
 
 After a lost response use the same BLUSH_HOME and BLUSH_AS in a fresh call.
+These examples use joined Bash. At the native prompt replace "$$BLUSH" with b.
   "$$BLUSH" --json inspect --id build.1
   "$$BLUSH" task build.1 wait     # if still active
   "$$BLUSH" task build.1 err      # original stderr
@@ -530,8 +534,8 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("-c LINE executes it. The parse result includes argument values.\n")
     }
     if spec.name == "run" || spec.name == "join" || spec.name == "task" || spec.name == "--id" {
-        text.push("\nIn a tool, launch and wait in the same call. See help tools.\n")
-        text.push("  ${TOOLS_TOPIC.example}\n")
+        text.push("\nLaunch and wait in the same call. Pick one form. See help tools.\n")
+        text.push(check_examples())
     }
     if spec.name == "task" {
         text.push("\nRecover without relaunching. Use task KEY wait, then task KEY out or err.\n")
