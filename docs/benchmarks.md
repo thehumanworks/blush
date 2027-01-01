@@ -29,6 +29,77 @@ threshold is used to compare different hosts. The standalone `bench`
 script reports a null toolchain when Blood is absent and a null filesystem
 on macOS. History memory measurements use KiB on both platforms.
 
+## rc.7 source candidate
+
+The [Linux](https://github.com/thehumanworks/blush/actions/runs/53062579481/job/164310863683)
+and [macOS](https://github.com/thehumanworks/blush/actions/runs/53062579481/job/164310863341)
+jobs measured the extracted executables at
+[`83bfd06`](https://github.com/thehumanworks/blush/commit/83bfd06ded6dc1caafbecb0255a3fe54ab71160d).
+These timings are medians in milliseconds. The process probes include
+startup, and the redraw probe uses one running terminal.
+
+| Operation | Hosted Linux x86-64 | Hosted macOS 15 arm64 |
+| --- | ---: | ---: |
+| Print the JSON version | 0.93 | 3.74 |
+| Run a durable program with a new store | 6.16 | 45.39 |
+| Run a durable program with an existing store | 3.68 | 34.61 |
+| Read a summary after 1,000 jobs | 1.38 | 4.41 |
+| Receive a redraw after one key, 500 edits | 0.036 | 0.032 |
+
+The first three rows use the [launch probe](../scripts/bench-launch)
+and its median of batch means. Local storage and host load matter.
+Use [paired runs](#comparing-two-builds-on-one-machine) on one machine
+to judge a change.
+
+### Working inside the shell
+
+On a separate Linux development host with the pinned Nix build and a
+Mac Studio with the packaged shell, we measured 20 sessions per case
+and 16 commands per session. These medians include submitting the line,
+checking its output and receiving the next prompt. Both paths access the
+same Blush operations. The Bash path starts a Blush process for each one.
+
+| Command | Linux native | Linux through Bash | Studio native | Studio through Bash |
+| --- | ---: | ---: | ---: | ---: |
+| `peers` or `b peers` | 0.142 ms | 3.46 ms | 0.074 ms | 3.31 ms |
+| `tasks` or `b tasks` | 2.05 ms | 5.82 ms | 0.283 ms | 3.94 ms |
+
+This advantage concerns repeated Blush commands. In the separate
+`printf` control, plain Bash reached its first prompt faster than
+managed Bash on both hosts. See the [session probe](#first-prompt-and-repeated-commands).
+
+### One hundred checkouts
+
+With [one waiter per cell](#waiting-in-100-separate-cells), each client
+listened for local and team mail. The test checked stable discovery and
+each addressed wake, then required all 100 readers to disappear from
+presence. In a separate run on the Blush repository, four workers
+created checkouts and wrote to the same relative path in each. The
+[fit probe](../scripts/bench-cells) staged a distinct change per checkout
+and checked all 100 contributions against the combined tree.
+
+| Operation | Linux x86-64 | Mac Studio arm64 |
+| --- | ---: | ---: |
+| Discover 100 peers, median of 30 | 4.99 ms | 4.65 ms |
+| Send to reader exit, median | 21.74 ms | 10.75 ms |
+| Send to reader exit, p95 | 43.57 ms | 24.88 ms |
+| First checkout | 0.28 s | 0.34 s |
+| Remaining 99 with four workers | 4.18 s | 6.93 s |
+| Combine 100 changes | 5.66 s | 14.21 s |
+
+Linux reported 31,679 KiB summed proportional memory for those idle
+waiters. macOS has no equivalent measurement in the probe. These are
+single runs without model clients. Checkout size, retained output and
+guest memory are separate costs.
+
+```sh
+for op in peers tasks builtin; do
+  ./scripts/bench-session ./blush --sessions 20 --lines 16 --workload "$op"
+done
+./scripts/bench-peers ./blush --sessions 100 --samples 30 --cells
+./scripts/bench-cells ./blush --sessions 100 --parallel 4 --fit
+```
+
 ## First prompt and repeated commands
 
 ```sh

@@ -7,12 +7,13 @@ Some runners stop background work as soon as a command returns. The
 
 ## Which build to use
 
-- **Source candidate** `0.1.0-rc.7` is [under review](release.md#source-candidate-for-010-rc7). Use this checkout for the
-  drill, [guide](../README.md) and [live playbooks](../playbooks/).
-- **Recommended source** is [rc.6 at `2a3d410`](install.md#build-the-reviewed-source).
-  [Both native jobs](https://github.com/thehumanworks/blush/actions/runs/52943240611)
-  passed on x86-64 Linux and Apple Silicon. Use the
-  [matching guide](https://github.com/thehumanworks/blush/blob/2a3d410564499d4d9d25297fa660f8df5aa5b690/README.md).
+- **Recommended source** is [rc.7](install.md#build-the-reviewed-source)
+  at [`83bfd06`](https://github.com/thehumanworks/blush/commit/83bfd06ded6dc1caafbecb0255a3fe54ab71160d).
+  [Both native and package jobs](https://github.com/thehumanworks/blush/actions/runs/53062579481)
+  passed on x86-64 Linux and Apple Silicon. Start from the
+  [guide](../README.md)
+  and [release record](release.md#source-candidate-for-010-rc7).
+  The [live playbooks](../playbooks/) use real agents and are opt-in.
 - **Public prerelease** is [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
   for Linux only. It predates the [directory fixes](release.md#directory-fixes).
   Use the reviewed source for scripts that write files.

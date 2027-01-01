@@ -7,10 +7,22 @@ evidence. Agents own their reasoning.
 
 ## Source candidate for 0.1.0-rc.7
 
-This is a source candidate for x86-64 Linux and Apple Silicon macOS 15+.
-[The rehearsal](https://github.com/thehumanworks/blush/issues/51#issuecomment-8268735400)
-tracks verification of the exact revision. The install guide still pins
-rc.6 during evaluation. Publishing a tag or downloads is a separate step.
+Build [the reviewed revision](https://github.com/thehumanworks/blush/commit/83bfd06ded6dc1caafbecb0255a3fe54ab71160d)
+with the [install guide](install.md#build-the-reviewed-source). On
+[x86-64 Linux](https://github.com/thehumanworks/blush/actions/runs/53062579481/job/164310863683)
+and [Apple Silicon on macOS 15](https://github.com/thehumanworks/blush/actions/runs/53062579481/job/164310863341),
+137 Blood tests and 56 integration suites passed. Both hosts exercised
+the packaged shell, real compiler handoff, upgrade from rc.6 and rollback.
+See [timings and limits](benchmarks.md#rc7-source-candidate) and the
+[candidate record](https://github.com/thehumanworks/blush/issues/51).
+There is no public rc.7 tag or binary download.
+
+On a separate Linux host, [12 live playbooks](../playbooks/) passed with
+16 Codex clients running `gpt-6.2-sol`. In [ten additional pairs](https://github.com/thehumanworks/blush/issues/51#issuecomment-8269070609),
+every returning agent distinguished a known failure from lost supervision.
+Ten refs had actually moved. The agents verified the destination before
+deciding what to do. No one issued another delivery. This drill gave the
+agents a visible destination and a reason to avoid duplicate requests.
 
 ### Follow one change from check to review
 
@@ -54,8 +66,9 @@ The playground cannot start host jobs.
 The [reviewed revision](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690)
 passed [native and packaged checks](https://github.com/thehumanworks/blush/actions/runs/52943240611)
 on x86-64 Linux and Apple Silicon on macOS 15. Each platform ran 115
-Blood tests and 44 integration suites. The [install guide](install.md#build-the-reviewed-source)
-pins the checkout. The [candidate record](https://github.com/thehumanworks/blush/issues/51)
+Blood tests and 44 integration suites. Use the
+[historical guide](https://github.com/thehumanworks/blush/blob/2a3d410564499d4d9d25297fa660f8df5aa5b690/README.md)
+for that checkout. The [candidate record](https://github.com/thehumanworks/blush/issues/51)
 tracks the measured timings, rehearsal checksums and publication decision.
 The only public prerelease is still rc.1 for Linux.
 
@@ -334,7 +347,7 @@ the prefix with the older build, then submits the script through stdin.
 The older client reads the new pipeline's output. After reinstalling
 the candidate, the same key must recover the completed job.
 
-Both platforms also build the [recommended rc.6 source](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690)
+Both platforms also build the [rc.6 upgrade baseline](https://github.com/thehumanworks/blush/commit/2a3d410564499d4d9d25297fa660f8df5aa5b690)
 and repeat the upgrade with the native build and the extracted package.
 Leave a Clang diagnostic pending while the prefix changes. Check the
 failed job's ID, arguments and exact diagnostic bytes after upgrade,

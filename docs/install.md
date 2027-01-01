@@ -14,15 +14,16 @@ truncate a file after the working directory loses search permission.
 
 ### Build the reviewed source
 
-For the 0.1.0-rc.6 source candidate, start in a parent directory with no
-`blush-rc6` checkout. This creates a separate clone and leaves any existing
-working tree alone. Use this checkout for either platform’s build or archive
+For the 0.1.0-rc.7 source candidate, start in a parent directory with no
+`blush-rc7` checkout. This creates a separate clone and leaves any existing
+working tree alone. Verify that the [hosted checks](https://github.com/thehumanworks/blush/actions/runs/53062579481)
+cover this exact revision. Use this checkout for either platform’s build or archive
 commands below.
 
 ```sh
-git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc6 &&
-cd blush-rc6 &&
-git checkout --detach 2a3d410564499d4d9d25297fa660f8df5aa5b690
+git clone --no-checkout https://github.com/thehumanworks/blush.git blush-rc7 &&
+cd blush-rc7 &&
+git checkout --detach 83bfd06ded6dc1caafbecb0255a3fe54ab71160d
 ```
 
 ## Apple Silicon on macOS
@@ -126,7 +127,7 @@ The existing 0.1.0-rc.1 tag predates this packaging option.
 
 In a checkout of Blush rc.7 or `main`, install the companion for `web search`,
 `web read` and `web shot`.
-Keep this prefix on `PATH` when starting Blush.
+Use a prefix you own. Leave its `bin` directory on `PATH` when starting Blush.
 
 ```sh
 ./scripts/install-browser --prefix "$HOME/.local"
@@ -143,6 +144,22 @@ The renderer requires Apple Silicon on macOS 15 or newer, or glibc 2.28+
 on Linux with x86-64 AVX2 or ARM64 dot product. On NixOS the launcher
 uses the system loader and a sibling `.blood-browser-0.1.14` file.
 Keep `blood-browser-NOTICES.txt` beside the executable.
+
+A tool can reset `PATH` when it starts a login shell. Run
+`"$BLUSH" --json web status` inside the agent's own shell tool after
+`join`. Look for `"search":"ready"` and `"browser":"ready"`. A successful
+status probe can also report a missing browser. If missing, put its
+absolute directory on that tool's `PATH`. With a standalone binary you
+can install both programs in the same private prefix and join from
+there. From the built checkout, after installing the browser, run
+
+```sh
+./scripts/install --prefix "$HOME/.local" ./blush &&
+"$HOME/.local/bin/blush" join dev -- codex
+```
+
+Use an existing installation if present. The same-prefix approach
+does not apply to the read-only Nix store.
 
 Blush checks first for a companion beside its own binary if the directory
 is not group or world writable, then checks absolute directories on
@@ -217,17 +234,20 @@ These commands leave your login shell and startup files alone.
 
 ### Pin a tested revision
 
-This pin is the [0.1.0-rc.6 source candidate](release.md#source-candidate-for-010-rc6).
+This pin is the [0.1.0-rc.7 source candidate](release.md#source-candidate-for-010-rc7).
 On x86-64 Linux with Nix and flakes enabled, the following probe uses a
 separate profile and leaves the job store alone.
 
 ```sh
-rev=2a3d410564499d4d9d25297fa660f8df5aa5b690
+rev=83bfd06ded6dc1caafbecb0255a3fe54ab71160d
 pin="$HOME/.local/state/nix/profiles/blush-$rev"
 mkdir -p "$(dirname "$pin")" &&
 nix profile add --profile "$pin" "github:thehumanworks/blush/${rev:?Set rev to the tested commit}#blush" &&
 "$pin/bin/blush" --json --version &&
 "$pin/bin/blush" --json skills &&
+"$pin/bin/blush" --json describe task &&
+"$pin/bin/blush" --json describe web &&
+"$pin/bin/blush" --json describe cell &&
 "$pin/bin/blush" --json describe cd &&
 "$pin/bin/blush" --json describe invocation &&
 printf '%s\n' 'printf %s $1' | "$pin/bin/blush" --private script - 'ready'

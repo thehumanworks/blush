@@ -16,16 +16,16 @@ Use `send-stderr @lin repro %41 failure` to attach just the failed stage to
 a message. Give concurrent agents [independent Git checkouts](#give-each-agent-its-own-checkout)
 and use [team mail](docs/cells.md) to exchange evidence across them.
 
-This guide covers [0.1.0-rc.7](docs/release.md#source-candidate-for-010-rc7), built in [Blood](https://github.com/anomalyco/blood)
-for Apple Silicon and x86-64 Linux. The [rc.6 guide](https://github.com/thehumanworks/blush/blob/2a3d410564499d4d9d25297fa660f8df5aa5b690/README.md)
-matches the previous candidate pinned during evaluation.
-Use the [tested source revision](docs/install.md#pin-a-tested-revision) or
-`main` for scripts that write files. The public Linux prerelease
+Build [0.1.0-rc.7 from the reviewed source](docs/install.md#build-the-reviewed-source)
+on Apple Silicon or x86-64 Linux, or [run the Linux pin](docs/install.md#pin-a-tested-revision).
+Blush is written in [Blood](https://github.com/anomalyco/blood).
+The [rehearsal](docs/release.md#source-candidate-for-010-rc7) covers both platforms.
+Use the tested source for scripts that write files. The public Linux prerelease
 [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
 and the withheld rc.5 candidate predate the [directory fixes](docs/release.md#directory-fixes).
 An empty `cd` can leave a script writing in the previous directory. On Linux
 an absolute redirect can truncate a file after the directory loses search permission.
-In rc.6, [queued jobs refuse a replacement checkout](#recover-a-working-directory).
+Since rc.6, [queued jobs refuse a replacement checkout](#recover-a-working-directory).
 
 Any program can participate through ordinary processes and JSON. Blush runs
 no model. The [design sketch](VISION.md) explores where the shell could go next.
@@ -467,7 +467,7 @@ build from a checkout with `./scripts/build-macos`. The
 installation and removal.
 
 On x86-64 Linux with Nix and flakes enabled, try
-`nix run 'github:thehumanworks/blush#blush'` or [install a profile](docs/install.md).
+`nix run 'github:thehumanworks/blush/83bfd06ded6dc1caafbecb0255a3fe54ab71160d#blush'` or [install a profile](docs/install.md).
 To follow the examples below, build from a checkout. The flake pins Blood
 0.0.28 and supplies Clang and Python. You can also
 [build a small archive](docs/install.md#run-on-a-machine-without-nix)

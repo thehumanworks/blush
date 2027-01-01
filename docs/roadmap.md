@@ -7,13 +7,12 @@ mail. Each agent owns its reasoning, credentials and retry decisions.
 
 ## Priorities
 
-1. **Rehearse the next source build.** Verify one immutable revision on
-   both supported systems with [the release gates](release.md#release-gates)
-   and [#51](https://github.com/thehumanworks/blush/issues/51). The
-   [upgrade drill](../tests/upgrade.py) now carries a pending compiler
-   diagnostic through replacement and rollback from [rc.6](https://github.com/thehumanworks/blush/issues/137).
-   [#20](https://github.com/thehumanworks/blush/issues/20) still needs
-   an upgrade between two published versions.
+1. **Keep the two-platform pin usable.** [rc.7](release.md#source-candidate-for-010-rc7)
+   passed the [release gates](release.md#release-gates) for source builds.
+   The [candidate record](https://github.com/thehumanworks/blush/issues/51)
+   separates that decision from publishing binaries. A public upgrade
+   between two published versions remains open in
+   [#20](https://github.com/thehumanworks/blush/issues/20).
 2. **Keep checking first use.** On [three public C projects](https://github.com/thehumanworks/blush/issues/140#issuecomment-8268354440),
    six fresh agents recovered the exact compiler error with
    [one call](../README.md#run-a-check-from-an-agent-tool). Six more
