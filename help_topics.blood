@@ -1,0 +1,438 @@
+namespace blush
+
+priv fn check_examples(mut out: str, style: HelpStyle) {
+    let native = "At the native prompt or in managed Bash"
+    let tool = "In a joined Bash tool"
+    if style.cols == 0 {
+        out.push("$native\n  b --json $TASK_CHECK\n$tool\n  $TOOL_CHECK\n")
+        return
+    }
+    help_heading(mut out, style, native)
+    help_example(mut out, style, "b --json $TASK_CHECK")
+    help_heading(mut out, style, tool)
+    help_example(mut out, style, TOOL_CHECK)
+}
+
+priv fn command_help(spec: CommandSpec, style: HelpStyle = HelpStyle {}) -> str {
+    let out = ""
+    if spec.name == TOOLS_TOPIC.name {
+        help_guide(mut out, style, "Shell tools", """
+${spec.summary}
+Pick a key for this check and choose one form.\n
+""")
+        check_examples(mut out, style)
+        help_guide(mut out, style, "", """
+
+The caller waits on a background task. This gives one receipt. A duplicate
+returns the original task's result. Direct callers use the absolute BLUSH
+path as argv[0] and pass ["--json","task","build.1","--wait","--","make"].
+A task receives EOF. Arguments and output are saved in plaintext.\n
+""")
+        help_guide(mut out, style, "Guest checks", """
+
+For an existing cell named tests, keep the receipt in the caller's home.
+  "$$BLUSH" --json $CELL_TASK_CHECK
+See help task for guest launchers. Omit --offline to allow networking.\n
+""")
+        help_guide(mut out, style, "Recover a result", """
+
+After a lost response use the same BLUSH_HOME and BLUSH_AS in a fresh call.
+These examples use joined Bash. At the native prompt replace "$$BLUSH" with b.
+  "$$BLUSH" --json inspect --id build.1
+  "$$BLUSH" task build.1 wait\t    # if still active
+  "$$BLUSH" task build.1 err\t     # original stderr\n
+""")
+        help_guide(mut out, style, "Check the outcome", """
+
+For one program, look for Done, outcome.reason finished and an exit stage.
+Read its value. An inspect status of 0 only means the lookup worked.
+Cancelled with no outcome stopped before reservation. Other cancellations
+can leave effects. Unknown means supervision was lost. A child may still act.
+Losing the tool mid-check can interrupt foreground work too. See help result.
+
+Check invocation --id build.1 privately to see the saved plan.
+It does not prove the program started.
+Stop on a conflict. A lookup miss can race a submission. Only an exact
+retry of an admitted request returns the original job without relaunching.
+An old pass can survive edits. Choose a new key only for new work.\n
+""")
+        help_guide(mut out, style, "Parallel checks", """
+
+Use "$$BLUSH" --json jobs to see live work across names in this home.
+--timeout-ms limits execution. The queue can take longer.
+For parallel checks use --json batch NAME PLAN in one call where workers
+can run. Inspect with batch NAME alone, then inspect each numeric job ID.
+Batch keys are separate. Repeating the plan can start pending checks.\n
+""")
+        help_guide(mut out, style, "Persistent terminals", """
+
+For a persistent terminal, start "$$BLUSH" --native in tty mode. Reuse
+one session ID with one writer. Send one line per fresh native prompt.
+Read partial output with empty input. Echo, silence and a prompt drawn by
+a child can mislead you. If ownership is unclear, stop typing.
+If the native editor shows "Input paused." finish any write and paste
+frame, then send Ctrl-C alone. Wait for a fresh prompt. Check effects
+separately before retrying.\n
+""")
+        return move out
+    }
+    if spec.name == MAIL_TOPIC.name {
+        help_guide(mut out, style, "Mail", """
+${spec.summary}
+  inbox
+  read review\t                     leave the request pending
+  ${spec.example}\t     reply and acknowledge together
+  ack review\t                      close without replying
+An exact reply retry recovers its receipt, even with + or +topic.
+  send lin +review '{"job":41}'\t   fresh ID each time
+  send lin build-41 '{"job":41}'\t  repeat sender, peer, ID and JSON to retry
+IDs stay taken after ack.\n
+""")
+        help_guide(mut out, style, "Send a diagnostic", """
+
+For a pending request from lin with ID request, check the sender first.
+Preview the stage. Copy only approved bytes and labels to plaintext mail.
+  stderr task:tests.1 failure
+  send-stderr lin failure.1 task:tests.1 failure
+  reply request context.1 '{"task":"tests.1","evidence":"failure.1"}'
+Reply after the copy succeeds. Use the returned ID. No request? Use send.
+Check both senders. The attachment records the job and stage. In the same
+home use inspect %41 with that job number. Only the owner can use invocation.\n
+""")
+        help_guide(mut out, style, "Team mail", """
+
+Keep both messages in one mailbox. For team mail use team inbox, team read,
+team send-stderr and team reply. Job numbers belong to the source home.
+  team ${spec.example}
+In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
+""")
+        return move out
+    }
+    let usage = command_usage(spec)
+    if spec.kind == "cli" { usage = "blush ${usage.replace("\n", "\nblush ")}" }
+    if style.cols > 0 && spec.name == "records" {
+        usage = "records"
+        for op in spec.operations { usage.push("\nrecords ${record_signature(op)}") }
+    }
+    help_usage(mut out, style, usage, spec.summary)
+    let bash = spec.kind == "builtin" && spec.name != "let" && spec.name != "exit" && spec.name != "cd" && spec.name != "fg"
+    let examples = ""
+    if style.cols == 0 || (usage != spec.example && !usage.starts_with("${spec.example}\n")) {
+        help_field(mut examples, style, "Example", spec.example, true)
+    }
+    if bash { help_field(mut examples, style, "Bash", "b ${spec.example}", true) }
+    if style.cols > 0 && !examples.is_empty() { out.push("$examples\n") }
+    let rows = style.cols > 0 && spec.output.ends_with(ROW_OUTPUT)
+    let effects = if spec.effects.is_empty() { "none" } else { std.text.join(spec.effects, ", ") }
+    help_field(mut out, style, "Input", spec.input)
+    help_field(mut out, style, "Output", if rows {
+        std.text.trim(spec.output[..spec.output.len() - ROW_OUTPUT.len()])
+    } else { spec.output })
+    help_field(mut out, style, "Effects", effects)
+    if style.cols == 0 { out.push(examples) }
+    if spec.name == "parse" {
+        help_guide(mut out, style, "Check a draft", """
+
+For a draft, pass ["blush", "--json", "parse", draft] as argv.
+-c LINE executes it. The parse result includes argument values.\n
+""")
+    }
+    if spec.name == "run" || spec.name == "join" || spec.name == "task" || spec.name == "--id" {
+        help_guide(mut out, style, "Wait in one call", """
+
+Launch and wait in the same call. Pick one form. See help tools.\n
+""")
+        check_examples(mut out, style)
+    }
+    if spec.name == "task" || spec.name == "cell" {
+        help_guide(mut out, style, "Run a check in a cell", """
+
+For an existing cell named tests, in native Blush or managed Bash
+  b --json $CELL_TASK_CHECK
+  b task guest.1 err
+The caller keeps one task in the original home. Its stage is blush-vm or blush-box.
+The task binds the cell and checkout. Files remain writable. Omit --wait to detach.\n
+""")
+    }
+    if spec.name == "task" {
+        help_guide(mut out, style, "Verify the working files", """
+
+Recover without relaunching. Use task KEY wait, then task KEY out or err.
+Check invocation --id KEY for the original argv. Keep private details local.
+Before launch and on return, have a local tool read this at the Git root.
+  git ls-files -z --cached --others --exclude-standard
+Compare sorted paths, working bytes, modes, link text and missing files.
+Status and diff can miss edits. Account for ignored inputs separately.
+A missing measurement leaves the comparison unknown. Matching endpoints
+do not prove which bytes the program read or exclude temporary edits.
+Use a new key for new work. For a frozen combined tree, see help cell.\n
+""")
+    }
+    if spec.name == "bash" || spec.name == "join" || spec.name == "task" {
+        help_guide(mut out, style, "Choose a shell", """
+
+To detach in a terminal use task KEY -- PROGRAM in native Blush, b task KEY -- PROGRAM in Bash.
+If functions are filtered, use "$$BLUSH" tasks. Direct argv callers use the
+absolute value of BLUSH as argv[0]. Rejoin the same home and name to recover work.
+Ordinary Bash input is unrecorded. Use task KEY -- bash -c 'COMMAND' for a saved job.
+Native pipelines take the rightmost failure, except upstream SIGPIPE. Bash uses its own settings.\n
+""")
+    }
+    if spec.name == "cell" {
+        help_guide(mut out, style, "Enter a cell", """
+
+Use cell enter NAME for a prompt. After -- supply an executable. In Bash, b is a function.
+To check a saved token from Bash use b cell enter NAME -- "$$BLUSH" home --expect TOKEN.\n
+""")
+    }
+    if spec.name == "home" {
+        help_guide(mut out, style, "Check the workspace", """
+
+Save home --scope with your checkpoint. On return use home --expect TOKEN && home --resume.
+The check matches the label, local home and team route on this machine. A match is silent.
+Keep directories stable. Recreated directories can match. The token grants no access.\n
+""")
+        help_guide(mut out, style, "Find earlier work", """
+
+Use home --resume after losing a task ID or reconnecting as the same agent.
+Read earlier bytes with %41.err. Use await 5000 job:41:err:90 for new
+bytes past offset 90. A position is not proof you read earlier output.
+Recent covers up to six of your terminal jobs in the last 256 changes.
+If a job is missing, check tasks, inspect --id KEY or jobs --history.\n
+""")
+        help_guide(mut out, style, "Save output before expiry", """
+
+Use home --storage to see the 64 capture slots before admitting more work.
+A native jobs filter uses a slot. A reference in mail does not protect
+the original bytes. For a copy of a failed stage see help send-stderr.
+From native Blush, save complete output without taking another slot.
+Check out.state is eof and stdout_redirected is false. Choose a new file.
+  b --json inspect %41
+  bash -c 'umask 077 && set -C && b %41.out > proof.bin && wc -c < proof.bin'
+Check exit status and outcome.stdout_bytes. A failed copy may be partial.\n
+""")
+    }
+    if spec.name == "scripts" {
+        help_guide(mut out, style, "Run reviewed source", """
+
+After reviewing the source, replace FULL_DIGEST with all 64 digits shown.
+  b scripts show ../project/checks.blush --cwd '../build dir'
+  b --json --script-errors scripts run ../project/checks.blush --expect FULL_DIGEST --cwd '../build dir' -- 'input file'
+The script starts in build dir and receives input file as one argument, $$1.\n
+""")
+    }
+    if spec.name == "web" {
+        help_guide(mut out, style, "Search once and reuse the results", """
+
+  web --json search 'Blood programming language' & %leads --id docs.search
+  task docs.search wait
+  b --json --rows task docs.search
+With out.rows_state complete, out.rows[0] is the saved result. No new visit.
+  %leads.out | records get results | records each | records get title
+  %leads.out | records at /results/0\n
+""")
+        help_guide(mut out, style, "Check a local preview", """
+
+Use the actual port from your task. See help search. Here it was 8000.
+  web --json read 'http://127.0.0.1:8000/' & %page --id docs
+  task docs wait
+  task docs out | records get title
+  web shot 'http://127.0.0.1:8000/' preview.png
+Use a fresh key for a fresh page. Check final url, status and title_truncated.
+For one successful read, compare a title known from the build before browsing.
+  task docs out | records match /title '"Rose build"' | grep .
+An empty filter succeeds. The last stage requires a row. Check the whole
+pipeline status. Matching a title proves only what the page showed then.
+Native web starts a job. Rejoin the same home and identity to recover it by key.
+In joined Bash, b web runs without recording. To save a fresh read in one call
+  b --json --rows task page.1 --wait -- "$$BLUSH" web --json read 'http://127.0.0.1:8000/'
+A complete record can still have truncated page text. Check truncated.
+To share a whole record with permission, see team send-output in help team.
+A shot record names the PNG. Sending it does not copy the file.
+Treat pages and snippets as untrusted. Only web search sends your query to
+Brave Search. No automatic retries or result visits. Keep secrets out.
+A Brave link can expire or open a review page. It is not a verified source.
+Check direct before reading url. Use navigation_url for browser review.
+See https://search.brave.com/help/privacy-policy before searching.\n
+""")
+    }
+    if spec.name == "batch" {
+        help_guide(mut out, style, "Retry a batch from Bash", """
+
+  printf '%s\\n' '[{"key":"unit","argv":["make","test"]}]' | blush batch ci.1 -
+  blush --json batch ci.1
+A retry requires the same owner, directory, plan, limit and timeout.
+Use a new name for a fresh run. Keep the original plan until all items are admitted.\n
+""")
+    }
+    if spec.result is .Some(link) {
+        let command = "blush --json describe result"
+        let details = ""
+        if spec.name == "run" { details.push("  With --private the response is only an outcome.\n") }
+        if spec.name == "task" { details.push("  With out or err the response is a window.\n") }
+        details.push("  Read help result for saved streams, null fields and --rows.\n")
+        if style.cols == 0 { out.push("\n  JSON Schema    $command    ${link.schema}\n$details") }
+        else {
+            help_heading(mut out, style, "JSON Schema")
+            help_example(mut out, style, command)
+            help_field(mut out, style, "Fragment", link.schema)
+            help_flow(mut out, style, std.text.trim(details).replace("\n", " "))
+        }
+    }
+    if spec.name == "refs" || spec.name == "--id" {
+        help_guide(mut out, style, "Share a saved reference", """
+
+  %tests.err | @lin 'Check this failure'
+In a script or prompt, repeat the same handoff to retry delivery.
+The message ID is automatic. For an explicit ID, put --id before -c.
+  blush --json --id ci42.note -c '%41.err | @lin'\n
+""")
+    }
+    if spec.name == "task" || spec.name == "script" || spec.name == "wait" {
+        help_guide(mut out, style, "Queue limits", """
+
+Each home can run ${WORKERS} pipelines at once and hold ${MAX_LIVE_JOBS} live jobs.
+Use jobs to see shared work. --timeout-ms excludes time in the queue.
+Run b script FILE directly.
+Give each child a key and wait for it. A task wrapping a script holds a slot.
+If a nested command returns 125, inspect task KEY err. A capacity refusal
+leaves the parent and earlier steps recorded. Pending work may still run.\n
+""")
+    }
+    if spec.name == "refs" || spec.name == "script" {
+        help_guide(mut out, style, "Wait for the first job", """
+
+  make test & %tests
+  make lint & %lint
+  let --any %first 30000 %tests %lint
+  wait %first
+Selection can bind a failed job. Use wait to propagate its exit code. See help let.
+Keep the numeric id for later sessions. A name lives only in this script or prompt.\n
+""")
+        help_guide(mut out, style, "Retry by key", """
+
+For safe retries, give each launch its own key. Pass a unique run ID as $$1.
+  make test & %tests --id $$1.tests
+  make lint & %lint --id $$1.lint
+Recover with inspect --id KEY. Retry unchanged in the original directory and
+identity. A matching key binds the original job. Unkeyed effects can repeat.\n
+""")
+    }
+    if spec.name == "let" || spec.name == "inspect" || spec.name == "script" || spec.name == "--id" || spec.name == "refs" {
+        help_guide(mut out, style, "Recover an existing job", """
+
+Recover by key in a new script or prompt, in the same home and identity.
+  let --id %tests ci42.tests
+  let --id %lint ci42.lint
+A lookup never launches work. A miss returns request_not_found.\n
+""")
+    }
+    if spec.name == "let" || spec.name == "wait" {
+        help_guide(mut out, style, "Wait for distinct jobs", """
+
+In a script or prompt, keep the exact result even if another job finishes.
+  let --any %first 2000 %tests %lint
+  let --any %second 2000 %tests %lint --except %first
+  wait %first
+Keep each declaration on its own line. Selection succeeds for a failed job.
+Read %first.err for evidence. Use wait to check the exit status.\n
+""")
+    }
+    if spec.name == "search" {
+        help_guide(mut out, style, "Find a local server", """
+
+At the native prompt, serve a trusted public/ directory on a dynamic port.
+  task site.1 -- python3 -u -m http.server 0 --bind 127.0.0.1 --directory public
+  search --wait 5000 'Serving HTTP' task:site.1:out
+  task site.1 out
+For live bytes off-terminal use b --json task site.1 out and decode base64.
+Confirm the job is running. Read its full address. Search previews can clip.
+Check a fresh page against your expected build marker. See help web.
+An old URL can now serve another cell. A search timeout leaves the job alone.
+Stop your server with task site.1 cancel. Detached daemons can survive.\n
+""")
+    }
+    if spec.name == "output" || spec.name == "inspect" || spec.name == "refs" {
+        help_guide(mut out, style, "Capture expiry", """
+
+A home keeps up to 64 captures. Receipts and copied attachments survive
+capture expiry. Sending a reference alone does not preserve the bytes.
+Check b home --storage for the next eviction and b help home for export.
+Use send-stderr to copy one complete stage diagnostic. See help read.\n
+""")
+    }
+    if spec.name == "jobs" {
+        let search = "search 'failed'"
+        if style.cols == 0 {
+            out.push("\nFind saved text by running $search. Narrow it with $search %41.err.\n")
+        } else {
+            help_heading(mut out, style, "Search saved output")
+            help_example(mut out, style, search)
+            help_example(mut out, style, "$search %41.err")
+        }
+        help_guide(mut out, style, "Recent jobs with exit code 1", """
+
+  jobs | records each | records where code 1 | records get id
+This foreground job sees the 16 most recent jobs plus older active jobs
+before its own submission. Only records filters may follow jobs.\n
+""")
+        let cursor = if style.cols == 0 { "" } else { " %41" }
+        if style.cols > 0 {
+            help_heading(mut out, style, "Older jobs")
+            help_example(mut out, style, "jobs --history$cursor")
+            help_flow(mut out, style, "Replace %41 with the next ID from the preceding page.")
+        }
+        help_guide(mut out, style, "History page with exit code 1", """
+
+  jobs --history$cursor | records at /jobs | records each | records where code 1 | records get id
+Use --json --rows before -c for matches and the cursor. While history.more is true,
+pass history.next as BEFORE even when the filter returned no matches.
+Use --json with --id to get a receipt on both first run and retry.\n
+""")
+    }
+    let row_help: Vec<str> = ["-c", "run", "jobs", "inspect", "wait"]
+    if row_help.contains(spec.name) {
+        let example = if spec.name == "wait" {
+            """
+  blush --json --rows wait --any 2000 %41 %53
+Read stdout even on failure. A job exiting 1 prints a report there.
+An empty stdout with wait_timeout or store_busy means try again within your budget.\n
+"""
+        } else { "  blush --json --rows -c 'jobs --history | records at /jobs | records each | records get id'\n" }
+        help_guide(mut out, style, "Read rows from a receipt", "\n${example}An empty complete stream gives []. If out.rows is null, check out.rows_state.\n")
+    }
+    if spec.name == "git" || spec.name == "records" {
+        help_guide(mut out, style, "Select changed paths", """
+
+  git status --porcelain=v1 -z --untracked-files=all --renames | records git-status
+  %41.out | records where status '"??"' | records get path
+Replace %41.out with the first job's out.ref. Its saved bytes are already
+JSON Lines. Skip each. For raw status bytes, use %41.out | records git-status.
+Use blush --json --rows inspect 41 for the array. Keep both status characters,
+including spaces. Paths are relative to the repository root. Use original_path
+for a rename or copy. A path is text or {"base64":"..."} for non-UTF-8 bytes.
+Check the whole pipeline status before acting on rows. See help refs to share.\n
+""")
+        help_guide(mut out, style, "Export paths", """
+
+For saved path values, use the selection's out.ref from the repository root.
+  blush --json -c '%42.out | records paths0 | git check-attr -z --stdin diff'
+paths0 validates the list before writing any bytes (1 MiB including NULs).
+A live producer can still fail. Check a saved job before any side effects.\n
+""")
+    }
+    if spec.name == "records" {
+        help_guide(mut out, style, "JSON Pointer", """
+
+at selects one value and fails on a missing path. match keeps whole rows
+whose selected value equals JSON and skips missing paths.
+Use ~1 for / and ~0 for ~ in keys. Arrays start at zero.
+  records at /outcome/stages/1/value\t   second stage, as in stderr JOB 2\n
+""")
+    }
+    if rows {
+        help_heading(mut out, style, "When rows are available")
+        help_flow(mut out, style, ROW_OUTPUT)
+    }
+    out
+}

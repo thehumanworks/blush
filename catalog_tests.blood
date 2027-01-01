@@ -60,6 +60,17 @@ test "each help example parses and agrees with its positional arguments" {
     }
 }
 
+test "terminal help keeps the catalog example on one copyable line at every width" {
+    verify.property(seed: 167, trials: 512) { mut t =>
+        let spec = COMMANDS[t.pick(COMMANDS.len())]
+        let cols = 16 + t.pick(81)
+        let plain = command_help(spec, HelpStyle { cols })
+        let styled = command_help(spec, HelpStyle { cols, color: true })
+        for mark in [RED, BOLD, SCALAR, KEY, RESET] { styled = styled.replace(mark, "") }
+        plain == styled && plain.contains("\n  ${spec.example}\n")
+    }
+}
+
 test "help and structured discovery share choices and optional arguments" {
     let output = describe_command("output")?
     assert output.options == ["--wait"]

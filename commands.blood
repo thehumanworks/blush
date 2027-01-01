@@ -285,7 +285,7 @@ priv fn read_saved(session: Session, opts: Options, job: Job, stream: str)
 }
 
 priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     if terminal_command(args[0]) {
         let result = attached(session.cwd, session.interactive, opts, args)?

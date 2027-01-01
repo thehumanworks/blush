@@ -71,7 +71,7 @@ priv fn script_file_problem(kind: std.sys.IoKind, reviewed: bool) -> Problem {
 }
 
 priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: ScriptsForm, mut position: u64) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if args[0] == "script" && args.len() < 2 { fail argument_problem("usage", args) }
     if !opts.key.is_empty() { fail Problem { error: "script_request_id" } }
@@ -133,7 +133,7 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: Scr
 }
 
 priv fn run_script(opts: Options, args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     // Match the native CLI bridge. Invocation syntax is checked before
     // --script-errors starts reporting file, preflight and execution errors.

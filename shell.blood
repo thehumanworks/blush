@@ -69,7 +69,7 @@ priv fn line_options(defaults: Options, line: CommandLine) -> Options {
 }
 
 priv fn execute_line(mut session: Session, defaults: Options, line: CommandLine, standalone: bool = false) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if line.stages.is_empty() { return 0 }
     // A later branch can have a different exit status. Its prompt must
@@ -99,7 +99,7 @@ priv fn launch_options(opts: Options, line: CommandLine) -> Options {
 }
 
 priv fn execute_resolved(mut session: Session, opts: Options, line: CommandLine, first: Vec<str>, bare_prompt: bool) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if !line.background && line.job_binding is .Some(binding) {
         if opts.ephemeral { fail Problem { error: "private_job_only" } }

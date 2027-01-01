@@ -676,7 +676,7 @@ priv fn discovery_command(name: str) -> bool {
 }
 
 priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
-    needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Tty } fails { kv.Error, Problem, std.sys.IoError } {
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
     if args[0] == "skills" {
         show_skills(args, opts.json)?
@@ -687,32 +687,32 @@ priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
         emit(std.json.encode(suggest(session, line, line.len(), local)?), opts.json)?
     } else if args.len() == 1 {
         if args[0] == "help" && !opts.json {
-            std.sys.Stdio.write_out(render(if session.interactive { native_help(opts) } else { HELP }, true, false))?
+            std.sys.Stdio.write_out(if session.interactive { native_help(opts, help_style()) } else { cli_help(help_style()) })?
         } else { emit(std.json.encode(COMMANDS), opts.json)? }
     } else if args.len() == 3 && args[1] == "records" {
         for op in RECORD_OPERATIONS {
             if op.operation != args[2] { continue }
-            if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(record_help(op))? }
+            if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(record_help(op, help_style()))? }
             else { emit(std.json.encode(op), opts.json)? }
             return 0
         }
         fail Problem { error: "unknown_operation" }
     } else if args.len() == 2 && args[1] == "commands" {
-        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(render(command_index(), true, false))? }
+        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(command_index(help_style()))? }
         else { emit(std.json.encode(overview()), opts.json)? }
     } else if args.len() == 2 && args[1] == "result" {
-        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(RESULT_HELP)? }
+        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(result_help(help_style()))? }
         else { emit(result_schema()?, opts.json)? }
     } else if args.len() == 2 {
         let spec = describe_command(args[1])?
-        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(command_help(spec))? }
+        if args[0] == "help" && !opts.json { std.sys.Stdio.write_out(command_help(spec, help_style()))? }
         else { emit(std.json.encode(spec), opts.json)? }
     } else { fail Problem { error: "usage" } }
     0
 }
 
 priv fn discover_cli(opts: Options, args: Vec<str>) -> u8
-    needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { kv.Error, Problem, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Tty } fails { kv.Error, Problem, std.sys.IoError } {
     let local = args[0] == "complete" && args.len() == 3 && args[1] == "--local"
     let home = if local && !opts.ephemeral { state_path()? } else { "" }
     let who = if local && !opts.ephemeral { label(std.sys.Env.var("BLUSH_AS") ?? "local")? } else { "" }

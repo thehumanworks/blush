@@ -629,6 +629,13 @@ and points to guides for failed pipelines, live output and separate checkouts.
 For a compact JSON list, use `describe commands`. Ask for `describe NAME`
 when you need one command’s arguments and effects.
 
+Try `help jobs` in a narrow terminal. Red headings separate the tasks.
+The editor highlights commands in blue, job references and quoted text in
+gold, and pipes in red. Blush wraps explanations at word boundaries. A
+pipeline that spans several screen rows still copies as one command.
+`NO_COLOR=1` keeps the layout. Redirected help stays plain, and
+`b --json help jobs` returns the command description for an agent.
+
 At the native prompt, press Tab after `jo`, `git st`, `output %1 ` or `cd `. A single
 match edits the word under the cursor. Multiple matches show choices without
 changing the draft. Use `help output` to see its arguments, effects and example.

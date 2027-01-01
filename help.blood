@@ -1,0 +1,199 @@
+namespace blush
+
+// Zero columns means a stream. Even a monochrome terminal gets the layout.
+// Measure stdout, since the caller can give us a pipe or a file for stdin.
+@derive(Copy)
+priv struct HelpStyle { cols: u64 = 0, color: bool = false }
+
+priv fn help_style() -> HelpStyle needs { std.sys.Stdio, std.sys.Env, std.sys.Tty } {
+    if !std.sys.Stdio.is_tty(1) { return HelpStyle {} }
+    let fd = std.os.from_raw(1)
+    defer { let _ = std.os.into_raw(move fd) }
+    let size = try std.sys.Tty.winsize(fd)
+    let width = if size is .Ok(s) && s.cols > 0 { s.cols.to_u64() } else { 80u64 }
+    HelpStyle { cols: std.num.min(width, 96), color: use_color() }
+}
+
+priv const BOLD: str = "\x1b[1m"
+
+priv fn help_span(mut out: str, style: HelpStyle, color: str, text: str) {
+    if !style.color || color.is_empty() { out.push(text); return }
+    out.push(color)
+    out.push(text)
+    out.push(RESET)
+}
+
+priv fn help_heading(mut out: str, style: HelpStyle, title: str) {
+    if !out.is_empty() && !out.ends_with("\n\n") { out.push("\n") }
+    let wrapped = ""
+    help_flow(mut wrapped, HelpStyle { cols: style.cols }, title)
+    help_span(mut out, style, RED, std.text.trim(wrapped))
+    out.push("\n")
+}
+
+@derive(Copy, Eq)
+priv enum HelpLine { Prose, Form }
+
+// A usage diagram has placeholders and alternatives. Only color these
+// in forms. Ordinary words like "jobs" also occur in prose.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn help_token(kind: HelpLine, word: str, first: bool) -> str requires !word.is_empty() {
+    if kind == .Form && first { return KEY }
+    if word.starts_with("--") || word.starts_with("[--") || word == "-c" { return BOLD }
+    if word.starts_with("%") || word.starts_with("$$") { return SCALAR }
+    if kind == .Form && (std.text.is_ascii_upper(word.byte(0)) || word.starts_with("[") || word.starts_with("'")) { return SCALAR }
+    ""
+}
+
+// Measure unstyled display cells. Leave an unbreakable token intact.
+priv fn help_flow(mut out: str, style: HelpStyle, text: str, indent: u64 = 0,
+                  kind: HelpLine = .Prose) {
+    if style.cols == 0 { out.push("$text\n"); return }
+    let col = 0u64
+    for word in std.text.split(text, " ") {
+        if word.is_empty() { continue }
+        let width = std.text.str_width(word)
+        let first = col == 0
+        if !first && col + 1 + width > style.cols {
+            out.push("\n")
+            col = 0
+        }
+        if col == 0 {
+            let pad = if kind == .Form && !first { indent + 2 } else { indent }
+            col = std.num.min(pad, style.cols - std.num.min(width, style.cols))
+            out.push(std.text.repeat(" ", col))
+        } else { out.push(" "); col += 1 }
+        help_span(mut out, style, help_token(kind, word, first), word)
+        col += width
+    }
+    if col > 0 { out.push("\n") }
+}
+
+// Keep every example a single paste, including long pipelines. The terminal
+// may soft-wrap it. Only the symbolic parser runs, never a command or lookup.
+priv fn help_code(mut out: str, style: HelpStyle, command: str) {
+    if !style.color { out.push(command); return }
+    // Bash permits "$BLUSH" as the program name. Treat it as one quoted
+    // literal for inspection, keeping every byte offset in the original.
+    let parsed = inspect_template(command.replace(r#""$BLUSH""#, r#"'$BLUSH'"#))
+    // Keep lexical spans even for a calling-shell pipeline which native
+    // Blush would reject. Only the editor should mark syntax errors.
+    parsed.diagnostic = .None
+    let ink = input_colors(parsed, command.len())
+    // A bridge prefix isn't an argv word in the command it introduces.
+    if parsed.line.bridge is .Some(_) {
+        for i in 0..command.len() {
+            if command.byte(i) == ' ' { break }
+            ink[i] = .Command
+        }
+    }
+    for stage in parsed.line.words {
+        for word in stage {
+            if decimal_digits(command[word.start..word.end]) {
+                for i in word.start..word.end { ink[i] = .Literal }
+            }
+        }
+    }
+    append_input(mut out, command, ink, 0, command.len())
+}
+
+priv fn help_example(mut out: str, style: HelpStyle, command: str) {
+    out.push("  ")
+    help_code(mut out, style, command)
+    out.push("\n")
+}
+
+priv fn help_field(mut out: str, style: HelpStyle, label: str, value: str, example: bool = false) {
+    let width = std.text.str_width(label)
+    let offset = std.num.max(9u64, width + 2)
+    if style.cols == 0 {
+        out.push("  $label${std.text.repeat(" ", offset - width)}$value\n")
+        return
+    }
+    help_span(mut out, style, BOLD, label)
+    if example {
+        out.push("\n")
+        help_example(mut out, style, value)
+    } else if offset + std.text.str_width(value) <= style.cols {
+        out.push(std.text.repeat(" ", offset - width))
+        help_flow(mut out, style, value)
+    } else {
+        out.push("\n")
+        help_flow(mut out, style, value, 2)
+    }
+}
+
+// A copy of the whole line must still run. Only the compact native
+// overview puts a caption beside its command, as a shell comment.
+@derive(Copy, Eq)
+priv enum HelpRow { Example, Syntax, Native }
+
+priv fn help_row(mut out: str, style: HelpStyle, row: str, kind: HelpRow = .Example) {
+    let parts = std.text.split(row, "\t")
+    let command = parts[0]
+    let caption = if parts.len() > 1 { std.text.trim(parts[1]) } else { "" }
+    if kind == .Native && style.cols >= 76 {
+        let width = std.text.str_width(command)
+        let column = std.num.max(33u64, width + 4)
+        if column + 2 + std.text.str_width(caption) <= style.cols {
+            out.push("  ")
+            help_code(mut out, style, command)
+            out.push(std.text.repeat(" ", column - width - 2))
+            out.push("# $caption\n")
+            return
+        }
+    }
+    if kind == .Syntax { help_flow(mut out, style, command, 2, .Form) }
+    else { help_example(mut out, style, command) }
+    if !caption.is_empty() { help_flow(mut out, style, caption, 4) }
+}
+
+// A tab marks the boundary between syntax and its caption. Streams keep
+// the original fixed spacing. Terminals put captions below the form.
+priv fn help_table(mut out: str, style: HelpStyle, title: str, rows: str, kind: HelpRow = .Syntax) {
+    if style.cols == 0 { out.push(rows.replace("\t", " ")); return }
+    if !title.is_empty() { help_heading(mut out, style, title) }
+    for line in std.text.lines(rows) {
+        let text = std.text.trim(line)
+        if line.starts_with("        ") { help_flow(mut out, style, text, 4) }
+        else if !text.is_empty() { help_row(mut out, style, text, kind) }
+    }
+}
+
+// Rejoin paragraphs split for the source file. Keep blank lines between
+// groups and separate a run of examples from the surrounding prose.
+priv fn help_guide(mut out: str, style: HelpStyle, title: str, guide: str) {
+    if style.cols == 0 { out.push(guide.replace("\t", " ")); return }
+    if !title.is_empty() { help_heading(mut out, style, title) }
+    let paragraph = ""
+    let code = false
+    let start = !title.is_empty()
+    for line in std.text.lines(guide) {
+        let text = std.text.trim(line)
+        if start && text.is_empty() { continue }
+        start = false
+        if text.is_empty() || line.starts_with("  ") {
+            if !paragraph.is_empty() {
+                help_flow(mut out, style, paragraph)
+                paragraph = ""
+                out.push("\n")
+            } else if text.is_empty() && !out.is_empty() && !out.ends_with("\n\n") { out.push("\n") }
+            code = !text.is_empty()
+            if code { help_row(mut out, style, text) }
+        } else {
+            if code { out.push("\n"); code = false }
+            if !paragraph.is_empty() { paragraph.push(" ") }
+            paragraph.push(text)
+        }
+    }
+    if !paragraph.is_empty() { help_flow(mut out, style, paragraph) }
+}
+
+priv fn help_usage(mut out: str, style: HelpStyle, usage: str, summary: str) {
+    if style.cols == 0 { out.push("$usage\n$summary\n\n"); return }
+    help_heading(mut out, style, "Usage")
+    for line in std.text.lines(usage) { help_flow(mut out, style, line, 2, .Form) }
+    out.push("\n")
+    help_flow(mut out, style, summary)
+    out.push("\n")
+}

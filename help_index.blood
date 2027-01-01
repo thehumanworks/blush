@@ -1,0 +1,260 @@
+namespace blush
+
+priv fn help_banner(mut out: str, style: HelpStyle, label: str) {
+    if style.cols == 0 { out.push("Blush  •  $label\n"); return }
+    help_span(mut out, style, RED, "Blush")
+    if 10 + std.text.str_width(label) <= style.cols { out.push("  •  $label\n") }
+    else { out.push("\n"); help_flow(mut out, style, label) }
+}
+
+priv fn native_help(opts: Options, style: HelpStyle) -> str {
+    let out = ""
+    if opts.ephemeral {
+        help_banner(mut out, style, "private prompt  ·  foreground only")
+        help_example(mut out, style, "printf 'hello\\n'")
+        help_flow(mut out, style, "Use help NAME for details. For saved jobs, mail or CLI commands, exit and reopen Blush without --private.")
+        return move out
+    }
+    if opts.timeout > 0 {
+        help_banner(mut out, style, "native prompt  ·  ${opts.timeout} ms per job")
+        help_example(mut out, style, "printf 'hello\\n'")
+        help_example(mut out, style, "printf 'ready\\n' &")
+        help_flow(mut out, style, "Use jobs and wait %41 with your job number. For CLI commands, exit and reopen without --timeout-ms.")
+        return move out
+    }
+    help_banner(mut out, style, "native prompt  ·  one command per line")
+    help_table(mut out, style, "", """
+  printf 'hello\\n'\tRun a program directly
+  printf 'ready\\n' &\tStart a background job
+  jobs\tFind its number, for example %41
+  wait %41\tWait for that job
+  %41.out\tRead stdout. Use %41.err for errors
+  search 'failed'\tFind text in saved output
+  task check -- printf 'done\\n'\tStart once by key
+  task check wait\tWait by key, even after reconnecting
+  home --resume\tFind your tasks, recent results and mail
+  home --storage\tCheck expiry. See help home to copy output
+  help web\tSearch, read a page or save a PNG
+  help mail\tUse inbox, read, reply and send
+  b start -- printf 'ready\\n'\tStart a detached job
+  b run -- printf 'hello\\n'\tRun with literal arguments
+""", .Native)
+    out.push("\n")
+    help_flow(mut out, style, "Bare start and run search PATH. Jobs save arguments and output in plaintext.")
+    help_flow(mut out, style, "Use bash for unrecorded Bash commands, b inbox inside Bash and exit to return.")
+    help_flow(mut out, style, "Try help commands for names, describe NAME for JSON or b --help for options.")
+    out
+}
+
+priv fn cli_help(style: HelpStyle) -> str {
+    let out = ""
+    help_banner(mut out, style, "a shell for coding agents")
+    let start = "In a shell tool after join, start once and wait in the same call."
+    let notice = "Blush records the task and output. Tool exit can kill background work."
+    let lost = "\"$$BLUSH\" --json inspect --id build.1"
+    let diagnostic = "\"$$BLUSH\" task build.1 err"
+    let rejoin = "Rejoin with the same name and home. See help tools before retrying."
+    if style.cols == 0 {
+        out.push("\n  $start\n  $notice\n\n    $TOOL_CHECK\n\n")
+        out.push("  Lost response    $lost\n  Diagnostics      $diagnostic\n  $rejoin\n\n")
+    } else {
+        help_heading(mut out, style, "Start a check")
+        help_flow(mut out, style, "$start $notice")
+        help_example(mut out, style, TOOL_CHECK)
+        help_heading(mut out, style, "After a lost response")
+        help_example(mut out, style, lost)
+        help_example(mut out, style, diagnostic)
+        help_flow(mut out, style, rejoin)
+    }
+    help_table(mut out, style, "Sessions", """
+  blush\t                                    native prompt with live jobs and mail
+  blush help commands\t                      short list of native spellings and guides
+  codex, vim, less at the native prompt\t     direct terminal, no job. See help interact
+  blush join NAME [-- PROGRAM ARG...]\t      enter a named session or launch an agent\n
+""")
+    help_table(mut out, style, "Cells and teams", """
+  blush cell new NAME [--head]\t             start an independent checkout from HEAD
+  blush cell fit NEW A B [C...]\t            combine tracked changes at their shared base
+  blush cell check NAME KEY [-- PROGRAM ARG...]\t test a frozen fit once or inspect the result
+  blush cell offer NAME KEY BRANCH\t         create a local branch at the checked commit
+  blush cell list | show NAME | diff NAME\t  find cells and review their changes
+  blush cell enter NAME [-- PROGRAM ARG...]\trejoin files and durable jobs
+  blush team peers|inbox|await|read|send|reply|ack\t  coordinate across cells
+  blush team send-output PEER NEW_ID task:KEY out|err\t  copy one complete stream up to 12000 bytes
+  blush team send-stderr PEER NEW_ID task:KEY STAGE|failure\t  copy one stage diagnostic
+  blush cell box|vm NAME [--offline] -- PROGRAM ARG...\t  run inside namespaces or a Linux guest\n
+""")
+    help_table(mut out, style, "Parallel work", """
+  blush peers\t                              show active labels in this home
+  blush await MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...\t  wait for the first ready source
+  blush await MS task:KEY:err:OFFSET job:ID:out:OFFSET mail\t  read a window and resume with next
+  blush batch NAME [--jobs N] FILE\t          run or resume a JSON array of {key, argv} checks
+  blush %41.err\t                             read a saved stream. Use %41 to inspect the job\n
+""")
+    help_table(mut out, style, "Running commands", """
+  blush bash [ARG...]\t                      enter Bash or pass through scripts and -c
+  blush --native\t                           choose native even with BLUSH_SHELL=bash
+  blush [options] run -- PROGRAM ARG...\t    literal arguments\n
+""")
+    help_table(mut out, style, "Web and records", """
+  blush web search 'QUERY'\t                 visit Brave Search in Blood Browser
+  blush web read 'URL'\t                     read a page with the optional Blood Browser
+  blush web shot 'URL' FILE\t                save a new PNG. See web status
+  blush records [each|get|where|at|match|count]\t  filter JSON Lines on stdin
+  blush records git-status\t                 decode git status --porcelain=v1 -z
+  blush records paths0\t                     turn JSON path values into NUL-delimited bytes\n
+""")
+    help_table(mut out, style, "Tasks and programs", """
+  blush interact -- PROGRAM ARG...\t         give a program the terminal, no capture
+  blush [options] start -- PROGRAM ARG...\t  detached job
+  blush task KEY --wait -- PROGRAM ARG...\t  start or rejoin and wait in one call
+  blush task KEY -- PROGRAM ARG...\t         return early for background work
+  blush task KEY [wait|out|err|cancel]\t     use its name across sessions
+  blush tasks [AFTER]\t                      list my named work, ordered by key
+  blush [options] -c 'COMMAND | COMMAND &' [ARG...]\t native Blush syntax\n
+""")
+    help_table(mut out, style, "Discovery", """
+  blush --version\t                          show the installed version
+  blush help [NAME] | describe [NAME]\t      discover arguments, examples and effects
+  blush help records OPERATION\t             see filter inputs, errors and quoting
+  blush skills [NAME]\t                      list agent workflows or read a SKILL.md
+  blush help mail\t                          read, reply and retry safely
+  blush help refs\t                          read, filter and share saved streams
+  blush complete [--local] LINE\t            ask for native editor Tab suggestions
+  blush parse LINE [ARG...]\t                inspect syntax without execution\n
+""")
+    help_table(mut out, style, "Scripts", """
+  blush scripts show FILE [--cwd DIR]\t       review source and its BLAKE3 digest
+  blush scripts run FILE --expect FULL_DIGEST [--cwd DIR] [-- ARG...]
+  blush script FILE [ARG...]\t               preflight a file or use - for non-terminal stdin\n
+""")
+    help_table(mut out, style, "Named jobs", """
+    make test & %tests\t                     name a job in a script or native prompt
+    make test & %tests --id ci42.tests\t     retry one launch by key
+    let --id %tests ci42.tests\t             recover it in a new script or prompt
+    wait %tests\t                            use %tests.err to read its stderr
+    let --any %first 2000 %tests %lint\t     name the first ready job\n
+""", .Example)
+    help_table(mut out, style, "Jobs and output", """
+  blush jobs | inspect ID | wait ID | cancel ID
+  blush wait --any TIMEOUT_MS ID...\t        first ready job in caller order
+  blush inspect --id KEY\t                   recover my job without submitting it
+  blush invocation JOB | invocation --id KEY\t  reveal my saved arguments and directory
+  blush jobs --history [BEFORE]\t            page back through saved job receipts
+  blush search TEXT [TARGET]\t                find saved output in my jobs or %41.err
+  blush search --wait MS TEXT task:KEY:out\t  wait for a literal in a saved stream
+  blush output ID [out|err [OFFSET|tail [LIMIT]]]
+  blush output %41.err [OFFSET|tail [LIMIT]]
+  blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
+  blush stderr JOB|task:KEY STAGE\t          stage number or failure, last 16 KiB
+  blush stderr --id KEY STAGE\t              same read by request key
+  blush grant JOB STREAM OFFSET LENGTH TTL_MS\t  serve a read-only excerpt on stdio\n
+""")
+    help_table(mut out, style, "Workspace", """
+  blush home --resume\t                     find your tasks, recent results and wait positions
+  blush home --scope\t                      save your context before disconnecting
+  blush home --expect TOKEN\t               check the original home, label and team route
+  blush home --storage\t                    see what expires on the next admission
+  blush home [--cursor | --since N]\t        catch up from your own bookmark
+  blush home --wait CURSOR TIMEOUT_MS\t      sleep until a visible change\n
+""")
+    help_table(mut out, style, "Messages", """
+  blush inbox | read ID [out|err|stderr] | ack ID\t  read an attachment even after log expiry
+  blush send TO NEW_ID JSON | reply ORIGINAL_ID NEW_ID JSON
+  blush send-stderr PEER NEW_ID JOB|task:KEY STAGE|failure\t  copy one complete stage diagnostic
+  NEW_ID\t           choose a literal ID for retries. + or +topic makes each send new.
+                    Exact replies can also retry + or +topic. Ack keeps the ID and closes the request.\n
+""")
+    if style.cols == 0 { out.push("\nOptions before the command\n") }
+    help_table(mut out, style, "Options before the command", """
+  --json\t           return records instead of echoing command output
+  --rows\t           with --json, include up to 16 KiB of complete JSON Lines as out.rows
+                    for run, one foreground -c pipeline, inspect, wait, task KEY, task KEY wait or task KEY --wait -- PROGRAM
+  --script-errors\t  with --json script or scripts run, report the stopping line and stage on stderr
+  --id KEY\t         retry a request without launching it twice
+  --timeout-ms N\t   stop the pipeline after N milliseconds of execution, excluding queue time
+  --private\t        foreground only, keep no record\n
+""")
+    if style.cols == 0 { out.push("\n") }
+    help_guide(mut out, style, "Native prompt", """
+At the native prompt keep the blush prefix for CLI commands like start and run.
+Native Blush runs programs directly, one line per prompt. Jobs save arguments
+and output in plaintext. The prompt shows %job and [exit code]. In pipelines
+the rightmost failure wins, except upstream SIGPIPE. For Bash syntax enter bash.
+Use b --private run -- PROGRAM for a single unrecorded foreground program.
+Quote a program name like 'task' to run the executable on PATH.\n
+""")
+    help_guide(mut out, style, "Bash", """
+Set BLUSH_SHELL=bash for Bash on entry. Use exit to leave the current shell.
+In a regular terminal, task tests -- make test returns early. Add b in Bash.
+Joined Bash tools inherit b. If functions are filtered, use "$$BLUSH" tasks.
+Ordinary Bash commands are unrecorded. Use b --json run -- PROGRAM for a receipt.\n
+""")
+    help_guide(mut out, style, "Saved streams and mail", """
+In the native editor or with -c, %41 inspects job 41. Pipe out.ref (%41.out)
+or err.ref (%41.err) to a command or directly to @lin in this home.
+BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.\n
+""")
+    out
+}
+
+// Keep multiword names such as "b script" together. The parser catalog
+// determines which commands need a prefix in the native prompt.
+priv fn command_group(mut out: str, style: HelpStyle, kind: str, title: str) {
+    let cols = if style.cols == 0 { 76u64 } else { style.cols }
+    let indent = if style.cols == 0 { 16u64 } else { 0u64 }
+    if style.cols == 0 {
+        let padding = std.num.max(14u64, title.len()) - title.len()
+        out.push("  $title${std.text.repeat(" ", padding)}")
+    } else { help_heading(mut out, style, title) }
+    let width = indent
+    for spec in COMMANDS {
+        if spec.kind != kind { continue }
+        let word = if kind == "cli" { "b ${spec.name}" } else { spec.name.clone() }
+        if width > indent && width + 2 + word.len() > cols {
+            out.push("\n${std.text.repeat(" ", indent)}")
+            width = indent
+        }
+        out.push("  ")
+        help_span(mut out, style, KEY, word)
+        width += 2 + word.len()
+    }
+    out.push("\n")
+}
+
+priv fn command_index(style: HelpStyle) -> str {
+    let out = ""
+    help_banner(mut out, style, "names at the default native prompt")
+    if style.cols == 0 { out.push("\n") }
+    command_group(mut out, style, "builtin", "Shell")
+    command_group(mut out, style, "filter", "Pipeline")
+    command_group(mut out, style, "cli", "Use b")
+    command_group(mut out, style, "external", "External")
+    if style.cols == 0 { out.push("\n") }
+    help_table(mut out, style, "Getting started", """
+  home --resume\t          return to your work and pending mail
+  home --storage\t         check which output could expire next
+  b parse 'echo hi | wc'\t check native syntax without running it
+  b --json inspect %41\t   put --json before the command to get JSON\n
+""", .Example)
+    if style.cols == 0 {
+        out.push("""
+
+  help send-stderr        share one failed stage      skills $TRIAGE
+  help await              follow output or mail       skills $FOLLOW
+  help cell               work in separate checkouts  skills $CELLS
+  help refs     help mail     help result     help --id     help tools\n
+""")
+    } else {
+        help_heading(mut out, style, "Guides and skills")
+        help_row(mut out, style, "help send-stderr\tshare one failed stage")
+        help_example(mut out, style, "skills $TRIAGE")
+        help_row(mut out, style, "help await\tfollow output or mail")
+        help_example(mut out, style, "skills $FOLLOW")
+        help_row(mut out, style, "help cell\twork in separate checkouts")
+        help_example(mut out, style, "skills $CELLS")
+        for topic in ["refs", "mail", "result", "--id", "tools"] { help_example(mut out, style, "help $topic") }
+    }
+    help_guide(mut out, style, "", "\nUse help NAME for syntax or describe NAME for JSON. In Bash use b help NAME.\n")
+    out
+}

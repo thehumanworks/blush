@@ -37,11 +37,8 @@ priv fn highlight(text: str) -> str {
     out
 }
 
-priv fn render(output: str, help: bool, plain: bool) -> str needs { std.sys.Stdio, std.sys.Env } {
+priv fn render_json(output: str, plain: bool) -> str needs { std.sys.Stdio, std.sys.Env } {
     if plain || !use_color() { return output.clone() }
-    if help {
-        return output.replace("Blush  •", "$RED❯ Blush$RESET ").replace("  blush ", "  $RED❯$RESET blush ")
-    }
     highlight(std.json.format_pretty(output) ?? output.clone())
 }
 

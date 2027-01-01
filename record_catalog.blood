@@ -89,13 +89,16 @@ priv fn record_signature(spec: RecordSpec) -> str {
     "${spec.operation}${argument_usage(spec.arguments)}"
 }
 
-priv fn record_help(spec: RecordSpec) -> str {
-    let text = "records ${record_signature(spec)}\n${spec.summary}\n\n"
-    text.push("  Input    ${spec.input}\n  Output   ${spec.output}\n")
-    text.push("  Errors   ${std.text.join(spec.errors, ", ")}\n")
-    text.push("\nBlush pipeline\n  ${spec.example}\n")
-    text.push("\nFrom a calling shell\n")
-    if !spec.shell_note.is_empty() { text.push("${spec.shell_note}\n") }
-    text.push("  ${spec.shell_example}\n")
-    text
+priv fn record_help(spec: RecordSpec, style: HelpStyle = HelpStyle {}) -> str {
+    let out = ""
+    help_usage(mut out, style, "records ${record_signature(spec)}", spec.summary)
+    help_field(mut out, style, "Input", spec.input)
+    help_field(mut out, style, "Output", spec.output)
+    help_field(mut out, style, "Errors", std.text.join(spec.errors, ", "))
+    help_heading(mut out, style, "Blush pipeline")
+    help_example(mut out, style, spec.example)
+    help_heading(mut out, style, "From a calling shell")
+    if !spec.shell_note.is_empty() { help_flow(mut out, style, spec.shell_note) }
+    help_example(mut out, style, spec.shell_example)
+    out
 }

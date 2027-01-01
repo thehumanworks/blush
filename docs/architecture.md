@@ -1181,6 +1181,16 @@ list or fall back to `arguments`. For example, `let --any` keeps its
 existing grammar and `let --id` takes a name and a key. The parser,
 completions and usage text share an allocation-free lookup.
 
+[Terminal help](../help.blood) measures stdout on each request. The
+[index](../help_index.blood) and [topic guides](../help_topics.blood)
+distinguish usage forms, prose and runnable examples. The renderer wraps
+prose in display cells and leaves examples on one logical line for paste.
+It uses the editor's symbolic parser for example colors without expanding
+variables, querying completions or running a command. Monochrome terminals
+use the same layout. Pipes retain the original plain text and `--json`
+goes straight to the structured description. The [terminal test](../tests/terminal.py)
+resizes a live shell and pastes a displayed pipeline to find a failed job.
+
 [Command diagnostics](../diagnostics.blood) use that same catalog after a
 rejection. Native parsing keeps the first failed branch and uses the
 original word spans to locate the stage. Some validators check a whole

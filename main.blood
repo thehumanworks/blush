@@ -5,148 +5,6 @@ priv const VERSION: str = "0.1.0-rc.8-dev"
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
 
-priv fn native_help(opts: Options) -> str {
-    if opts.ephemeral {
-        return "Blush  •  private prompt  ·  foreground only\nTry printf 'hello\\n' or help NAME. For saved jobs, mail or CLI commands,\nexit and reopen Blush without --private.\n"
-    }
-    if opts.timeout > 0 {
-        return "Blush  •  native prompt  ·  ${opts.timeout} ms per job\nTry printf 'hello\\n' or printf 'ready\\n' &. Use jobs and wait %41 with\nyour job number. For CLI commands, exit and reopen without --timeout-ms.\n"
-    }
-    """
-Blush  •  native prompt  ·  one command per line
-  printf 'hello\\n'                 run a program directly
-  printf 'ready\\n' &               start a background job
-  jobs                            find its number, for example %41
-  home --resume                   find your tasks, recent results and mail
-  home --storage                  check expiry. See help home to copy output
-  wait %41                        wait for that job
-  %41.out                         read saved output or use %41.err for errors
-  search 'failed'                 find earlier output and its byte offset
-  help web                        search the web, read a page or save a PNG
-  task check -- printf 'done\\n'    start once by key
-  task check wait                 wait by key, even after reconnecting
-  help mail                       use inbox, read, reply and send
-
-Keep b or blush before CLI commands, as in b start -- printf 'ready\\n'
-or b run -- printf 'hello\\n'. Bare start and run search PATH.
-Jobs save arguments and output in plaintext. Use bash for unrecorded Bash
-commands, b inbox inside Bash and exit to return.
-Try help commands for names, describe NAME for JSON or b --help for options.\n
-"""
-}
-
-priv const HELP: str = """
-Blush  •  a shell for coding agents
-
-  In a shell tool after join, start once and wait in the same call.
-  Blush records the task and output. Tool exit can kill background work.
-
-    $TOOL_CHECK
-
-  Lost response    "$$BLUSH" --json inspect --id build.1
-  Diagnostics      "$$BLUSH" task build.1 err
-  Rejoin with the same name and home. See help tools before retrying.
-
-  blush                                     native prompt with live jobs and mail
-  blush help commands                       short list of native spellings and guides
-  codex, vim, less at the native prompt      direct terminal, no job. See help interact
-  blush join NAME [-- PROGRAM ARG...]       enter a named session or launch an agent
-  blush cell new NAME [--head]              start an independent checkout from HEAD
-  blush cell fit NEW A B [C...]             combine tracked changes at their shared base
-  blush cell check NAME KEY [-- PROGRAM ARG...]  test a frozen fit once or inspect the result
-  blush cell offer NAME KEY BRANCH          create a local branch at the checked commit
-  blush cell list | show NAME | diff NAME   find cells and review their changes
-  blush cell enter NAME [-- PROGRAM ARG...] rejoin files and durable jobs
-  blush team peers|inbox|await|read|send|reply|ack   coordinate across cells
-  blush team send-output PEER NEW_ID task:KEY out|err   copy one complete stream up to 12000 bytes
-  blush team send-stderr PEER NEW_ID task:KEY STAGE|failure   copy one stage diagnostic
-  blush cell box|vm NAME [--offline] -- PROGRAM ARG...   run inside namespaces or a Linux guest
-  blush peers                               show active labels in this home
-  blush await MS [mail|mail:ID|team|team:ID|task:KEY|job:ID]...   wait for the first ready source
-  blush await MS task:KEY:err:OFFSET job:ID:out:OFFSET mail   read a window and resume with next
-  blush batch NAME [--jobs N] FILE           run or resume a JSON array of {key, argv} checks
-  blush %41.err                              read a saved stream. Use %41 to inspect the job
-  blush bash [ARG...]                       enter Bash or pass through scripts and -c
-  blush --native                            choose native even with BLUSH_SHELL=bash
-  blush [options] run -- PROGRAM ARG...     literal arguments
-  blush web search 'QUERY'                  visit Brave Search in Blood Browser
-  blush web read 'URL'                      read a page with the optional Blood Browser
-  blush web shot 'URL' FILE                 save a new PNG. See web status
-  blush records [each|get|where|at|match|count]   filter JSON Lines on stdin
-  blush records git-status                  decode git status --porcelain=v1 -z
-  blush records paths0                      turn JSON path values into NUL-delimited bytes
-  blush interact -- PROGRAM ARG...          give a program the terminal, no capture
-  blush [options] start -- PROGRAM ARG...   detached job
-  blush task KEY --wait -- PROGRAM ARG...   start or rejoin and wait in one call
-  blush task KEY -- PROGRAM ARG...          return early for background work
-  blush task KEY [wait|out|err|cancel]      use its name across sessions
-  blush tasks [AFTER]                       list my named work, ordered by key
-  blush [options] -c 'COMMAND | COMMAND &' [ARG...]  native Blush syntax
-  blush --version                           show the installed version
-  blush help [NAME] | describe [NAME]       discover arguments, examples and effects
-  blush help records OPERATION              see filter inputs, errors and quoting
-  blush skills [NAME]                       list agent workflows or read a SKILL.md
-  blush help mail                           read, reply and retry safely
-  blush help refs                           read, filter and share saved streams
-  blush complete [--local] LINE             ask for native editor Tab suggestions
-  blush parse LINE [ARG...]                 inspect syntax without execution
-  blush scripts show FILE [--cwd DIR]        review source and its BLAKE3 digest
-  blush scripts run FILE --expect FULL_DIGEST [--cwd DIR] [-- ARG...]
-  blush script FILE [ARG...]                preflight a file or use - for non-terminal stdin
-    make test & %tests                      name a job in a script or native prompt
-    make test & %tests --id ci42.tests      retry one launch by key
-    let --id %tests ci42.tests              recover it in a new script or prompt
-    wait %tests                             use %tests.err to read its stderr
-    let --any %first 2000 %tests %lint      name the first ready job
-  blush jobs | inspect ID | wait ID | cancel ID
-  blush wait --any TIMEOUT_MS ID...         first ready job in caller order
-  blush inspect --id KEY                    recover my job without submitting it
-  blush invocation JOB | invocation --id KEY   reveal my saved arguments and directory
-  blush jobs --history [BEFORE]             page back through saved job receipts
-  blush search TEXT [TARGET]                 find saved output in my jobs or %41.err
-  blush search --wait MS TEXT task:KEY:out   wait for a literal in a saved stream
-  blush output ID [out|err [OFFSET|tail [LIMIT]]]
-  blush output %41.err [OFFSET|tail [LIMIT]]
-  blush output --wait TIMEOUT_MS ID [out|err [OFFSET [LIMIT]]]
-  blush stderr JOB|task:KEY STAGE           stage number or failure, last 16 KiB
-  blush stderr --id KEY STAGE               same read by request key
-  blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
-  blush home --resume                      find your tasks, recent results and wait positions
-  blush home --scope                       save your context before disconnecting
-  blush home --expect TOKEN                check the original home, label and team route
-  blush home --storage                     see what expires on the next admission
-  blush home [--cursor | --since N]         catch up from your own bookmark
-  blush home --wait CURSOR TIMEOUT_MS       sleep until a visible change
-  blush inbox | read ID [out|err|stderr] | ack ID   read an attachment even after log expiry
-  blush send TO NEW_ID JSON | reply ORIGINAL_ID NEW_ID JSON
-  blush send-stderr PEER NEW_ID JOB|task:KEY STAGE|failure   copy one complete stage diagnostic
-  NEW_ID            choose a literal ID for retries. + or +topic makes each send new.
-                    Exact replies can also retry + or +topic. Ack keeps the ID and closes the request.
-
-Options before the command
-  --json            return records instead of echoing command output
-  --rows            with --json, include up to 16 KiB of complete JSON Lines as out.rows
-                    for run, one foreground -c pipeline, inspect, wait, task KEY, task KEY wait or task KEY --wait -- PROGRAM
-  --script-errors   with --json script or scripts run, report the stopping line and stage on stderr
-  --id KEY          retry a request without launching it twice
-  --timeout-ms N    stop the pipeline after N milliseconds of execution, excluding queue time
-  --private         foreground only, keep no record
-
-At the native prompt keep the blush prefix for CLI commands like start and run.
-Native Blush runs programs directly, one line per prompt. Jobs save arguments
-and output in plaintext. The prompt shows %job and [exit code]. In pipelines
-the rightmost failure wins, except upstream SIGPIPE. For Bash syntax enter bash.
-Use b --private run -- PROGRAM for a single unrecorded foreground program.
-Quote a program name like 'task' to run the executable on PATH.
-Set BLUSH_SHELL=bash for Bash on entry. Use exit to leave the current shell.
-In a regular terminal, task tests -- make test returns early. Add b in Bash.
-Joined Bash tools inherit b. If functions are filtered, use "$$BLUSH" tasks.
-Ordinary Bash commands are unrecorded. Use b --json run -- PROGRAM for a receipt.
-In the native editor or with -c, %41 inspects job 41. Pipe out.ref (%41.out)
-or err.ref (%41.err) to a command or directly to @lin in this home.
-BLUSH_AS names your mailbox. BLUSH_HOME selects a private state directory.\n
-"""
-
 priv fn valid_label(value: str) -> bool {
     if value.is_empty() || value.len() > 96 { return false }
     for i in 0..value.len() {
@@ -382,7 +240,7 @@ priv fn problem_status(error: str) -> u8 {
 }
 
 priv fn emit(output: str, plain: bool) needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    let shown = render(output, false, plain)
+    let shown = render_json(output, plain)
     std.sys.Stdio.write_out_no_sigpipe("$shown\n")?
 }
 
@@ -541,7 +399,7 @@ priv fn cli(move args: Vec<str>) -> u8
             emit(std.json.encode(overview()), true)?
             return 0
         }
-        std.sys.Stdio.write_out(render(HELP, true, false))?
+        std.sys.Stdio.write_out(cli_help(help_style()))?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {

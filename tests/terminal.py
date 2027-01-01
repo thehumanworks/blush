@@ -22,6 +22,10 @@ disable = b"\x1b[?2004l"
 mark = "❯ ".encode()
 
 
+def unstyled(output):
+    return re.sub(rb"\x1b\[[0-9;]*m", b"", output)
+
+
 class Terminal:
     def __init__(self, env, *options, cwd=None):
         self.pending = b""
@@ -159,6 +163,47 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd
         tty.close(clean=True)
 
 
+# Resize within one session, then paste the example copied from narrow help.
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm-256color")
+    env.pop("NO_COLOR", None)
+    tty = Terminal(env)
+    try:
+        termios.tcsetwinsize(tty.fd, (24, 54))
+        guide = tty.command(b"help jobs")
+        narrow = unstyled(guide)
+        termios.tcsetwinsize(tty.fd, (24, 104))
+        wide = unstyled(tty.command(b"help jobs"))
+        assert len(narrow.splitlines()) > len(wide.splitlines()), narrow
+        assert narrow.split() == wide.split(), (narrow, wide)
+        for line in narrow.splitlines():
+            assert len(line.decode()) <= 54 or b" | " in line, line
+        labels = re.findall(rb"^ *(\w+)\b", narrow, re.M)
+        assert {b"Usage", b"Input", b"Output", b"Effects", b"Bash"} <= set(labels), narrow
+
+        example, = [line for line in guide.splitlines() if unstyled(line).strip().startswith(b"jobs |")]
+        pipeline = unstyled(example).strip()
+        assert pipeline == b"jobs | records each | records where code 1 | records get id", example
+        assert b"\x1b[38;5;110mjobs\x1b[0m" in example, example
+        assert example.count(b"\x1b[1;38;5;203m|\x1b[0m") == 3, example
+        assert example.count(b"\x1b[38;5;110mrecords\x1b[0m") == 3, example
+        termios.tcsetwinsize(tty.fd, (24, 54))
+        tty.command(b"true")
+        tty.command(b"false")
+        failed = re.search(rb"%(\d+) +exit 1\b", unstyled(tty.command(b"jobs")))[1]
+        os.write(tty.fd, b"\x1b[200~" + pipeline + b"\x1b[201~")
+        tty.until(b"get id")
+        assert tty.command(b"").strip() == failed
+
+        where = tty.command(b"help records where")
+        quoted, = [line for line in where.splitlines() if unstyled(line).strip().startswith(b"records where status ")]
+        assert b"""\x1b[38;5;179m'"??"'\x1b[0m""" in quoted, quoted
+        assert b'\x1b[38;5;179m"$BLUSH"\x1b[0m' in tty.command(b"help tools")
+        assert json.loads(tty.command(b"b --json help jobs"))["name"] == "jobs"
+    finally:
+        tty.close(clean=True)
+
+
 # Follow the native help on first use, with a real request in the inbox.
 with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd:
     env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm", NO_COLOR="1")
@@ -177,8 +222,13 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd
 
     tty = Terminal(env, cwd=cwd)
     try:
+        termios.tcsetwinsize(tty.fd, (24, 54))
+        assert tty.command(b"help jobs") == narrow
+        termios.tcsetwinsize(tty.fd, (24, 80))
         guide = tty.command(b"help")
         assert len(guide.splitlines()) <= 20 and b"help mail" in guide and b"b --help" in guide
+        full_row, = [line for line in guide.splitlines() if line.strip().startswith(b"home --resume")]
+        assert b"review" in tty.command(full_row)
         assert b"Options before the command" in tty.command(b"b --help")
         for verb in (b"start", b"run"):
             assert b"b " + verb + b" --" in tty.command(b"help " + verb)
@@ -296,7 +346,7 @@ with tempfile.TemporaryDirectory() as home:
         subprocess.run([binary, "--json", "--id", "odd", "run", "--", "true", unusual],
                        env=env, input=b"", capture_output=True, timeout=5, check=True)
         shown = tty.command(b"invocation --i\todd")
-        plain = re.sub(rb"\x1b\[[0-9;]*m", b"", shown).decode()
+        plain = unstyled(shown).decode()
         assert all(c not in plain for c in "\x1b\x7f\x9b\u202e\u2028"), plain
         assert json.loads(plain)["stages"] == [["true", unusual]]
         assert b"no_failure_stage" in tty.command(b"stderr %saved fail\t")
