@@ -463,10 +463,32 @@ priv fn open_session(opts: Options, interactive: bool, create: bool = true) -> S
     Session { home, who, interactive, locals: empty_bindings(), cwd: current_directory() }
 }
 
+// std.os.args replaces invalid bytes with U+FFFD. Before any launch,
+// distinguish that substitution from a literal U+FFFD in a filename.
+// Check source and bound arguments before a script can run earlier lines.
+// Direct guest sessions use raw OS words and need no text conversion.
+priv fn check_launch_text(args: Vec<str>, offset: u64) needs { std.sys.Env } fails { Problem } {
+    if args.is_empty() { return }
+    match args[0] {
+        "run" | "start" | "task" | "-c" | "script" | "scripts" | "batch" => (),
+        "cell" if launches_check(args) => (),
+        _ => return,
+    }
+    for i in 1..args.len() {
+        if !args[i].contains("\u{fffd}") { continue }
+        let .Some(raw) = std.os.arg_bytes(offset + i) else { fail Problem { error: "invalid_command" } }
+        if !std.bytes.is_valid_utf8(raw.view_of()) {
+            fail Problem { error: "invalid_utf8", hint: "Use UTF-8 for program names, paths and arguments. Pass binary data through a file or pipe." }
+        }
+    }
+}
+
 priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
+    let count = args.len()
     let opts = options(mut args)?
+    check_launch_text(args, count - args.len())?
     if !args.is_empty() && args[0] == "batch" { return batch_command(opts, args)? }
     if !args.is_empty() && args[0].starts_with("%") { return direct_reference(opts, args)? }
     if !args.is_empty() && args[0] == "cell" { return cell_command(opts, move args)? }

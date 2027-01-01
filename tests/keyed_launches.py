@@ -1,5 +1,6 @@
 """Recover individual script launches after losing the submitting shell."""
 from contextlib import ExitStack
+import errno
 import fcntl
 import json
 import os
@@ -53,6 +54,39 @@ def check(process, prefix, duplicate):
     if prefix == a:
         assert tests["id"] == live["id"]
     return lint["duplicate"]
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    home = root / "state"
+    env = dict(os.environ, HOME=directory, BLUSH_HOME=str(home), BLUSH_AS="builder")
+    # A lossy conversion could execute a different file and claim its key.
+    raw, literal = b"./secret-\xff", "./secret-\ufffd"
+    for name, marker in [(literal, "literal"), (os.fsdecode(raw), "raw")]:
+        path = root / name
+        try:
+            path.write_text(f"#!/bin/sh\necho {marker} >> effects\nprintf '\\377\\000'\n")
+        except OSError as exc:
+            # Some filesystems reject the raw name. The decoy still matters.
+            if name == literal or exc.errno not in (errno.EILSEQ, errno.EINVAL):
+                raise
+        else:
+            path.chmod(0o700)
+    for args in [("task", "key", "--wait", "--", raw), ("task", "key", "--", literal, raw),
+                 ("--id", "key", "run", "--", literal, raw), ("start", "--", raw),
+                 ("-c", "touch effects && printf %s $1", raw), ("batch", "set", raw),
+                 ("cell", "check", "example", "key", "--", raw)]:
+        problem = run(*args, error="invalid_utf8")
+        assert "secret" not in str(problem)
+    run("script", "-", raw, data=b"touch effects\nprintf %s $1\n", error="invalid_utf8")
+    run("batch", "set", "-", data=b'[{"key":"ok","argv":["touch","effects"]},'
+        b'{"key":"bad","argv":["\xff"]}]', error="invalid_utf8")
+    assert not home.exists() and not (root / "effects").exists()
+    accepted = run("task", "key", "--wait", "--", literal)
+    assert not accepted["duplicate"] and (root / "effects").read_text() == "literal\n"
+    assert run("invocation", "--id", "key")["stages"] == [[literal]]
+    copied = run("-c", f"{accepted['out']['ref']} | cat")
+    assert (home / f"run-{copied['id']}" / "out").read_bytes() == b"\xff\0"
 
 
 with tempfile.TemporaryDirectory() as directory, ExitStack() as children:

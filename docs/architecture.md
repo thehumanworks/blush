@@ -315,6 +315,13 @@ path has no access to output capture or the job store.
 
 ## The launch boundary
 
+CLI arguments for saved launches and script input must be UTF-8. Blood's
+text view of OS arguments replaces malformed bytes with U+FFFD. When that
+character occurs, Blush checks the original bytes before executing the
+command or any earlier script line. This keeps a valid U+FFFD distinct from
+an unrepresentable name and leaves the request key unused on rejection.
+Pass binary data in a file or pipe. Captures remain byte streams.
+
 1. Parse the entire line. Bare job names have meaning at the start of a
    pipeline and in designated job operands. The editor and `parse` use
    the same parser as execution. Byte spans are half-open.
