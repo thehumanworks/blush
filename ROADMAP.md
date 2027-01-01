@@ -1,11 +1,48 @@
 # Blush roadmap
 
-**A new agent should be able to finish another agent’s work,
-even if they never share a conversation.** The newcomer should find
-the right checkout, see what already ran, verify the result and decide
-what to do next. The shell keeps the evidence. The agent owns the decision.
+**Make Blush a dependable everyday shell for coding agents and the people
+they work with.** Keep an existing Bash setup, save a Blood check and
+leave the terminal. A new agent should be able to find the right checkout
+and recover the original failure, even after the code has been fixed.
 
 [Available today](README.md#features-on-main) · [Reproduce a handoff](README.md#try-a-handoff) · [Open issues](https://github.com/thehumanworks/blush/issues) · [Maintainer handover](docs/handover.md)
+
+## Priorities
+
+Today, run [Blush alongside your current shell](docs/install.md).
+Use [native Blush](README.md#live-inside-blush) to keep ordinary command
+results or [managed Bash](README.md#move-between-blush-and-bash) to
+save selected work with `b task`. Blood programs run through the
+external `blood` compiler. A `.blush` script uses Blush's own grammar.
+
+The [next seven proposals](https://github.com/thehumanworks/blush/issues/20#issuecomment-8289040333)
+are in priority order. The first two can ship independently.
+
+| Work | How we'll know it works |
+| --- | --- |
+| [#169 · Bash-compatible shell entry](https://github.com/thehumanworks/blush/issues/169) | The proposed `blush-shell` runs the installed Bash with its normal startup files, arguments and exit status. Existing `blush -c` calls keep native semantics. |
+| [#170 · Blush in an existing Bash session](https://github.com/thehumanworks/blush/issues/170) | Load `b` and completion explicitly. A fresh agent recovers a check through `"$BLUSH"` even if its tool drops shell functions. |
+| [#171 · Login and rollback](https://github.com/thehumanworks/blush/issues/171) | Login and SSH work on Linux and Apple Silicon during an interrupted upgrade and with unavailable job storage. **Pass this before recommending an account shell change.** |
+| [#172 · Recording indicators](https://github.com/thehumanworks/blush/issues/172) | Before Enter, the prompt distinguishes recorded work, Bash, private commands and terminal apps. A rejected Bash pipeline explains both recording choices. |
+| [#173 · Blood commands and diagnostics](https://github.com/thehumanworks/blush/issues/173) | Discover the compiler from either prompt. After a repair, an agent reads the original exit code from the receipt and the exact diagnostic from saved stdout without recompiling. |
+| [#174 · Recover rejected input](https://github.com/thehumanworks/blush/issues/174) | After a rejected paste, Up then Enter cannot accidentally repeat an older command. Blush explains how to run the intended Bash or native script. |
+| [#175 · Protect foreground jobs](https://github.com/thehumanworks/blush/issues/175) | Pressing Ctrl-Z leaves a recorded build intact. Ctrl-C still interrupts it, and attached programs still support suspension and `fg`. |
+
+### Why a separate entry point?
+
+On Linux and Apple Silicon, these two commands both succeed today.
+
+```sh
+bash  -c 'printf "%s\n" "$1"' tool value
+blush -c 'printf "%s\n" "$1"' tool value
+```
+
+Bash prints `value`. Blush prints `tool`. A setting that silently changed
+the language of `blush -c` could send a program the wrong argument.
+The proposed entry makes the caller's choice explicit. Ordinary Bash
+commands would keep their normal history behavior and create no Blush
+jobs. [Native Blush keeps recording by default](https://github.com/thehumanworks/blush/issues/110#issuecomment-8262643703)
+so an agent can still recover a failure nobody planned to save.
 
 ## Starting point
 
@@ -21,12 +58,9 @@ and [two simultaneous microVMs](https://github.com/thehumanworks/blush/issues/16
 on both x86-64 Linux and Apple Silicon. These measure different costs.
 We have yet to establish how many **active builds** a machine can sustain.
 
-## Priorities
+## Other planned work
 
-These are proposed changes in recommended order. The first two have
-open issues. The others need more evidence. Proposed syntax is marked below.
-
-### 1. Answer a request with one diagnostic
+### Answer a request with one diagnostic
 
 [**#166 · Atomic stage replies**](https://github.com/thehumanworks/blush/issues/166)
 
@@ -48,7 +82,7 @@ be recoverable after acknowledgment and log eviction. Older readers
 must recognize a real attachment. Extend the [Blood mailbox model](mailbox_model_tests.blood)
 and repeat the [two-agent handoff](playbooks/diagnose.md).
 
-### 2. Make the next build easy to install and safe to replace
+### Make the next build easy to install and safe to replace
 
 [**#20 · Release checks**](https://github.com/thehumanworks/blush/issues/20)
 
@@ -64,7 +98,7 @@ artifacts. The public upgrade comparison needs two published versions.
 Only [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)
 has been published so far.
 
-### 3. Measure parallel work under load
+### Measure parallel work under load
 
 An agent planning a batch needs to know what can start now, what will
 queue and what will cost another checkout or guest. Start with the
@@ -79,7 +113,7 @@ Test a concurrency hint or shared read-only build inputs only if the
 measurements show a benefit. Preserve independent writable checkouts,
 fresh guest state and the explicit `--offline` choice.
 
-### 4. Help a returning agent verify an uncertain result
+### Help a returning agent verify an uncertain result
 
 A worker can disappear after a command has changed the outside world.
 Try a guided recovery for one concrete case, a local branch offered from
