@@ -15,19 +15,24 @@ priv fn remember_line(line: CommandLine) -> bool {
         !guest_command(line.stages[0])
 }
 
-priv fn check_cli_mode(opts: Options) fails { Problem } {
-    if opts.ephemeral { fail Problem { error: "private_job_only" } }
-    if opts.json || opts.timeout > 0 || !opts.key.is_empty() { fail Problem { error: "terminal_options" } }
+priv fn check_cli_mode(opts: Options, verb: str = "") fails { Problem } {
+    if !opts.ephemeral && !opts.json && opts.timeout == 0 && opts.key.is_empty() { return }
+    let error = if opts.ephemeral { "private_job_only" } else { "terminal_options" }
+    if verb.is_empty() || verb == "--native" { fail Problem { error } }
+    fail child_options(error, opts, verb)
 }
 
 priv struct CliCall {
     argv: Vec<str>,
+    // Only a literal verb accepted below. An operand like --id parse
+    // must never decide which command the diagnostic describes.
+    verb: str,
     prompt: bool = false,
     reads_source: bool = false,
 }
 
 priv fn check_transport(call: CliCall, opts: Options, from_stdin: bool) needs { std.sys.Stdio } fails { Problem } {
-    check_cli_mode(opts)?
+    check_cli_mode(opts, call.verb)?
     if call.prompt && (from_stdin || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) {
         fail Problem { error: "terminal_required" }
     }
@@ -70,7 +75,7 @@ priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
         fail Problem { error: "job_options_only" }
     }
     let n = rest.len()
-    let call = CliCall { argv: move argv }
+    let call = CliCall { argv: move argv, verb: name.clone() }
     match name {
         "run" | "start" | "task" => {
             let at = if name == "task" { task_program(rest) } else { 2u64 }

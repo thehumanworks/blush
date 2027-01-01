@@ -138,7 +138,7 @@ priv fn command_index() -> str {
 
   home --resume           return to your work and pending mail
   home --storage          check which output could expire next
-  b parse 'LINE'          check native syntax without running it
+  b parse 'echo hi | wc'  check native syntax without running it
   b --json inspect %41    put --json before the command to get JSON
 
   help send-stderr        share one failed stage      skills $TRIAGE
@@ -515,6 +515,10 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
     text.push("  Example  ${spec.example}\n")
     if spec.kind == "builtin" && spec.name != "let" && spec.name != "exit" && spec.name != "cd" && spec.name != "fg" {
         text.push("  Bash     b ${spec.example}\n")
+    }
+    if spec.name == "parse" {
+        text.push("\nFor a draft, pass [\"blush\", \"--json\", \"parse\", draft] as argv.\n")
+        text.push("-c LINE executes it. The parse result includes argument values.\n")
     }
     if spec.name == "run" || spec.name == "join" || spec.name == "task" || spec.name == "--id" {
         text.push("\nIn a tool, launch and wait in the same call. See help tools.\n")

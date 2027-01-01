@@ -48,6 +48,27 @@ with tempfile.TemporaryDirectory() as directory:
         p = run("--script-errors", *args, code=1)
         assert not p.stdout and json.loads(p.stderr) == {"error": "script_errors_require_json_script"}
 
+    # A native CLI child cannot inherit flags on the outer invocation.
+    # Its own verb can also appear as a key or a value in the draft.
+    draft = "echo 'secret red' && touch marker"
+    for flags in [("--json",), ("--id", "secret"), ("--timeout-ms", "25"), ("--private",)]:
+        p = run(*flags, "-c", 'b --json parse "$1"', draft, code=1)
+        assert not p.stdout and b"secret" not in p.stderr
+        problem = json.loads(p.stderr)
+        assert problem["error"] == ("private_job_only" if flags[0] == "--private" else "terminal_options")
+        assert problem["command"] == "parse" and flags[0] in problem["hint"]
+        assert "blush --private --json parse LINE" in problem["hint"]
+    for launch in ("b --id secret run -- touch marker", "b start -- touch marker"):
+        assert not check("touch ran\n" + launch, private=True, code=1, line=2, error="private_job_only",
+                         guidance=("foreground", "request keys", "stop"))
+    tree = run("--private", "--json", "parse", draft)
+    native = run("-c", 'b parse "$1"', draft)
+    assert not native.stderr and not tree.stderr and tree.stdout == native.stdout
+    parsed = json.loads(tree.stdout)
+    assert parsed["line"]["stages"] == [["echo", "secret red"]]
+    assert parsed["following"][0]["line"]["stages"] == [["touch", "marker"]]
+    assert not (root / "marker").exists() and not home.exists()
+
     # Insertion after the last pipe could make the earlier redirect live.
     # The syntax error must point into the user's UTF-8 source and stop both.
     for before, after, error, words in [
@@ -79,6 +100,9 @@ with tempfile.TemporaryDirectory() as directory:
         ("true &&", "trailing_condition", "after", "&&", "||"), ("let bad-name $1", "invalid_variable"),
         ("true || printf $missing", "undefined_variable", "let", "bash -c"),
         ("true || interact vi", "terminal_options", "--json", "--timeout-ms"),
+        ("true || b --json parse $value", "terminal_options", "--json", "parse line"),
+        ("true || b --id parse run -- touch ran", "terminal_options", "b run", "request keys"),
+        ("true || b --version", "terminal_options", "blush --private --json --version"),
         ("true || describe | records get secret", "standalone_builtin", "describe name", "b describe | b records each"),
         ("true || b --json describe | records get secret", "native_prefix", "b describe | b records each"),
         ("true || b --json jobs | records each", "native_prefix", "--json", "jobs | records each"),

@@ -244,6 +244,23 @@ priv fn placement_hint(name: str, line: CommandLine, stage: u64) -> str {
     "$reason $repair"
 }
 
+// A CLI child has its own options. Never suggest dropping protections
+// or reconstruct a command from the caller's arguments.
+priv fn child_options(error: str, opts: Options, verb: str) -> Problem {
+    let outer = if opts.ephemeral { "--private" } else if !opts.key.is_empty() { "--id" }
+                else if opts.timeout > 0 { "--timeout-ms" } else { "--json" }
+    let advice = match verb {
+        "parse" => "For inspection only, pass LINE as one argument to blush --private --json parse LINE [ARG...]. No job runs. The result includes argument values.",
+        "--help" | "--version" => "Query directly with blush --private --json $verb.",
+        "run" | "start" | "task" if opts.ephemeral =>
+            "Private work must stay in the foreground and cannot use request keys. Stop if a key or detached job is required. See blush help --id.",
+        "grant" if opts.ephemeral => "A grant requires saved output. Private work cannot create a grant.",
+        "run" | "start" => "For one launch use blush [OPTIONS] $verb -- PROGRAM [ARG...]. Keep request keys, privacy and deadlines. --private excludes --id and start.",
+        _ => "Check blush help $verb for a direct call. Preserve privacy, request keys and deadlines before running anything.",
+    }
+    Problem { error: error.clone(), command: verb.clone(), hint: "b $verb cannot inherit $outer from the outer command. $advice" }
+}
+
 // A key can itself look like a command. Parse the exact argv the bridge
 // would pass. Its diagnostic span is often the first flag, not the
 // rejected operand, so never guess a byte position here.
