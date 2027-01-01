@@ -102,7 +102,7 @@ def agents(*roles, cells=None, phase=None, verify_live=None):
                 join = [binary, "join", who, "--"]
             answer = root / (who + ".txt")
             prompt = (BOOKS / (book + ".md")).read_text()
-            if book not in ("surface", "repair", "trace", "service", "rejoin"):  # Start at the default prompt without hints.
+            if book not in ("surface", "repair", "trace", "service", "rejoin", "checkpoint"):  # Start at the default prompt without hints.
                 prompt = INTRO + "\n" + prompt
             command = [*join, "codex", "exec", "--model", MODEL,
                        "--ephemeral", "--ignore-user-config", "--no-read-memories",
@@ -929,6 +929,49 @@ for port in sys.argv[1:]:
     return dict(cells=2, responses=4, proofs=2, acknowledged=2)
 
 
+def checkpoint():
+    who = "lead"
+    source = root / who
+    source.mkdir()
+    git(source, "init", "-q", "--template=")
+    git(source, "commit", "--allow-empty", "-qm", "validation")
+    names = ("east", "west")
+    selected = secrets.choice(names)
+    cells, files = {}, {}
+    for name in names:
+        cells[name] = member = call(who, "cell", "new", name, cwd=source)
+        files[name] = b'{"version":' + (b" " if name == "east" else b"\n") + b'}\n'
+        (Path(member["work"]) / "package.json").write_bytes(files[name])
+        report = call(name, "task", "validate", "--wait", "--", "python3", "-m", "json.tool",
+                      "package.json", cell=name, code=1)
+        require(report["id"] == 1 and report["failure_stage"] == 1, "validation did not fail")
+        call(name, "send", name, "review", "true", cell=name)
+
+    # The trusted note contains no locator. Choose by the prior session's
+    # mark even when both job numbers, task keys and letter IDs agree.
+    token = call(selected, "home", "--scope", cell=selected)["scope"]
+    note = (token + "\n").encode()
+    (source / "checkpoint").write_bytes(note)
+    agents((who, "checkpoint"))
+    same_files(source, {"checkpoint": note}, git=True)
+    for name in names:
+        same_files(Path(cells[name]["work"]), {"package.json": files[name]}, git=True)
+        pending = call(name, "read", "review", cell=name)["pending"]
+        require(pending == (name != selected), "wrong review acknowledged")
+        require(call(name, "home", "--cursor", cell=name)["cursor"] == 4 + int(name == selected),
+                "extra work in a cell")
+    delivery = call("release", "read", "failure")
+    letter, member = delivery["message"], cells[selected]
+    expected = call(selected, "stderr", 1, "failure", cell=selected)
+    require(call(who, "home", "--cursor")["cursor"] == 1 and delivery["pending"]
+            and letter["sender"] == selected and letter["to"] == "release"
+            and letter["stage_stderr"] == dict(job=1, stage=1, cell=selected, base=member["base"],
+                                              instance=member["instance"])
+            and letter["body"]["base64"] == expected["base64"] and not expected["truncated"],
+            "wrong team evidence")
+    return dict(cell=selected, job=1, candidates=len(names), copies=1, acknowledged=1)
+
+
 def rejoin():
     who = "dev"
     cwd = root / who
@@ -1008,7 +1051,7 @@ def terminate(signum, frame):
 
 BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit, "offer": offer,
         "resume": resume, "packages": packages, "surface": surface, "repair": repair, "service": service,
-        "rejoin": rejoin, "preview": preview}
+        "rejoin": rejoin, "checkpoint": checkpoint, "preview": preview}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")
 parser.add_argument("--binary", type=Path, default=Path("./blush"))

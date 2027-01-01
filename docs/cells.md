@@ -140,6 +140,15 @@ returns the same receipt.
 b cell enter build -- codex
 ```
 
+The name after `--` must start an executable. In Bash, `b` is a function.
+If you have a [saved scope](../README.md#check-a-saved-scope-before-acting),
+you can verify a candidate's default identity and routing from the parent
+before reading any job data. Use the token you saved inside that cell.
+
+```bash
+b cell enter build -- "$BLUSH" home --expect "$saved"
+```
+
 An explicit program takes the terminal directly. It inherits an absolute
 `BLUSH` path, `BLUSH_AS`, `BLUSH_CELL`, `BLUSH_CELL_ROOT`, its own
 `BLUSH_HOME` and the shared `BLUSH_TEAM_HOME`. Its Bash calls can use

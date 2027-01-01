@@ -1,0 +1,51 @@
+namespace blush
+
+// A checkpoint identifies a route on this host while its directories
+// remain stable. It is neither a credential nor a database generation.
+@derive(std.Json)
+priv struct HomeScope { scope: str }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn valid_scope(mark: str) -> bool {
+    if mark.len() != 35 || !mark.starts_with("s1.") { return false }
+    for i in 3..mark.len() {
+        let b = mark.byte(i)
+        if !std.text.is_ascii_hexdigit(b) || std.text.is_ascii_upper(b) { return false }
+    }
+    true
+}
+
+priv fn scope_directory(path: str) -> str needs { std.sys.Fs, Native } fails { Problem } {
+    if !std.path.is_abs(path) { fail Problem { error: "absolute_home_required" } }
+    let dir = std.sys.Fs.stat(path) catch { _ => fail Problem { error: "scope_unavailable" } }
+    if dir.kind != .Dir || dir.mode & 0o077u16 != 0 { fail Problem { error: "private_home_required" } }
+    let birth = Native.directory_birth("$path\x00")
+    "${dir.dev}.${dir.inode}.$birth"
+}
+
+priv fn home_scope(session: Session) -> str needs { std.sys.Env, std.sys.Fs, Native } fails { Problem } {
+    let local = scope_directory(session.home)?
+    let resolved = std.sys.Fs.resolve(session.home) catch { _ => fail Problem { error: "scope_unavailable" } }
+    // Match team mail routing. BLUSH_CELL alone can be stale after
+    // switching homes, and a local cell can be opened without its team.
+    let team = active_team(resolved)
+    let parent = if team.is_empty() { "" } else { scope_directory(team)? }
+    // Neither labels nor the numeric directory fields admit a slash.
+    let hex = std.enc.hex_str(std.hash.blake3("blush/s1/$local/$parent/${session.who}"))
+    "s1.${hex[0..32]}"
+}
+
+priv fn scope_command(session: Session, args: Vec<str>, json: bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, Native } fails { std.sys.IoError, Problem }
+    requires args.len() > 1 {
+    if args.len() != home_arity(args[1]) { fail Problem { error: "usage" } }
+    if args[1] == "--expect" {
+        if !valid_scope(args[2]) { fail Problem { error: "invalid_scope" } }
+        if home_scope(session)? != args[2] { fail Problem { error: "scope_mismatch" } }
+        // Keep the next command's output usable as a single record.
+        return
+    }
+    let scope = home_scope(session)?
+    if json { emit(std.json.encode(HomeScope { scope }), true)? }
+    else { std.sys.Stdio.write_out("$scope\n")? }
+}

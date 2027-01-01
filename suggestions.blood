@@ -498,6 +498,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                         "--cursor" => "resume a search page",
                         "--" => "search for a literal option",
                         "--history" => "page through older jobs",
+                        "--expect" => "check a saved home scope before acting",
                         "--id" => if name == "let" { "name a job by request key without resubmitting" } else { "find my request without submitting it" },
                         "--any" => if name == "let" { "name the first ready job" } else { "wait for any selected job" },
                         _ => "wait for output",
@@ -505,7 +506,8 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                     offer(mut result, flag, "option", action)
                 }
             }
-            if prefix.starts_with("-") || positional.is_empty() {
+            // Home also has positional modes starting with "--".
+            if positional.is_empty() || (prefix.starts_with("-") && name != "home") {
                 result.expected = "option"
                 return result
             }

@@ -1114,8 +1114,10 @@
     "schema_version": 1,
     "name": "home",
     "kind": "builtin",
-    "summary": "Show pending mail and jobs. Use home --storage for a read-only forecast of which job could lose its output next. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
-    "options": [],
+    "summary": "Show pending mail and jobs. Use home --storage for a read-only forecast of which job could lose its output next. Use home --resume for live work, task names and recent results. Save home --scope before disconnecting and check with home --expect TOKEN after reconnecting. Use --cursor, --since and --wait to follow changes.",
+    "options": [
+      "--expect"
+    ],
     "arguments": [
       {
         "name": "mode",
@@ -1125,7 +1127,8 @@
           "--storage",
           "--cursor",
           "--since",
-          "--wait"
+          "--wait",
+          "--scope"
         ],
         "hints": [],
         "variadic": false
@@ -1145,9 +1148,17 @@
         "variadic": false
       }
     ],
-    "arguments_with_option": [],
+    "arguments_with_option": [
+      {
+        "name": "token",
+        "required": true,
+        "choices": [],
+        "hints": [],
+        "variadic": false
+      }
+    ],
     "input": "none",
-    "output": "summary, personal work with cursor, read-only capture inventory, cursor or changes",
+    "output": "summary, personal work with cursor, read-only capture inventory, cursor, changes, scope token or silent comparison",
     "effects": [
       "read mail",
       "reconcile jobs"

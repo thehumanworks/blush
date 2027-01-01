@@ -55,7 +55,7 @@ priv fn launch_syntax(error: str, args: Vec<str>, opts: Options) -> Problem requ
 priv fn argument_error(error: str) -> bool {
     match error {
         "usage" | "team_usage" | "await_usage" | "invalid_json" | "invalid_pointer" | "invalid_stream" |
-        "invalid_number" | "invalid_stage" | "invalid_variable" => true,
+        "invalid_number" | "invalid_stage" | "invalid_variable" | "invalid_scope" => true,
         _ => false,
     }
 }
@@ -88,6 +88,7 @@ priv fn usage_hint(spec: CommandSpec, args: Vec<str>) -> str requires args.len()
     if name == "task" { return guidance("task_usage") }
     if name == "join" { return "Use join NAME by itself or put -- before the program in join NAME -- PROGRAM [ARG...]." }
     if name == "home" {
+        if args.len() > 1 && args[1] == "--expect" { return "home --expect requires one saved scope. Use home --expect TOKEN before the guarded command." }
         if args.len() > 1 && args[1] == "--wait" { return "home --wait requires a cursor and a timeout. Use home --wait CURSOR TIMEOUT_MS." }
         if args.len() > 1 && args[1] == "--since" { return "home --since requires exactly one cursor. Use home --since CURSOR." }
         return "Choose one home mode. Use ${command_usage(spec)}."
@@ -148,6 +149,7 @@ priv fn value_hint(spec: CommandSpec, error: str, args: Vec<str>) -> str require
     if team && args[1] == "await" {
         return "team await accepts only mail selectors. Use team await TIMEOUT_MS mail or team await TIMEOUT_MS mail:ID with a decimal timeout."
     }
+    if error == "invalid_scope" { return guidance(error) }
     if error == "invalid_variable" {
         return "Use let NAME VALUE. Start NAME with an ASCII letter or underscore, then use ASCII letters, digits or underscores."
     }

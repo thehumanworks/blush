@@ -51,6 +51,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert "--json --script-errors" in issue["hint"] and "scripts show" in issue["hint"]
         assert b"secret" not in p.stderr
 
+    # A bad mode in a skipped branch is still a preflight failure.
+    source.write_text("touch ran\ntrue || home --expect $1\n")
+    refused = run("--json", "--script-errors", "--timeout-ms", "2000", "script", source.name,
+                  "s1." + "0" * 32, code=1)
+    problem = json.loads(refused.stderr)
+    assert not refused.stdout and problem["line"] == 2 and problem["error"] == "job_options_only"
+    assert not home.exists() and not (root / "ran").exists()
+
     # A native CLI child cannot inherit flags on the outer invocation.
     # Its own verb can also appear as a key or a value in the draft.
     draft = "echo 'secret red' && touch marker"

@@ -64,6 +64,10 @@ with tempfile.TemporaryDirectory() as directory:
     schema = call(*link["describe"])
     assert schema == call("--private", "-c", "help result") == call("help", "result")
     assert schema["x-blush-result-version"] == link["version"] == 1 and schema["$ref"] == link["schema"]
+    assert {"--scope", "--expect", "--wait", "--since", "--storage", "--resume", "--cursor"} <= set(values("home --"))
+    assert call("complete", "home --expect ")["expected"] == "token"
+    assert call("complete", "home --since ")["expected"] == "cursor"
+    assert not values("home --expect ")
     assert "result" in values("describe res") and b"failure_stage" in call("help", "result", plain=True)
     assert not home.exists()
     for entry in catalog:

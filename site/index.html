@@ -665,6 +665,9 @@ b --json describe result</code></pre>
       </dl>
 
       <h3 id="context-reset">Return after a context reset</h3>
+      <p>Two cells can both have a job <code>%1</code>. On <code>main</code>, save the output of <code>home --scope</code> with the job number before disconnecting. When you return, substitute that saved token for <code>TOKEN</code>.</p>
+      <pre><code>home --expect TOKEN &amp;&amp; home --resume</code></pre>
+      <p>A mismatch stops before reading the dashboard. The check covers your label, local home and team route on one machine. It assumes stable directories. Recreated directories can match. See the <a href="https://github.com/thehumanworks/blush/blob/main/README.md#check-a-saved-scope-before-acting">scope guide</a>.</p>
       <p>Rejoin the same home and identity. Use <code>home --resume</code> in native Blush or <code>b home --resume</code> in Bash. One read finds your pending mail, live tasks and recent results. A long check that just finished appears ahead of newer commands that finished earlier.</p>
       <pre><code>home --resume
 %14.err

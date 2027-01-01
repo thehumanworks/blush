@@ -567,14 +567,15 @@ static int same_directory(const struct stat *a, const struct stat *b) {
 // Where the filesystem reports creation time, distinguish a deleted
 // working directory from one created later with the same inode number.
 // Directory edits change ctime and mtime, so neither is a safe substitute.
-uint64_t blush_directory_birth(void) {
+uint64_t blush_directory_birth(const uint8_t *path, size_t len) {
+    if (!len || memchr(path, 0, len) != path + len - 1) return 0;
 #ifdef __APPLE__
     struct stat st;
-    if (stat(".", &st)) return 0;
+    if (stat((const char *)path, &st)) return 0;
     return (uint64_t)st.st_birthtimespec.tv_sec * 1000000000 + st.st_birthtimespec.tv_nsec;
 #else
     struct statx st;
-    if (statx(AT_FDCWD, ".", 0, STATX_BTIME, &st) || !(st.stx_mask & STATX_BTIME)) return 0;
+    if (statx(AT_FDCWD, (const char *)path, 0, STATX_BTIME, &st) || !(st.stx_mask & STATX_BTIME)) return 0;
     return (uint64_t)st.stx_btime.tv_sec * 1000000000 + st.stx_btime.tv_nsec;
 #endif
 }

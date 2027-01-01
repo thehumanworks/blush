@@ -23,6 +23,7 @@ the tasks uses no model.
 ./scripts/playbooks repair --binary ./blush --feedback
 ./scripts/playbooks service --binary ./blush --feedback
 ./scripts/playbooks rejoin --binary ./blush --feedback
+./scripts/playbooks checkpoint --binary ./blush --feedback
 ./scripts/playbooks preview --binary ./blush --feedback
 ./scripts/playbooks all --binary ./blush --timeout 240
 ```
@@ -48,6 +49,7 @@ untrusted text. It has no vote in the verdict.
 | `repair` | [A developer](repair.md) fixes an undercharge. [A fresh agent](trace.md) finds the original failure after the check passes. | Two foreground checks, first exit 23 then success, a corrected rule, the failed job number and code, and just its stage 1 stderr pending for review. |
 | `service` | [A developer](service.md) starts a preview server, waits for readiness, checks its health and stops it. | One direct task, a live search match, one exact response to a separate request and a cancelled receipt for the same job. |
 | `rejoin` | [A returning developer](rejoin.md) finds a late audit failure and the monitor for the affected shard. | One reply with the original job, exit code, diagnostic, matching task key and exact byte position for future stderr. Both monitors remain live. |
+| `checkpoint` | [A returning lead](checkpoint.md) matches a saved scope to one of two cells with the same job, task and mail IDs. | Only the right review is acknowledged. The release inbox has the original stage bytes from that exact cell instance. |
 | `preview` | [Two reviewers](preview.md) recover saved GETs in separate cells. Both sites returned HTTP 200. | Each sends only the URL and body digest for the page with its checkout’s title. Both save and acknowledge the peer’s proof. |
 
 ## Boundaries
@@ -60,11 +62,11 @@ Codex and its provider have their own logging and data handling. Use a
 trusted installation and a machine suitable for running agents. The
 workspace sandbox limits writes and can read other accessible files.
 
-The handoff, cells, fit, offer, surface, repair, service, rejoin and preview
+The handoff, cells, fit, offer, surface, repair, service, rejoin, checkpoint and preview
 prompts request a persistent interactive terminal.
 The verdict checks their effects. [Separate PTY tests](../tests/bash_session.py)
 drive the editor, completion and team exchange directly. The cells, fit,
-offer, resume and preview playbooks require Git. The cells and preview
+offer, resume, checkpoint and preview playbooks require Git. The cells and preview
 playbooks use two trusted host sessions. Both clients see the team
 directory as writable. The runner checks the results after they exit.
 In cells, the roles named `linux` and `macos` work on artifacts in one
@@ -114,6 +116,13 @@ finishes. Another identity then runs a failing command. Two monitors
 report different shards on stderr. Their UTF-8 prefixes make character
 counts unreliable. The runner verifies both are still running before
 cleanup cancels them.
+
+In checkpoint, both cells run the same validation command on different
+malformed JSON files. The referee saves only one cell's token in the
+parent checkout. It checks both cell cursors, both local review messages
+and the copied stage bytes and origin after the lead exits. This checks
+the outcome. The [directory tests](../tests/storage.py) and [team tests](../tests/cells.py)
+exercise the guard directly, including mismatches.
 
 In preview, the referee starts two Python HTTP servers on separate
 OS-assigned loopback ports. Each serves only a temporary public directory.

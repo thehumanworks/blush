@@ -133,6 +133,7 @@ test "a rejected branch identifies the command without revealing expanded argume
         ("printf $$1 | cd $$1", "cd"), ("inspect --id key $$1", "inspect"),
         ("printf $$1 | records where $$1 | records count", "records"),
         ("let name $$1", "let"), ("wait 1 | cat $$1", "wait"),
+        ("home --expect $$1 && ack ticket", "home"),
     ]
     verify.property(seed: 147, trials: 512) { mut t =>
         let (tail, expected) = cases[t.pick(cases.len())]

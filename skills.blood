@@ -107,7 +107,7 @@ Use a clean, trusted Git project with BLUSH_HOME outside it. Cells run with your
 
 From the parent, use `b cell list` to pick fresh names, then `b cell new build` and `b cell new review` at the same commit. Use `b cell enter build` in a terminal or `b cell enter build -- PROGRAM ARG` for one command. This sets the checkout, local home and label. Changing directory alone cannot rejoin them.
 
-After editing, run `b --json task check --wait -- sh check` with the project's test in place of `sh check`. Save the receipt. On reconnect, enter the same cell from the same parent home as before and use `b --json inspect --id check` under the original BLUSH_AS. Never relaunch to recover a result. Read `b --json task check wait` even on nonzero exit. Check outcome.reason and code when present.
+After editing, run `b --json task check --wait -- sh check` with the project's test in place of `sh check`. Save the receipt and the token from `b home --scope` together. On reconnect, re-enter the cell from the original parent. Use `b home --expect "$$saved" && b --json inspect --id check` with the previously saved token. A mismatch can mean a different home, BLUSH_AS or team route. Stop and verify your context. This check assumes the same machine and stable directories. Never relaunch to recover a result. Read `b --json task check wait` even on nonzero exit. Check outcome.reason and code when present.
 
 ## Verify a handoff
 

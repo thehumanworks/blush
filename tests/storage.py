@@ -1,9 +1,10 @@
-"""Preview retained captures without bootstrapping, sweeping or recovering the store."""
+"""Inspect a home without bootstrapping, sweeping or recovering the store."""
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,10 +22,11 @@ def snapshot():
     return tree
 
 
-def call(*args, readonly=False):
+def call(*args, readonly=False, plain=False, **overrides):
     if readonly:
         before = snapshot()
-    p = subprocess.run([binary, "--json", *args], cwd=root, env=env,
+    flags = [] if plain else ["--json"]
+    p = subprocess.run([binary, *flags, *args], cwd=root, env=env | overrides,
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
     if readonly:
         assert snapshot() == before, p
@@ -34,7 +36,7 @@ def call(*args, readonly=False):
             assert p.returncode == 1 and not p.stdout, p
             return json.loads(p.stderr)["error"]
     assert p.returncode == 0 and not p.stderr, p
-    return json.loads(p.stdout)
+    return p.stdout if plain or (readonly and not p.stdout) else json.loads(p.stdout)
 
 
 def preview():
@@ -52,10 +54,34 @@ with tempfile.TemporaryDirectory() as directory:
     empty = dict(initialized=False, capacity=64, used=0, payload_bytes=0, would_evict=None, slots=[])
     assert preview() == empty
     assert call("-c", "home --storage || true", readonly=True) == empty
+    # Static mode errors in a later branch must precede any delivery.
+    for probe in ("--scope", "--expect s1." + "0" * 32, "--storage"):
+        line = f"send peer ticket 7 && home {probe}"
+        assert call("--timeout-ms", "1000", "-c", line, readonly=True) == "job_options_only"
+    guarded = ("-c", "home --expect $1 && ack note")
+    assert call("home", "--scope", readonly=True) == "scope_unavailable"
+    assert call("-c", "b home --scope", readonly=True) == "scope_unavailable"
+    # A nested CLI at the start of a chain must decide whether to initialize.
+    assert call("-c", 'b -c "home --scope" && home --scope', plain=True, readonly=True) == "scope_unavailable"
+    assert call("-c", 'b -c "home --expect s1.' + "0" * 32 + '" && ack note',
+                plain=True, readonly=True) == "scope_unavailable"
+    assert call(*guarded, "s1." + "0" * 32, readonly=True) == "scope_unavailable"
     home.mkdir(parents=True, mode=0o700)
     assert preview() == empty
+    token = call("home", "--scope", readonly=True)["scope"]
+    assert re.fullmatch(r"s1\.[0-9a-f]{32}", token)
+    assert call("-c", "b home --scope", readonly=True, plain=True) == f"{token}\n".encode()
+    assert call("home", "--expect", token, readonly=True) == b""
+    # An unrelated home override disables inherited cell routing.
+    assert call("home", "--expect", token, readonly=True, plain=True,
+                BLUSH_CELL="stale", BLUSH_TEAM_HOME=root) == b""
+    assert call("home", "--expect", readonly=True) == "usage"
+    assert call(*guarded, "secret-invalid", readonly=True) == "invalid_scope"
+    assert call("home", "--expect", token, readonly=True, BLUSH_AS="secret-Reader") == "scope_mismatch"
     home.chmod(0o755)
     assert preview() == "private_home_required"
+    assert call("home", "--scope", readonly=True) == "private_home_required"
+    assert call("home", "--expect", token, readonly=True) == "private_home_required"
     home.chmod(0o700)
     outer.touch()
     db.mkdir()
@@ -93,7 +119,16 @@ with tempfile.TemporaryDirectory() as directory:
     call("send", "secret-reader", "torn", '"secret interrupted"')
     os.truncate(wal, wal.stat().st_size - 1)
     assert preview() == "storage_unavailable"
+    assert call("home", "--scope", readonly=True) == {"scope": token}
     assert call("home")["pending"] == ["note"]
     assert wal.read_bytes() == intact and preview() == saved
 
-print("Read-only storage previews and recovery passed.")
+    # Same recipient and ID in two live homes. Only the intended ack may commit.
+    other = root / "secret-other"
+    call("send", "secret-reader", "note", "false", BLUSH_HOME=other)
+    assert call(*guarded, token, readonly=True, BLUSH_HOME=other) == "scope_mismatch"
+    assert call(*guarded, token) == dict(id="note", duplicate=False)
+    assert not call("read", "note")["pending"]
+    assert call("read", "note", BLUSH_HOME=other)["pending"]
+
+print("Read-only home checks, storage previews and recovery passed.")

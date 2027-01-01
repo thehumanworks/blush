@@ -1302,7 +1302,8 @@ history cursor survive capture expiry. Default reports omit captured bytes.
 ## Come back to a workspace
 
 Lost the job ID or the whole conversation? Start with `home --resume` in
-native Blush or `b home --resume` in Bash. Rejoin the same home and identity.
+native Blush or `b home --resume` in Bash. If you saved a scope token,
+[check it first](#check-a-saved-scope-before-acting). Rejoin the same home and identity.
 In a real handoff, 18 newer checks hid an older audit from the first page of
 `jobs`. When that audit finished, it appeared first under **Recent**.
 
@@ -1365,6 +1366,41 @@ Keep the cursor specific to the home and identity. Only the most recent
 cursor is ahead of this home. In either case, get a fresh cursor **before**
 reading `home` and `inbox`, then resume from that cursor. A home upgraded
 from an older build starts at zero with no events for earlier activity.
+
+### Check a saved scope before acting
+
+Two cells can both have a job `%1`, a task named `validate` and a message
+called `review`. On `main`, run `home --scope` in the original session.
+Save the returned token alongside the task key or message ID in your
+trusted checkpoint. `blush --json home --scope` returns a single `scope`
+field.
+
+On return, enter the candidate cell and use the **previously saved**
+token in place of `TOKEN`. A match is silent. A mismatch returns
+`scope_mismatch` and skips the command after `&&`.
+
+```text
+home --expect TOKEN && home --resume
+home --expect TOKEN && task validate err
+```
+
+A Bash tool can pass the token as a literal argument and get just the
+requested JSON on stdout. Here `saved` came from the earlier checkpoint.
+
+```sh
+"$BLUSH" --json -c 'home --expect $1 && inspect --id $2' "$saved" validate
+```
+
+The check compares the label, local home and effective team route on
+one machine. You can change working directories. Keep the same home
+directories in place. A recreated directory can match, and another
+store can replace its contents. The token grants no access and takes
+no lock. Check the actual job or message before acting.
+
+If you lost the token, verify the original context independently. A
+previously unique request key can help. Capturing a new token here
+only describes where you are now. Try the [checkpoint playbook](playbooks/checkpoint.md)
+with two cells that use the same names.
 
 ## Search and preview the web
 
@@ -2430,6 +2466,7 @@ terminal and sends the original diagnostic to a reviewer without rerunning it.
 ./scripts/playbooks list
 ./scripts/playbooks surface --binary ./blush --feedback
 ./scripts/playbooks repair --binary ./blush --feedback
+./scripts/playbooks checkpoint --binary ./blush --feedback
 ./scripts/playbooks all --binary ./blush --feedback
 ```
 

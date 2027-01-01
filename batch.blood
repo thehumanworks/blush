@@ -98,6 +98,6 @@ priv fn read_batch_plan(path: str, limit: u64, timeout: u64) -> BatchPlan
     // A resumer can enter a replacement checkout at the very same path.
     // Pin directory identity, not file timestamps that the work will change.
     let dir = std.sys.Fs.stat(".")?
-    BatchPlan { cwd, device: dir.dev, inode: dir.inode, birth: Native.directory_birth(),
+    BatchPlan { cwd, device: dir.dev, inode: dir.inode, birth: Native.directory_birth(".\x00"),
         limit, timeout_ms: timeout, items }
 }

@@ -56,13 +56,16 @@ __blush_complete() {
     fi
   elif (( n == 2 )) && [[ $cmd == help || $cmd == describe ]]; then
     mode=__topics
+  elif [[ $cmd == home && $n == 2 && ! $rows ]]; then
+    choices='--resume --scope --expect --storage --cursor --since --wait'
   elif [[ $cmd == cell ]]; then
-    if (( n == 2 )); then choices='new fit list show diff enter box vm'
-    elif (( n >= 4 )) && [[ $op == fit ]]; then mode=__cells
-    elif (( n == 3 )) && [[ $op != new && $op != fit && $op != list ]]; then mode=__cells
-    elif (( n == 4 )) && [[ $op == new ]]; then choices=--head
-    elif (( n == 4 )) && [[ $op == vm || $op == box ]]; then choices='--offline --'
-    fi
+    case $op:$n in
+      *:2) choices='new fit list show diff enter box vm' ;;
+      new:4) choices=--head ;;
+      box:4|vm:4) choices='--offline --' ;;
+      new:*|list:*|fit:3) ;;
+      *:3|fit:*) mode=__cells ;;
+    esac
   elif [[ $cmd == task ]]; then
     if (( n == 2 )); then mode=__keys
     elif (( n == 3 )); then

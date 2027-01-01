@@ -300,10 +300,11 @@ priv const COMMANDS: Vec<CommandSpec> = [
     CommandSpec { name: "cd", summary: "Enter a directory for this session. An empty path fails preflight with empty_directory. Use cd . to stay here. After directory_replaced or no_working_directory, check the checkout and use an absolute path.",
         arguments: [ArgumentSpec { name: "directory" }], output: "none",
         effects: ["change directory"], example: "cd src" },
-    CommandSpec { name: "home", summary: "Show pending mail and jobs. Use home --storage for a read-only forecast of which job could lose its output next. After a reset use home --resume for your live work, task names and recent results. Bookmark with --cursor, catch up with --since or sleep with --wait.",
-        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--resume", "--storage", "--cursor", "--since", "--wait"] },
+    CommandSpec { name: "home", summary: "Show pending mail and jobs. Use home --storage for a read-only forecast of which job could lose its output next. Use home --resume for live work, task names and recent results. Save home --scope before disconnecting and check with home --expect TOKEN after reconnecting. Use --cursor, --since and --wait to follow changes.",
+        options: ["--expect"], arguments_with_option: [ArgumentSpec { name: "token" }],
+        arguments: [ArgumentSpec { name: "mode", required: false, choices: ["--resume", "--storage", "--cursor", "--since", "--wait", "--scope"] },
                     ArgumentSpec { name: "cursor", required: false }, ArgumentSpec { name: "timeout_ms", required: false }],
-        output: "summary, personal work with cursor, read-only capture inventory, cursor or changes", effects: ["read mail", "reconcile jobs"], example: "home" },
+        output: "summary, personal work with cursor, read-only capture inventory, cursor, changes, scope token or silent comparison", effects: ["read mail", "reconcile jobs"], example: "home" },
     CommandSpec { name: "jobs", summary: "List recent and active jobs. A pipe to records each uses a new capture slot. Check home --storage first. Use --history for up to 16 jobs newest first. Pass next as BEFORE for older IDs.",
         options: ["--history"], arguments_with_option: [ArgumentSpec { name: "before", required: false }],
         output: "array of job summaries, or {jobs, next, more} with --history. Pipe history through records at /jobs then records each. Use -c for a filtered history report with history.next and history.more. $ROW_OUTPUT",
@@ -436,7 +437,7 @@ priv fn command_usage(spec: CommandSpec) -> str {
     if spec.name == "help" || spec.name == "describe" {
         return "${spec.name} [NAME]\n${spec.name} records OPERATION"
     }
-    if spec.name == "home" { return "home [--resume | --storage | --cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
+    if spec.name == "home" { return "home [--resume | --scope | --expect TOKEN | --storage | --cursor | --since CURSOR | --wait CURSOR TIMEOUT_MS]" }
     if !spec.arguments_with_option.is_empty() {
         let plain = "${spec.name}${argument_usage(spec.arguments)}"
         for flag in spec.options {
@@ -550,7 +551,14 @@ In managed Bash prefix each command with b, as in b inbox or b team inbox.\n
         text.push("Ordinary Bash input is unrecorded. Use task KEY -- bash -c 'COMMAND' for a saved job.\n")
         text.push("Native pipelines take the rightmost failure, except upstream SIGPIPE. Bash uses its own settings.\n")
     }
+    if spec.name == "cell" {
+        text.push("\nUse cell enter NAME for a prompt. After -- supply an executable. In Bash, b is a function.\n")
+        text.push("To check a saved token from Bash use b cell enter NAME -- \"$$BLUSH\" home --expect TOKEN.\n")
+    }
     if spec.name == "home" {
+        text.push("\nSave home --scope with your checkpoint. On return use home --expect TOKEN && home --resume.\n")
+        text.push("The check matches the label, local home and team route on this machine. A match is silent.\n")
+        text.push("Keep directories stable. Recreated directories can match. The token grants no access.\n")
         text.push("\nUse home --resume after losing a task ID or reconnecting as the same agent.\n")
         text.push("Read earlier bytes with %41.err. Use await 5000 job:41:err:90 for new\n")
         text.push("bytes past offset 90. A position is not proof you read earlier output.\n")

@@ -112,6 +112,8 @@ Blush  •  a shell for coding agents
   blush stderr --id KEY STAGE               same read by request key
   blush grant JOB STREAM OFFSET LENGTH TTL_MS   serve a read-only excerpt on stdio
   blush home --resume                      find your tasks, recent results and wait positions
+  blush home --scope                       save your context before disconnecting
+  blush home --expect TOKEN                check the original home, label and team route
   blush home --storage                     see what expires on the next admission
   blush home [--cursor | --since N]         catch up from your own bookmark
   blush home --wait CURSOR TIMEOUT_MS       sleep until a visible change
@@ -272,6 +274,9 @@ priv fn guidance(error: str) -> str {
         "native_option" => "Put Blush options after b or blush. Use b --private run -- PROGRAM for an unrecorded command or b --json tasks for structured results.",
         "search_usage" => "Use search TEXT, search TEXT %41.err or search --wait MS TEXT task:KEY:out.",
         "invalid_search_text" => "Search for a literal of 1 to 1024 bytes. Quote text containing spaces.",
+        "scope_unavailable" => "Cannot resolve this home or its team. Reopen the original private home before comparing a saved scope.",
+        "scope_mismatch" => "This home, identity or team route differs from the checkpoint. Rejoin the original context and compare the saved scope again.",
+        "invalid_scope" => "Use home --expect TOKEN with the complete s1. value saved by home --scope before disconnecting.",
         "storage_busy" => "The home is busy. Try home --storage again when the writer finishes.",
         "storage_unavailable" => "Cannot read a consistent storage inventory. Check access and store health. No repair was attempted.",
         "expired" => "Saved bytes are unavailable. A home keeps up to 64 captures. The job receipt and copied mail attachments survive. An ordinary reference does not preserve bytes.",
@@ -442,13 +447,13 @@ priv fn current_directory() -> Option<str> needs { std.sys.Fs } {
     .Some(move cwd)
 }
 
-// Neither a literal search nor a storage preview needs a new home.
-// The storage reader also avoids the normal recovering database opener.
-priv fn storage_request(args: Vec<str>) -> bool {
-    args[0] == "home" && args.len() > 1 && args[1] == "--storage"
+// Read-only probes must not initialize a home, even in a conditional.
+priv fn home_probe(args: Vec<str>) -> bool {
+    args[0] == "home" && args.len() > 1 &&
+        (args[1] == "--storage" || args[1] == "--scope" || args[1] == "--expect")
 }
 
-priv fn skip_bootstrap(args: Vec<str>) -> bool { args[0] == "search" || storage_request(args) }
+priv fn skip_bootstrap(args: Vec<str>) -> bool { args[0] == "search" || home_probe(args) }
 
 priv fn open_session(opts: Options, interactive: bool, create: bool = true) -> Session
     needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {

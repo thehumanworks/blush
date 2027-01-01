@@ -157,7 +157,7 @@ priv fn check_script_mode(line: CommandLine, defaults: Options, source_on_stdin:
         if name == "tasks" || name == "task" { check_task_mode(args, opts)? }
         if name == "batch" && batch_form(args)?.file is .None { fail Problem { error: "batch_usage" } }
         if name == "peers" || name == "team" || (name == "cell" && !launches_check(args)) ||
-           name == "await" || name == "search" {
+           name == "await" || name == "search" || home_probe(args) {
             fail Problem { error: "job_options_only" }
         }
     }

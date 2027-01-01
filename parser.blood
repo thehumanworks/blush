@@ -269,6 +269,7 @@ priv fn check_directory_arg(value: str) fails { Problem } {
 priv fn check_argument(arg: ArgumentSpec, value: str) fails { Problem } {
     match arg.name {
         "variable" => check_name(value)?,
+        "token" if !valid_scope(value) => fail Problem { error: "invalid_scope" },
         "status" => { let _ = parse_exit_code(value)? }
         "directory" => check_directory_arg(value)?,
         "job" | "before" => { let _ = job_number(value)? }
@@ -332,7 +333,8 @@ priv fn check_builtin(args: Vec<str>, words: Vec<WordSpan>, end: u64, symbolic: 
             let flag = args[1]
             let expected = home_arity(flag)
             if expected == 0 {
-                let partial = words[1].end == end && matching_prefix(positional[0].choices, flag)
+                let partial = words[1].end == end &&
+                    (matching_prefix(positional[0].choices, flag) || matching_prefix(spec.options, flag))
                 return .Some(ParseDiagnostic { error: "usage", start: words[1].start, end: words[1].end, incomplete: partial })
             }
             if args.len() > expected { return bad_word("usage", words[expected]) }

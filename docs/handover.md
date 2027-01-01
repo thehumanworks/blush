@@ -14,7 +14,8 @@ Some runners stop background work as soon as a command returns. The
   [guide](../README.md)
   and [release record](release.md#source-candidate-for-010-rc7).
   The [live playbooks](../playbooks/) use real agents and are opt-in.
-- **Development** on `main` adds [command-specific diagnostics](../README.md#correct-a-rejected-command)
+- **Development** on `main` adds a [scope check](../README.md#check-a-saved-scope-before-acting),
+  [command-specific diagnostics](../README.md#correct-a-rejected-command)
   and guidance in `help tools` for [keeping a terminal across calls](../README.md#keep-a-terminal-across-tool-calls).
   Test a [live upgrade from rc.7](https://github.com/thehumanworks/blush/issues/152#issuecomment-8270837025)
   with the [release checks](#verify-and-deliver). A source upgrade still

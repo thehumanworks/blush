@@ -332,6 +332,11 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         saved_job = json.loads(run(binary, "--json", "jobs").stdout)[0]
         ref = "%" + str(saved_job["id"])
         sh.command("set -u")
+        assert b"s1." in sh.command("b home --sc\t")
+        sh.command("saved=$(b home --scope)")
+        assert b"ok-42\r\n" in sh.command('b home --ex\t"$saved" && b task check out')
+        blocked = sh.command('BLUSH_AS=peer b home --expect "$saved" && b task check out')
+        assert b"scope_mismatch" in blocked and b"ok-42" not in blocked
         assert b"ok-42\r\n" in sh.command(f"b {ref}.o\t | tail -n 1")
         assert (ref + ".err is empty (sh)").encode() in sh.command(f"b {ref}.e\t")
         assert b'"stream":"err"' in sh.command(f"b --json {ref}.e\t")

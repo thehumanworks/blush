@@ -865,6 +865,23 @@ Each ring slot contains its own sequence so a stale slot cannot masquerade
 as a valid event. Polling checks live leases first, allowing a lost worker
 to produce an unknown outcome without requiring a separate lookup.
 
+[Home scope](../home_scope.blood) compares a checkpoint before a read
+or acknowledgement. Direct `home --scope` and `home --expect`, including
+their native `-c` forms, inspect directory metadata without bootstrapping
+a home or opening the database. A prompt or script still sets up its
+session normally. A nested CLI decides for itself whether to open a home.
+
+The `s1.` value covers the label, local directory and effective team
+directory selected by [cell routing](../cell_commands.blood). Each
+directory contributes its device, inode and creation time where available.
+Labels exclude the field separator. Paths and message data stay out of the
+digest. The first 16 bytes of BLAKE3 are hex encoded. A lost team route
+can turn a team operation into a local one, so even a local session
+with an identical label must fail the comparison then. Directory IDs can
+repeat. This assumes a trusted, stable filesystem and gives no guarantee
+against concurrent replacement. A comparison has no effect on later
+commands outside its conditional.
+
 `home --resume` reads the current identity's pending message IDs, reconciles
 the bounded live index, then reads the change cursor under the same lock.
 A lost worker is therefore either in the view or discoverable after its

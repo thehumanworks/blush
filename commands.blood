@@ -346,9 +346,12 @@ priv fn builtin(mut session: Session, opts: Options, args: Vec<str>) -> u8
     if opts.ephemeral { fail Problem { error: "private_job_only" } }
     let home = session.home.clone()
     let result = match args[0] {
-        "home" if args.len() == 2 && args[1] == "--storage" => {
+        "home" if home_probe(args) => {
             if opts.timeout > 0 { fail Problem { error: "job_options_only" } }
-            show_storage(session.home, opts.json)?
+            if args[1] == "--storage" {
+                if args.len() != 2 { fail Problem { error: "usage" } }
+                show_storage(session.home, opts.json)?
+            } else { scope_command(session, args, opts.json)? }
             return 0
         }
         "home" if args.len() == 2 && args[1] == "--resume" => {

@@ -28,11 +28,13 @@ def git(*args, cwd=None, data=None):
                *args, cwd=cwd, data=data)
 
 
-def blush(*args, cell=None, error=None, code=0, cwd=None, who=None):
+def blush(*args, cell=None, error=None, code=0, cwd=None, who=None, without_team=False):
     prefix = [binary, "cell", "enter", cell, "--"] if cell else []
     env = dict(environment, BLUSH_AS=who or "owner")
     if who and cell:
         prefix.extend([binary, "join", who, "--"])
+    if without_team:
+        prefix.extend(["env", "-u", "BLUSH_TEAM_HOME"])
     p = subprocess.run([*prefix, binary, "--json", *map(str, args)], cwd=cwd or project, env=env,
                        input=b"", capture_output=True, timeout=20)
     if error:
@@ -104,7 +106,13 @@ sys.exit(23)
         assert blush("await", 0, *sources, cell="lin") == team | {"next": sources[1:]}
         assert blush("await", 0, "mail:answer", "team", cell="lin")["source"] == "mail:answer"
         assert blush("await", 0, "team", "mail", cell="lin")["source"] == "team"
-        blush("team", "ack", "answer", cell="lin")
+        # Losing team routing would silently ack the local "answer" instead.
+        token = blush("home", "--scope", cell="lin")["scope"]
+        guarded = ("-c", "b home --expect $1 && team ack answer", token)
+        blush(*guarded, cell="lin", without_team=True, error="scope_mismatch")
+        fallback = blush("team", "read", "answer", cell="lin", without_team=True)
+        assert fallback["pending"] and fallback["message"]["body"] == 2
+        assert blush(*guarded, cell="lin") == dict(id="answer", duplicate=False)
         assert not blush("await", 0, "team:answer", "mail", cell="lin")["pending"]
         assert blush("read", "answer", cell="lin")["pending"]
         assert blush("await", 0, "team:answer", who="lin")["message"] == "answer"

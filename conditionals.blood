@@ -69,10 +69,13 @@ priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -
     fails { kv.Error, std.sys.IoError, Problem } {
     try {
         if session.who.is_empty() {
+            // As for a standalone b -c, only the child knows if it needs
+            // a store. A later ordinary branch can still open this session.
+            if cli_entry(line) { return execute_line(mut session, opts, line)? }
             if !line.words[0][0].quoted && discovery_command(line.stages[0][0]) {
                 return discover_cli(line_options(opts, line), line.stages[0])?
             }
-            if !line.words[0][0].quoted && storage_request(line.stages[0]) {
+            if !line.words[0][0].quoted && home_probe(line.stages[0]) {
                 // A later branch may still need session setup to create the home.
                 let reader = open_session(opts, false, false)?
                 return execute_line(mut reader, opts, line)?
