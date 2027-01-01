@@ -20,8 +20,8 @@ if len(sys.argv) != 2 and not (public and os.environ.get("BLUSH_TEST_BROWSER")):
     sys.exit("Usage: tests/web.py BLUSH [--search QUERY] (set BLUSH_TEST_BROWSER for search)")
 
 
-def call(*args, raw=False, code=0, error=None, data=b""):
-    p = subprocess.run([binary, *([] if raw else ["--json"]), *args], cwd=root, env=env,
+def call(*args, raw=False, code=0, error=None, data=b"", who="reader"):
+    p = subprocess.run([binary, *([] if raw else ["--json"]), *args], cwd=root, env=dict(env, BLUSH_AS=who),
                        input=data, capture_output=True, timeout=20)
     assert p.returncode == (1 if error else code), (args, p.returncode, p.stdout[:300], p.stderr[:300])
     if error:
@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as directory:
     tools = root / "bin"
     tools.mkdir()
     env = dict(HOME=str(root), BLUSH_HOME=str(root / "state"), PATH=str(tools),
-               BLUSH_AS="reader", BLOOD_BROWSER_NO_UPDATE_NOTIFIER="1")
+               BLOOD_BROWSER_NO_UPDATE_NOTIFIER="1")
     status = call("web", "status")
     assert status == json.loads(call("web", "--json", "status", raw=True))
     assert status["provider"] == "brave" and status["client"] == "blood-browser"
@@ -167,9 +167,12 @@ with tempfile.TemporaryDirectory() as directory:
             assert local["requested_url"] == mixed and local["text"] == page["text"]
             missing = call("web", "read", origin + "/missing", code=1)
             assert missing["status"] == 404 and "Page unavailable" in missing["text"]
-            body = call("web", "--json", "read", origin + "/large", raw=True)
-            assert len(body) <= 12_000
-            large = json.loads(body)
+            launch = ("--rows", "task", "large", "--wait", "--", binary, "web", "--json", "read", origin + "/large")
+            report = call(*launch)
+            body = call("task", "large", "out", raw=True)
+            assert 4096 < len(body) <= 12_000 and report["out"]["rows_state"] == "complete"
+            large, = report["out"]["rows"]
+            assert large == json.loads(body)
             assert large["truncated"] and large["text"] == "start" + "雪" * ((10_000 - 5) // 3)
             call("web", "read", origin + "/leave", error="web_browser_load")
             assert not second.hits
@@ -225,7 +228,13 @@ with tempfile.TemporaryDirectory() as directory:
     assert call("inspect", "--id", "docs") == done
     saved = json.loads(call("task", "docs", "out", raw=True))
     assert saved["url"] == origin + "/handoff" and saved["text"] == page["text"]
-    assert site.hits.count("/handoff") == 1
+    assert site.hits.count("/handoff") == site.hits.count("/large") == 1
+    # The saved JSON object is intact even when the browser clipped the page.
+    assert call("--rows", "task", "large") == report
+    assert call(*launch) == dict(report, duplicate=True)
+    copy = ("team", "send-output", "review", "excerpt", "task:large", "out")
+    assert not call(*copy)["duplicate"] and call(*copy)["duplicate"]
+    assert call("team", "read", "excerpt", "out", raw=True, who="review") == body
     print("Web loopback rendering, PNG pixels, limits, origin policy and offline recovery passed.")
 
     if public:
@@ -236,6 +245,7 @@ with tempfile.TemporaryDirectory() as directory:
         helper.unlink()
         original = call("task", "public", "out", raw=True)
         results = json.loads(original)
+        assert call("--rows", "task", "public")["out"]["rows"] == [results]
         assert results["provider"] == "brave" and results["status"] == 200
         assert results["query"] == sys.argv[3] and 1 <= len(results["results"]) <= 5
         for rank, row in enumerate(results["results"], 1):

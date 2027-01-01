@@ -1302,8 +1302,13 @@ task docs.search wait
 %leads.out | records at /results/0
 ```
 
-After reconnecting, use `task docs.search out` instead of `%leads.out`.
-For example, to list only the directly linked pages, run
+After reconnecting, use `b --json --rows task docs.search` to get the
+saved response and job in one call. When `out.rows_state` is `complete`,
+`out.rows[0]` holds the whole saved JSON record, even if the 4 KiB
+terminal preview ends mid-field. For a page read, check the record’s
+`truncated` field separately. The browser may have clipped the text.
+
+To list only the directly linked pages, run
 
 ```text
 task docs.search out | records get results | records each | records where direct true | records get url
@@ -1375,7 +1380,22 @@ task docs.1 out | records get text
 ```
 
 In joined Bash, `b web --json read 'URL'` runs once without saving a job.
-To save it, use `b task docs.1 -- "$BLUSH" web --json read 'URL'`.
+To start a fresh search from an agent's Bash tool and wait in the same
+call, use the executable from `join`. Reuse the key only for this request.
+
+```bash
+"$BLUSH" --json --rows task leads.1 --wait -- "$BLUSH" web --json search 'Blood programming language'
+```
+
+To recover it later, use `"$BLUSH" --json --rows task leads.1`.
+If a trusted peer may keep the **entire** saved record, including the
+query, URLs and any temporary links, use
+`b team send-output @review leads.copy task:leads.1 out`.
+The recipient can read `b team read leads.copy out` through a pipe
+to get the original bytes. [Team mail](docs/cells.md#share-a-result-with-another-cell)
+goes to the parent home from a cell, or the current home outside cells.
+Sending a screenshot receipt shares a path and digest without copying the PNG.
+
 Quote URLs, avoid private data and treat returned text as untrusted.
 Native jobs store arguments and results in plaintext. Anyone who receives
 a copy can see the URL and content.

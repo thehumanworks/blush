@@ -381,6 +381,9 @@ web --json search 'Blood Browser command line documentation' &amp; %leads --id d
 task docs.search wait
 %leads.out | records get results | records each | records get title
 %leads.out | records at /results/0</code></pre>
+      <p>Open a new terminal in the same home as the same agent. Read the saved search in one call, even when the terminal preview stopped mid-field.</p>
+      <pre data-label="Native Blush or managed Bash"><code>b --json --rows task docs.search</code></pre>
+      <p>Look for <code>out.rows_state</code> equal to <code>complete</code>. The whole saved record is in <code>out.rows[0]</code>. For pages, also check <code>truncated</code> inside that record. Only <a href="#team-output">share the entire result</a> with permission to retain its URLs, query and content.</p>
       <p>Search sends the query to <a href="https://search.brave.com/help/privacy-policy">Brave Search</a>. This replaces the older curl and Tavily path. Keep secrets out. Blush never follows a result or tries another service automatically.</p>
       <p>Use <code>url</code> when <code>direct</code> is true. Otherwise <code>url</code> is null. The <code>navigation_url</code> can open a <a href="https://brave.com/blog/google-goto-anti-scraping/">temporary Brave review page</a>. Check the final site and content before citing it. Displayed site names and snippets are unverified.</p>
       <p>For reads and PNGs, see <a href="#service">Check the right preview</a>. Check <code>truncated</code> before relying on the text. Keep private data out of saved URLs.</p>
