@@ -57,7 +57,7 @@ priv fn script_text(data: [u8]) -> str fails { Problem } {
 priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: ScriptsForm, mut position: u64) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
-    if args[0] == "script" && args.len() < 2 { fail Problem { error: "usage" } }
+    if args[0] == "script" && args.len() < 2 { fail argument_problem("usage", args) }
     if !opts.key.is_empty() { fail Problem { error: "script_request_id" } }
     let from_stdin = args[0] == "script" && args[1] == "-"
     let directory = ""
@@ -78,7 +78,11 @@ priv fn run_steps(mut session: Session, opts: Options, args: Vec<str>, form: Scr
                    else { std.sys.Fs.read_regular_bounded(args[1], SCRIPT_LIMIT)? }
         script_text(data.view_of())?
     }
-    let lines = script_lines(text, arguments(args, form.first), mut position)?
+    let lines = script_lines(text, arguments(args, form.first), mut position) catch {
+        Problem { error, command, byte, hint } if !hint.is_empty() =>
+            fail Problem { error, command, byte, hint, line: .Some(position) },
+        _ => ?,
+    }
     if lines.is_empty() { return 0 }
     for step in lines {
         position = step.number
@@ -107,7 +111,11 @@ priv fn run_script(opts: Options, args: Vec<str>) -> u8
     let position = 0u64
     if !opts.script_errors { return run_steps(mut session, opts, args, form, mut position)? }
     let code = run_steps(mut session, opts, args, form, mut position) catch {
-        Problem { error } => { session.failure.error = move error; problem_status(session.failure.error) }
+        Problem { error, hint } => {
+            session.failure.error = move error
+            if !hint.is_empty() { session.failure.hint = .Some(move hint) }
+            problem_status(session.failure.error)
+        }
         std.sys.IoError { .. } => { session.failure.error = "io_error"; 1u8 }
         other => {
             session.failure.error = if other is kv.Error.CommitUnknown { "commit_unknown" } else { "store_error" }
@@ -117,8 +125,10 @@ priv fn run_script(opts: Options, args: Vec<str>) -> u8
     if code != 0 {
         if position > 0 { session.failure.line = .Some(position) }
         session.failure.code = code
-        let hint = guidance(session.failure.error)
-        if !hint.is_empty() { session.failure.hint = .Some(move hint) }
+        if session.failure.hint is .None {
+            let hint = guidance(session.failure.error)
+            if !hint.is_empty() { session.failure.hint = .Some(move hint) }
+        }
         std.sys.Stdio.eprintln(std.json.encode(session.failure))
     }
     code

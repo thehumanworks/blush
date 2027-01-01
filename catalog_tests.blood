@@ -127,3 +127,27 @@ test "a partial operation is completable while a misspelling or extra operand is
         }
     }
 }
+
+test "a rejected branch identifies the command without revealing expanded arguments" {
+    let cases = [
+        ("printf $$1 | cd $$1", "cd"), ("inspect --id key $$1", "inspect"),
+        ("printf $$1 | records where $$1 | records count", "records"),
+        ("let name $$1", "let"), ("wait 1 | cat $$1", "wait"),
+    ]
+    verify.property(seed: 147, trials: 512) { mut t =>
+        let (tail, expected) = cases[t.pick(cases.len())]
+        let line = "printf '雪' $$1 || $tail"
+        let value = "secret"
+        let alphabet = [" ", "雪", "|", "%1.out", "\n", "\x1b", "'", ">", "--id", "run", "&&"]
+        for _ in 0..t.pick(28) { value.push(alphabet[t.pick(alphabet.len())]) }
+        let a = arguments(["-c", line.clone(), "constant"])
+        let b = arguments(["-c", line.clone(), move value])
+        let first = inspect_bound(line, mut a)
+        let second = inspect_bound(line, mut b)
+        if first.diagnostic is .Some(d) && second.diagnostic is .Some(e) {
+            let one = syntax_problem(first, d)
+            d == e && one.command == expected && !one.hint.is_empty() && one.byte == .Some(d.start) &&
+                std.json.encode(one) == std.json.encode(syntax_problem(second, e))
+        } else { false }
+    }
+}

@@ -11,7 +11,7 @@ import time
 command = [str(Path(sys.argv[1]).resolve()), "records"]
 
 
-def run(data, *args, error=None, line=None):
+def run(data, *args, error=None, line=None, guidance=()):
     result = subprocess.run([*command, *args], env=env, cwd=root, input=data,
                             capture_output=True, timeout=10)
     assert result.returncode == (1 if error else 0), (args, result.returncode, result.stderr[:200])
@@ -19,7 +19,12 @@ def run(data, *args, error=None, line=None):
         expected = {"error": error}
         if line is not None:
             expected["line"] = line
-        assert json.loads(result.stderr) == expected, result.stderr
+        issue = json.loads(result.stderr)
+        if guidance:
+            hint = issue.get("hint")
+            assert hint and "secret" not in hint and all(word in hint.lower() for word in guidance), issue
+            expected.update(command="records", hint=hint)
+        assert len(result.stderr.splitlines()) == 1 and issue == expected, result.stderr
     else:
         assert not result.stderr, result.stderr
     return result.stdout
@@ -37,9 +42,17 @@ with tempfile.TemporaryDirectory() as directory:
     assert run(b'[{"ok":1},{"ok":2}]\n[]', "each") == b'{"ok":1}\n{"ok":2}\n'
     assert run(b'{}\n{"x":0}\n{"x":"0"}', "where", "x", "0") == b'{"x":0}\n'
 
-    for args in [("get",), ("count", "x"), ("each", "x"), ("where", "x"), ("bad",)]:
-        assert not run(b"bad\n", *args, error="usage")
-    assert not run(b"bad\n", "where", "x", "bad", error="invalid_json")
+    for args, guidance in [
+        (("get",), ("records get", "missing", "field")),
+        (("count", "secret"), ("records count", "extra")),
+        (("each", "secret"), ("records each", "extra")),
+        (("where", "secret"), ("records where", "missing", "json")),
+        (("secret",), ("records", "operation")),
+    ]:
+        assert not run(b"bad\n", *args, error="usage", guidance=guidance)
+    assert not run(b"bad\n", "where", "x", "secret", error="invalid_json",
+                   guidance=("records where", "json", "quot"))
+    assert run(b'{"x":"secret"}\n', "where", "x", '"secret"') == b'{"x":"secret"}\n'
     for invalid in [b"\n", b" \r\n", b"1 2", b'"unfinished', b"{} trailing", b"1,\n"]:
         assert run(b"42\n" + invalid, error="invalid_json", line=2) == b"42\n"
     assert not run(b"0\n1\nbad\n", "count", error="invalid_json", line=3)

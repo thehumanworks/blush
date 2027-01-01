@@ -1140,6 +1140,19 @@ After a leading option, use the matching `option_forms` entry's
 list or fall back to `arguments`. For example, `let --any` keeps its
 existing grammar and `let --id` takes a name and a key. The parser,
 completions and usage text share an allocation-free lookup.
+
+[Command diagnostics](../diagnostics.blood) use that same catalog after a
+rejection. Native parsing keeps the first failed branch and uses the
+original word spans to locate the stage. Some validators check a whole
+command and cannot identify a single operand. They can give a correction
+without a byte position. Direct CLI failures can consult argv again on
+the error path. The bridge uses the same option parser as a launch so a
+request key named `inspect` stays a key. Only known names and fixed syntax
+go into hints. A script can add the physical source line, while
+`--script-errors` keeps its existing fields and carries the advice in
+`hint`. Errors from a filter reading rows still identify the data line.
+These coordinates and suggestions never enter a saved plan.
+
 `suggestions.blood` returns a shared replacement range and at most 24 items.
 The prompt applies a unique candidate to the draft and leaves submission to
 the user. Local queries read a directory or bounded indexes only when needed.

@@ -19,7 +19,7 @@ def call(*args, who="builder", home="state", cwd=None, code=0, error=None, disca
     assert proc.returncode == (1 if error else code), proc
     if error:
         problem = json.loads(proc.stderr)
-        assert not proc.stdout and problem["error"] == error, proc
+        assert not proc.stdout and len(proc.stderr.splitlines()) == 1 and problem["error"] == error, proc
         return problem
     assert not proc.stderr, proc
     if not discard:
@@ -37,6 +37,15 @@ with tempfile.TemporaryDirectory() as directory:
     other.mkdir()
     run = ("run", "--", "sh", "-c", 'echo "$1" >> "$HOME/starts"; echo "$1"; exit "$2"', "sh")
     first = call("--id", "--rows", *run, 11, 0)
+    # Repair the lookup without resubmitting the work or exposing its arguments.
+    for args, reason in [((), "missing"), (("--rows", "secret"), "extra")]:
+        issue = call("inspect", "--id", *args, error="usage")
+        assert set(issue) == {"error", "command", "hint"} and issue["command"] == "inspect", issue
+        hint = issue["hint"].lower()
+        assert reason in hint and "inspect --id key" in hint, issue
+        assert "--rows" not in hint and "secret" not in hint, issue
+    assert call("inspect", "--id", "--rows") == first
+    assert (root / "starts").read_text() == "11\n"
     numeric = str(first["id"])
     # A job number is not a request key unless someone actually submits it.
     missing(numeric)
@@ -58,7 +67,6 @@ with tempfile.TemporaryDirectory() as directory:
     assert not call("complete", "--local", "inspect --id ")["items"]
     call("--id", numeric, "inspect", error="job_options_only")
     call("--id", "different", "inspect", "--id", numeric, error="job_options_only")
-    call("inspect", "--id", error="usage")
     assert "rows" not in first["out"]
     rows = call("--rows", "inspect", "--id", "--rows")
     assert rows == call("--rows", "inspect", first["id"]) and rows["out"]["rows"] == [11]

@@ -247,7 +247,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
             }
         } catch {
             Problem { error: "interrupted" } => 130,
-            Problem { error } => report(Problem { error }),
+            Problem { error, command, byte, hint } => report(Problem { error, command, byte, hint }),
             kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),
             std.sys.IoError { .. } => report(Problem { error: "io_error" }),
             other => report(Problem { error: "store_error: $other" }),

@@ -726,6 +726,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
 
     <section id="commands">
       <h2>Command reference</h2>
+      <p>On the development branch, a rejected command can name the missing argument and suggest a correction. <code>inspect --id</code> needs your existing request key. <a href="https://github.com/thehumanworks/blush/blob/main/README.md#correct-a-rejected-command">Read the error and check what ran</a> before retrying.</p>
       <p>Put global flags before the command. Check your version with <code>./blush --version</code> and inspect a command with <code>./blush --json describe NAME</code>. The <a href="catalog.json">JSON catalog</a> below comes from <code>./blush --json describe</code> on 0.1.0-rc.7.</p>
       <dl>
         <dt>--json</dt><dd>Return machine-readable results. Check the process exit code separately.</dd>

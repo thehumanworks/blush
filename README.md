@@ -70,6 +70,9 @@ A detached task can outlive a terminal. In a short-lived agent tool,
 identity and run [`home --resume`](#come-back-to-a-workspace) to find it again. A job number is scoped to the home. The prompt can
 notify you about new mail and completed background work while you type.
 
+If Blush rejects a command, [read the correction](#correct-a-rejected-command)
+and check what ran before retrying.
+
 Type `help` for runnable examples, `help commands` for native spellings and
 agent guides, `help mail` for replies or `b --help` for every CLI option. Keep the prefix on CLI
 commands such as `b start -- printf 'ready\n'`. Bare `start` looks for
@@ -962,6 +965,35 @@ unrecorded foreground work.
 Check `./blush --json describe script` for `"-"` in `arguments[0].hints`
 before using this on another machine. Versions through 0.1.0-rc.3 treat
 `-` as a filename. Use `script ./-` for that file on any version.
+
+## Correct a rejected command
+
+On the development branch, `inspect --id` at the native prompt returns
+one line on stderr.
+
+```json
+{"error":"usage","command":"inspect","byte":12,"hint":"inspect --id is missing KEY. Use inspect --id KEY."}
+```
+
+Supply the original key, for example `inspect --id check`. A lookup reads
+the existing receipt. To wait for job 41, use `wait %41`. To filter its
+saved errors, use `%41.err | tail`. Piping `wait` itself returns
+`standalone_builtin` and explains the difference.
+
+Branch on `error`. Treat `hint` as advice, never as code to execute.
+The optional `command` names a known Blush command or flag.
+When present, `byte` counts from zero in the original UTF-8 line before
+variable expansion. It can point just past the last character for a
+missing argument. Direct CLI arguments have no source offset. In a file
+or stdin script, `line` starts at 1. Use [script diagnostics](#locate-a-script-failure)
+for the stopping branch, job and stage.
+
+A bad comparison argument and a broken input row can both report
+`invalid_json`. For `records where status failed`, quote the JSON string
+as `records where status '"failed"'`. If the diagnostic contains just
+`error` and `line`, as in `{"error":"invalid_json","line":3}`, the number
+identifies an input row. The filter may already have written earlier
+rows. Check the job before repeating any work.
 
 ## Locate a script failure
 

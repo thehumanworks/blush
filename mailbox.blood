@@ -46,8 +46,6 @@ priv struct Letter { message: Message, pending: bool }
 @derive(std.Json)
 priv struct Receipt { id: str, duplicate: bool }
 
-@derive(std.Json)
-priv struct Problem { error: str }
 
 priv fn pending(record: Stored) -> str {
     let key = "pending/${record.message.to}/"

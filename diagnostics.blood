@@ -1,0 +1,367 @@
+namespace blush
+
+// Only catalog names, static grammar and source coordinates may be
+// included here. Neither expanded values nor unknown words are public.
+@derive(std.Json)
+priv struct Problem {
+    error: str,
+    @std.Json(omit_empty) command: str = "",
+    @std.Json(omit_empty) line: Option<u64> = .None,
+    @std.Json(omit_empty) byte: Option<u64> = .None,
+    @std.Json(omit_empty) hint: str = "",
+}
+
+priv fn report(move problem: Problem) -> u8 needs { std.sys.Stdio } {
+    if problem.hint.is_empty() { problem.hint = guidance(problem.error) }
+    std.sys.Stdio.eprintln(std.json.encode(problem))
+    problem_status(problem.error)
+}
+
+// Only a failed direct invocation needs its argv again. Native input has
+// already been diagnosed against its original tokens in parse_bound.
+priv fn cli_problem(move problem: Problem) -> Problem needs { std.sys.Env } {
+    if !problem.hint.is_empty() { return move problem }
+    let mode = problem.error == "job_options_only" || problem.error == "private_job_only"
+    if !mode && !argument_error(problem.error) { return move problem }
+    let args = std.os.args()
+    let opts = options(mut args) catch { Problem { .. } => return move problem }
+    if args.is_empty() { return move problem }
+    // A command inside a script or -c is not an argument of the outer
+    // invocation. Do not turn runtime errors into outer usage errors.
+    let name = args[0]
+    if (name == "-c" || name == "script" || name == "scripts") && args.len() > 1 { return move problem }
+    if (name == "run" || name == "start") && (args.len() < 3 || args[1] != "--") {
+        return launch_syntax(problem.error, args, opts)
+    }
+    if mode { return move problem }
+    argument_problem(problem.error, args)
+}
+
+priv fn launch_syntax(error: str, args: Vec<str>, opts: Options) -> Problem requires args.len() > 0 {
+    let name = args[0]
+    if opts.ephemeral && name == "start" {
+        return Problem { error: error.clone(), command: "start",
+            hint: "Private mode cannot start a detached job. For a private foreground command use blush --private run -- PROGRAM [ARG...]." }
+    }
+    let prefix = if opts.ephemeral { "blush --private" }
+                 else if !opts.key.is_empty() { "blush --id KEY" }
+                 else { "blush" }
+    let reason = if args.len() == 2 && args[1] == "--" { "$name -- is missing PROGRAM." }
+                 else { "$name requires -- before a program." }
+    Problem { error: error.clone(), command: name.clone(),
+        hint: "$reason Keep your options and use $prefix $name -- PROGRAM [ARG...]." }
+}
+
+priv fn argument_error(error: str) -> bool {
+    match error {
+        "usage" | "team_usage" | "await_usage" | "invalid_json" | "invalid_pointer" | "invalid_stream" |
+        "invalid_number" | "invalid_stage" => true,
+        _ => false,
+    }
+}
+
+// Use the same operation and operand names as help and completion.
+// Malformed input rows have their own line-numbered stream diagnostic.
+priv fn filter_hint(error: str, args: Vec<str>) -> str {
+    for op in RECORD_OPERATIONS {
+        if args.len() < 2 || args[1] != op.operation { continue }
+        let form = "records ${record_signature(op)}"
+        if error == "invalid_pointer" {
+            return "$form needs a JSON Pointer. Start with / as in /outcome/code. Escape ~ as ~0 and / inside a key as ~1."
+        }
+        if error == "invalid_json" {
+            return "The comparison in $form must be JSON. For a string, keep the double quotes, as in '\"failed\"'. For a boolean use true or false."
+        }
+        let index = args.len() - 2
+        if index < op.arguments.len() {
+            let missing = std.text.ascii_upper_str(op.arguments[index].name)
+            return "records ${op.operation} is missing $missing. Use $form."
+        }
+        return "Extra argument to records ${op.operation}. Use $form."
+    }
+    "Unknown records operation. Choose ${std.text.join(RECORD_OPS, ", ")}. See help records."
+}
+
+priv fn usage_hint(spec: CommandSpec, args: Vec<str>) -> str requires args.len() > 0 {
+    let name = spec.name
+    if name == "records" { return filter_hint("usage", args) }
+    if name == "task" { return guidance("task_usage") }
+    if name == "join" { return "Use join NAME by itself or put -- before the program in join NAME -- PROGRAM [ARG...]." }
+    if name == "home" {
+        if args.len() > 1 && args[1] == "--wait" { return "home --wait requires a cursor and a timeout. Use home --wait CURSOR TIMEOUT_MS." }
+        if args.len() > 1 && args[1] == "--since" { return "home --since requires exactly one cursor. Use home --since CURSOR." }
+        return "Choose one home mode. Use ${command_usage(spec)}."
+    }
+    let flag = if args.len() > 1 && spec.options.contains(args[1]) { args[1].clone() } else { "" }
+    let first = if flag.is_empty() { 1u64 } else { 2u64 }
+    let positional = option_arguments(spec, flag)
+    let count = args.len() - first
+    let form = if flag.is_empty() || spec.arguments_with_option.is_empty() {
+        command_usage(spec).replace("\n", " or ")
+    } else { "$name $flag${argument_usage(positional)}" }
+    if spec.kind == "cli" { form = "blush $form" }
+    let head = if flag.is_empty() { name.clone() } else { "$name $flag" }
+    if flag == "--any" && (name == "let" || name == "wait") {
+        let except = if name == "let" { " [--except JOB...]" } else { "" }
+        return "Give a timeout in milliseconds and 1 to $MAX_LIVE_JOBS jobs per list. Use $form$except"
+    }
+    let period = if form.ends_with("...") { "" } else { "." }
+    if count < positional.len() && positional[count].required {
+        let missing = std.text.ascii_upper_str(positional[count].name)
+        return "$head is missing $missing. Use $form$period"
+    }
+    if name == "interact" {
+        return "Use interact [--] PROGRAM [ARG...] with a nonempty program name and at most $MAX_STAGE_WORDS words including the program."
+    }
+    if name == "read" && count == 2 {
+        return "read accepts only out, err or stderr after the message ID. Use $form."
+    }
+    if name == "team" {
+        if args.len() > 1 && args[1] == "await" {
+            return "team await takes a timeout and mail selectors. Use team await TIMEOUT_MS mail or team await TIMEOUT_MS mail:ID."
+        }
+        if args.len() > 1 {
+            for signature in spec.forms {
+                if signature == "team ${args[1]}" || signature.starts_with("team ${args[1]} ") {
+                    return "Check the action's arguments. Use $signature."
+                }
+            }
+        }
+        return "Choose an action from help team."
+    }
+    if name == "output" && output_ref_arg(args) != std.u64.MAX {
+        return "A reference like %41.err already selects the stream. Use output %41.err or output 41 err."
+    }
+    if name == "jobs" && flag.is_empty() {
+        return "jobs takes no arguments unless you use --history. Use $form."
+    }
+    if name == "help" || name == "describe" {
+        return "Only records takes an operation name here. Use $form."
+    }
+    "Extra argument to $head. Use $form$period"
+}
+
+priv fn value_hint(spec: CommandSpec, error: str, args: Vec<str>) -> str requires args.len() > 0 {
+    let name = spec.name
+    if name == "records" { return filter_hint(error, args) }
+    let team = name == "team" && args.len() > 1
+    if team && args[1] == "await" {
+        return "team await accepts only mail selectors. Use team await TIMEOUT_MS mail or team await TIMEOUT_MS mail:ID with a decimal timeout."
+    }
+    if error == "invalid_stream" {
+        if team && args[1] == "send-output" {
+            return "Choose out or err for the last argument. Use team send-output PEER NEW_ID JOB out|err."
+        }
+        if name == "await" {
+            return "A stream selector takes out or err. For example, await 1000 task:build:err:0."
+        }
+        return "$name expects out or err for the stream. See help $name."
+    }
+    if error == "invalid_json" {
+        if name != "send" && name != "reply" && name != "team" { return "" }
+        return "Pass the $name body as one JSON argument. For example, '{\"ok\":true}'."
+    }
+    if team && args[1] == "send-output" { return "Identify the job by number or task:KEY. Use team send-output PEER NEW_ID JOB out|err." }
+    if name == "stderr" || name == "send-stderr" || (team && args[1] == "send-stderr") {
+        let job = if team { 4u64 } else if name == "send-stderr" { 3u64 } else { 1u64 }
+        let has_source = args.len() > job && (args[job] == "--id" || args[job].starts_with("task:") ||
+            (try job_number(args[job])) is .Ok(_))
+        if error == "invalid_stage" || (has_source && (try stage_selector(args[args.len() - 1])) is .Err(_)) {
+            return "$name takes a stage number starting at 1, or failure to select the failed stage. Inspect the job for its stages."
+        }
+        return "$name needs a job number like %41 or a task:KEY reference, then a stage number or failure. Use stderr task:build failure to read the failing stage."
+    }
+    if name == "inspect" || name == "invocation" {
+        return "$name needs a job number like %41 without .out or .err. For a request key use $name --id KEY."
+    }
+    if name == "wait" && args.len() > 1 && args[1] == "--any" {
+        return "Use wait --any TIMEOUT_MS JOB... with a decimal timeout followed by job numbers, for example wait --any 0 %41 %42."
+    }
+    if name == "wait" || name == "cancel" {
+        return "$name needs a job number like %41. For a task key use task KEY $name."
+    }
+    if name == "await" {
+        return "Give the timeout first in milliseconds. Use await TIMEOUT_MS task:KEY or await TIMEOUT_MS job:ID:err:OFFSET with decimal numbers."
+    }
+    if name == "output" {
+        return "output takes a job number or stream reference. Use decimal byte offsets and limits. For example, output %41.err 0 4096."
+    }
+    if error == "invalid_number" { return "Expected a decimal number in $name. See help $name for the argument order." }
+    ""
+}
+
+priv fn argument_problem(error: str, args: Vec<str>) -> Problem {
+    let issue = Problem { error: error.clone() }
+    if args.is_empty() { return move issue }
+    let name = args[0]
+    if error == "await_usage" && name != "team" { return move issue }
+    for spec in COMMANDS {
+        if spec.name != name || spec.kind == "external" { continue }
+        issue.hint = if error == "usage" || error == "team_usage" || error == "await_usage" {
+            usage_hint(spec, args)
+        } else { value_hint(spec, error, args) }
+        if !issue.hint.is_empty() { issue.command = spec.name.clone() }
+        return move issue
+    }
+    if error == "usage" {
+        issue.hint = match name {
+            "--id" => "Missing request key after --id. Use blush --id KEY run -- PROGRAM [ARG...].",
+            "--timeout-ms" => "Missing duration after --timeout-ms. Give a positive number of milliseconds before the command.",
+            "--version" => "Run blush --version without additional arguments.",
+            _ => "Unknown Blush command. Use blush help commands to list commands. To run an external program use blush run -- PROGRAM [ARG...].",
+        }
+    }
+    move issue
+}
+
+// Do not reconstruct a replacement pipeline. Its other stages could
+// have effects, and a conditional may never have been meant to run.
+priv fn placement_hint(name: str, line: CommandLine, stage: u64) -> str {
+    let count = line.stages.len()
+    let args = line.stages[stage]
+    let reason = if count > 1 {
+        if stage == 0 { "$name cannot feed a native pipe." }
+        else { "$name cannot take input from a native pipe." }
+    } else if line.background { "$name does not accept a trailing &. Remove &." }
+    else { "$name cannot be part of an && or || chain." }
+    let repair = match name {
+        "cd" => "Give the directory directly. Use cd DIR on its own line, or cd DIR && pwd to check the change.",
+        "let" if args.len() > 1 && args[1] == "--id" => "Bind the task on its own line with let --id %NAME KEY.",
+        "let" if args.len() > 1 && args[1] == "--any" => "Put let --any %NAME TIMEOUT_MS JOB... on its own line.",
+        "let" => "Put let NAME VALUE on its own line in the prompt or script before using the variable.",
+        "exit" => "Use exit [STATUS] on its own at the prompt. Scripts and -c return the last status.",
+        "jobs" => "Run jobs in the foreground. To filter the list use jobs | records each.",
+        "wait" => "Use wait JOB for the exit status. To filter saved output, try %41.out | cat or %41.err | tail.",
+        "task" => "task KEY -- PROGRAM already queues work. Wait with task KEY wait. For a pipe, start with task KEY out or task KEY err.",
+        "output" => "Use output JOB out by itself for a window. For the retained stream use %41.out | cat or %41.err | tail.",
+        "stderr" => "Use stderr JOB failure for one stage. For a pipe with combined errors, try %41.err | tail.",
+        "inspect" => "Use inspect JOB or inspect --id KEY alone. To filter a receipt in Bash use b --json inspect JOB | b records get id.",
+        "describe" => "Use describe NAME alone. To filter the catalog in Bash use b describe | b records each | b records get name.",
+        "interact" | "fg" => "Use $name in the foreground with the terminal attached. See help $name.",
+        "send" | "reply" => "Give the body as one JSON argument. See help $name. For a saved stream reference use %41.out | @peer.",
+        _ => "Run $name alone in the foreground. See help $name for its arguments.",
+    }
+    "$reason $repair"
+}
+
+// A key can itself look like a command. Parse the exact argv the bridge
+// would pass. Its diagnostic span is often the first flag, not the
+// rejected operand, so never guess a byte position here.
+priv fn bridge_problem(error: str, line: CommandLine) -> Problem {
+    let rest = bridge_argv(line)
+    let opts = options(mut rest) catch {
+        Problem { command, hint } => return Problem { error: error.clone(), command, hint },
+    }
+    if rest.is_empty() {
+        let hint = if opts.ephemeral { "Add a foreground command. For example, b --private run -- PROGRAM [ARG...]." }
+                   else { "Global options need a command. Keep your options and add run -- PROGRAM [ARG...]." }
+        return Problem { error: error.clone(), hint }
+    }
+    let name = rest[0]
+    if name == "task" && opts.ephemeral {
+        return Problem { error: error.clone(), command: "task", hint: "Private mode cannot save a task. Use blush --private run -- PROGRAM [ARG...] for a foreground command." }
+    }
+    if error == "usage" && (name == "run" || name == "start") { return launch_syntax(error, rest, opts) }
+    if error == "native_prefix" && name == "--native" {
+        return Problem { error: error.clone(), command: "--native", hint: "Start a native prompt with blush --native alone in a terminal. Omit --json." }
+    }
+    if error == "native_prefix" && rest.len() == 1 &&
+       (name == "script" || name == "parse" || name == "-c" || name == "--id" || name == "--timeout-ms") {
+        let issue = argument_problem("usage", rest)
+        issue.error = error.clone()
+        return move issue
+    }
+    if error == "native_prefix" { return Problem { error: error.clone() } }
+    argument_problem(error, rest)
+}
+
+priv fn prefix_hint(name: str, line: CommandLine) -> str {
+    if guest_command(line.stages[0]) {
+        return "$name starts a session. Remove --json and any trailing &. Run it alone in the foreground without a pipe or redirect."
+    }
+    if line.background && line.stages.len() == 1 && is_builtin(name) {
+        return "Run $name in the foreground. Remove the trailing &."
+    }
+    if name == "jobs" {
+        let remove = if line.background { "Remove b --json and the trailing &." } else { "Drop b --json." }
+        if line.stages[0].len() > 1 && line.stages[0][1] == "--history" {
+            return "$remove To filter history use jobs --history | records at /jobs | records each. Keep any cursor immediately after --history."
+        }
+        return "$remove Native jobs pipelines already provide JSON. Use jobs | records each."
+    }
+    if task_stream(line) {
+        return "Drop b --json from a task stream. Start a native pipe with task KEY out or task KEY err."
+    }
+    if name == "records" {
+        return "Drop b --json before records in a native pipeline. records already filters JSON Lines. See help records."
+    }
+    if name == "web" {
+        return "Put --json after web in a native pipeline. For example, web --json read URL | records get title."
+    }
+    placement_hint(name, line, 0)
+}
+
+// Inspection stops at the first failed branch. A missing argument can
+// point just beyond its stage, before the next stage's first word.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn rejected_stage(line: CommandLine, at: u64) -> u64 {
+    let stage = 0u64
+    for i in 0..line.words.len() {
+        if !line.words[i].is_empty() && line.words[i][0].start <= at { stage = i }
+    }
+    stage
+}
+
+priv fn syntax_problem(parsed: LineInspection, d: ParseDiagnostic) -> Problem {
+    let error = d.error
+    let issue = Problem { error: error.clone() }
+    if error == "jobs_requires_records" || error == "foreground_jobs_query" {
+        issue.command = "jobs"
+        issue.byte = .Some(d.start)
+        issue.hint = "A jobs pipeline runs in the foreground and accepts only unquoted records filters. Use jobs | records each or jobs --history | records at /jobs | records each."
+        return move issue
+    }
+    if !argument_error(error) && error != "standalone_builtin" && error != "native_prefix" &&
+        error != "invalid_redirection" && error != "invalid_timeout" { return move issue }
+    let line = pipeline_at(parsed, parsed.following.len())
+    let stage = rejected_stage(line, d.start)
+    if stage >= line.stages.len() { return move issue }
+    let args = line.stages[stage]
+    if args.is_empty() || line.words[stage][0].quoted { return move issue }
+    let name = args[0]
+    if error == "standalone_builtin" && is_builtin(name) {
+        issue.command = name.clone()
+        issue.hint = placement_hint(name, line, stage)
+    } else if error == "invalid_redirection" {
+        if is_builtin(name) {
+            issue.command = name.clone()
+            issue.hint = if stage == 0 && task_stream(line) {
+                "task cannot redirect directly. Put the redirect on the final program, as in task KEY out | cat > FILE."
+            } else { "$name cannot take a native file redirect. Run $name alone. Use Bash for CLI redirection." }
+        } else if line.words[stage][0].kind == .Saved {
+            issue.hint = "A saved stream needs a program before the file redirect, as in %41.err | cat > FILE."
+        } else { issue.hint = "Redirect an external program's output. See help refs for job references and peer handoffs." }
+    } else if stage == 0 && cli_entry(line) {
+        return bridge_problem(error, line)
+    } else if error == "native_prefix" {
+        if stage == 0 && line.bridge is .Some(flags) && flags.json && (is_builtin(name) || local_stage(name)) {
+            issue.command = name.clone()
+            issue.hint = prefix_hint(name, line)
+        }
+    } else {
+        issue = argument_problem(error, args)
+        // Session-level validators may attribute an earlier bad argument
+        // to the final word. A form is more useful than a false location.
+        if name == "team" || name == "await" || name == "join" || name == "batch" || name == "cell" {
+            return move issue
+        }
+    }
+    if !issue.hint.is_empty() {
+        // The editor can consume a trailing comment. Insert a missing
+        // argument at the end of the last word, before that comment.
+        let words = line.words[stage]
+        let at = if d.start == d.end { words[words.len() - 1].end } else { d.start }
+        issue.byte = .Some(at)
+    }
+    move issue
+}

@@ -169,6 +169,15 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cwd
         assert b"home --resume" in guide and b"review" in resume and b"check" in resume
         assert b"printf" in resume and b"home --since" in resume
         tty.command(b"let --id %demo check")
+        # A rejected pipe must leave the existing binding usable and the
+        # argument of its unstarted second stage out of the diagnostic.
+        rejected = tty.command(b"wait %demo | touch private-marker")
+        issue, = [json.loads(line) for line in rejected.splitlines() if line.startswith(b'{"error"')]
+        assert issue["error"] == "standalone_builtin" and issue["command"] == "wait"
+        assert issue["byte"] == 0 and ".out" in issue["hint"] and b"private-marker" not in rejected
+        assert not (Path(cwd) / "private-marker").exists()
+        assert b"printf" in tty.command(b"wait %demo")
+        assert b"done\r\n" in tty.command(b"%demo.out")
         assert b"0..4" in tty.command(b"search done %demo.o\t")
         assert b"done\r\n" in tty.command(b"output %demo.o\t0 4")
 

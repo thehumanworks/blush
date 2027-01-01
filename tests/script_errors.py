@@ -16,7 +16,8 @@ def run(*args, code=0):
     return p
 
 
-def check(text, *args, code=0, line=None, branch=None, stage=None, error="script_failed", private=False):
+def check(text, *args, code=0, line=None, branch=None, stage=None, error="script_failed", private=False,
+          guidance=()):
     if text is not None:
         source.write_text(text)
     flags = ["--private"] if private else []
@@ -26,12 +27,9 @@ def check(text, *args, code=0, line=None, branch=None, stage=None, error="script
     if code:
         job = rows[-1]["id"] if error == "script_failed" and not private else None
         expected = dict(error=error, line=line, branch=branch, code=code, job=job, stage=stage, hint=None)
-        hints = {"undefined_variable": ("let", "bash -c"), "terminal_options": ("--json", "--timeout-ms"),
-                 "native_prefix": ("help commands", "jobs | records each"),
-                 "standalone_builtin": ("describe NAME", "b describe | b records each")}
-        if error in hints:
+        if guidance:
             hint = json.loads(p.stderr)["hint"]
-            assert all(token in hint for token in hints[error])
+            assert hint and all(token in hint.lower() for token in guidance), (text, hint)
             expected["hint"] = hint
         assert len(p.stderr.splitlines()) == 1 and json.loads(p.stderr) == expected, (p.stderr, expected)
     else:
@@ -51,17 +49,30 @@ with tempfile.TemporaryDirectory() as directory:
         assert not p.stdout and json.loads(p.stderr) == {"error": "script_errors_require_json_script"}
 
     # Even an invalid branch that would be skipped must prevent all effects.
-    for bad, error in [
+    for bad, error, *guidance in [
         ("true &&", "trailing_condition"), ("let bad-name $1", "invalid_variable"),
-        ("true || printf $missing", "undefined_variable"), ("true || interact vi", "terminal_options"),
-        ("true || describe | records get secret", "standalone_builtin"),
-        ("true || b --json describe | records get secret", "native_prefix"),
-        ("true || b --json jobs | records each", "native_prefix"),
-        ("true || wait --any 1 2 3 $value", "invalid_number"),
-        ("true || wait --any 0 " + "1 " * 21, "usage"),
+        ("true || printf $missing", "undefined_variable", "let", "bash -c"),
+        ("true || interact vi", "terminal_options", "--json", "--timeout-ms"),
+        ("true || describe | records get secret", "standalone_builtin", "describe name", "b describe | b records each"),
+        ("true || b --json describe | records get secret", "native_prefix", "b describe | b records each"),
+        ("true || b --json jobs | records each", "native_prefix", "--json", "jobs | records each"),
+        ("true || b --json jobs --history | records each", "native_prefix", "records at /jobs", "--history"),
+        ("true || b --json join $value &", "native_prefix", "remove --json", "&", "foreground"),
+        ("true || b --json task check out &", "native_prefix", "remove", "&", "foreground"),
+        ("true || team await 10 job:1:bad:0", "invalid_stream", "team await", "mail"),
+        ("true || wait %1 | cat", "standalone_builtin", "wait job", "pipe", ".out"),
+        ("true || jobs &", "standalone_builtin", "jobs", "&", "foreground"),
+        ("true || let key $value", "standalone_builtin", "let name value", "||", "line"),
+        ("true || echo hi | cd .", "standalone_builtin", "cd dir", "pipe"),
+        ("true || wait --any 1 2 3 $value", "invalid_number", "wait --any", "job"),
+        ("true || wait --any 0 " + "1 " * 21, "usage", "wait --any", "20"),
+        ("true || output 1 $value", "invalid_stream", "output", "out or err"),
+        ("true || b --id", "native_prefix", "missing", "key"),
+        ("true || b start --", "usage", "missing", "program"),
+        ("true || b --id inspect run echo", "usage", "run --", "program"),
     ]:
         text = "touch ran\n  # comment\n\nlet value $1\n" + bad
-        assert not check(text, "arg-secret", code=1, line=5, error=error)
+        assert not check(text, "arg-secret", code=1, line=5, error=error, guidance=guidance)
     assert not home.exists() and not (root / "ran").exists()
     source.write_text("touch ran\n%1.err | cat | @peer\n")
     problem = json.loads(run("--json", "--script-errors", "script", source.name, code=1).stderr)

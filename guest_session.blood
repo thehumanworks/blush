@@ -39,13 +39,18 @@ priv fn check_transport(call: CliCall, opts: Options, from_stdin: bool) needs { 
 
 // The bridge must never turn a value into a verb, a launch separator or
 // a program name. Explicitly requested scripts have their own preflight.
-priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
+priv fn bridge_argv(line: CommandLine) -> Vec<str> {
     let argv: Vec<str> = []
     if line.bridge is .Some(flags) {
         if flags.json { argv.push("--json") }
         if flags.rows { argv.push("--rows") }
     }
     for arg in line.stages[0] { argv.push(arg.clone()) }
+    move argv
+}
+
+priv fn cli_arguments(line: CommandLine) -> CliCall fails { Problem } {
+    let argv = bridge_argv(line)
     let rest = argv.clone()
     let opts = options(mut rest)?
     if rest.is_empty() { fail Problem { error: "native_prefix" } }

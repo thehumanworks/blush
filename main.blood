@@ -1,6 +1,6 @@
 namespace blush
 
-priv const VERSION: str = "0.1.0-rc.7"
+priv const VERSION: str = "0.1.0-rc.8-dev"
 
 @derive(std.Json)
 priv struct Version { name: str = "blush", version: str = VERSION }
@@ -241,9 +241,6 @@ priv fn mail(session: Session, args: Vec<str>, json: bool, team: bool = false)
     show_receipt(session, receipt, to, json, team)?
 }
 
-@derive(std.Json)
-priv struct Guidance { error: str, hint: str }
-
 priv fn guidance(error: str) -> str {
     match error {
         "queue_full" => "This launch saved no job or key. The home reached ${MAX_LIVE_JOBS} live jobs (${WORKERS} can run). Use the Blush jobs command to see shared work. Check your key before retrying the same request after capacity returns.",
@@ -259,8 +256,19 @@ priv fn guidance(error: str) -> str {
         "undefined_variable" => "Native variables come from let. For Bash variables or environment expansion enter bash or use bash -c 'COMMAND'.",
         "dynamic_command" => "Use literal command and program names. Pass variables as data after the name.",
         "guest_standalone" => "This command changes sessions without recording input. Put redirects and pipes inside a quoted bash -c program or use task KEY -- bash -c PROGRAM for a durable job.",
-        "native_prefix" => "Use b for Blush commands. Try help commands or describe NAME. For job rows use jobs | records each without b --json. Quote a name to run it from PATH.",
-        "standalone_builtin" => "Run this builtin alone. Try help commands or describe NAME. Filter the catalog in Bash with b describe | b records each | b records get name.",
+        "native_prefix" => "Use b with a Blush command from help commands. To run a program on PATH, omit b and its flags. Quote the program name if it matches a builtin.",
+        "invalid_command" => "Give a nonempty program name. Each pipeline stage can have up to $MAX_STAGE_WORDS words including the program.",
+        "argument_too_long" => "Keep each program argument within $MAX_EXEC_WORD bytes. For larger inputs use a file or stdin.",
+        "invalid_number" => "Use a decimal integer in the supported range. For a job reference use its numeric ID, as in %41.",
+        "private_background" => "Private mode runs in the foreground. Omit & at a private prompt. From Bash use blush --private run -- PROGRAM [ARG...].",
+        "invalid_stage" => "Use failure or the stage number from the job, starting at 1. Check the pipeline with inspect JOB.",
+        "job_options_only" => "Use the global --id KEY and --timeout-ms MS options with a job launch. For a lookup put --id after inspect, as in blush inspect --id KEY.",
+        "private_job_only" => "Private mode cannot use saved jobs. At a private prompt type PROGRAM [ARG...] directly. From Bash use blush --private run -- PROGRAM [ARG...].",
+        "missing_argument" => "Pass the positional argument after the command string or script path. For example, blush -c 'printf %s $$1' VALUE.",
+        "usage" => "Check the command and arguments with help commands or help NAME. From a shell tool use blush help NAME.",
+        "standalone_builtin" => "Use the builtin on its own line in the foreground. See help commands for native forms.",
+        "ambiguous_redirection" => "Redirect input once on the first stage and output once on the last. Use PROGRAM < INPUT | FILTER > OUTPUT.",
+        "missing_file" => "Give a file path after <, > or >>. Quote a path that contains spaces.",
         "native_option" => "Put Blush options after b or blush. Use b --private run -- PROGRAM for an unrecorded command or b --json tasks for structured results.",
         "search_usage" => "Use search TEXT, search TEXT %41.err or search --wait MS TEXT task:KEY:out.",
         "invalid_search_text" => "Search for a literal of 1 to 1024 bytes. Quote text containing spaces.",
@@ -359,13 +367,6 @@ priv fn problem_status(error: str) -> u8 {
     }
 }
 
-priv fn report(problem: Problem) -> u8 needs { std.sys.Stdio } {
-    let hint = guidance(problem.error)
-    if hint.is_empty() { std.sys.Stdio.eprintln(std.json.encode(problem)) }
-    else { std.sys.Stdio.eprintln(std.json.encode(Guidance { error: problem.error.clone(), hint })) }
-    problem_status(problem.error)
-}
-
 priv fn emit(output: str, plain: bool) needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let shown = render(output, false, plain)
     std.sys.Stdio.write_out_no_sigpipe("$shown\n")?
@@ -400,8 +401,14 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
                 let _ = args.try_remove(0)
             }
             "--timeout-ms" if args.len() > 1 => {
-                opts.timeout = number(args[1])?
-                if opts.timeout == 0 { fail Problem { error: "invalid_timeout" } }
+                opts.timeout = number(args[1]) catch {
+                    Problem { error } => fail Problem { error, command: "--timeout-ms",
+                        hint: "--timeout-ms needs a positive decimal duration in milliseconds before the command." }
+                }
+                if opts.timeout == 0 {
+                    fail Problem { error: "invalid_timeout", command: "--timeout-ms",
+                        hint: "--timeout-ms needs a positive duration in milliseconds. Omit it for no deadline." }
+                }
                 let _ = args.try_remove(0)
             }
             _ => break,
@@ -599,7 +606,7 @@ priv fn cli(move args: Vec<str>) -> u8
 pub fn main() -> u8 {
     provide { std.sys.Host, Native } {
         cli(std.os.args()) catch {
-            Problem { error } => report(Problem { error }),
+            Problem { error, command, line, byte, hint } => report(cli_problem(Problem { error, command, line, byte, hint })),
             kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),
             std.sys.IoError { .. } => report(Problem { error: "io_error" }),
             other => report(Problem { error: "store_error: $other" }),

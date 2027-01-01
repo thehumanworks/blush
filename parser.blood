@@ -687,7 +687,7 @@ priv fn parse_line(text: str) -> CommandLine fails { Problem } {
 
 priv fn parse_bound(text: str, mut scope: Bindings) -> LineInspection fails { Problem } {
     let result = inspect_bound(text, mut scope)
-    if result.diagnostic is .Some(d) { fail Problem { error: d.error.clone() } }
+    if result.diagnostic is .Some(d) { fail syntax_problem(result, d) }
     check_job_names(result, scope)?
     move result
 }

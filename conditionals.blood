@@ -83,12 +83,13 @@ priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -
     } catch {
         Problem { error: "interrupted" } => 130,
         Problem { error: "terminal_io_error" } => fail Problem { error: "terminal_io_error" },
-        Problem { error } if opts.script_errors => {
+        Problem { error, hint } if opts.script_errors => {
             // Defer output until the chain has had a chance to recover.
             session.failure.error = move error
+            if !hint.is_empty() { session.failure.hint = .Some(move hint) }
             problem_status(session.failure.error)
         }
-        Problem { error } => report(Problem { error }),
+        Problem { error, command, byte, hint } => report(Problem { error, command, byte, hint }),
         _ => ?,
     }
 }
