@@ -59,6 +59,28 @@ with tempfile.TemporaryDirectory() as directory:
         if entry["kind"] == "cli":
             assert entry["example"].startswith("blush " + entry["name"])
             assert "b " + entry["name"] in entry["summary"] and "native prompt" in entry["summary"]
+    # Exact help aliases work before a home exists. Source inspection keeps
+    # the supplied spelling, including offsets after the CLI prefix.
+    for name in ("inbox", "jobs", "web", "exit", "fg", "run", "scripts", "grant"):
+        spec = call("help", name)
+        assert call(name, "--help") == call("--private", "-c", f"b {name} --help") == spec
+        assert json.loads(call("-c", f"b --json {name} --help", plain=True)) == spec
+        source = f"b {name} --help"
+        parsed = call("parse", source)["line"]
+        assert parsed["stages"] == [[name, "--help"]]
+        assert parsed["words"][0][1]["start"] == source.index("--help")
+    assert call("-c", "inbox --help || exit --help") == call("describe", "inbox")
+    assert call("-c", "help --h || help inbox") == call("describe", "inbox")
+    assert call("-c", "inbox $1", "--help", code=1)["command"] == "inbox"
+    assert call("-c", "b run $1", "--help", code=1)["command"] == "run"
+    assert call("--id", "test", "inbox", "--help", code=1)["error"] == "job_options_only"
+    assert call("--rows", "wait", "--help", code=1)["error"] == "rows_require_json_job"
+    assert values("inbox --h") == values("true && b --json run --he") == ["--help"]
+    assert set(values("jobs --h")) == {"--help", "--history"}
+    for command in ("output", "stderr", "b run"):
+        assert not values(command + " --help ", local=True)
+    assert not values("run --he") and not values("read --he")
+    assert not home.exists()
     # Discover before opening a home or choosing an executable to run.
     link = call("describe", "inspect")["result"]
     schema = call(*link["describe"])
@@ -109,6 +131,7 @@ with tempfile.TemporaryDirectory() as directory:
     for name, op in operations.items():
         assert call("describe", "records", name) == call("-c", "help records " + name) == op
         assert call("--private", "records", "--help", name) == op
+        assert call("-c", "records --help " + name) == op
         text = call("help", "records", name, plain=True)
         for key in ("summary", "input", "output", "example", "shell_example"):
             assert op[key].encode() in text
@@ -446,7 +469,8 @@ with tempfile.TemporaryDirectory() as directory:
                     "invocation 1 | cat", "invocation %unknown", "invocation 1 > leak",
                     "cd ''", 'true || cd ""', 'let dir ""\ncd $dir',
                     "help records bad", "describe records count extra", "false && help git paths0",
-                    "true || describe records wh", "cat | records --help",
+                    "true || describe records wh", "cat | records --help", "records --help bad",
+                    "jobs --help | records each", "inbox --help &", "inbox --help extra", "inbox '--help'",
                     "wait --any", "wait --any 0", "wait --any -1 2", "wait --any 0 1 2 %bad",
                     "echo hi | @lin", "%1.err | @lin one two", "exit", "send @@lin id 1", "send @ id 1", "read id typo",
                     "send lin id nope", "output 1 invalid", "output 1 out 0 0", "wait 1 2"]:
@@ -458,6 +482,10 @@ with tempfile.TemporaryDirectory() as directory:
         script.write_text(f"touch ran\n{line}\n")
         assert call("script", script.name, r'{"\udfff":1}', code=1)["error"] == "invalid_json"
         assert not (root / "ran").exists()
+    assert call("jobs") == []
+    script.write_text("exit --help\nlet --help && inbox --help\n")
+    assert call("script", script.name, plain=True) == b"".join(
+        call("help", verb, plain=True) for verb in ["exit", "let", "inbox"])
     assert call("jobs") == []
     assert call("-c", "cat " + replacement, plain=True) == b"safe"
     assert not (root / "injected").exists()
@@ -475,6 +503,16 @@ with tempfile.TemporaryDirectory() as directory:
     assert not values("reply re") and call("home")["pending"] == ["review"]
     assert len(call("jobs")) == 1
     assert not (root / "invoked").exists()
+    # A real message ID can be spelled --help. Neither transport may silently
+    # replace an acknowledgment with a successful help request.
+    call("send", "reader", "--help", "true")
+    call("send", "reader", "--hello", "true")
+    assert set(values("reply --he", local=True)) == {"--help", "--hello"}
+    assert values("reply --help ") == values("reply review ")
+    assert call("-c", "read --help")["message"]["id"] == "--help"
+    assert call("ack", "--help")["id"] == "--help"
+    assert call("-c", "ack --hello")["id"] == "--hello"
+    assert call("home")["pending"] == ["review"]
 
     # Local keys come from the current identity, including requests made
     # with --id. No filename or local inbox entry is a team operand.

@@ -170,7 +170,12 @@ with tempfile.TemporaryDirectory() as home:
     tty = Terminal(env)
     try:
         termios.tcsetwinsize(tty.fd, (24, 54))
+        inbox = tty.command(b"help inbox")
+        assert b"List up to 16 pending messages" in inbox
+        assert tty.command(b"inbox --help") == tty.command(b"inbox --he\t") == inbox
+        assert tty.command(b"exit --help") == tty.command(b"help exit")
         guide = tty.command(b"help jobs")
+        assert tty.command(b"jobs --help") == guide
         narrow = unstyled(guide)
         termios.tcsetwinsize(tty.fd, (24, 104))
         wide = unstyled(tty.command(b"help jobs"))
@@ -196,6 +201,7 @@ with tempfile.TemporaryDirectory() as home:
         assert tty.command(b"").strip() == failed
 
         where = tty.command(b"help records where")
+        assert tty.command(b"records --help wh\t") == where
         quoted, = [line for line in where.splitlines() if unstyled(line).strip().startswith(b"records where status ")]
         assert b"""\x1b[38;5;179m'"??"'\x1b[0m""" in quoted, quoted
         assert b'\x1b[38;5;179m"$BLUSH"\x1b[0m' in tty.command(b"help tools")

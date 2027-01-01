@@ -24,7 +24,7 @@ priv fn cli_problem(move problem: Problem) -> Problem needs { std.sys.Env } {
     let mode = problem.error == "job_options_only" || problem.error == "private_job_only"
     if !mode && !argument_error(problem.error) { return move problem }
     let args = std.os.args()
-    let opts = options(mut args) catch { Problem { .. } => return move problem }
+    let opts = options(mut args, true) catch { Problem { .. } => return move problem }
     if args.is_empty() { return move problem }
     // A command inside a script or -c is not an argument of the outer
     // invocation. Do not turn runtime errors into outer usage errors.

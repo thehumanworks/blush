@@ -367,8 +367,14 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
        pipeline_at(parsed, branch).bridge is .Some(flags) && !flags.rows {
         completion = .Some(Completion { stage: 0, argument: 0, start: d.start })
     }
-    let .Some(slot) = completion else { fail Problem { error: "no_completion" } }
     let line = pipeline_at(parsed, branch)
+    // Only the editor treats a prefix as an unfinished flag. A program may
+    // already be using a word such as --he as data in a longer command.
+    let help = native_help_flag(line, true) && !(line.bridge is .Some(flags) && flags.rows)
+    if help && line.words[0][1].end == cursor {
+        completion = .Some(Completion { stage: 0, argument: 1, start: line.words[0][1].start })
+    }
+    let .Some(slot) = completion else { fail Problem { error: "no_completion" } }
     let result = Suggestions { start: slot.start, end: cursor, stage: slot.stage, argument: slot.argument,
                                expected: if slot.argument == 0 { "command" } else { "argument" } }
     // This slot belongs to the shell after & %name. Never consult the
@@ -433,6 +439,22 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
         if !stage.is_empty() { name = stage[0].clone() }
     }
     if prefix != std.text.escape_term_hazards(prefix) { fail Problem { error: "unsafe_completion" } }
+    if help {
+        // A longer mail command can still use --help as its peer or ID.
+        let mail = name == "send" || name == "send-stderr" || name == "reply"
+        if slot.argument == 1 && !quoted_operand {
+            result.expected = "option"
+            offer(mut result, "--help", "option", "show help for $name")
+            if !mail && name != "jobs" { return result }
+        } else if slot.argument > 1 && !mail {
+            result.expected = "end of command"
+            if name == "records" && slot.argument == 2 {
+                result.expected = "operation"
+                suggest_operations(mut result, prefix, false)
+            }
+            return result
+        }
+    }
     if slot.argument == 0 {
         // Never turn an escaped or quoted executable into a builtin or reference.
         if quoted { return result }
@@ -648,10 +670,7 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                 }
             }
         } else if arg.name == "operation" {
-            for op in RECORD_OPERATIONS {
-                if path_filter(op.operation) && jobs_head(line) { continue }
-                if op.operation.starts_with(prefix) { offer(mut result, op.operation, "choice", op.summary) }
-            }
+            suggest_operations(mut result, prefix, jobs_head(line))
         } else if !arg.choices.is_empty() || !arg.hints.is_empty() {
             suggest_choices(mut result, arg, prefix, name == "cell" && line.bridge is .Some(flags) && flags.json)
         } else if local {
@@ -669,6 +688,13 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     }
     if local { suggest_files(mut result, session.cwd, prefix, false)? }
     result
+}
+
+priv fn suggest_operations(mut result: Suggestions, prefix: str, snapshot: bool) {
+    for op in RECORD_OPERATIONS {
+        if snapshot && path_filter(op.operation) { continue }
+        if op.operation.starts_with(prefix) { offer(mut result, op.operation, "choice", op.summary) }
+    }
 }
 
 priv fn discovery_command(name: str) -> bool {

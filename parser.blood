@@ -461,9 +461,28 @@ priv fn task_stream(line: CommandLine) -> bool {
     !line.words[0][0].quoted && args.len() == 3 && args[0] == "task" && STREAMS.contains(args[2])
 }
 
+// Quoted, escaped and expanded words are operands. Never turn a pipeline,
+// file redirect or background launch into a successful help request.
+priv fn native_help_flag(line: CommandLine, partial: bool = false) -> bool {
+    if line.stages.len() != 1 || line.background || !line.targets.is_empty() { return false }
+    let args = line.stages[0]
+    if args.len() < 2 || line.words[0][0].quoted || line.words[0][1].quoted { return false }
+    if partial && args.len() == 2 && args[1].starts_with("--h") && "--help".starts_with(args[1]) {
+        return help_flag(args[0], line.bridge.is_some())
+    }
+    help_request(args, line.bridge.is_some())
+}
+
 // Check the entire command shape before executing any line in a script.
 // Only unquoted stage heads can refer to jobs, peers or shell builtins.
 priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<JobReference>) -> Option<ParseDiagnostic> {
+    if native_help_flag(line) {
+        let words = line.words[0]
+        if line.bridge is .Some(flags) && flags.rows { return bad_word("rows_require_json_job", words[0]) }
+        if words.len() == 2 { return .None }
+        // The optional operation in records --help OP shares help's grammar.
+        return check_builtin(help_arguments(line.stages[0]), words, end, symbolic, mut refs)
+    }
     let count = line.stages.len()
     let standalone = count == 1 && !line.background
     let snapshot = count > 1 && jobs_head(line)
@@ -703,5 +722,13 @@ priv fn parse_bound(text: str, mut scope: Bindings) -> LineInspection fails { Pr
     let result = inspect_bound(text, mut scope)
     if result.diagnostic is .Some(d) { fail syntax_problem(result, d) }
     check_job_names(result, scope)?
+    // Inspection retains the user's argv and byte spans. Only the execution
+    // plan needs canonical help, before exit, let or terminal dispatch.
+    resolve_help(mut result.line)
+    for i in 0..result.following.len() { resolve_help(mut result.following[i].line) }
     move result
+}
+
+priv fn resolve_help(mut line: CommandLine) {
+    if native_help_flag(line) { line.stages[0] = help_arguments(line.stages[0]) }
 }

@@ -12,7 +12,9 @@ priv fn chain_error(line: CommandLine) -> Option<ParseDiagnostic> {
     }
     if !line.stages.is_empty() && !line.words[0][0].quoted {
         let name = line.stages[0][0]
-        if name == "let" || name == "exit" { return bad_word("standalone_builtin", line.words[0][0]) }
+        if (name == "let" || name == "exit") && !native_help_flag(line) {
+            return bad_word("standalone_builtin", line.words[0][0])
+        }
     }
     .None
 }

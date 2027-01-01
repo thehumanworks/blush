@@ -71,6 +71,25 @@ test "terminal help keeps the catalog example on one copyable line at every widt
     }
 }
 
+test "only literal help flags lower to discovery and never claim a bare CLI program" {
+    for spec in COMMANDS {
+        let name = spec.name
+        if !help_flag(name, true) { continue }
+        let head = if spec.kind == "cli" { "b $name" } else { name.clone() }
+        assert inspect_line("$head --help").line.stages == [[name.clone(), "--help"]]
+        let plan = parse_line("$head --help")?
+        assert plan.stages == [["help", name.clone()]] && !reports_job(plan) && !prompt_exit(plan)
+        if spec.kind == "cli" && !cli_flag(name) {
+            assert parse_line("$name --help")?.stages == [[name.clone(), "--help"]]
+        }
+        for data in ["'--help'", "\\--help", "$$1", "\"$$1\""] {
+            let scope = arguments(["-c", "", "--help"])
+            let parsed = try parse_bound("$head $data", mut scope)
+            if parsed is .Ok(p) { assert p.line.stages == [[name.clone(), "--help"]] }
+        }
+    }
+}
+
 test "help and structured discovery share choices and optional arguments" {
     let output = describe_command("output")?
     assert output.options == ["--wait"]

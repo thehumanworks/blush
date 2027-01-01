@@ -1191,6 +1191,15 @@ use the same layout. Pipes retain the original plain text and `--json`
 goes straight to the structured description. The [terminal test](../tests/terminal.py)
 resizes a live shell and pastes a displayed pipeline to find a failed job.
 
+The [catalog](../catalog.blood) opts commands into `NAME --help` only
+when that exact argument list has no valid operand meaning. A new verb
+keeps its arguments by default. The native parser checks an unquoted
+literal in a standalone foreground command. Inspection retains the source
+words and their spans. The execution plan resolves the alias before
+checking for `exit`, declarations or terminal transfers. Direct argv
+resolves it after global options and before opening a home. Tab can
+offer a partial flag alongside matching IDs without changing execution.
+
 [Command diagnostics](../diagnostics.blood) use that same catalog after a
 rejection. Native parsing keeps the first failed branch and uses the
 original word spans to locate the stage. Some validators check a whole
@@ -1213,9 +1222,10 @@ can still depend on directory size.
 counts for parsing, completion summaries and the `records.operations`
 entries in the published catalog. A scoped lookup returns just that entry.
 This keeps the top-level command namespace unchanged. Operation names only
-have this meaning after `records`. The direct CLI accepts `records --help`
-before reading stdin. The pipeline parser rejects this spelling so help
-text cannot reach a data consumer accidentally.
+have this meaning after `records`. Both native and direct callers can use
+`records --help [OPERATION]` before reading stdin. A filter inside a
+pipeline rejects this spelling so help text cannot reach a data consumer
+accidentally.
 
 The [catalog checks](../catalog_tests.blood) compare the ordered operation
 names to the public choices and parse every example into the actual filter.

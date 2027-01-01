@@ -629,6 +629,18 @@ and points to guides for failed pipelines, live output and separate checkouts.
 For a compact JSON list, use `describe commands`. Ask for `describe NAME`
 when you need one command’s arguments and effects.
 
+**Use `help NAME` for any Blush command** (`b help NAME` in Bash).
+`inbox --help`, `jobs --help` and `records --help where` open the same
+pages as their `help` forms. Try Tab after `inbox --he`. With
+`b --json inbox --help` you get the structured description.
+
+Blush accepts the shortcut only where `--help` cannot already be an
+operand. For example, `ack --help` can acknowledge a message with that
+ID, `cd --help` can enter that directory, and `blush script --help`
+can run a file with that name. Use `help ack`, `help cd` or `help script`
+to read about those commands. External programs and Bash handle their
+own flags.
+
 Try `help jobs` in a narrow terminal. Red headings separate the tasks.
 The editor highlights commands in blue, job references and quoted text in
 gold, and pipes in red. Blush wraps explanations at word boundaries. A

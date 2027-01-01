@@ -260,7 +260,7 @@ priv struct Session {
     receipt: Option<u64> = .None,
 }
 
-priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
+priv fn options(mut args: Vec<str>, direct: bool = false) -> Options fails { Problem } {
     let opts = Options {}
     while !args.is_empty() {
         match args[0] {
@@ -287,6 +287,9 @@ priv fn options(mut args: Vec<str>) -> Options fails { Problem } {
         }
         let _ = args.try_remove(0)
     }
+    // Native bridge calls have already checked quoting and variable spans.
+    // Reinterpreting their expanded argv here would turn data into syntax.
+    if direct && help_request(args, true) { args = help_arguments(args) }
     let scripts_run = args.len() >= 2 && args[0] == "scripts" && args[1] == "run"
     if opts.script_errors && (!opts.json || args.is_empty() || (args[0] != "script" && !scripts_run)) {
         fail Problem { error: "script_errors_require_json_script" }
@@ -347,7 +350,7 @@ priv fn cli(move args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     let count = args.len()
-    let opts = options(mut args)?
+    let opts = options(mut args, true)?
     check_launch_text(args, count - args.len())?
     if !args.is_empty() && args[0] == "batch" { return batch_command(opts, args)? }
     if !args.is_empty() && args[0].starts_with("%") { return direct_reference(opts, args)? }
@@ -356,6 +359,13 @@ priv fn cli(move args: Vec<str>) -> u8
     if !args.is_empty() && args[0] == "await" { return await_command(opts, args)? }
     if args.len() == 1 && (args[0] == "__commands" || args[0] == "__topics") {
         return session_commands(args[0] == "__topics")?
+    }
+    if args.len() == 2 && args[0] == "__help_flag" {
+        return if help_flag(args[1], true) { 0 } else { 1 }
+    }
+    if args.len() == 1 && args[0] == "__ops" {
+        std.sys.Stdio.write_out_no_sigpipe("${std.text.join(RECORD_OPS, "\n")}\n")?
+        return 0
     }
     if args.len() == 2 && !opts.ephemeral && (args[0] == "__refs" || args[0] == "__ids") {
         return session_refs(args[1], args[0] == "__ids")?
@@ -413,16 +423,9 @@ priv fn cli(move args: Vec<str>) -> u8
         emit(std.json.encode(parsed), opts.json)?
         return if parsed.diagnostic is .Some(_) { 1 } else { 0 }
     }
-    if !interactive && args[0] == "web" {
-        if args.len() == 2 && args[1] == "--help" { return discover_cli(opts, ["help", "web"])? }
-        return web_command(opts, args)?
-    }
+    if !interactive && args[0] == "web" { return web_command(opts, args)? }
     if !interactive && args[0] == "records" {
-        if args.len() >= 2 && args[1] == "--help" {
-            args[0] = "help"
-            args[1] = "records"
-            return discover_cli(opts, args)?
-        }
+        if args.len() > 1 && args[1] == "--help" { fail Problem { error: "usage" } }
         if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
         return records(args)?
     }

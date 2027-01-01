@@ -166,7 +166,8 @@ b task check wait || blush task check err
             assert b"dynamic_command" in problem and b"b --json tasks" in problem, problem
             assert b"CANARY" in sh.command("b --private run -- printf CANARY")
             assert b"CANARY" in sh.command("bash -c 'printf CANARY'")
-            assert b"bash @ada" in sh.command(entry)
+            entered = sh.command(entry)
+            assert b"bash @ada" in entered, (controlled, entered)
             sh.command("parts=('a b' c)")
             assert b"<a b><c>" in sh.command(r"""printf '<%s>' "${parts[@]}"; echo""")
             assert b"CANARY" in sh.command("echo CANARY")
@@ -263,6 +264,7 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
     ):
         same("-c", script, "agent", "a b", "%x.out", "", data=b"in\0line\n")
     same("input.sh", "a b", "")
+    same("--help")
     same("-s", "--", "one", data=b'printf "arg <%s>\\n" "$1"\n')
     same(data=b"echo stdin\nexit 7\n")
     same("-c", 'printf "%s" "$1"', "agent", b"raw-\xff")
@@ -352,6 +354,10 @@ with tempfile.TemporaryDirectory(prefix="blush bash ") as directory:
         saved_job = json.loads(run(binary, "--json", "jobs").stdout)[0]
         ref = "%" + str(saved_job["id"])
         sh.command("set -u")
+        assert b"List up to 16 pending messages" in sh.command("b inbox --he\t")
+        assert b'"name":"jobs"' in sh.command("blush --json jobs --he\t")
+        for command in ("b records --help", "b help records"):
+            assert b"Blush pipeline" in sh.command(command + " wh\t")
         assert b"s1." in sh.command("b home --sc\t")
         sh.command("saved=$(b home --scope)")
         assert b"ok-42\r\n" in sh.command('b home --ex\t"$saved" && b task check out')

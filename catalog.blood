@@ -361,6 +361,32 @@ priv fn is_builtin(name: str) -> bool {
 // These native pipeline stages re-enter this executable with literal argv.
 priv fn local_stage(name: str) -> bool { name == "records" || name == "web" }
 
+// Opt in only where a single --help cannot already be an operand. An ID,
+// directory, query, script or program named --help must still work. Bare
+// CLI-only names belong to PATH in a native line.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn help_flag(name: str, cli: bool) -> bool {
+    match name {
+        "--native" | "run" | "start" | "scripts" | "grant" => cli,
+        "cell" | "team" | "await" | "peers" | "batch" | "web" | "records" |
+        "fg" | "let" | "home" | "jobs" | "inspect" | "invocation" | "wait" |
+        "cancel" | "stderr" | "output" | "inbox" | "send" | "send-stderr" |
+        "reply" | "skills" | "help" | "describe" | "exit" => true,
+        _ => false,
+    }
+}
+
+priv fn help_request(args: Vec<str>, cli: bool) -> bool {
+    (args.len() == 2 || (args.len() == 3 && args[0] == "records")) &&
+        args[1] == "--help" && help_flag(args[0], cli)
+}
+
+priv fn help_arguments(args: Vec<str>) -> Vec<str> requires args.len() >= 2 {
+    let result: Vec<str> = ["help", args[0].clone()]
+    if args.len() == 3 { result.push(args[2].clone()) }
+    move result
+}
+
 priv fn describe_command(name: str) -> CommandSpec fails { Problem } {
     if name == "--id" { return REQUEST_ID }
     if name == MAIL_TOPIC.name { return MAIL_TOPIC }

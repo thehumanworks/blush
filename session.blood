@@ -48,6 +48,10 @@ __blush_complete() {
   local cmd=${COMP_WORDS[at]-} op=${COMP_WORDS[at+1]-}
   n=$((n-at+1))
   COMPREPLY=()
+  if [[ $n == 2 && ! $rows && $cur == --h* && --help == "$cur"* ]] &&
+     "$BLUSH" __help_flag "$cmd"; then
+    COMPREPLY=(--help)
+  fi
   case $n:$cmd in
     1:*)
       if [[ $cur == %* ]]; then
@@ -58,13 +62,16 @@ __blush_complete() {
       fi ;;
     *:*:*) return 0 ;;
     2:help|2:describe) mode=__topics ;;
+    3:records) [[ ! $rows && $op == --help ]] && mode=__ops ;;
+    3:help|3:describe) [[ ! $rows && $op == records ]] && mode=__ops ;;
+    2:jobs) [[ $rows ]] || opts=--history ;;
     2:home) [[ $rows ]] || opts='--resume --scope --expect --storage --cursor --since --wait' ;;
     2:cell) opts='new fit list show diff enter box vm' ;;
     *:cell)
       case $op:$n in
         new:4) opts=--head ;;
         box:4|vm:4) opts='--offline --' ;;
-        new:*|list:*|fit:3) ;;
+        --help:*|new:*|list:*|fit:3) ;;
         *:3|fit:*) mode=__cells ;;
       esac ;;
     2:task) mode=__keys ;;
@@ -84,7 +91,7 @@ __blush_complete() {
       esac ;;
     *:stderr)
       case $op:$n in
-        --id:3) ;;
+        --help:*|--id:3) ;;
         task:*:2|task:3|task:4) cur=${2-}; mode=__keys ;;
         --id:4|task:5|*:3) opts=failure ;;
       esac ;;
@@ -106,7 +113,7 @@ __blush_complete() {
   if [[ $mode ]]; then
     while IFS= read -r word; do
       [[ $cur == @* ]] && word=@$word
-      [[ $word == "$cur"* ]] && COMPREPLY+=("$word")
+      [[ $word == "$cur"* && $word != "${COMPREPLY[0]-}" ]] && COMPREPLY+=("$word")
     done < <("$BLUSH" "$mode" ${arg:+"$arg"})
   else
     for word in $opts; do
@@ -198,7 +205,15 @@ priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
     if !cell.team.is_empty() && Native.enter_cell("${cell.work}\x00${cell.team}\x00$who\x00") != 0 {
         fail Problem { error: "cell_invalid" }
     }
-    let startup = if raw is .None && !native { BASH_STARTUP } else { "" }
+    // Omit indentation from the fixed program sent through the bounded
+    // startup pipe. Bash arguments and user programs never enter this text.
+    let startup = ""
+    if raw is .None && !native {
+        for line in std.text.lines(BASH_STARTUP) {
+            startup.push(std.text.trim(line))
+            startup.push("\n")
+        }
+    }
     let status = Native.replace(data.view_of(), args.len(), startup)
     if status == std.os.ENOENT {
         if args[0] == "bash" {
@@ -246,7 +261,7 @@ priv fn session_command(opts: Options, move args: Vec<str>, tty: bool) -> u8
 }
 
 priv fn session_commands(topics: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let result = if topics { "--id\ncommands\nmail\nrefs\nresult\ntools\n" } else { "" }
+    let result = if topics { "--id\ncommands\nmail\nrefs\nresult\ntools\n" } else { "--help\n" }
     for spec in COMMANDS {
         if topics { result.push("${spec.name}\n") }
         else if spec.kind == "cli" || spec.kind == "builtin" || spec.kind == "filter" {
