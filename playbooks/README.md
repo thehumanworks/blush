@@ -19,6 +19,7 @@ the tasks uses no model.
 ./scripts/playbooks offer --binary ./blush --feedback
 ./scripts/playbooks resume --binary ./blush --feedback
 ./scripts/playbooks packages --binary ./blush --feedback
+./scripts/playbooks bridge --binary ./blush
 ./scripts/playbooks surface --binary ./blush --feedback
 ./scripts/playbooks repair --binary ./blush --feedback
 ./scripts/playbooks service --binary ./blush --feedback
@@ -45,6 +46,7 @@ untrusted text. It has no vote in the verdict.
 | `offer` | [A maintainer](offer.md) recovers a price check after a second pass on the same tree and an edit to the candidate. | Two original executions, a direct branch at the first checked commit with the expected tree and parent, unchanged checkout files and one pending message with the first job, full tree and full commit. |
 | `resume` | [A release reviewer](resume.md) re-enters a cell after a reader disconnected. Team and local budgets share an ID and imply opposite decisions. | One sampler run, exact mixed wait results and continuations after the saved window, the correct team reply over all 9,235 samples and untouched local mail. |
 | `packages` | [A package reviewer](packages.md) resumes an interrupted batch after testing a proposed checksum change. | A plan conflict, two preserved job IDs, exactly one approved check per package and only the failed stage's diagnostic delivered to release. |
+| `bridge` | [A builder](bridge.md) loads the Bash integration. [A fresh client](retrieve.md) recovers the discarded response without `b`. | Same scope and job, exit 23, binary stderr including trailing newlines, one marker and no extra jobs. |
 | `surface` | [A new user](surface.md) discovers the default terminal, shares a failure, uses a Bash array across prompts and looks up the same task again. | One saved job across all owners, one execution, exit 19, the exact stage diagnostic pending for review, and the two array elements on separate lines. |
 | `repair` | [A developer](repair.md) fixes an undercharge. [A fresh agent](trace.md) finds the original failure after the check passes. | Two foreground checks, first exit 23 then success, a corrected rule, the failed job number and code, and just its stage 1 stderr pending for review. |
 | `service` | [A developer](service.md) starts a preview server, waits for readiness, checks its health and stops it. | One direct task, a live search match, one exact response to a separate request and a cancelled receipt for the same job. |
@@ -61,6 +63,13 @@ memories, web search or delegation. The runner discards tool transcripts.
 Codex and its provider have their own logging and data handling. Use a
 trusted installation and a machine suitable for running agents. The
 workspace sandbox limits writes and can read other accessible files.
+
+In `bridge`, both clients are real but the function filter is simulated:
+`env -u BASH_FUNC_b%%` runs after each join. The runner records the Codex
+CLI version. The two caller names come from in-tool probes, not from
+account settings. A non-Bash first caller needs an explicit Bash step.
+The referee checks the effects and recovered files, not the agents'
+keystrokes or whether any client would drop functions on its own.
 
 The handoff, cells, fit, offer, surface, repair, service, rejoin, checkpoint and preview
 prompts request a persistent interactive terminal.

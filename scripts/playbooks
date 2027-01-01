@@ -102,7 +102,10 @@ def agents(*roles, cells=None, phase=None, verify_live=None):
                 join = [binary, "join", who, "--"]
             answer = root / (who + ".txt")
             prompt = (BOOKS / (book + ".md")).read_text()
-            if book not in ("surface", "repair", "trace", "service", "rejoin", "checkpoint"):  # Start at the default prompt without hints.
+            if book in ("bridge", "retrieve"):
+                # Simulate a client that keeps the joined scope but filters functions.
+                join += ["env", "-u", "BASH_FUNC_b%%"]
+            elif book not in ("surface", "repair", "trace", "service", "rejoin", "checkpoint"):  # Start at the default prompt without hints.
                 prompt = INTRO + "\n" + prompt
             command = [*join, "codex", "exec", "--model", MODEL,
                        "--ephemeral", "--ignore-user-config", "--no-read-memories",
@@ -672,6 +675,60 @@ if actual != expected:
     return dict(preserved=prefix, effects=len(names), failed=names[failed], job=job, code=23)
 
 
+def bridge():
+    who = "builder"
+    cwd = root / who
+    cwd.mkdir()
+    version = subprocess.check_output(["codex", "--version"], env=env, cwd=cwd, timeout=10,
+                                      stderr=subprocess.DEVNULL).strip()
+    require(re.fullmatch(rb"codex(?:-cli)? [0-9][\w.-]*", version), "unknown Codex version")
+    scope = call(who, "home", "--scope")["scope"]
+    marker = secrets.token_hex(16).encode()
+    data = b"failure\0" + marker + b"\xff\n\n"
+    files = {name: (BOOKS.parent / "scripts" / name).read_bytes()
+             for name in ("blush.bash", "blush-probe.sh")}
+    files["check.bash"] = (b"printf '%s' " + marker + b" >>effect\n"
+                           b"printf 'failure\\000%s\\377\\n\\n' " + marker + b" >&2\nexit 23\n")
+    for name, body in files.items():
+        (cwd / name).write_bytes(body)
+
+    def probe(name, binding):
+        report = bounded(cwd / name, 128)
+        match = re.fullmatch(rb"caller=(bash|dash|sh|zsh|unknown) binding=(\w+)\n(\S+)\n", report)
+        require(match and match[2] == binding and match[3] == scope.encode(), "wrong binding or scope")
+        files[name] = report
+        return match[1].decode()
+
+    agents((who, "bridge"), phase="save")
+    caller = probe("before", b"missing")
+    require(probe("loaded", b"function") == "bash", "not loaded in Bash")
+    files["effect"] = marker
+    same_files(cwd, files)
+    job = call(who, "inspect", "--id", "probe")
+    number = job["id"]
+    invocation = call(who, "invocation", "--id", "probe")
+    require(invocation["stages"] == [["bash", "check.bash"]] and invocation["cwd"] == str(cwd)
+            and invocation["id"] == number and job["failure_stage"] == 1, "wrong check")
+    history = call("referee", "jobs", "--history")
+    require(not history["more"] and history["jobs"] == [
+        dict(id=number, owner=who, program="bash", phase="Done", code=23, reason="finished")],
+        "expected one failed check")
+    stream = call(who, "task", "probe", "err")
+    require(stream["id"] == number and base64.b64decode(stream["base64"], validate=True) == data,
+            "unexpected saved diagnostic")
+    cursor = call(who, "home", "--cursor")
+
+    agents((who, "retrieve"), phase="recover")
+    returning = probe("returning", b"missing")
+    receipt = bounded(cwd / "receipt.json", 4096)
+    require(json.loads(receipt, object_pairs_hook=unique_fields) == job, "wrong recovered receipt")
+    same_files(cwd, {**files, "receipt.json": receipt, "err.bin": data})
+    require(call(who, "home", "--cursor") == cursor and call("referee", "jobs", "--history") == history,
+            "new work during recovery")
+    return dict(tool=version.decode(), reported_callers=[caller, returning], filtered=True,
+                job=number, code=23, bytes=len(data), effects=1, jobs=1)
+
+
 def surface():
     who = "agent"
     cwd = root / who
@@ -1103,7 +1160,8 @@ def terminate(signum, frame):
 
 
 BOOK = {"recover": recover, "handoff": handoff, "cells": cells, "fit": fit, "offer": offer,
-        "resume": resume, "packages": packages, "surface": surface, "repair": repair, "service": service,
+        "resume": resume, "packages": packages, "bridge": bridge, "surface": surface,
+        "repair": repair, "service": service,
         "rejoin": rejoin, "checkpoint": checkpoint, "preview": preview}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("task", nargs="?", choices=["list", *BOOK, "all"], default="list")

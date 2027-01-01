@@ -160,7 +160,7 @@ prompt. Native scripts and `--native -c` return the status of their work.
 | Where you are | Start a check | Find the result |
 | --- | --- | --- |
 | Native prompt, `--native -c` or Blush script | `task test.1 -- make test` | `task test.1 err` |
-| Managed or joined Bash | `b task test.1 -- make test` | `b task test.1 err` |
+| Managed, joined or [opted-in Bash](#keep-your-existing-bash) | `b task test.1 -- make test` | `b task test.1 err` |
 | A tool with no shell functions | `"$BLUSH" task test.1 -- make test` | `"$BLUSH" task test.1 err` |
 
 Enter `bash` or `b bash` for a persistent Bash session in the same directory,
@@ -283,6 +283,51 @@ and `./blush script`. This is the editor with live mail notices, saved
 streams like `%41.err` and automatic job receipts for external pipelines.
 Examples below that use bare Blush commands at a prompt refer to this
 editor. The two languages never retry each other's failing commands.
+
+### Keep your existing Bash
+
+From a trusted checkout with a local build, load [the binding](scripts/blush.bash)
+in **this Bash only**. For an installed rc.8 or later, set `BLUSH` to its
+absolute executable instead. The scripts are in the checkout, not the rc.8
+archive. Choose a fresh key and a private Blush home.
+
+```bash
+BLUSH="$PWD/blush"
+source ./scripts/blush.bash &&
+    b --json task check.1 --wait -- bash -c 'printf "failed\n" >&2; exit 23'
+```
+
+The last line deliberately exits 23. Only the explicit task is saved.
+Bare `b` opens home. Tab completes commands, task keys and task actions.
+Loading twice is harmless. The script exports `BLUSH`, not the function,
+and leaves PATH, startup files and shell hooks alone. If `b` is already
+an alias, function or executable, or its completion is taken, sourcing
+returns 1. **Do not run the existing `b`**; use `"$BLUSH"` instead.
+
+Run this [probe](scripts/blush-probe.sh) in each agent's own shell tool,
+not a new terminal. Use the checkout's absolute script path if needed.
+It reports the calling process name, binding kind and opaque scope, not
+command text or paths. A function named `b` alone doesn't prove it's ours.
+
+```sh
+. ./scripts/blush-probe.sh
+```
+
+Keep the original scope token with the key. On return, restore the same
+home and identity. If the tool chose `sh` or filtered functions, use the
+absolute executable directly. If it also dropped `BLUSH`, supply that path
+explicitly. Replace `TOKEN` with the **original** token:
+
+```sh
+"$BLUSH" home --expect TOKEN &&
+    "$BLUSH" --json inspect --id check.1 &&
+    "$BLUSH" task check.1 err >diagnostic.bin
+```
+
+Check the job ID and `outcome.code`, not the lookup's exit status.
+Redirect `task check.1 out` similarly for stdout. Shell substitution can
+lose NULs and trailing newlines. If the scope differs or the saved bytes
+expired, investigate rather than running the task again.
 
 ### Run a check from an agent tool
 
