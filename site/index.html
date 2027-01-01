@@ -49,7 +49,7 @@
       <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
     </button>
     <a class="brand" href="#overview"><img src="blush.svg" width="29" height="33" alt="">Blush</a>
-    <a class="version" href="#releases" title="Development build and releases">0.1.0-rc.7-dev</a>
+    <a class="version" href="#releases" title="Source candidate and releases">0.1.0-rc.7</a>
     <div class="links">
       <a href="#quickstart">Guide</a>
       <a href="#commands">Commands</a>
@@ -141,7 +141,7 @@
   <div class="guide">
     <section id="quickstart" tabindex="-1">
       <h2>Quickstart</h2>
-      <p>Start in your usual shell. This guide follows <code>main</code>. Clone the project, then build for your platform. The older <a href="#releases">rc.6 candidate</a> predates the Bash prompt and cells.</p>
+      <p>Start in your usual shell. This guide follows <code>main</code>. Clone the project, then build for your platform. The <a href="#releases">rc.7 source candidate</a> includes the Bash prompt and cells.</p>
       <pre data-label="Development source · both platforms"><code>git clone https://github.com/thehumanworks/blush.git &amp;&amp;
 cd blush</code></pre>
       <div id="platforms">
@@ -720,7 +720,7 @@ BLUSH_AS=lin ./blush --json read build-41-stage-2</code></pre>
 
     <section id="commands">
       <h2>Command reference</h2>
-      <p>Put global flags before the command. Check your version with <code>./blush --version</code> and inspect a command with <code>./blush --json describe NAME</code>. The <a href="catalog.json">JSON catalog</a> below comes from <code>./blush --json describe</code> on 0.1.0-rc.7-dev. The pinned rc.6 quickstart predates <a href="#cmd-task">named tasks</a>.</p>
+      <p>Put global flags before the command. Check your version with <code>./blush --version</code> and inspect a command with <code>./blush --json describe NAME</code>. The <a href="catalog.json">JSON catalog</a> below comes from <code>./blush --json describe</code> on 0.1.0-rc.7. The pinned rc.6 quickstart predates <a href="#cmd-task">named tasks</a>.</p>
       <dl>
         <dt>--json</dt><dd>Return machine-readable results. Check the process exit code separately.</dd>
         <dt>--rows</dt><dd>Include <a href="#rows">small JSON Lines results</a> in supported JSON job reports.</dd>
@@ -755,6 +755,7 @@ bash -c 'umask 077 &amp;&amp; set -C &amp;&amp; b %41.out &gt; proof.bin &amp;&a
     <section id="releases">
       <img class="ruby" src="assets/ruby.webp" width="4096" height="4096" alt="" loading="lazy">
       <h2>Releases</h2>
+      <p>The <a href="https://github.com/thehumanworks/blush/issues/51#issuecomment-8268735400">0.1.0-rc.7 source candidate</a> adds <a href="#agent-tools">one-call task results</a>, <a href="#cells">independent checkouts</a>, <a href="#cell-fit">checked branches</a> and <a href="#web">keyless browser search</a>. The install pin stays on rc.6 during verification.</p>
       <p>The <a href="https://github.com/thehumanworks/blush/issues/51">0.1.0-rc.6 source candidate</a> targets x86-64 Linux and Apple Silicon on macOS 15+. It adds <a href="#recover-names">job recovery inside scripts</a>, <a href="#diagnostics">failed stage diagnostics by key</a> and <a href="#invocation">saved invocation lookup</a>. Queued jobs <a href="#directory">refuse a replacement checkout</a>.</p>
       <p>The 0.1.0-rc.5 source candidate is withheld. Use a <a href="#public">build with the directory fixes</a> for scripts that write files.</p>
       <p><a href="https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1">0.1.0-rc.1</a> is the public prerelease for x86-64 Linux. The <a href="https://github.com/thehumanworks/blush/blob/main/docs/release.md">release notes</a> cover withheld candidates, test evidence and remaining checks.</p>

@@ -5,19 +5,49 @@ verify what happened after its session ends.** A second agent or a person
 at the terminal can pick up the same work. The shell owns execution and
 evidence. Agents own their reasoning.
 
-## Development on main
+## Source candidate for 0.1.0-rc.7
 
-The development version is 0.1.0-rc.7-dev. [Interactive sessions](../README.md#live-inside-blush)
-use native Blush with direct task and team commands. Test plain entry,
-named joins and cells, including the `BLUSH_SHELL=bash` preference.
-Confirm that `bash` returns on exit and that `b --private run` saves
-no private arguments or output. Run
-[the differential corpus](../tests/bash_session.py) on both operating systems.
-[Named tasks](../README.md#start-a-task-and-return-by-name)
-use the existing request index. Check that a task started from one terminal
-can be listed and read by name from another, even after a lost receipt.
-See [the task drill](../tests/tasks.py) for concurrent retries and expiry.
-The source pin below is unchanged.
+This is a source candidate for x86-64 Linux and Apple Silicon macOS 15+.
+[The rehearsal](https://github.com/thehumanworks/blush/issues/51#issuecomment-8268735400)
+tracks verification of the exact revision. The install guide still pins
+rc.6 during evaluation. Publishing a tag or downloads is a separate step.
+
+### Follow one change from check to review
+
+1. [Join an existing agent](../README.md#run-a-check-from-an-agent-tool).
+   Use the native prompt for direct commands and `bash` for a persistent
+   Bash session. A standalone `codex` gets the terminal. In a short-lived
+   tool use `task KEY --wait -- PROGRAM`. It returns one receipt if the
+   call survives. `task KEY -- PROGRAM` still returns early.
+2. Start [two cells](cells.md#try-two-terminals) from the same commit.
+   Run independent checks and send only an authorized diagnostic.
+   Ordinary cells share host access. Optional [namespaces](namespaces.md)
+   and [microVMs](microvm.md) isolate guest work with networking on by
+   default. The launchers are separate from the shell archive.
+3. Rejoin the same cell, home and identity. Use
+   [`home --resume`](../README.md#come-back-to-a-workspace), read saved
+   output by key and wait on work or mail. Check the stage outcome.
+   A recorded plan alone cannot prove execution. Losing the entire
+   process tree can leave `Unknown`. Investigate before retrying.
+4. Review the edits, check the [frozen combination](cells.md#check-two-suites-on-one-commit)
+   and offer a local branch only with authorization. Match the full
+   branch tip to `observation.commit`. A second check of identical
+   files can have a different commit.
+
+### What to verify
+
+Run the [native and package gates](#release-gates). In particular, exercise
+[terminal ownership](../tests/interact.py), [concurrent retries](../tests/tasks.py),
+[worker capacity](../tests/nested.py), [checked branches](../tests/cell_check.py)
+and [rollback](../tests/upgrade.py). The opt-in [agent playbooks](../playbooks/)
+use real Codex clients. A normal build or CI run requires no model.
+
+[Web search and previews](../README.md#search-and-preview-the-web)
+use an optional pinned Blood Browser. Searches visit Brave without an
+API key. A link can require review and a saved page may be clipped.
+Check the source before sharing a result. The [browser playground](https://thehumanworks.github.io/blush/#playground)
+runs a small WebAssembly build for syntax inspection and JSON filtering.
+The playground cannot start host jobs.
 
 ## Source candidate for 0.1.0-rc.6
 

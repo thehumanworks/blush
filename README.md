@@ -16,9 +16,9 @@ Use `send-stderr @lin repro %41 failure` to attach just the failed stage to
 a message. Give concurrent agents [independent Git checkouts](#give-each-agent-its-own-checkout)
 and use [team mail](docs/cells.md) to exchange evidence across them.
 
-This guide tracks `main` (0.1.0-rc.7-dev), built in [Blood](https://github.com/anomalyco/blood)
+This guide covers [0.1.0-rc.7](docs/release.md#source-candidate-for-010-rc7), built in [Blood](https://github.com/anomalyco/blood)
 for Apple Silicon and x86-64 Linux. The [rc.6 guide](https://github.com/thehumanworks/blush/blob/2a3d410564499d4d9d25297fa660f8df5aa5b690/README.md)
-matches the pinned source candidate.
+matches the previous candidate pinned during evaluation.
 Use the [tested source revision](docs/install.md#pin-a-tested-revision) or
 `main` for scripts that write files. The public Linux prerelease
 [rc.1](https://github.com/thehumanworks/blush/releases/tag/v0.1.0-rc.1)

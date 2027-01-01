@@ -7,7 +7,7 @@ Some runners stop background work as soon as a command returns. The
 
 ## Which build to use
 
-- **Development** on `main` is `0.1.0-rc.7-dev`. Use this checkout for the
+- **Source candidate** `0.1.0-rc.7` is [under review](release.md#source-candidate-for-010-rc7). Use this checkout for the
   drill, [guide](../README.md) and [live playbooks](../playbooks/).
 - **Recommended source** is [rc.6 at `2a3d410`](install.md#build-the-reviewed-source).
   [Both native jobs](https://github.com/thehumanworks/blush/actions/runs/52943240611)

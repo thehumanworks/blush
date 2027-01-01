@@ -124,7 +124,7 @@ The existing 0.1.0-rc.1 tag predates this packaging option.
 
 ## Add Blood Browser
 
-In a checkout of Blush `main`, install the companion for `web search`,
+In a checkout of Blush rc.7 or `main`, install the companion for `web search`,
 `web read` and `web shot`.
 Keep this prefix on `PATH` when starting Blush.
 
@@ -172,6 +172,12 @@ versions recognize `inspect` and `wait` but may lack some options.
 Look for `--id` in the `options` array from `describe inspect` and
 `--any` in the array from `describe wait`. Keep the numeric ID returned
 at submission so you can still use `wait JOB` on older builds.
+
+On rc.7, run `./blush --json describe task` and look for `--wait` in
+the `action` argument’s `choices`. Use `./blush help tools` to choose
+between a single result in a tool call and background work. Use
+`./blush --json describe cell` and `./blush --json describe web` for
+optional workflows. Check for the browser with `./blush web status`.
 
 To read a failed stage by key, check that `describe stderr` includes
 `--id` in `options` and `failure` in the stage argument’s `hints`.

@@ -26,6 +26,18 @@ From the extracted directory, try an offline read and a private command.
 ./blush --private -c 'printf hello'
 ```
 
+Use `./blush join dev` for a named prompt or `./blush join dev -- codex`
+to run an existing agent on the same terminal. Its shell tools can call
+`"$BLUSH" --help` even from another directory. To run a check in one
+tool call use `"$BLUSH" --json task diff.1 --wait -- git diff --check`
+in a trusted Git checkout. On reconnect, use the same name and home
+and look up `"$BLUSH" --json task diff.1`. A lookup can succeed for
+a failed command. See `./blush help tools` for outcomes and retries.
+
+Use `./blush skills blush-cells` for separate checkouts and checked
+local branches. The browser and guest launchers are optional and
+installed separately. See the [source guide](https://github.com/thehumanworks/blush/blob/main/docs/install.md).
+
 For a user install, run `./install ./blush` in this directory with
 `/bin/sh`, `cmp` and the usual system tools (GNU coreutils on Linux). It
 installs to `$HOME/.local/bin/blush` and
