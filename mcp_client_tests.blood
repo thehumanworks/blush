@@ -1,0 +1,74 @@
+namespace blush
+
+// Probe rejection and page turns may repeat earlier *reads*. No sequence
+// may spend a call twice or turn a discovery request into a call. Invalid
+// events end the invocation (the same as a failed check in mcp_advance).
+@derive(Copy, Eq, Hash, Show)
+priv struct McpTrace {
+    gate: McpGate = .Fresh, invoke: bool, listed: bool = false,
+    selected: bool = false, calls: u64 = 0,
+}
+
+@derive(Copy)
+priv struct McpModel { retry: bool = false }
+
+impl verify.Model<McpTrace, McpEvent> for McpModel {
+    fn init(_m: Self, mut out: Vec<McpTrace>) {
+        out.push(McpTrace { invoke: false })
+        out.push(McpTrace { invoke: true })
+    }
+
+    fn actions(_m: Self, _s: McpTrace, mut out: Vec<McpEvent>) {
+        for event in [McpEvent.Probe, McpEvent.Initialize, McpEvent.Ready, McpEvent.List,
+                      McpEvent.More, McpEvent.Select, McpEvent.Call, McpEvent.Finish] {
+            out.push(event)
+        }
+    }
+
+    fn step(m: Self, s: McpTrace, event: McpEvent) -> Option<McpTrace> {
+        if s.gate == .Closed || s.calls > 1 { return .None }
+        let next = s
+        let gate = if m.retry && s.gate == .Sent { McpGate.Selected } else { s.gate }
+        if mcp_step(gate, event, s.invoke) is .Some(after) {
+            next.gate = after
+            if event == .List { next.listed = true }
+            if event == .Select { next.selected = true }
+            if event == .Call { next.calls += 1 }
+        } else { next.gate = .Closed }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: McpTrace, mut broken: Vec<verify.FailureId>) {
+        if s.calls > 1 || (s.calls > 0 && (!s.invoke || !s.listed || !s.selected)) {
+            broken.push(verify.FailureId.invariant("mcp", .Custom("unrequested_call")))
+        }
+    }
+}
+
+test "MCP discovery never invokes a tool and a lost reply cannot authorize another call" {
+    let spec = verify.spec<McpModel, McpTrace, McpEvent>(McpModel {})
+    let assert .Proved { stats: .Graph { states, edges, .. } } = spec.try_explore(.{ name: "mcp" }).verdict
+    assert states >= 16 && edges >= 80
+    let bad = verify.spec<McpModel, McpTrace, McpEvent>(McpModel { retry: true })
+    verify.breaks("replay after lost tool response", bad.try_explore(.{ name: "mcp" }).verdict,
+        op: .Some("mcp"), kind: .Some(.Custom("unrequested_call"))).assert_caught()
+}
+
+test "MCP objects are strict, compact and preserve large integers" {
+    let args = mcp_object(" {\n\"n\": 987654321098765432109876543210, \"text\":\"\\n\" }")?
+    assert args.as_str() == r#"{"n":987654321098765432109876543210,"text":"\n"}"#
+    for bad in ["[]", "null", "{} {}", r#"{"x":{"a":0,"\u0061":1}}"#, r#"{"x":"\ud800"}"#] {
+        assert (try mcp_object(bad)).is_err()
+    }
+}
+
+test "MCP flag values follow the named property and never become shell source" {
+    let schema = mcp_object(r#"{"type":"object","properties":{"title":{"type":"string"},"size":{"type":"integer"},"extra":{"type":"object"}}}"#)?
+    let request = mcp_request(["mcp", "call", "notes", "echo", "--size", "-23", "--title", "false", "--extra", "{\"a\":false}"])?
+    let object = mcp_inputs(request, schema)?
+    assert object.as_str() == r#"{"size":-23,"title":"false","extra":{"a":false}}"#
+    for bad in [["--x", "1"], ["--extra", "[]"], ["--size", "1.2"], ["--size", "false"]] {
+        let input = mcp_request(["mcp", "call", "notes", "echo", bad[0].clone(), bad[1].clone()])?
+        assert (try mcp_inputs(input, schema)).is_err()
+    }
+}

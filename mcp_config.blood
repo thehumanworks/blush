@@ -1,0 +1,212 @@
+namespace blush
+
+priv const MCP_CONFIG_LIMIT: u64 = 262_144
+priv const MCP_RESERVED_NAMES: Vec<str> = ["b", "bash", "blush", "mcp"]
+
+priv fn mcp_path_var(name: str) -> Option<str> needs { std.sys.Env } fails { Problem } {
+    std.sys.Env.var_strict(name) catch { _ => fail Problem { error: "mcp_config_path" } }
+}
+
+priv fn mcp_config_path() -> str needs { std.sys.Env } fails { Problem } {
+    if mcp_path_var("BLUSH_MCP_CONFIG")? is .Some(path) {
+        if !path.is_empty() && !path.starts_with("/") { fail Problem { error: "mcp_config_path" } }
+        return path
+    }
+    let xdg = mcp_path_var("XDG_CONFIG_HOME")? ?? ""
+    if xdg.starts_with("/") { return std.path.join(xdg, "blush/mcp.json") }
+    let home = mcp_path_var("HOME")? ?? ""
+    if !home.starts_with("/") { return "" }
+    std.path.join(home, ".config/blush/mcp.json")
+}
+
+priv fn mcp_servers() -> Vec<McpServer> needs { std.sys.Env, Native } fails { Problem } {
+    let path = mcp_config_path()?
+    if path.is_empty() { return [] }
+    // Most commands have no config or only a handful of servers. Only
+    // allocate the full limit when a first bounded read fills its buffer.
+    let buffer = Vec.filled(4096, 0u8)
+    let count = Native.mcp_config("$path\x00", mut buffer.view_of_mut())
+    if count == 4096 {
+        buffer = Vec.filled(MCP_CONFIG_LIMIT + 1, 0u8)
+        count = Native.mcp_config("$path\x00", mut buffer.view_of_mut())
+    }
+    if count == -1 {
+        if std.sys.Env.var("BLUSH_MCP_CONFIG").is_none() { return [] }
+        fail Problem { error: "mcp_config_missing" }
+    }
+    if count < 0 { fail Problem { error: "mcp_config_unreadable" } }
+    if count.to_u64() > MCP_CONFIG_LIMIT { fail Problem { error: "mcp_config_size" } }
+    mcp_parse_config(buffer[..count.to_u64()])?
+}
+
+priv fn mcp_config_check(valid: bool) fails { Problem } {
+    if !valid { fail Problem { error: "mcp_config_invalid" } }
+}
+
+priv fn mcp_config_string(node: std.json.DocNode) -> str fails { Problem } {
+    let .Some(value) = node.as_str() else { fail Problem { error: "mcp_config_invalid" } }
+    mcp_config_check(!value.contains("\x00"))?
+    move value
+}
+
+priv fn mcp_parse_config(bytes: [u8]) -> Vec<McpServer> fails { Problem } {
+    let doc = mcp_json(bytes) catch { _ => fail Problem { error: "mcp_config_invalid" } }
+    let root = doc.root()
+    let .Some(servers) = root.get("mcpServers") else { fail Problem { error: "mcp_config_invalid" } }
+    mcp_config_check(root.len() == 1 && servers.is_object() && servers.len() <= 128)?
+    let seen = Set.new<str>()
+    let result: Vec<McpServer> = []
+    let fields = servers.fields()
+    while fields.next(servers) is .Some(field) {
+        let name = field.key_str()
+        mcp_config_check(!name.is_empty() && name.len() <= 64 && std.text.is_ascii_alpha(name.byte(0)))?
+        for i in 1..name.len() {
+            let b = name.byte(i)
+            mcp_config_check(name_start(b) || std.text.is_ascii_digit(b) || b == '.' || b == '-')?
+        }
+        let folded = std.text.ascii_lower_str(name)
+        mcp_config_check(!MCP_RESERVED_NAMES.contains(folded) && seen.insert(move folded))?
+        result.push(mcp_parse_server(move name, field.value)?)
+    }
+    move result
+}
+
+priv fn mcp_parse_server(move name: str, config: std.json.DocNode) -> McpServer fails { Problem } {
+    let server = McpServer { name: move name }
+    let http = config.get("url").is_some()
+    mcp_config_check(config.get("command").is_some() != http)?
+    let fields = config.fields()
+    while fields.next(config) is .Some(field) {
+        let node = field.value
+        match field.key_str() {
+            "type" => mcp_config_check(mcp_config_string(node)? == (if http { "http" } else { "stdio" }))?,
+            "protocol" => {
+                let protocol = mcp_config_string(node)?
+                mcp_config_check(protocol == "legacy" || protocol == "auto")?
+                server.legacy = protocol == "legacy"
+            }
+            "timeoutMs" => {
+                server.timeout = node.as_u64() ?? 0
+                mcp_config_check(server.timeout >= 1 && server.timeout <= 300_000)?
+            }
+            "command" => {
+                let command = mcp_config_string(node)?
+                mcp_config_check(!command.is_empty() && (command.starts_with("/") || !command.contains("/")))?
+                server.command = move command
+            }
+            "cwd" if !http => {
+                server.cwd = mcp_config_string(node)?
+                mcp_config_check(server.cwd.starts_with("/"))?
+            }
+            "args" if !http => {
+                mcp_config_check(node.is_array())?
+                let args = node.elems()
+                while args.next(node) is .Some(arg) { server.args.push(mcp_config_string(arg)?) }
+            }
+            "url" => {
+                let url = mcp_config_string(node)?
+                let origin = web_origin(url) catch { _ => fail Problem { error: "mcp_config_invalid" } }
+                mcp_config_check(!origin.is_empty() || std.text.ascii_lower_str(url).starts_with("https://"))?
+                server.url = move url
+            }
+            "headers" if http => mcp_config_pairs(mut server, node, true)?,
+            "env" if !http => mcp_config_pairs(mut server, node, false)?,
+            _ => fail Problem { error: "mcp_config_invalid" },
+        }
+    }
+    move server
+}
+
+// The client owns routing, message framing and the negotiated session.
+priv const MCP_RESERVED_HEADERS: Vec<str> = [
+    "accept", "host", "connection", "keep-alive", "content-length", "content-type", "expect",
+    "transfer-encoding", "te", "trailer", "upgrade", "proxy-connection", "last-event-id",
+]
+
+priv fn mcp_config_header(value: str) fails { Problem } {
+    for i in 0..value.len() { mcp_config_check(value.byte(i) >= 32 && value.byte(i) < 127)? }
+}
+
+priv fn mcp_config_pairs(mut server: McpServer, node: std.json.DocNode, http: bool) fails { Problem } {
+    mcp_config_check(node.is_object())?
+    let seen = Set.new<str>()
+    let fields = node.fields()
+    while fields.next(node) is .Some(field) {
+        let key = field.key_str()
+        let value = mcp_config_string(field.value)?
+        let at = 0u64
+        while mcp_reference(value, at)? is .Some(pair) {
+            let (_, end) = pair
+            at = end + 1
+        }
+        if http {
+            let folded = std.text.ascii_lower_str(key)
+            mcp_config_check(mcp.client.is_http_token(key) && !folded.starts_with("mcp-") &&
+                             !MCP_RESERVED_HEADERS.contains(folded) && seen.insert(move folded))?
+            mcp_config_header(value)?
+            server.headers.push((move key, move value))
+        } else {
+            mcp_config_check((try check_name(key)).is_ok())?
+            server.env.push("$key=$value")
+        }
+    }
+}
+
+// Check the syntax on load, without consulting the invoking environment.
+// Only the original template is scanned, never text inserted from a variable.
+priv fn mcp_reference(text: str, at: u64) -> Option<(u64, u64)> fails { Problem } {
+    let start = std.bytes.find(text, at, text.len(), r#"${"#)
+    if start == text.len() { return .None }
+    let end = variable_end(text, start + 2)
+    mcp_config_check(end < text.len() && text.byte(end) == '}' && (try check_name(text[start + 2..end])).is_ok())?
+    .Some((start, end))
+}
+
+priv fn mcp_expand(text: str, mut remaining: u64) -> str needs { std.sys.Env } fails { Problem } {
+    let output = ""
+    let at = 0u64
+    while mcp_reference(text, at)? is .Some(pair) {
+        let (start, end) = pair
+        output.push(text[at..start])
+        let .Some(value) = std.sys.Env.var(text[start + 2..end].clone()) else { fail Problem { error: "mcp_env_missing" } }
+        mcp_config_check(value.len() <= remaining && !value.contains("\x00"))?
+        remaining -= value.len()
+        output.push(value)
+        at = end + 1
+    }
+    output.push(text[at..])
+    move output
+}
+
+priv fn mcp_resolve(mut server: McpServer) needs { std.sys.Env } fails { Problem } {
+    let remaining = EXPANSION_LIMIT
+    if !server.url.is_empty() {
+        let headers: Vec<(str, str)> = []
+        for pair in server.headers {
+            let (key, template) = pair
+            let value = mcp_expand(template, mut remaining)?
+            mcp_config_header(value)?
+            headers.push((key.clone(), move value))
+        }
+        server.headers = move headers
+        return
+    }
+    let env: Vec<str> = []
+    let provided = Set.new<str>()
+    for entry in server.env {
+        let eq = std.bytes.find(entry, 0, entry.len(), "=")
+        let key = entry[..eq]
+        let value = mcp_expand(entry[eq + 1..], mut remaining)?
+        if key == "PATH" { value = mcp_host_path(value) }
+        env.push("$key=$value")
+        let _ = provided.insert(key.clone())
+    }
+    if !provided.contains("PATH") {
+        let path = mcp_host_path(std.sys.Env.var("PATH") ?? "/usr/bin:/bin")
+        env.push("PATH=$path")
+    }
+    for key in ["HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"] {
+        if !provided.contains(key) && std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    server.env = move env
+}

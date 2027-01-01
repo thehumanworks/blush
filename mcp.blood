@@ -1,0 +1,154 @@
+namespace blush
+
+@derive(std.Json)
+priv struct McpListing { servers: Vec<McpName> = [] }
+
+@derive(std.Json)
+priv struct McpName { name: str, transport: str }
+
+priv fn mcp_launch_context(name: str) -> bool {
+    match name {
+        "--native" | "join" | "bash" | "task" | "run" | "start" | "batch" | "cell" |
+        "script" | "scripts" | "interact" | "__worker" => true,
+        _ => false,
+    }
+}
+
+// An invalid optional configuration cannot steal a normal command or
+// prevent an unrelated Bash invocation. Explicit MCP commands diagnose it.
+priv fn mcp_prepare_path() needs { std.sys.Fs, std.sys.Env, std.sys.Process, Native } {
+    let servers = mcp_servers() catch { Problem { .. } => [] }
+    if servers.is_empty() { return mcp_deactivate() }
+    mcp_activate(servers) catch { Problem { .. } => mcp_deactivate() }
+}
+
+// Reaching an installed alias irrevocably selects that server. In
+// particular, "-c", "run" and "--native" can never reenter the shell.
+priv fn mcp_alias_command(alias: str) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, Native }
+    fails { Problem, std.sys.IoError } {
+    if alias.is_empty() { fail Problem { error: "mcp_unknown_server" } }
+    let words = std.os.args()
+    for i in 0..words.len() {
+        if words[i].contains("\u{fffd}") && std.os.arg_bytes(i) is .Some(raw) &&
+           !std.bytes.is_valid_utf8(raw.view_of()) { fail Problem { error: "invalid_utf8" } }
+    }
+    let start = if !words.is_empty() && words[0] == "--json" { 1u64 } else { 0u64 }
+    if start == words.len() || (words.len() == start + 1 && words[start] == "--help") {
+        std.sys.Stdio.write_out_no_sigpipe("MCP server $alias\n  $alias tools\n  $alias schema TOOL\n  $alias [call] TOOL [JSON | - | --property VALUE ...]\nUse $alias TOOL --help for the live schema. Calls return the complete MCP result as JSON.\n")?
+        return 0
+    }
+    let args: Vec<str> = ["mcp"]
+    let first = words[start]
+    let offset = start
+    if words.len() == start + 2 && words[start + 1] == "--help" {
+        args.push("schema")
+        args.push(alias.clone())
+        args.push(first.clone())
+    } else {
+        if first == "tools" || first == "schema" || first == "call" {
+            args.push(first.clone())
+            offset += 1
+        } else {
+            if first.starts_with("-") { fail Problem { error: "mcp_usage" } }
+            args.push("call")
+        }
+        args.push(alias.clone())
+        for i in offset..words.len() { args.push(words[i].clone()) }
+    }
+    mcp_command(Options {}, args)?
+}
+
+priv fn mcp_command(opts: Options, args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, Native }
+    fails { Problem, std.sys.IoError } {
+    if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
+    let request = mcp_request(args)?
+    let servers = mcp_servers()?
+    if request.op == "servers" {
+        let result = McpListing {}
+        for server in servers {
+            let transport = if server.command.is_empty() { "http" } else { "stdio" }
+            result.servers.push(McpName { name: server.name.clone(), transport })
+        }
+        emit(std.json.encode(result), true)?
+        return 0
+    }
+    for server in servers {
+        if server.name != request.server { continue }
+        let selected = server.clone()
+        mcp_resolve(mut selected)?
+        if request.stdin {
+            let data = read_script_input(MCP_ARGUMENT_LIMIT) catch { _ => fail Problem { error: "mcp_stdin" } }
+            let text = std.text.from_utf8_slice(data.view_of()) catch { _ => fail Problem { error: "mcp_arguments" } }
+            request.input = .Some(mcp_object(text)?)
+        }
+        return mcp_execute(selected, move request)?
+    }
+    fail Problem { error: "mcp_unknown_server" }
+}
+
+priv fn mcp_execute(server: McpServer, move request: McpRequest) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, Native }
+    fails { Problem, std.sys.IoError } {
+    let config = mcp.client.Client.Config.new("blush", VERSION.clone())
+    config.max_message_bytes = MCP_MESSAGE_LIMIT
+    config.max_in_flight = 1
+    if server.legacy { config.mode = .Legacy }
+    let client = mcp.client.Client.new(move config) catch { _ => fail Problem { error: "mcp_protocol" } }
+    let _ = client.start() catch { _ => fail Problem { error: "mcp_protocol" } }
+    let state = McpExchange { client, request, http: !server.url.is_empty(),
+        cursors: std.BTreeSet.new(), names: std.BTreeSet.new(),
+        started: std.sys.Clock.now(), timeout: server.timeout }
+    if Native.mcp_watch() != 0 { fail Problem { error: "mcp_transport" } }
+    try {
+        if state.http { mcp_http(server, mut state)? }
+        else { mcp_stdio(server, mut state)? }
+        if !state.done { fail Problem { error: "mcp_transport" } }
+    } catch {
+        Problem { error, hint, .. } => {
+            let detail = if hint.is_empty() { mcp_guidance(error) } else { hint.clone() }
+            if state.call_sent {
+                detail.push(" The tool may have run. Check the destination before retrying.")
+            }
+            fail Problem { error, hint: move detail }
+        },
+    }
+    if state.request.op == "tools" && state.invalid_headers > 0 {
+        // Never copy a server-provided name or schema into a diagnostic.
+        std.sys.Stdio.eprintln("{\"warning\":\"mcp_headers_invalid\",\"excluded\":${state.invalid_headers}}")
+    }
+    let output = if std.sys.Stdio.is_tty(1) { terminal_json(move state.output) } else { move state.output }
+    std.sys.Stdio.write_out_no_sigpipe("$output\n")?
+    state.status
+}
+
+priv fn mcp_guidance(error: str) -> str {
+    match error {
+        "mcp_usage" => "Use mcp servers, mcp tools NAME, mcp schema NAME TOOL or mcp call NAME TOOL [JSON | - | --property VALUE ...].",
+        "mcp_config_invalid" | "mcp_config_path" | "mcp_config_size" =>
+            "Check the mcpServers object in the user config. See help mcp for paths, allowed fields and limits.",
+        "mcp_config_unreadable" => "Choose an owned regular config file without a final symlink or group or world write permission.",
+        "mcp_config_missing" => "BLUSH_MCP_CONFIG must name an existing absolute file. Set it to an empty string to disable MCP.",
+        "mcp_unknown_server" => "Use blush mcp servers for the configured names. Start a new shell after editing the file.",
+        "mcp_env_missing" => "Set the environment variables referenced by the selected server.",
+        "mcp_unknown_tool" => "List the available tools with blush mcp tools NAME. Tool names are case-sensitive.",
+        "mcp_arguments" => "Supply one JSON object up to 1 MiB or distinct --property VALUE pairs matching the tool schema.",
+        "mcp_stdin" => "Pipe one UTF-8 JSON object up to 1 MiB or use a file. Do not share stdin with a terminal or script source.",
+        "mcp_timeout" => "The server exceeded its configured timeoutMs.",
+        "mcp_cancelled" => "The client cancelled the operation.",
+        "mcp_spawn" => "Check the configured command, working directory and executable permissions.",
+        "mcp_curl_missing" => "Install curl on PATH to use Streamable HTTP.",
+        "mcp_http_auth" => "The server denied access. Check the configured headers and credentials.",
+        "mcp_http_rate_limit" => "The server limited requests. Blush did not retry.",
+        "mcp_http" => "Check the Streamable HTTP URL, certificate and server status.",
+        "mcp_version" => "The server reported an incompatible MCP version.",
+        "mcp_no_tools" => "The server did not advertise the tools capability.",
+        "mcp_pagination" => "Tool discovery failed. Check for repeated cursors, duplicate tools or an oversized catalog.",
+        "mcp_too_large" => "A message or the tool catalog exceeded 8 MiB.",
+        "mcp_headers_invalid" => "The tool has an invalid HTTP routing annotation.",
+        "mcp_transport" => "The connection ended before a complete matching response.",
+        "mcp_alias_cache" => "Use a private writable cache directory, or invoke the server through blush mcp.",
+        _ => "The server returned an invalid MCP response. Verify the protocol and selected transport.",
+    }
+}

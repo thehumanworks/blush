@@ -1,0 +1,48 @@
+namespace blush
+
+// A CR ends a line immediately. Remember it across reads so a following LF
+// cannot dispatch an event early. A partial event at EOF is never delivered.
+priv struct McpSse {
+    line: std.bytes.Bytes = std.bytes.Bytes.new(),
+    data: std.bytes.Bytes = std.bytes.Bytes.new(),
+    first: bool = true, cr: bool = false, has_data: bool = false,
+}
+
+priv fn mcp_sse_line(mut data: std.bytes.Bytes, mut has_data: bool, line: [u8]) -> bool fails { Problem } {
+    if line.is_empty() {
+        has_data = false
+        return !data.is_empty()
+    }
+    if !std.bytes.is_valid_utf8(line) { fail Problem { error: "mcp_protocol" } }
+    if !std.bytes.starts_with(line, "data:") && !std.bytes.eq(line, "data") { return false }
+    let start = if line.len() > 5 && line[5] == ' ' { 6u64 } else { std.num.min(line.len(), 5u64) }
+    if has_data { data.push_byte('\n') }
+    has_data = true
+    if data.len() + line.len() - start > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+    data.push_bytes(line[start..])
+    false
+}
+
+// Consume through the next complete message (if any) and leave the rest of
+// this read for the caller. Ignore comments, metadata and empty priming data.
+priv fn mcp_sse_next(mut s: McpSse, bytes: [u8], mut pos: u64) -> Option<Vec<u8>> fails { Problem } {
+    while pos < bytes.len() {
+        if s.cr {
+            s.cr = false
+            if bytes[pos] == '\n' { pos += 1; continue }
+        }
+        let end = std.bytes.find_byte2(bytes, pos, bytes.len(), '\r', '\n')
+        if s.line.len() + end - pos > MCP_MESSAGE_LIMIT + 9 { fail Problem { error: "mcp_too_large" } }
+        s.line.push_bytes(bytes[pos..end])
+        pos = end
+        if end == bytes.len() { break }
+        s.cr = bytes[pos] == '\r'
+        pos += 1
+        let start = if s.first && std.bytes.starts_with(s.line.view_of(), b"\xef\xbb\xbf") { 3u64 } else { 0u64 }
+        s.first = false
+        let ready = mcp_sse_line(mut s.data, mut s.has_data, s.line.view_of()[start..])?
+        s.line.clear()
+        if ready { return .Some(std.mem.replace(mut s.data, std.bytes.Bytes.new()).into_vec()) }
+    }
+    .None
+}

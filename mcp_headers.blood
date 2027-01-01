@@ -1,0 +1,127 @@
+namespace blush
+
+// Both Mcp-Name and Mcp-Param-* use the same case-sensitive envelope.
+priv fn mcp_header_value(value: str) -> str {
+    if value.is_empty() { return "" }
+    if !(value.starts_with("=?base64?") && value.ends_with("?="))
+        && mcp.client.mcp_name_header(value) is .Some(pair) {
+        return pair.1
+    }
+    "=?base64?${std.enc.base64_str(value, .Standard)}?="
+}
+
+// JSON Schema integers include 42.0 and 4.2e1. Work from the decimal token
+// so fractions that round to a safe integer in binary64 still fail.
+priv fn mcp_header_integer(raw: [u8]) -> str fails { Problem } {
+    let negative = raw[0] == '-'
+    let i = if negative { 1u64 } else { 0u64 }
+    let digits = std.bytes.Bytes.new()
+    let fraction = false
+    let scale = 0i64
+    while i < raw.len && raw[i] != 'e' && raw[i] != 'E' {
+        if raw[i] == '.' { fraction = true }
+        else {
+            digits.push_byte(raw[i])
+            if fraction { scale -= 1 }
+        }
+        i += 1
+    }
+    let bytes = digits.view_of()
+    let end = bytes.len
+    while end > 0 && bytes[end - 1] == '0' {
+        scale += 1
+        end -= 1
+    }
+    if end == 0 { return "0" }
+    let exponent = if i < raw.len {
+        std.num.parse_i64_bytes(raw[i + 1..]) catch { _ => fail Problem { error: "mcp_arguments" } }
+    } else { 0 }
+    // After trimming trailing zeros, only shifts of 0 through 15 can
+    // yield a nonzero integer in the inclusive safe range.
+    if exponent < -scale || exponent > 15 - scale { fail Problem { error: "mcp_arguments" } }
+    let n = std.num.parse_i64_bytes(bytes[0..end]) catch { _ => fail Problem { error: "mcp_arguments" } }
+    if n > 9_007_199_254_740_991 { fail Problem { error: "mcp_arguments" } }
+    for _ in 0..(exponent + scale).to_u64() {
+        n *= 10
+        if n > 9_007_199_254_740_991 { fail Problem { error: "mcp_arguments" } }
+    }
+    if negative { "-$n" } else { "$n" }
+}
+
+priv fn mcp_header_text(kind: str, value: std.json.DocNode) -> str fails { Problem } {
+    if kind == "string" && value.as_str() is .Some(s) { return mcp_header_value(s) }
+    if kind == "boolean" && value.as_bool() is .Some(b) { return if b { "true" } else { "false" } }
+    if kind == "integer" && value.is_number() { return mcp_header_integer(value.raw_bytes())? }
+    fail Problem { error: "mcp_arguments" }
+}
+
+@derive(Copy, Eq)
+priv enum McpHeaderPath { Root, Property, Other }
+
+priv struct McpHeaders {
+    names: std.BTreeSet<str> = std.BTreeSet.new(),
+    pairs: Vec<(str, str)> = [],
+}
+
+// Walk both documents in lockstep only on properties edges. Continue
+// checking other subschemas so misplaced annotations invalidate the tool.
+priv fn mcp_walk_headers(mut headers: McpHeaders, schema: std.json.DocNode,
+    path: McpHeaderPath, arg: Option<std.json.DocNode>) fails { Problem } {
+    if schema.is_array() {
+        let elements = schema.elems()
+        loop {
+            let .Some(child) = elements.next(schema) else { return }
+            mcp_walk_headers(mut headers, child, .Other, .None)?
+        }
+    }
+    if !schema.is_object() { return }
+    let fields = schema.fields()
+    loop {
+        let .Some(field) = fields.next(schema) else { break }
+        let key = field.key_str()
+        if key == "x-mcp-header" {
+            let .Some(name) = field.value.as_str() else { fail Problem { error: "mcp_headers_invalid" } }
+            let .Some(t) = schema.get("type") else { fail Problem { error: "mcp_headers_invalid" } }
+            let kind = t.as_str() ?? ""
+            if path != .Property || !mcp.client.is_http_token(name) ||
+                (kind != "string" && kind != "integer" && kind != "boolean") ||
+                !headers.names.insert(std.text.ascii_lower_str(name)) {
+                fail Problem { error: "mcp_headers_invalid" }
+            }
+            if arg is .Some(value) && !value.is_null() {
+                headers.pairs.push(("${mcp.client.HEADER_MCP_PARAM_PREFIX}$name", mcp_header_text(kind, value)?))
+            }
+        } else if field.value.is_object() && (key == "properties" || key == "patternProperties"
+            || key == "dependentSchemas" || key == r#"$defs"# || key == "definitions") {
+            let reachable = key == "properties" && path != .Other
+            let values: std.BTreeMap<str, std.json.DocNode> = std.BTreeMap.new()
+            if reachable && arg is .Some(obj) && obj.is_object() {
+                let entries = obj.fields()
+                loop {
+                    let .Some(entry) = entries.next(obj) else { break }
+                    values.insert(entry.key_str(), entry.value)
+                }
+            }
+            let properties = field.value.fields()
+            loop {
+                let .Some(prop) = properties.next(field.value) else { break }
+                let child = values.get_cloned(prop.key_str())
+                mcp_walk_headers(mut headers, prop.value, if reachable { .Property } else { .Other }, child)?
+            }
+        } else if key != "examples" && key != "default" && key != "enum" && key != "const" {
+            mcp_walk_headers(mut headers, field.value, .Other, .None)?
+        }
+    }
+}
+
+priv fn mcp_headers(schema: mcp.JsonObject, args: Option<mcp.JsonObject>) -> Vec<(str, str)> fails { Problem } {
+    let doc = std.json.Doc.parse(schema.as_str()) catch { _ => fail Problem { error: "mcp_headers_invalid" } }
+    let headers = McpHeaders {}
+    if args is .Some(obj) {
+        let values = std.json.Doc.parse(obj.as_str()) catch { _ => fail Problem { error: "mcp_arguments" } }
+        mcp_walk_headers(mut headers, doc.root(), .Root, .Some(values.root()))?
+    } else {
+        mcp_walk_headers(mut headers, doc.root(), .Root, .None)?
+    }
+    move headers.pairs
+}

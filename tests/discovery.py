@@ -55,6 +55,28 @@ with tempfile.TemporaryDirectory() as directory:
     assert tools["kind"] == "topic" and tools["example"] in call("--help", plain=True).decode()
     assert values("help too") == values("describe too") == ["tools"]
     assert not values("ma") and not values("b ma")
+    mcp = call("describe", "mcp")
+    assert "mcp" in intro["commands"] and "mcp servers" in intro["discovery"]
+    assert mcp["kind"] == "filter" and mcp["options"] == ["--json"]
+    actions = mcp["arguments"][0]["choices"]
+    assert actions == ["servers", "tools", "schema", "call"]
+    assert b"mcp servers" in call("help", "tools", plain=True)
+    overview = call("--help", plain=True)
+    assert b"NAME TOOL --property VALUE" in overview
+    guide = call("help", "mcp", plain=True)
+    for action in actions:
+        command = f"blush mcp {action}".encode()
+        assert command in overview and command in guide
+    for term in (b"BLUSH_MCP_CONFIG", b"notes --help", b"notes search --help", b"inputSchema"):
+        assert term in guide
+    assert values("help mc") == values("describe mc") == values("cat | mc") == ["mcp"]
+    for prefix in ["mcp ", "b mcp ", "cat | mcp "]:
+        assert values(prefix) == ["--json", *actions]
+        assert values(prefix + "--json ") == actions
+        assert values(prefix + "sc") == ["schema"]
+        for tail in ("tools ", "schema notes ", "call notes search "):
+            assert not values(prefix + tail, local=True)
+    assert values("mcp --he") == ["--help"]
     native = call("describe", "--native")
     bash = call("describe", "-c")
     assert native == call("help", "--native") and bash == call("help", "-c")
@@ -74,7 +96,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert "b " + entry["name"] in entry["summary"] and "native prompt" in entry["summary"]
     # Exact help aliases work before a home exists. Source inspection keeps
     # the supplied spelling, including offsets after the CLI prefix.
-    for name in ("inbox", "jobs", "web", "exit", "fg", "run", "scripts", "grant"):
+    for name in ("inbox", "jobs", "web", "mcp", "exit", "fg", "run", "scripts", "grant"):
         spec = call("help", name)
         assert call(name, "--help") == call("--private", "--native", "-c", f"b {name} --help") == spec
         assert json.loads(call("--native", "-c", f"b --json {name} --help", plain=True)) == spec

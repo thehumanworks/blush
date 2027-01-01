@@ -2,10 +2,6 @@ namespace blush
 
 priv const WEB_ACTIONS: Vec<str> = ["search", "read", "shot", "status"]
 
-priv fn web_action(args: Vec<str>) -> u64 {
-    if args.len() > 1 && args[1] == "--json" { 2 } else { 1 }
-}
-
 priv fn web_arity(action: str) -> u64 {
     match action {
         "status" => 1,
@@ -26,7 +22,7 @@ priv fn web_argument(action: str, index: u64, value: str) fails { Problem } {
 // A script can reject an invalid later operation before its first effect.
 // Editor templates retain variables. Only the resolved line validates them.
 priv fn check_web(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool, symbolic: bool) -> Option<ParseDiagnostic> {
-    let op = web_action(args)
+    let op = filter_action(args)
     let arity = if args.len() > op { web_arity(args[op]) } else { 1u64 }
     if arity == 0 {
         let partial = last && words[op].end == end &&
@@ -59,7 +55,7 @@ priv fn web_command(opts: Options, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, Native }
     fails { std.sys.IoError, Problem } {
     if !opts.key.is_empty() || opts.timeout > 0 { fail Problem { error: "job_options_only" } }
-    let op = web_action(args)
+    let op = filter_action(args)
     if args.len() <= op || args.len() != op + web_arity(args[op]) { fail Problem { error: "web_usage" } }
     for i in op + 1..args.len() { web_argument(args[op], i - op, args[i])? }
     let json = opts.json || op == 2

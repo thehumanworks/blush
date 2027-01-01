@@ -1,0 +1,153 @@
+namespace blush
+
+// Login profiles may replace PATH. Restore only the missing last entry.
+// Bash expands BASH_ENV itself, so never use a filename containing shell
+// substitutions. No executable, config or server name enters the program.
+priv const MCP_BASH_ENV: str = r##"
+case ${_BLUSH_MCP_BIN-} in
+  /*/blush-mcp-v1/*)
+    case ":${PATH-}:" in
+      *":$_BLUSH_MCP_BIN:"*) ;;
+      *) export PATH="${PATH-/usr/bin:/bin}:$_BLUSH_MCP_BIN" ;;
+    esac ;;
+esac
+"##
+
+priv fn mcp_bin_path(path: str) -> bool {
+    let leaf = std.path.file_name(path) ?? ""
+    path.starts_with("/") && leaf.len() == 64 && path.ends_with("/blush-mcp-v1/$leaf") &&
+        (try std.enc.hex_decode_vec(leaf)).is_ok()
+}
+
+// Strip our previous entry before reactivation and when launching a
+// server. An arbitrary marker must never remove a host program directory.
+priv fn mcp_host_path(path: str, current: str = "") -> str needs { std.sys.Env } {
+    let bin = std.sys.Env.var("_BLUSH_MCP_BIN") ?? ""
+    let previous = mcp_bin_path(bin)
+    if !previous && current.is_empty() { return path.clone() }
+    let parts: Vec<str> = []
+    for part in std.text.split(path, ":") {
+        if previous && part == bin { continue }
+        if !current.is_empty() && part == current { continue }
+        parts.push(part.clone())
+    }
+    if parts.is_empty() { return "/usr/bin:/bin" }
+    std.text.join(parts, ":")
+}
+
+// Make concurrent activations idempotent. A change in the set of names,
+// executable or selected config must not repurpose any live PATH entry.
+priv fn mcp_bin_key(binary: str, names: Vec<str>) -> str needs { std.sys.Env } fails { Problem } {
+    let config = mcp_config_path()?
+    let key = std.hash.blake3("$binary\x00$config\x00${std.text.join(names, "\x00")}")
+    std.enc.hex_str(key)
+}
+
+priv fn mcp_bin(binary: str, names: Vec<str>) -> str
+    needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let cache = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if !std.path.is_abs(cache) {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if !std.path.is_abs(home) { fail Problem { error: "mcp_alias_cache" } }
+        cache = std.path.join(home, ".cache")
+    }
+    let root = std.path.join(std.sys.Fs.resolve(cache)?, "blush-mcp-v1")
+    if root.contains(":") { fail Problem { error: "mcp_alias_cache" } }
+    "$root/${mcp_bin_key(binary, names)?}"
+}
+
+priv fn mcp_bin_names(bin: str) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let listing = std.sys.Fs.list_lossless(bin)?
+    if !listing.invalid.is_empty() { fail Problem { error: "mcp_alias_cache" } }
+    let names: Vec<str> = []
+    for item in listing.entries {
+        if item.kind != .Symlink { fail Problem { error: "mcp_alias_cache" } }
+        names.push(item.name.clone())
+    }
+    names.sort()
+    move names
+}
+
+priv fn mcp_invoked_alias() -> Option<str> needs { std.sys.Env, std.sys.Process, std.sys.Fs, Native } {
+    let bytes = Vec.filled<u8>(4096, 0)
+    let n = Native.mcp_exec_path(mut bytes)
+    if n <= 0 { return .None }
+    let path = std.text.from_utf8_slice(bytes[..n.to_u64()]) ?? ""
+    let parent = std.path.parent(path) ?? "."
+    let bin = parent.clone()
+    if !mcp_bin_path(bin) {
+        if !((try std.sys.Fs.stat(path)) is .Ok(st) && st.kind == .Symlink) { return .None }
+        bin = std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent }) ?? ""
+        if !mcp_bin_path(bin) { return .None }
+    }
+
+    // A stale or damaged alias must never reinterpret its arguments as
+    // Blush options or Bash source. The empty name cannot select a server.
+    let name = std.path.file_name(path) ?? ""
+    if Native.mcp_directory("$bin\x00", 0) != 0 { return .Some("") }
+    let binary = std.sys.Process.self_path() ?? ""
+    let names = mcp_bin_names(bin) ?? []
+    // A login profile can change XDG_CACHE_HOME after we installed the
+    // alias. Validate the directory we actually entered and its exact key.
+    if !names.contains(name) || (std.sys.Fs.read_link(path) ?? "") != binary ||
+       (mcp_bin_key(binary, names) ?? "") != (std.path.file_name(bin) ?? "") { return .Some("") }
+    .Some(move name)
+}
+
+// On a nested opt-out remove only our previous entry and exact Bash hook.
+priv fn mcp_deactivate() needs { std.sys.Env, Native } {
+    let old = std.sys.Env.var("_BLUSH_MCP_BIN") ?? ""
+    if !mcp_bin_path(old) { return }
+    let inherited = std.sys.Env.var("PATH") ?? return
+    let hook = "${std.path.parent(old) ?? ""}/bash-env"
+    let path = mcp_host_path(inherited)
+    let _ = Native.mcp_environment("$path\x00\x00$hook\x00")
+}
+
+// The directory is private. Only reuse an owned, regular, exact copy.
+priv fn mcp_hook_current(hook: str) -> bool needs { Native } {
+    let bytes = Vec.filled<u8>(MCP_BASH_ENV.len() + 1, 0)
+    let n = Native.mcp_config("$hook\x00", mut bytes.view_of_mut())
+    n >= 0 && n.to_u64() == MCP_BASH_ENV.len() &&
+        (std.text.from_utf8_slice(bytes[..n.to_u64()]) ?? "") == MCP_BASH_ENV
+}
+
+priv fn mcp_activate(servers: Vec<McpServer>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, Native }
+    fails { Problem } {
+    if servers.is_empty() { return }
+    try {
+        // Leave a non-UTF-8 host PATH intact.
+        let inherited = std.sys.Env.var("PATH")
+        if inherited.is_none() && std.sys.Env.var_bytes("PATH").is_some() { return }
+        let names: Vec<str> = []
+        for server in servers { names.push(server.name.clone()) }
+        names.sort()
+        let binary = std.sys.Process.self_path()?
+        let bin = mcp_bin(binary, names)?
+        if Native.mcp_directory("$bin\x00", 1) != 0 { fail Problem { error: "mcp_alias_cache" } }
+        for name in names {
+            let link = "$bin/$name"
+            std.sys.Fs.symlink(binary, link) catch {
+                std.sys.IoError { kind: .Exists, .. } => {
+                    if std.sys.Fs.read_link(link)? != binary { fail Problem { error: "mcp_alias_cache" } }
+                }
+                _ => ?,
+            }
+        }
+        if mcp_bin_names(bin)? != names { fail Problem { error: "mcp_alias_cache" } }
+
+        let hook = ""
+        if std.sys.Env.var_bytes("BASH_ENV").is_none() &&
+           !bin.contains("$$") && !bin.contains("`") && !bin.contains("\\") {
+            hook = "${std.path.parent(bin) ?? ""}/bash-env"
+            if !mcp_hook_current(hook) { std.sys.Fs.write_atomic(hook, MCP_BASH_ENV)? }
+        }
+        let path = mcp_host_path(inherited ?? "/usr/bin:/bin", bin)
+        if Native.mcp_environment("$path:$bin\x00$bin\x00$hook\x00") != 0 {
+            fail Problem { error: "mcp_alias_cache" }
+        }
+    } catch {
+        std.sys.IoError { .. } => fail Problem { error: "mcp_alias_cache" },
+        _ => ?,
+    }
+}

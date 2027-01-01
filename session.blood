@@ -42,7 +42,7 @@ __blush_prompt() {
 __blush_complete() {
   local -a w
   w=("${COMP_WORDS[@]}")
-  local cur=${w[COMP_CWORD]-} word mode= opts= n=$COMP_CWORD at=1 arg= rows=
+  local cur=${w[COMP_CWORD]-} word m= opts= n=$COMP_CWORD at=1 arg= rows= mcp='servers tools schema call'
   while (( at < n )); do
     case ${w[at]-} in
       --json|--private) ;;
@@ -62,17 +62,19 @@ __blush_complete() {
   case $n:$cmd in
     1:*)
       if [[ $cur == %* ]]; then
-        mode=__refs; arg=$cur
-        [[ $rows ]] && mode=__ids
+        m=refs; arg=$cur
+        [[ $rows ]] && m=ids
       elif [[ $rows ]]; then opts='inspect wait task run --native'
-      else mode=__commands
+      else m=commands
       fi ;;
     *:*:*) return 0 ;;
     2:--native) opts=-c ;;
     2:-i|2:-l) ((at==1)) && opts=-c ;;
-    2:help|2:describe) mode=__topics ;;
-    3:records) [[ ! $rows && $op == --help ]] && mode=__ops ;;
-    3:help|3:describe) [[ ! $rows && $op == records ]] && mode=__ops ;;
+    2:help|2:describe) m=topics ;;
+    3:records) [[ ! $rows && $op == --help ]] && m=ops ;;
+    3:help|3:describe) [[ ! $rows && $op == records ]] && m=ops ;;
+    2:mcp) [[ $rows ]] || opts="--json $mcp" ;;
+    3:mcp) [[ ! $rows && $op == --json ]] && opts=$mcp ;;
     2:jobs) [[ $rows ]] || opts=--history ;;
     2:home) [[ $rows ]] || opts='--resume --scope --expect --storage --cursor --since --wait' ;;
     2:cell) opts='new fit list show diff enter box vm' ;;
@@ -81,9 +83,9 @@ __blush_complete() {
         new:4) opts=--head ;;
         box:4|vm:4) opts='--offline --' ;;
         --help:*|new:*|list:*|fit:3) ;;
-        *:3|fit:*) mode=__cells ;;
+        *:3|fit:*) m=cells ;;
       esac ;;
-    2:task) mode=__keys ;;
+    2:task) m=keys ;;
     3:task)
       opts='-- --wait cell wait out err cancel'
       [[ $rows ]] && opts='--wait wait' ;;
@@ -94,37 +96,37 @@ __blush_complete() {
       case ${w[at]-}:$((COMP_CWORD-at)) in
         *:0) opts="-- ${cur:+cell}" ;;
         cell:1) opts='vm box' ;;
-        cell:2) mode=__cells ;;
+        cell:2) m=cells ;;
         cell:3) opts='--offline --' ;;
         cell:4) [[ ${w[at+3]} == --offline ]] && opts=-- ;;
       esac ;;
     *:stderr)
       case $op:$n in
         --help:*|--id:3) ;;
-        task:*:2|task:3|task:4) cur=${2-}; mode=__keys ;;
+        task:*:2|task:3|task:4) cur=${2-}; m=keys ;;
         --id:4|task:5|*:3) opts=failure ;;
       esac ;;
     2:team) opts='peers inbox await read send send-output send-stderr reply ack' ;;
     *)
-      if [[ $cmd == team ]]; then mode=__team_peers; cmd=$op; op=${w[at+2]-}; ((n--))
-      else mode=__peers
+      if [[ $cmd == team ]]; then m=team_peers; cmd=$op; op=${w[at+2]-}; ((n--))
+      else m=peers
       fi
       [[ $op == @ && $n -gt 2 ]] && ((n--))
       if [[ $cmd == send-stderr && $n -ge 4 ]]; then
         if [[ $cur == task:* || $cur == : || ${w[COMP_CWORD-1]} == : ]]; then
-          cur=${2-}; mode=__keys
-        elif (( n == 5 || n == 7 )); then mode=; opts=failure
+          cur=${2-}; m=keys
+        elif (( n == 5 || n == 7 )); then m=; opts=failure
         else return 0; fi
       else
         case $n:$cmd in 2:send|2:send-stderr|2:send-output) ;; *) return 0 ;; esac
       fi ;;
   esac
-  if [[ $mode ]]; then
+  if [[ $m ]]; then
     while IFS= read -r word; do
-      [[ $mode == __commands && $at != 1 && $word == -[cil]* ]] && continue
+      [[ $m == commands && $at != 1 && $word == -[cil]* ]] && continue
       [[ $cur == @* ]] && word=@$word
       [[ $word == "$cur"* && $word != "${COMPREPLY[0]-}" ]] && COMPREPLY+=("$word")
-    done < <("$BLUSH" "$mode" ${arg:+"$arg"})
+    done < <("$BLUSH" "__$m" ${arg:+"$arg"})
   else
     for word in $opts; do
       [[ $word == "$cur"* ]] && COMPREPLY+=("$word")

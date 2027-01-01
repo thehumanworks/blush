@@ -1,0 +1,229 @@
+namespace blush
+
+// Check the actual outbound method, independently of the SDK's queue.
+// A completed list can select one exact tool. Neither a new page nor
+// another handshake can reopen the send permission after a call.
+@derive(Copy, Eq, Hash, Show)
+priv enum McpGate { Fresh, Probing, Handshake, Ready, Listing, Selected, Sent, Closed }
+
+@derive(Copy, Eq, Hash, Show)
+priv enum McpEvent { Probe, Initialize, Ready, List, More, Select, Call, Finish }
+
+priv fn mcp_step(gate: McpGate, event: McpEvent, can_call: bool) -> Option<McpGate> {
+    match event {
+        .Probe if gate == .Fresh => .Some(.Probing),
+        .Initialize if gate is .Fresh | .Probing => .Some(.Handshake),
+        .Ready if gate is .Probing | .Handshake => .Some(.Ready),
+        .List if gate == .Ready => .Some(.Listing),
+        .More if gate == .Listing => .Some(.Ready),
+        .Select if gate == .Listing && can_call => .Some(.Selected),
+        .Call if gate == .Selected && can_call => .Some(.Sent),
+        .Finish => .Some(.Closed),
+        _ => .None,
+    }
+}
+
+priv fn mcp_advance(mut state: McpExchange, event: McpEvent) fails { Problem } {
+    let .Some(next) = mcp_step(state.gate, event, state.request.op == "call") else {
+        fail Problem { error: "mcp_protocol" }
+    }
+    state.gate = next
+}
+
+priv fn mcp_sent(mut state: McpExchange, frame: mcp.client.Outbound) fails { Problem } {
+    if frame.bytes.len() > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+    let .Some(method) = frame.context.method else { return } // response to legacy ping or request
+    let event: McpEvent = match method {
+        "server/discover" => McpEvent.Probe,
+        "initialize" => .Initialize,
+        "tools/list" => .List,
+        "tools/call" => .Call,
+        "notifications/initialized" | "notifications/cancelled" => return,
+        _ => fail Problem { error: "mcp_protocol" },
+    }
+    if state.pending.is_some() || frame.context.call.is_none() { fail Problem { error: "mcp_protocol" } }
+    mcp_advance(mut state, event)?
+    if event == .Call { state.call_sent = true }
+    state.pending = frame.context.call
+}
+
+priv fn mcp_cancelled() -> bool needs { Native } {
+    Native.interrupted() != 0
+}
+
+priv fn mcp_left(state: McpExchange) -> u64 needs { std.sys.Clock, Native } fails { Problem } {
+    if mcp_cancelled() { fail Problem { error: "mcp_cancelled" } }
+    let left = wait_remaining(state.started, state.timeout)
+    if left == 0 { fail Problem { error: "mcp_timeout" } }
+    left
+}
+
+priv fn mcp_fallback(mut state: McpExchange) fails { Problem } {
+    if state.gate != .Probing { fail Problem { error: "mcp_protocol" } }
+    let queued = state.client.probe_timed_out() catch { _ => fail Problem { error: "mcp_protocol" } }
+    if queued.is_none() { fail Problem { error: "mcp_protocol" } }
+    state.pending = .None
+}
+
+priv fn mcp_list(mut state: McpExchange, cursor: Option<str>) fails { Problem } {
+    let _ = state.client.list_tools_page(cursor) catch { _ => fail Problem { error: "mcp_protocol" } }
+}
+
+priv fn mcp_ready(mut state: McpExchange, version: str) fails { Problem } {
+    if version == "2024-11-05" && state.http { fail Problem { error: "mcp_version" } }
+    let .Some(caps) = state.client.capabilities() else { fail Problem { error: "mcp_no_tools" } }
+    let doc = mcp_json(caps.as_bytes())?
+    if !(doc.root().get("tools") is .Some(tools) && tools.is_object()) {
+        fail Problem { error: "mcp_no_tools" }
+    }
+    mcp_advance(mut state, .Ready)?
+    mcp_list(mut state, .None)?
+}
+
+priv fn mcp_finish(mut state: McpExchange, move output: str, status: u8 = 0) fails { Problem } {
+    mcp_advance(mut state, .Finish)?
+    state.output = move output
+    state.status = status
+    state.done = true
+}
+
+// Cursors are opaque, including an empty string. Check every page before
+// publishing a list or allowing a call, even if page one had the target.
+priv fn mcp_page(mut state: McpExchange, page: mcp.client.ToolPage) fails { Problem } {
+    if !page.skipped.is_empty() { fail Problem { error: "mcp_protocol" } }
+    state.pages += 1
+    let modern_http = state.http && state.client.era() is .Some(.Modern)
+    if page.tools.len() > 4096 - state.names.len() { fail Problem { error: "mcp_pagination" } }
+    for tool in page.tools {
+        if !state.names.insert(tool.name.clone()) { fail Problem { error: "mcp_pagination" } }
+        let _ = mcp.Schema.parse(tool.input_schema.as_str()) catch { _ => fail Problem { error: "mcp_protocol" } }
+        // A bad routing extension excludes just that tool on Streamable HTTP.
+        if modern_http && (try mcp_headers(tool.input_schema, .None)).is_err() {
+            state.invalid_headers += 1
+            if tool.name == state.request.tool { state.invalid_target = true }
+            continue
+        }
+        if state.request.op == "tools" { state.tools.push(tool.raw.as_str().to_owned()) }
+        else if tool.name == state.request.tool { state.selected = .Some(tool.clone()) }
+    }
+    if page.next_cursor is .Some(cursor) {
+        if state.pages >= 128 || !state.cursors.insert(cursor.clone()) { fail Problem { error: "mcp_pagination" } }
+        mcp_advance(mut state, .More)?
+        return mcp_list(mut state, page.next_cursor)?
+    }
+    if state.request.op == "tools" {
+        let version = state.client.protocol_version() ?? ""
+        let body = "{\"server\":${std.json.encode(state.request.server)},\"protocolVersion\":${std.json.encode(version)},\"tools\":[${std.text.join(state.tools, ",")}]}"
+        return mcp_finish(mut state, move body)?
+    }
+    if state.invalid_target { fail Problem { error: "mcp_headers_invalid" } }
+    let .Some(tool) = state.selected else { fail Problem { error: "mcp_unknown_tool" } }
+    if state.request.op == "schema" {
+        let raw = tool.raw.as_str().to_owned()
+        return mcp_finish(mut state, move raw)?
+    }
+    let args = mcp_inputs(state.request, tool.input_schema)?
+    let options = mcp.client.RequestOptions {}
+    if modern_http { options.headers = mcp_headers(tool.input_schema, .Some(args.clone()))? }
+    let _ = state.client.call_tool(tool.name, .Some(move args), move options) catch {
+        _ => fail Problem { error: "mcp_protocol" },
+    }
+    mcp_advance(mut state, .Select)?
+}
+
+priv fn mcp_reply(mut state: McpExchange, response: mcp.client.Response) fails { Problem } {
+    match response {
+        .Tools { page } => mcp_page(mut state, page)?,
+        .CallTool { outcome } => match outcome {
+            .Complete { result } => {
+                let code: u8 = if result.is_error { 1 } else { 0 }
+                mcp_finish(mut state, result.raw.as_str().to_owned(), code)?
+            }
+            .InputRequired { required } => mcp_finish(mut state, required.raw.as_str().to_owned(), 3)?,
+            .Other => fail Problem { error: "mcp_protocol" },
+        },
+        _ => fail Problem { error: "mcp_protocol" },
+    }
+}
+
+priv fn mcp_failure(error: mcp.client.Error) -> Problem {
+    match error.kind {
+        .VersionMismatch => Problem { error: "mcp_version" },
+        .Protocol { code, .. } => Problem { error: "mcp_rpc", hint: "The server returned JSON-RPC error $code." },
+        .LimitExceeded => Problem { error: "mcp_too_large" },
+        _ => Problem { error: "mcp_protocol" },
+    }
+}
+
+// HeaderMismatch, MissingRequiredClientCapability and
+// UnsupportedProtocolVersion all identify a modern peer.
+priv fn mcp_modern_error(code: i64) -> bool {
+    code == -32020 || code == -32021 || code == -32022
+}
+
+// The client core tolerates foreign response IDs and ill-typed optional
+// fields. A one-shot command has no other consumer for those responses.
+// Fail closed instead of reporting successful or partial results.
+priv fn mcp_feed(mut state: McpExchange, message: [u8]) -> bool fails { Problem } {
+    if message.len() > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+    let doc = mcp_json(message)?
+    let root = doc.root()
+    if !root.is_object() { fail Problem { error: "mcp_protocol" } }
+    let response = root.get("method").is_none()
+    if response {
+        let .Some(call) = state.pending else { fail Problem { error: "mcp_protocol" } }
+        let .Some(id) = root.get("id") else { fail Problem { error: "mcp_protocol" } }
+        // A probe that timed out is the sole retired ID that can still
+        // reply. It can no longer negotiate, authorize or satisfy a call.
+        if state.expired_probe is .Some(prior) && id.as_i64() == .Some(prior.wire_id()) {
+            state.expired_probe = .None
+            return false
+        }
+        if id.as_i64() != .Some(call.wire_id()) ||
+           root.get("result").is_some() == root.get("error").is_some() {
+            fail Problem { error: "mcp_protocol" }
+        }
+        // Older stdio servers can reject a request before initialize with
+        // an implementation-specific code. A recognized modern rejection
+        // must never become permission to downgrade.
+        if !state.http && state.gate == .Probing && root.get("error") is .Some(error) &&
+           root.get("jsonrpc") is .Some(version) && version.as_str() == .Some("2.0") &&
+           error.get("message") is .Some(text) && text.is_str() &&
+           error.get("code") is .Some(num) && num.as_i64() is .Some(code) &&
+           code >= -2147483648 && code <= 2147483647 && !mcp_modern_error(code) {
+            mcp_fallback(mut state)?
+            return true
+        }
+        if root.get("result") is .Some(result) {
+            if !result.is_object() { fail Problem { error: "mcp_protocol" } }
+            // A non-final list must never grant permission to call a tool,
+            // even if the payload happens to include a plausible tools array.
+            if result.get("resultType") is .Some(kind) && kind.as_str() != .Some("complete") &&
+               !(state.gate == .Sent && kind.as_str() == .Some("input_required")) {
+                fail Problem { error: "mcp_protocol" }
+            }
+            if state.gate == .Listing {
+                if result.get("nextCursor") is .Some(cur) && !cur.is_str() {
+                    fail Problem { error: "mcp_pagination" }
+                }
+                state.catalog_bytes += message.len()
+                if state.catalog_bytes > MCP_MESSAGE_LIMIT { fail Problem { error: "mcp_too_large" } }
+            }
+            if state.gate == .Sent && result.get("isError") is .Some(flag) && !flag.is_bool() {
+                fail Problem { error: "mcp_protocol" }
+            }
+        }
+    }
+    let event = state.client.feed(message)
+    if response { state.pending = .None }
+    match event {
+        .Some(.InvalidMessage { error }) => fail mcp_failure(error),
+        .Some(.Failed { error, .. }) => fail mcp_failure(error),
+        .Some(.ProbeFallback { .. }) => (),
+        .Some(.Ready { version, .. }) => mcp_ready(mut state, version)?,
+        .Some(.Response { response: reply, .. }) => mcp_reply(mut state, reply)?,
+        _ if response => fail Problem { error: "mcp_protocol" },
+        _ => return false,
+    }
+    true
+}

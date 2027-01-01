@@ -563,6 +563,8 @@ static int same_directory(const struct stat *a, const struct stat *b) {
 }
 
 #include "session.h"
+#include "mcp.h"
+#include "mcp_alias.h"
 
 // Where the filesystem reports creation time, distinguish a deleted
 // working directory from one created later with the same inode number.

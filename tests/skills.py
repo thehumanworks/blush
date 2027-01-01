@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert [item["value"] for item in choices] == spec["arguments"][0]["choices"]
     assert [(item["value"], item["summary"]) for item in choices] == [
         (skill["name"], skill["description"]) for skill in index["skills"]]
-    assert {"blush-triage", "blush-follow", "blush-cells"} <= {item["value"] for item in choices}
+    assert {"blush-triage", "blush-follow", "blush-cells", "blush-mcp"} <= {item["value"] for item in choices}
 
     for skill in index["skills"]:
         assert set(skill) == {"name", "description"}
@@ -63,6 +63,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert b"inspect --id" in raw
         if name == "blush-follow":
             assert b"%tests --id $1.tests" in raw and b"let --id %tests $1.tests" in raw
+        elif name == "blush-mcp":
+            for action in ("servers", "tools", "schema", "call"):
+                assert f"blush mcp {action}".encode() in raw
+            assert b"inputSchema" in raw and b"plaintext" in raw
         elif name == "blush-cells":
             assert b'"$BLUSH"' in raw and b"b --json inspect --id check" in raw
         elif name == "blush-triage":

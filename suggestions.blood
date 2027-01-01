@@ -538,13 +538,22 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
     }
     for spec in COMMANDS {
         if quoted || spec.name != name || spec.kind == "cli" { continue }
-        if name == "web" {
+        if name == "web" || name == "mcp" {
             let args = line.stages[slot.stage]
-            let op = if slot.argument > 1 { web_action(args) } else { 1u64 }
+            let op = if slot.argument > 1 { filter_action(args) } else { 1u64 }
             if slot.argument == op {
                 result.expected = "action"
-                if op == 1 && "--json".starts_with(prefix) { offer(mut result, "--json", "option", "return structured data") }
+                if op == 1 && "--json".starts_with(prefix) {
+                    offer(mut result, "--json", "option", if name == "mcp" { "JSON is the default" } else { "return structured data" })
+                }
                 suggest_choices(mut result, spec.arguments[0], prefix)
+            } else if name == "mcp" {
+                // Server and tool names belong to explicit discovery.
+                if args[op] == "servers" || !MCP_ACTIONS.contains(args[op]) { result.expected = "end of command" }
+                else if slot.argument == op + 1 { result.expected = "server" }
+                else if args[op] == "tools" { result.expected = "end of command" }
+                else if slot.argument == op + 2 { result.expected = "tool" }
+                else if args[op] != "call" { result.expected = "end of command" }
             } else if slot.argument >= op + web_arity(args[op]) { result.expected = "end of command" }
             else if slot.argument == op + 1 { result.expected = if args[op] == "search" { "query" } else { "url" } }
             else {

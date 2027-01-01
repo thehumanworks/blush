@@ -3,6 +3,12 @@ namespace blush
 // No shell evaluation crosses this boundary. The native adapter receives
 // length-checked, NUL-delimited words and a vector of argument counts.
 priv extern service Native {
+    fn mcp_config(path: [u8], mut buffer: [u8]) -> i32 = "blush_mcp_config"
+    fn mcp_watch() -> i32 = "blush_mcp_watch"
+    fn mcp_stdio_leader(parent: u64, words: [u8], argc: u64) -> i32 = "blush_mcp_stdio_leader"
+    fn mcp_exec_path(mut buffer: [u8]) -> i32 = "blush_mcp_exec_path"
+    fn mcp_directory(path: [u8], create: i32) -> i32 = "blush_mcp_directory"
+    fn mcp_environment(words: [u8]) -> i32 = "blush_mcp_environment"
     fn interactive() -> i32 = "blush_interactive"
     fn watch(path: [u8], existing: i32, jobs: [u8], mut ids: [i32], streams: [i32]) -> i32 = "blush_watch"
     fn change_wait(fd: i32, other: i32, ms: u64) -> i32 = "blush_change_wait"

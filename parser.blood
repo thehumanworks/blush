@@ -566,6 +566,10 @@ priv fn check_line(line: CommandLine, end: u64, symbolic: bool, mut refs: Vec<Jo
             .Literal => {
                 if args[0].is_empty() { return bad_word("invalid_command", head) }
                 if !head.quoted && bash_word(args[0]) { return bad_word("bash_syntax", head) }
+                if !head.quoted && args[0] == "mcp" {
+                    let issue = check_mcp(args, words, end, i + 1 == count && !line.background, symbolic)
+                    if issue is .Some(_) { return move issue }
+                }
                 if !head.quoted && args[0] == "web" {
                     if i != 0 || !line.files.input.is_empty() { return bad_word("web_first_stage", head) }
                     let issue = check_web(args, words, end, count == 1 && !line.background, symbolic)
@@ -651,10 +655,11 @@ priv fn inspect_pipeline(text: str, mut scope: Bindings, mut at: u64) -> LineIns
         } else {
             if args.is_empty() && bash_assignment(text, at) { break .Some(bad_byte("bash_syntax", at)) }
             let issue = scan_word(text, mut scope, mut at, mut args, mut words, false)
-            // A copied Bash filter is still the built-in records stage.
-            // Never strip the bridge from other programs in a pipeline.
+            // Keep the native stage when pasting a Bash filter from a pipe.
+            // Never strip the bridge from ordinary programs.
             if issue is .None && !line.stages.is_empty() && args.len() == 2 && !words[0].quoted &&
-                !words[1].quoted && (args[0] == "b" || args[0] == "blush") && args[1] == "records" {
+                !words[1].quoted && (args[0] == "b" || args[0] == "blush") &&
+                (args[1] == "records" || args[1] == "mcp") {
                 let _ = args.try_remove(0)
                 let _ = words.try_remove(0)
                 if completion is .Some(slot) {

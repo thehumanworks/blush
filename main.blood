@@ -217,6 +217,7 @@ priv fn guidance(error: str) -> str {
         "failed_source" => "The saved job failed. Inspect its outcome and err.ref. Path filters require a successful source.",
         "redirected_source" => "The job redirected stdout to a file. Its stdout capture cannot supply these bytes.",
         code if code.starts_with("web_") => web_guidance(code),
+        code if code.starts_with("mcp_") => mcp_guidance(code),
         "binary_terminal" => "records paths0 writes binary data. Pipe it to a NUL-aware reader or redirect stdout to a file.",
         "unknown_operation" => "Run help records for the operation list, or help records where for one example.",
         "unknown_command" => "Run help commands (b help commands in Bash) for the list. Use describe NAME for JSON or help records OPERATION for a filter.",
@@ -341,7 +342,7 @@ priv fn open_session(opts: Options, interactive: bool, create: bool = true) -> S
 priv fn check_launch_text(args: Vec<str>, offset: u64) needs { std.sys.Env } fails { Problem } {
     if args.is_empty() { return }
     match args[0] {
-        "run" | "start" | "task" | "--native" | "script" | "scripts" | "batch" => (),
+        "run" | "start" | "task" | "--native" | "script" | "scripts" | "batch" | "mcp" => (),
         "cell" if launches_check(args) => (),
         _ => return,
     }
@@ -357,11 +358,20 @@ priv fn check_launch_text(args: Vec<str>, offset: u64) needs { std.sys.Env } fai
 priv fn cli(entry: Entry) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
-    if entry == .Bash { return bash_command()? }
+    if mcp_invoked_alias() is .Some(alias) {
+        return mcp_alias_command(alias)?
+    }
+    if entry == .Bash {
+        mcp_prepare_path()
+        return bash_command()?
+    }
     let args = std.os.args()
     let count = args.len()
+    if count >= 3 && args[0] == "__mcp_stdio" { return mcp_stdio_leader(args) }
     let opts = options(mut args, entry, true)?
     check_launch_text(args, count - args.len())?
+    if !args.is_empty() && args[0] == "mcp" { return mcp_command(opts, args)? }
+    if args.is_empty() || mcp_launch_context(args[0]) { mcp_prepare_path() }
     if !args.is_empty() && args[0] == "batch" { return batch_command(opts, args)? }
     if !args.is_empty() && args[0].starts_with("%") { return direct_reference(opts, args)? }
     if !args.is_empty() && args[0] == "cell" { return cell_command(opts, move args)? }

@@ -1,0 +1,13 @@
+namespace blush
+
+test "MCP stdio requires absolute search paths and passes literal launch settings" {
+    provide { std.sys.Host } {
+        let srv = McpServer { name: "local", command: "/bin/sh", cwd: "/",
+                              args: ["*", ";"], env: ["PATH=/nonexistent", "K=V"] }
+        let cmd = mcp_stdio_command(srv)?
+        assert cmd.program == "/bin/sh" && cmd.cwd == "/"
+        assert cmd.env == .Some(srv.env) && cmd.args == srv.args
+        assert mcp_which("sh", ".:relative:") is .None
+        assert mcp_which("/bin/sh", "") == .Some("/bin/sh")
+    }
+}
