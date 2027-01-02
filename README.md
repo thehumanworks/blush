@@ -629,8 +629,8 @@ If you only have the request key, [recover the job without resubmitting](#recove
 
 ### Build from a checkout
 
-On Apple Silicon with macOS 15 or newer and Xcode Command Line Tools,
-build from a checkout with `./scripts/build-macos`. The
+On Apple Silicon with macOS 15 or newer and Apple Clang 17+ (or upstream
+Clang 18+), build from a [development checkout](docs/install.md#build-with-blood-0030) with `./scripts/build-macos`. The
 [macOS install guide](docs/install.md#apple-silicon-on-macos) covers
 installation and removal.
 
