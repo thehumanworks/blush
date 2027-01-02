@@ -17,8 +17,20 @@ verify = ("web --json read $1 | records match /url $2 | records match /status 20
           " | records match /title_truncated false | records match /title $3 | grep .")
 
 
+# The assertion is about the cell's live output, not the Python CLI's banner.
+# The actual bound server publishes its own unbuffered, stable readiness record.
+serve = """from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import sys
+with ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])),
+                         partial(SimpleHTTPRequestHandler, directory="public")) as server:
+    print("BLUSH_PREVIEW_READY", server.server_port, flush=True)
+    server.serve_forever()
+"""
+
+
 def run(*args, code=0):
-    p = subprocess.run(args, cwd=repo, env=env, input=b"", capture_output=True, timeout=20)
+    p = subprocess.run(args, cwd=repo, env=env, input=b"", capture_output=True, timeout=30)
     assert p.returncode == code, (args, p.returncode, p.stdout[:250], p.stderr[:200])
     return p.stdout
 
@@ -28,16 +40,19 @@ def call(cell, *args, code=0):
 
 
 def start(cell, key="site", port="0"):
-    return call(cell, "--timeout-ms", "60000", "task", key, "--", sys.executable, "-u",
-                "-m", "http.server", port, "--bind", "127.0.0.1", "--directory", "public")
+    return call(cell, "--timeout-ms", "60000", "task", key, "--", sys.executable, "-c", serve, port)
 
 
 def ready(cell, key="site"):
-    marker = call(cell, "search", "--wait", "5000", "Serving HTTP", f"task:{key}:out")
+    # Hosted macOS can cold-start two interpreters concurrently. Keep a
+    # bounded start budget below the task deadline; never retry the task.
+    marker = call(cell, "search", "--wait", "20000", "BLUSH_PREVIEW_READY ", f"task:{key}:out")
     assert marker["phase"] == "Running" and marker["state"] == "matched", marker
     line = base64.b64decode(call(cell, "task", key, "out")["base64"])
-    # Parse this specific server's banner. Never navigate to an arbitrary log URL.
-    port = re.match(rb"Serving HTTP on 127\.0\.0\.1 port ([0-9]{1,5}) ", line)[1].decode()
+    # Only accept one local port, never a URL from arbitrary task output.
+    match = re.fullmatch(rb"BLUSH_PREVIEW_READY ([0-9]{1,5})\n", line)
+    assert match, line
+    port = match[1].decode()
     assert 0 < int(port) <= 65535
     return port
 
@@ -114,7 +129,7 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as held:
         check("berry", url, pages["berry"], code=1)
         stop("rose")
         check("berry", other, pages["berry"])
-        assert call("rose", "search", "--wait", "0", "Serving HTTP", "task:site:out")["phase"] == "Cancelled"
+        assert call("rose", "search", "--wait", "0", "BLUSH_PREVIEW_READY ", "task:site:out")["phase"] == "Cancelled"
         start("berry", "reuse", rose)
         assert ready("berry", "reuse") == rose
         check("rose", url, pages["berry"])
