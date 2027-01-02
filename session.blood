@@ -3,7 +3,7 @@ namespace blush
 // This program is the same for every checkout. The prompt reads variables
 // as data, including the path. Never splice values into Bash source. Keep
 // editing, job control and shell state in a single interactive interpreter.
-// Keep this under the session_source limit in native/session.h. Bash
+// Keep this below the 64 KiB session_source limit in native/session.h. Bash
 // 3.2 keeps task:KEY together in COMP_WORDS and newer versions split
 // at the colon. Both pass only the key fragment as completion arg $2.
 // After task KEY --wait, empty Tab still inserts --. A c prefix offers cell.
@@ -218,7 +218,7 @@ priv fn enter_session(args: Vec<str>, who: str, raw: Option<u64> = .None,
         fail Problem { error: "cell_invalid" }
     }
     // Omit indentation from the fixed program sent through the bounded
-    // startup pipe. Bash arguments and user programs never enter this text.
+    // startup descriptor. Bash arguments and user programs never enter this text.
     let startup = ""
     if raw is .None && !native {
         for line in std.text.lines(BASH_STARTUP) {

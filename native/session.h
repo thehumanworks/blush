@@ -116,21 +116,39 @@ int32_t blush_cell(const uint8_t *words, size_t len) {
 // The optional Bash initialization is a bounded, built-in program. It
 // contains no project paths, mailbox data or caller-supplied shell code.
 static int session_source(const uint8_t *init, size_t size) {
-    int fds[2];
-    if (!init || !size || size > 4096 || blush_pipe(fds)) return -1;
-    // Only the read end crosses exec. Have Bash close it as the first
-    // command after opening /dev/fd/N. Don't occupy a standard stream.
-    int source = fcntl(fds[0], F_DUPFD, 10);
+    // No process can read the startup source until exec. A small pipe
+    // may fill before this fixed program has been written (on Darwin
+    // even a 4 KiB program can exhaust a freshly allocated pipe). Never
+    // block waiting for a future Bash reader or guess the pipe capacity.
+    if (!init || !size || size > 65536) return -1;
+    int fd, source;
+#ifdef __APPLE__
+    int fds[2], capacity = 131072;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds)) return -1;
+    fd = fds[1];
+    source = fcntl(fds[0], F_DUPFD, 10);
     close(fds[0]);
+#else
+    fd = memfd_create("blush-bash-startup", MFD_CLOEXEC);
+    if (fd < 0) return -1;
+    source = fcntl(fd, F_DUPFD, 10);
+#endif
+    // Only the source descriptor crosses exec. Have Bash close it as the first
+    // command after opening /dev/fd/N. Don't occupy a standard stream.
     char reset[48];
     int n = snprintf(reset, sizeof reset, "exec %d<&-\n%s", source,
                      getenv("NOSYSBASHRC") ? "" : "unset NOSYSBASHRC\n");
-    int flags = fcntl(fds[1], F_GETFL);
-    if (source < 0 || n < 0 || (size_t)n >= sizeof reset || flags < 0 ||
-        fcntl(fds[1], F_SETFL, flags | O_NONBLOCK) ||
-        write_all(fds[1], reset, (size_t)n) || write_all(fds[1], (const char *)init, size))
+    if (source < 0 || n < 0 || (size_t)n >= sizeof reset) { drop(&source); close(fd); return -1; }
+#ifdef __APPLE__
+    if (setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) ||
+        send(fd, reset, (size_t)n, MSG_DONTWAIT) != n ||
+        send(fd, init, size, MSG_DONTWAIT) != (ssize_t)size)
         drop(&source);
-    close(fds[1]);
+#else
+    if (write_all(fd, reset, (size_t)n) || write_all(fd, (const char *)init, size) || lseek(fd, 0, SEEK_SET) < 0)
+        drop(&source);
+#endif
+    close(fd);
     return source;
 }
 
