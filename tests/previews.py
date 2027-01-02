@@ -19,12 +19,20 @@ verify = ("web --json read $1 | records match /url $2 | records match /status 20
 
 # The assertion is about the cell's live output, not the Python CLI's banner.
 # The actual bound server publishes its own unbuffered, stable readiness record.
-serve = """from functools import partial
+serve = """import sys
+import os
+def note(state):
+    with open(sys.argv[2], "a") as trace:
+        print(state, file=trace)
+note("started pid=" + str(os.getpid()))
+from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-import sys
+note("imported")
 with ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])),
                          partial(SimpleHTTPRequestHandler, directory="public")) as server:
+    note("bound port=" + str(server.server_port))
     print("BLUSH_PREVIEW_READY", server.server_port, flush=True)
+    note("flushed")
     server.serve_forever()
 """
 
@@ -40,13 +48,27 @@ def call(cell, *args, code=0):
 
 
 def start(cell, key="site", port="0"):
-    return call(cell, "--timeout-ms", "60000", "task", key, "--", sys.executable, "-c", serve, port)
+    return call(cell, "--timeout-ms", "60000", "task", key, "--", sys.executable, "-c", serve, port,
+                str(root / f"{cell}-{key}.startup"))
 
 
 def ready(cell, key="site"):
     # Hosted macOS can cold-start two interpreters concurrently. Keep a
     # bounded start budget below the task deadline; never retry the task.
-    marker = call(cell, "search", "--wait", "20000", "BLUSH_PREVIEW_READY ", f"task:{key}:out")
+    try:
+        marker = call(cell, "search", "--wait", "20000", "BLUSH_PREVIEW_READY ", f"task:{key}:out")
+    except AssertionError:
+        # Only synthetic fixture data. Distinguish Python startup, actual
+        # listening and flushed stdout from Blush's subsequent capture.
+        trace = root / f"{cell}-{key}.startup"
+        print(f"{cell}/{key}: {trace.read_text() if trace.exists() else 'server did not start'}",
+              file=sys.stderr, flush=True)
+        for args in (("task", key), ("task", key, "out"), ("task", key, "err")):
+            result = call(cell, *args)
+            if "base64" in result:
+                result = base64.b64decode(result["base64"])[:512]
+            print(f"{cell}/{args}: {result!r}", file=sys.stderr, flush=True)
+        raise
     assert marker["phase"] == "Running" and marker["state"] == "matched", marker
     line = base64.b64decode(call(cell, "task", key, "out")["base64"])
     # Only accept one local port, never a URL from arbitrary task output.
