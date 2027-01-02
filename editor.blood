@@ -8,6 +8,7 @@ priv struct Editor {
     draft_cursor: u64 = 0,
     paste: bool = false,
     discarded: bool = false,
+    rejected_paste: bool = false,
 }
 
 @derive(Copy, Eq)
@@ -112,6 +113,7 @@ priv fn feed(mut edit: Editor, history: Vec<str>, mut input: std.bytes.Bytes, pe
             }
             if action == .Editing {
                 action = if edit.discarded { .RejectPaste } else { paste_text(mut edit, bytes[i..end]) }
+                if action == .RejectPaste { edit.rejected_paste = true }
             }
             edit.paste = false
             edit.discarded = false
@@ -289,11 +291,29 @@ priv fn complete_edit(mut edit: Editor, session: Session, color: bool) -> str ne
     list
 }
 
-priv fn show_pause() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("Input paused.\r\nNew text ignored.\r\nUse b script FILE.\r\nCtrl-C to resume")?
+// An empty in-memory entry is a visible, inert history boundary. It
+// is not a command and never enters durable storage. Keep intentional
+// access to earlier history via a second Up.
+priv fn remember_history(mut history: Vec<str>, line: str) {
+    if line.is_empty() && !history.is_empty() && history[history.len() - 1].is_empty() { return }
+    if history.len() == 100 { let _ = history.try_remove(0) }
+    history.push(line.clone())
 }
 
-priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str>, status: u8, color: bool, ansi: bool, mut notices: ChangeReader) -> Option<str>
+priv fn reject_history(mut edit: Editor, mut history: Vec<str>) {
+    remember_history(mut history, "")
+    // A previously recalled draft stays editable, but the next Up starts
+    // from the new boundary rather than skipping straight into old history.
+    edit.back = 0
+    edit.draft = ""
+    edit.draft_cursor = 0
+}
+
+priv fn show_pause() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Input paused.\r\nNew text ignored. Finish paste before Ctrl-C.\r\nUse bash or b script FILE.\r\nCheck effects of any earlier submitted line.\r\nUp once stops at blank after reset.\r\nCtrl-C to resume")?
+}
+
+priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, mut history: Vec<str>, status: u8, color: bool, ansi: bool, mut notices: ChangeReader) -> Option<str>
     needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
     let edit = Editor {}
     let input = std.bytes.Bytes.new()
@@ -337,10 +357,12 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                     action = .Editing
                 }
                 .Cancel | .Resume => {
+                    if edit.rejected_paste { reject_history(mut edit, mut history) }
                     std.sys.Stdio.write_out(if paused { "  ^C" } else { "^C" })?
                     return .Some("")
                 }
                 .Reject => {
+                    reject_history(mut edit, mut history)
                     // A writer can outlast an empty queue. Keep reading raw
                     // bytes without dispatching until an explicit reset.
                     std.sys.Stdio.write_out(erase_prompt(mut previous, ansi, cols))?
@@ -350,7 +372,9 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
                 .Paused => (),
                 .RejectPaste => {
                     let clear = erase_prompt(mut previous, ansi, cols)
-                    std.sys.Stdio.write_out("${clear}Paste discarded.\r\nOne line per prompt\r\nor b script FILE.\r\n")?
+                    reject_history(mut edit, mut history)
+                    edit.rejected_paste = false
+                    std.sys.Stdio.write_out("${clear}Paste discarded. Existing draft unchanged.\r\nUse bash or b script FILE.\r\nUp once stops at blank; Up again recalls earlier history.\r\n")?
                     action = .Editing
                     continue
                 }
@@ -404,7 +428,7 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, history: Vec<str
     }
 }
 
-priv fn edit_line(session: Session, history: Vec<str>, status: u8, mut notices: ChangeReader) -> Option<str>
+priv fn edit_line(session: Session, mut history: Vec<str>, status: u8, mut notices: ChangeReader) -> Option<str>
     needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
     let cwd = session.cwd ?? "[directory unavailable]"
     let home = std.sys.Env.var("HOME") ?? ""
@@ -429,7 +453,7 @@ priv fn edit_line(session: Session, history: Vec<str>, status: u8, mut notices: 
     errdefer {
         if bracketed { let _ = try std.sys.Stdio.write_out("\x1b[?2004l") }
     }
-    let result = read_command(fd, session, path, history, status, color, bracketed, mut notices)?
+    let result = read_command(fd, session, path, mut history, status, color, bracketed, mut notices)?
     if bracketed { std.sys.Stdio.write_out("\x1b[?2004l")? }
     std.sys.Stdio.write_out("\r\n")?
     std.sys.Tty.restore(fd, mode)?

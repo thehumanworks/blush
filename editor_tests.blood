@@ -37,6 +37,28 @@ test "browsing history restores the draft and its cursor without submitting" {
     assert keys(mut edit, [], "\x15\x04") == .Eof
 }
 
+test "rejection inserts an inert history boundary without storing the rejected draft" {
+    let history: Vec<str> = ["echo first", "echo last"]
+    let edit = Editor {}
+    assert keys(mut edit, history, "\x1b[A") == .Editing
+    assert edit.text == "echo last"
+    reject_history(mut edit, mut history)
+    assert edit.text == "echo last" && edit.back == 0
+    assert keys(mut edit, history, "\x1b[A\r") == .Submit
+    assert edit.text.is_empty()
+    assert history == ["echo first", "echo last", ""]
+    assert keys(mut edit, history, "\x1b[A") == .Editing
+    assert edit.text == "echo last"
+    assert keys(mut edit, history, "\x1b[B\x1b[B") == .Editing
+    assert edit.text == "echo last"
+    reject_history(mut edit, mut history)
+    assert history.len() == 3
+    remember_history(mut history, "echo new")
+    let next = Editor {}
+    assert keys(mut next, history, "\x10") == .Editing
+    assert next.text == "echo new"
+}
+
 test "a copied line loses only its final ending and waits for Enter at every byte split" {
     let line = "  echo '雪 é'  "
     for ending in ["", "\r", "\n", "\r\n"] {

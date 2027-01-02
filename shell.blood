@@ -218,11 +218,12 @@ priv fn repl(mut session: Session, opts: Options) -> u8
     loop {
         Native.reap()
         let _ = Native.interrupted()
-        let .Some(line) = edit_line(session, history, status, mut notices)? else { break }
+        let .Some(line) = edit_line(session, mut history, status, mut notices)? else { break }
         if std.text.trim(line).is_empty() { continue }
         session.receipt = .None
         // A server added from any terminal is a command on the next line.
         mcp_prepare_path()
+        let validated = false
         status = try {
             session.locals.remaining = EXPANSION_LIMIT
             let parsed = parse_bound(line, mut session.locals)?
@@ -234,6 +235,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
             }
             if !parsed.following.is_empty() { check_modes(parsed, opts, false)? }
             else { check_terminal_io(parsed.line, opts)? }
+            validated = true
             if direct_terminal(parsed, session.terminal_apps) {
                 if opts.timeout != 0 { fail Problem { error: "terminal_options" } }
                 std.sys.Stdio.eprintln(if opts.ephemeral { "  terminal · unsaved" }
@@ -247,8 +249,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
                     if !remember_line(part.line) { remember = false }
                 }
                 if remember {
-                    if history.len() == 100 { let _ = history.try_remove(0) }
-                    history.push(line.clone())
+                    remember_history(mut history, line)
                 }
                 execute_chain(mut session, opts, parsed)?
             }
@@ -258,6 +259,10 @@ priv fn repl(mut session: Session, opts: Options) -> u8
             kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),
             std.sys.IoError { .. } => report(Problem { error: "io_error" }),
             other => report(Problem { error: "store_error: $other" }),
+        }
+        if !validated {
+            remember_history(mut history, "")
+            std.sys.Stdio.eprintln("  Up once stops at blank; Up again recalls earlier history.")
         }
     }
     status

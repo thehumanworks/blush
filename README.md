@@ -1056,12 +1056,18 @@ LF, CR or CRLF is fine. Wait for the editable draft and press Enter to
 submit it. Blush ignores Return queued with the paste. You can insert a
 fragment into an existing draft if it has no line ending. Multiline input,
 controls and pastes over 64 KiB including the ending leave the draft intact.
+After a rejected command or discarded paste, Up first recalls a blank
+entry rather than repeating an older accepted command. Press Up again
+only if you intend to recall the earlier command. Rejected text never
+becomes a history entry. Enter `bash` for a Bash recipe or use
+`b script FILE` for a reviewed native Blush script.
 
 When [driving a terminal from an agent](#keep-a-terminal-across-tool-calls),
 use one writer. Raw multiline or unsafe input can trigger `Input paused.`
 in the native editor. Ordinary text and Return cannot resume it.
 After the write and any paste frame have finished, Ctrl-C (byte `03`)
-alone restores the prompt. Ctrl-D (byte `04`) exits instead. Both keys
+alone restores the prompt, with the same blank history boundary. Ctrl-D
+(byte `04`) exits instead. Both keys
 are inert inside a paste frame. `TERM=dumb` disables bracketed paste.
 
 A raw terminal stream has no message boundaries. The first line can
