@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shlex
 import shutil
 import subprocess
@@ -158,7 +160,18 @@ with tempfile.TemporaryDirectory(prefix="blush mcp ") as directory:
     assert "tools" in run("-c", f"{alias} --help")
     run("mcp", "tools", "missing", fail=True)
     run("mcp", "call", alias, "echo", "[]", fail=True)
-    run(alias, "echo", fail=True)
+    # A configured name works straight after blush, with no session or state.
+    assert "tools" in run(alias, "--help")
+    assert not log.exists()
+    check(run(alias, "echo", "--text", "direct"), text="direct")
+    check(run("--json", alias, "call", "echo"))
+    run(alias, "-c", "touch wrong", fail=True)
+    run("--id", "once", alias, "echo", fail=True)
+    assert not (root / "state").exists()
+    run("notConfigured", "echo", fail=True)
+    configure({**servers, "jobs": stdio("jobs")})
+    assert json.loads(run("--json", "jobs", "--help"))["name"] == "jobs" and not log.exists()
+    configure(servers)
 
     # Check both directions of dispatch. A renamed Blush is still Blush.
     # An alias that loses its configuration cannot become a Blush launcher.
@@ -235,6 +248,125 @@ print(json.dumps(request(tool["name"], "--text", "$(touch wrong)")))
     assert not (root / "http").exists() and not list(root.rglob("wrong"))
 
 
+# Edit the configuration from the command line. Nothing here may start or
+# contact a server until a tool operation asks for it.
+with tempfile.TemporaryDirectory(prefix="blush mcp edit ") as directory:
+    root = Path(directory).resolve()
+    work = root
+    config, log = root / ".config" / "blush" / "mcp.json", root / "starts"
+    env = dict(HOME=str(root), PATH=os.environ["PATH"], BLUSH_HOME=str(root / "state"), SOURCE=secret)
+
+    def edit(*args, **changes):
+        return json.loads(run("mcp", *args, **changes))
+
+    def saved():
+        assert config.stat().st_mode & 0o777 == 0o600
+        return json.loads(config.read_text())["mcpServers"]
+
+    run("mcp", "rm", "absent", fail=True)
+    assert not config.parent.exists()
+    command = [sys.executable, "-I", str(Path(__file__).resolve()), "--serve", str(log), "shelf", *words]
+    assert edit("add", "shelf", "--transport", "stdio", "--env", "VALUE=prefix:${SOURCE}", "--",
+                *command) == dict(status="added", name="shelf", transport="stdio", config=str(config))
+    assert config.parent.stat().st_mode & 0o777 == 0o700
+    local = dict(type="stdio", command=command[0], args=command[1:], env=dict(VALUE="prefix:${SOURCE}"))
+    assert saved() == dict(shelf=local)
+    url = "https://example.invalid/mcp?a=b"
+    assert edit("add", "--header", "Authorization: Bearer ${SOURCE}", "cloud", url, "--transport", "http",
+                "--timeout-ms", "15000", "--protocol", "legacy")["transport"] == "http"
+    cloud = dict(type="http", url=url, headers=dict(Authorization="Bearer ${SOURCE}"),
+                 timeoutMs=15000, protocol="legacy")
+    assert saved() == dict(shelf=local, cloud=cloud)
+    # Transport follows from the target. Options after -- belong to the program.
+    edit("add", "web", "http://127.0.0.1:1/mcp")
+    edit("add", "plain", "--cwd", "/", "--", "serve", "--transport", "http")
+    assert saved()["web"] == dict(type="http", url="http://127.0.0.1:1/mcp")
+    assert saved()["plain"] == dict(type="stdio", command="serve", args=["--transport", "http"], cwd="/")
+    assert not log.exists()
+    check(run("shelf", "echo", "--text", "added"), "shelf", text="added")
+    check(run("-c", "shelf echo"), "shelf")
+
+    before = config.read_bytes()
+    for args in [(), ("x",), ("x", "serve"), ("x", "--"), ("x", url, "--", "serve"), ("x", url, url),
+                 ("x", "--transport", "http", "--", "serve"), ("x", "--transport", "stdio", url),
+                 ("x", "--transport", "sse", url), ("x", url, "--transport"), ("x", url, "--other", "1"),
+                 ("-x", url), ("1x", url), ("mcp", url), ("A" * 65, url), ("SHELF", url), ("shelf", url),
+                 ("x", "http://example.invalid/"), ("x", "--", "./serve"), ("x", "--cwd", "here", "--", "serve"),
+                 ("x", "--env", "BAD", "--", "serve"), ("x", "--env", "A=${bad.name}", "--", "serve"),
+                 ("x", "--env", "A=1", "--env", "A=2", "--", "serve"), ("x", "--env", "A=1", url),
+                 ("x", "--header", "Bad", url), ("x", "--header", "Host: evil", url),
+                 ("x", "--header", "A: 1", "--", "serve"), ("x", "--timeout-ms", "0", url),
+                 ("x", "--timeout-ms", '1,"cwd":"/"', url), ("x", "--protocol", "new", url)]:
+        run("mcp", "add", *args, fail=True)
+    for args in [(), ("absent",), ("SHELF",), ("shelf", "extra")]:
+        run("mcp", "rm", *args, fail=True)
+    run("mcp", "add", "x", url, BLUSH_MCP_CONFIG="", fail=True)
+    assert config.read_bytes() == before
+
+    assert edit("rm", "shelf") == dict(status="removed", name="shelf", transport="stdio", config=str(config))
+    run("shelf", "echo", fail=True)
+    assert "shelf" not in saved() and saved()["cloud"] == cloud
+    for name in ("cloud", "web", "plain"):
+        edit("rm", name)
+    assert saved() == {} and listed() == []
+
+    # A program with the same name keeps it, so say how to reach the server.
+    taken = subprocess.run([binary, "mcp", "add", "sh", url], env=env, capture_output=True, text=True, timeout=10)
+    assert taken.returncode == 0 and "mcp_name_taken" in taken.stderr, taken
+    edit("rm", "sh")
+
+    # A damaged or linked file is left alone. Concurrent edits all survive.
+    config.write_text('{"mcpServers":{},"other":1}')
+    run("mcp", "add", "x", url, fail=True)
+    assert config.read_text() == '{"mcpServers":{},"other":1}'
+    target = root / "target.json"
+    target.write_text('{"mcpServers":{}}')
+    config.unlink()
+    config.symlink_to(target)
+    run("mcp", "add", "x", url, fail=True)
+    assert config.is_symlink() and target.read_text() == '{"mcpServers":{}}'
+    config.unlink()
+    adds = [subprocess.Popen([binary, "mcp", "add", f"s{i}", url], env=env, stdout=subprocess.DEVNULL)
+            for i in range(12)]
+    assert [p.wait(timeout=10) for p in adds] == [0] * 12
+    assert sorted(saved()) == sorted(f"s{i}" for i in range(12))
+    assert not list(config.parent.glob("*.tmp"))
+    # An explicit file need not exist yet. The native language passes the
+    # same literal words, and rejects a bad line before its first effect.
+    chosen = root / "new" / "chosen.json"
+    edit("add", "x", url, BLUSH_MCP_CONFIG=str(chosen))
+    assert list(json.loads(chosen.read_text())["mcpServers"]) == ["x"]
+    run("--private", "--native", "-c", "mcp add native --env 'A=${SOURCE}' -- serve '*' | cat")
+    assert saved()["native"] == dict(type="stdio", command="serve", args=["*"], env=dict(A="${SOURCE}"))
+    run("--private", "script", "-", data="touch wrong\nmcp add y serve\n", fail=True)
+    assert not (root / "wrong").exists() and not log.exists()
+
+    # An open native prompt finds a server that another terminal just added.
+    edit("add", "late", "--env", "VALUE=prefix:${SOURCE}", "--", *command[:-len(words) - 1], "late", *words,
+         BLUSH_MCP_CONFIG=str(root / "prepared.json"))
+    prepared = (root / "prepared.json").read_bytes()
+    config.write_text('{"mcpServers":{}}')
+    parent, child = pty.openpty()
+    prompt = subprocess.Popen([binary, "--private", "--native"], env={**env, "TERM": "xterm"}, cwd=work,
+                              stdin=child, stdout=child, stderr=child, start_new_session=True)
+    os.close(child)
+    try:
+        def until(text):
+            seen, limit = b"", time.monotonic() + 8
+            while text not in seen:
+                assert prompt.poll() is None and time.monotonic() < limit, seen
+                if select.select([parent], [], [], 0.1)[0]:
+                    seen += os.read(parent, 65536)
+        until("❯".encode())
+        config.write_bytes(prepared)
+        os.write(parent, b"late echo --text fresh\r")
+        until(b'"structuredContent":{"text":"fresh"}')
+    finally:
+        prompt.kill()
+        prompt.wait()
+        os.close(parent)
+
+
 # A package runner and the server it spawned both ignore EOF. Neither
 # may outlive a supervisor deadline or a timeout inside the MCP client.
 with tempfile.TemporaryDirectory(prefix="blush mcp deadline ") as directory:
@@ -266,7 +398,9 @@ pathlib.Path('late').touch()
     for i, (expected, command) in enumerate(commands):
         place = root / str(i)
         place.mkdir()
-        child = subprocess.run([binary, *command], cwd=place, env=env, capture_output=True, timeout=8)
+        # Bash takes a socket on stdin for a remote login, which can reset PATH.
+        child = subprocess.run([binary, *command], cwd=place, env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=8)
         assert child.returncode == expected and (place / "started").exists(), child
     # A package runner can hand its streams to the server, then exit.
     # Kill the client while that descendant is the only process replying.

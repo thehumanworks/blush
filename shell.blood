@@ -221,6 +221,8 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         let .Some(line) = edit_line(session, history, status, mut notices)? else { break }
         if std.text.trim(line).is_empty() { continue }
         session.receipt = .None
+        // A server added from any terminal is a command on the next line.
+        mcp_prepare_path()
         status = try {
             session.locals.remaining = EXPANSION_LIMIT
             let parsed = parse_bound(line, mut session.locals)?

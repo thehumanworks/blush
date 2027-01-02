@@ -359,7 +359,7 @@ priv fn cli(entry: Entry) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     if mcp_invoked_alias() is .Some(alias) {
-        return mcp_alias_command(alias)?
+        return mcp_alias_command(alias, Options {}, std.os.args(), 0)?
     }
     if entry == .Bash {
         mcp_prepare_path()
@@ -371,6 +371,10 @@ priv fn cli(entry: Entry) -> u8
     let opts = options(mut args, entry, true)?
     check_launch_text(args, count - args.len())?
     if !args.is_empty() && args[0] == "mcp" { return mcp_command(opts, args)? }
+    if !args.is_empty() && mcp_configured(args[0]) {
+        let server = args.try_remove(0) ?? ""
+        return mcp_alias_command(server, opts, args, count - args.len())?
+    }
     if args.is_empty() || mcp_launch_context(args[0]) { mcp_prepare_path() }
     if !args.is_empty() && args[0] == "batch" { return batch_command(opts, args)? }
     if !args.is_empty() && args[0].starts_with("%") { return direct_reference(opts, args)? }

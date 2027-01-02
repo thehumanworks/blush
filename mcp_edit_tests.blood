@@ -1,0 +1,20 @@
+namespace blush
+
+test "MCP definitions keep program arguments literal and infer the transport" {
+    let (name, entry) = mcp_definition(["notes", "--env", "A=b=c", "--", "serve", "--env", "", "x\"y"])?
+    assert name == "notes"
+    assert entry == r#"{"type":"stdio","command":"serve","args":["--env","","x\"y"],"env":{"A":"b=c"}}"#
+    let (_, web) = mcp_definition(["--header", "X-Key:  a:b ", "web", "HTTPS://example.org/mcp"])?
+    assert web == r#"{"type":"http","url":"HTTPS://example.org/mcp","headers":{"X-Key":"a:b"}}"#
+}
+
+test "MCP edits preserve other definitions and never replace an invalid document" {
+    let before = r#"{"mcpServers":{"a":{"command":"x","env":{"K":"${SECRET}"},"timeoutMs":5}}}"#
+    let (added, kind) = mcp_edited(before, "web", r#"{"url":"https://example.org"}"#)?
+    assert kind == "http" && mcp_parse_config(added)?.len() == 2
+    let (removed, old) = mcp_edited(added, "web", "")?
+    assert old == "http" && removed == "${std.json.format_pretty(before)?}\n"
+    assert (try mcp_edited(before, "A", r#"{"command":"y"}"#)) is .Err(Problem { error: "mcp_server_exists", .. })
+    assert (try mcp_edited(before, "A", "")) is .Err(Problem { error: "mcp_unknown_server", .. })
+    assert (try mcp_edited("{}", "a", r#"{"command":"y"}"#)) is .Err(Problem { error: "mcp_config_invalid", .. })
+}

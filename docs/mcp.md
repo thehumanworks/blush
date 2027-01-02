@@ -9,7 +9,40 @@ Use a development build after rc.8. Check `blush help mcp` or
 
 ## Configure a server
 
-Put a UTF-8 JSON document at `$XDG_CONFIG_HOME/blush/mcp.json`, defaulting
+Add a local program after `--`, or give the URL of a remote endpoint. Neither
+command contacts the server. Both print a JSON receipt with the file they changed.
+
+```sh
+blush mcp add notes --transport stdio --env 'NOTES_DIR=${HOME}/Notes' -- /opt/notes/serve --format mcp
+blush mcp add tracker --transport http https://tracker.example.org/mcp \
+  --header 'Authorization: Bearer ${TRACKER_TOKEN}' --timeout-ms 15000
+blush mcp servers
+blush mcp rm notes
+```
+
+| Option | Applies to | Value |
+| --- | --- | --- |
+| `--transport` | Both | `stdio` or `http`. Optional, and must agree with the target |
+| `--env` | stdio | `NAME=VALUE`, once per variable |
+| `--cwd` | stdio | An absolute directory |
+| `--header` | http | `NAME: VALUE`, once per header |
+| `--timeout-ms` | Both | 1 to 300000 |
+| `--protocol` | Both | `auto` or `legacy` |
+
+Put options before `--`. Every later word belongs to the program. Single quotes
+keep a `${NAME}` reference literal, so the secret stays out of the file, shell
+history and process list. At the native prompt these commands are recorded jobs.
+
+`add` refuses a name that exists, ignoring case. Run `rm` first to replace it.
+It warns on stderr when a program or Blush command already has the name.
+Edits take a lock beside the file, validate the whole document, then replace
+it atomically with mode `0600`. Other definitions keep their values, but the
+file is reformatted. A malformed file or a final symlink is left untouched.
+If a tool such as Home Manager owns the file, change it there.
+
+### Configuration file
+
+You can also edit the file yourself. Put a UTF-8 JSON document at `$XDG_CONFIG_HOME/blush/mcp.json`, defaulting
 to `$HOME/.config/blush/mcp.json`. Set `BLUSH_MCP_CONFIG` to an absolute
 filename for a separate set of servers. Set it to an empty string to opt
 out. Blush never searches the working directory or a checkout. Treat the
@@ -66,8 +99,10 @@ default file means no servers.
 
 ## Discover and call
 
-Start a new Blush session after editing the file. No activation command,
-daemon, per-agent connector or login-shell change is necessary.
+The native prompt finds new names at the next line. A Bash session or agent
+that is already running keeps its PATH, so use `blush NAME` there or start a
+new session. No activation command, daemon, per-agent connector or
+login-shell change is necessary.
 
 ```sh
 blush help mcp
@@ -76,6 +111,15 @@ blush mcp servers
 blush mcp tools notes
 blush mcp schema notes search
 blush mcp call notes search '{"query":"release","limit":3}'
+```
+
+A server name also works straight after `blush`, from any shell. Blush commands
+such as `jobs` keep their meaning. Use `blush mcp call` for a server with one
+of those names. At the native prompt omit the `blush` prefix.
+
+```sh
+blush notes tools
+blush notes search --query release --limit 3
 ```
 
 Inside Blush, the server names work from the native prompt, Bash, scripts,
@@ -96,6 +140,7 @@ notes call search '{"query":"release"}'
 | Operation | Network or child process | Standard output |
 | --- | --- | --- |
 | `help mcp`, `describe mcp`, `NAME --help` | None | Local command contract |
+| `mcp add NAME ...`, `mcp rm NAME` | None | JSON object with `status`, `name`, `transport` and `config` |
 | `mcp servers` or `mcp` | None | JSON object with a `servers` array of `name` and `transport` |
 | `mcp tools NAME` or `NAME tools` | One server | JSON object with `server`, `protocolVersion` and the complete `tools` array |
 | `mcp schema NAME TOOL`, `NAME schema TOOL` or `NAME TOOL --help` | One server | A tool definition including `inputSchema`, optional `outputSchema` and extensions |

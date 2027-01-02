@@ -665,8 +665,9 @@ b --json describe result</code></pre>
       <p>Read <code>err.ref</code> from the failed job’s receipt. If <code>outcome.reason</code> is <code>launch_error</code>, its diagnostic comes from the shell. A program that ran can also exit 127. A null <code>failure_stage</code> means Blush could not attribute a failure to a stage.</p>
       <div id="shapes"></div>
       <h3 id="mcp">Run MCP tools by name</h3>
-      <p>On a development build after rc.8, give each server a name in <code>~/.config/blush/mcp.json</code>. Start a new Blush session. Agents inherit the commands on PATH. Use <code>blush mcp servers</code> to see names offline. Only tool discovery and calls contact the selected server.</p>
-      <pre><code>blush mcp servers
+      <p>On a development build after rc.8, give each server a name with <code>blush mcp add</code> and remove it with <code>blush mcp rm</code>. Run <code>blush notes tools</code> from any shell, or start a Blush session and omit the prefix. Agents inherit the commands on PATH. Use <code>blush mcp servers</code> to see names offline. Only tool discovery and calls contact the selected server.</p>
+      <pre><code>blush mcp add notes -- /opt/notes/serve
+blush mcp servers
 notes tools
 notes search --help
 notes search --query release --limit 3</code></pre>

@@ -804,7 +804,7 @@
     "schema_version": 1,
     "name": "mcp",
     "kind": "filter",
-    "summary": "List configured MCP servers offline with mcp servers or just mcp. Choose a server, list its tools and check a tool's schema before calling it.",
+    "summary": "List configured MCP servers offline with mcp servers or just mcp. Choose a server, list its tools and check a tool's schema before calling it. Use add and rm to change the list.",
     "options": [
       "--json"
     ],
@@ -816,7 +816,9 @@
           "servers",
           "tools",
           "schema",
-          "call"
+          "call",
+          "add",
+          "rm"
         ],
         "hints": [],
         "variadic": false
@@ -845,9 +847,10 @@
     ],
     "arguments_with_option": [],
     "input": "Omit arguments for {}. Pass one JSON object, use - to read it from a pipe or file, or give property pairs. Pass strings literally and other values as JSON.",
-    "output": "JSON by default. Read servers for names and transports, tools for definitions and inputSchema for arguments. Calls return the full result. Exit 1 for isError, 3 for more input.",
+    "output": "JSON by default. Read servers for names and transports, tools for definitions and inputSchema for arguments. Calls return the full result. add and rm report status, name, transport and config. Exit 1 for isError, 3 for more input.",
     "effects": [
       "read local configuration",
+      "add and rm change the user's MCP configuration and contact no server",
       "tools, schema and call contact the selected server",
       "call can change external state",
       "native jobs save arguments and output in plaintext"
@@ -857,7 +860,10 @@
       "mcp [--json] [servers]",
       "mcp [--json] tools NAME",
       "mcp [--json] schema NAME TOOL",
-      "mcp [--json] call NAME TOOL [JSON | - | --property VALUE ...]"
+      "mcp [--json] call NAME TOOL [JSON | - | --property VALUE ...]",
+      "mcp [--json] add NAME [--transport http] URL [--header 'NAME: VALUE'] [--timeout-ms N] [--protocol auto|legacy]",
+      "mcp [--json] add NAME [--transport stdio] [--env NAME=VALUE] [--cwd DIR] [--timeout-ms N] [--protocol auto|legacy] -- PROGRAM [ARG...]",
+      "mcp [--json] rm NAME"
     ]
   },
   {

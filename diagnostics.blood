@@ -245,7 +245,7 @@ priv fn argument_problem(error: str, args: Vec<str>) -> Problem {
             "--id" => "Missing request key after --id. Use blush --id KEY run -- PROGRAM [ARG...].",
             "--timeout-ms" => "Missing duration after --timeout-ms. Give a positive number of milliseconds before the command.",
             "--version" => "Run blush --version without additional arguments.",
-            _ => "Unknown Blush command. Use blush help commands to list commands. To run an external program use blush run -- PROGRAM [ARG...].",
+            _ => "Unknown Blush command. Use blush help commands to list commands or blush mcp servers for configured MCP names. To run an external program use blush run -- PROGRAM [ARG...].",
         }
     }
     move issue

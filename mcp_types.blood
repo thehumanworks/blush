@@ -1,6 +1,7 @@
 namespace blush
 
-priv const MCP_ACTIONS: Vec<str> = ["servers", "tools", "schema", "call"]
+priv const MCP_ACTIONS: Vec<str> = ["servers", "tools", "schema", "call", "add", "rm"]
+priv const MCP_ADD_OPTIONS: Vec<str> = ["--transport", "--env", "--header", "--cwd", "--timeout-ms", "--protocol"]
 priv const MCP_MESSAGE_LIMIT: u64 = 8_388_608
 priv const MCP_ARGUMENT_LIMIT: u64 = 1_048_576
 
@@ -12,6 +13,10 @@ priv struct McpServer {
     env: Vec<str> = [],
     url: str = "", headers: Vec<(str, str)> = [],
     timeout: u64 = 30_000, legacy: bool = false,
+}
+
+priv fn mcp_transport(server: McpServer) -> str {
+    if server.url.is_empty() { "stdio" } else { "http" }
 }
 
 priv struct McpExchange {

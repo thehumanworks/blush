@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert "mcp" in intro["commands"] and "mcp servers" in intro["discovery"]
     assert mcp["kind"] == "filter" and mcp["options"] == ["--json"]
     actions = mcp["arguments"][0]["choices"]
-    assert actions == ["servers", "tools", "schema", "call"]
+    assert actions == ["servers", "tools", "schema", "call", "add", "rm"]
     assert b"mcp servers" in call("help", "tools", plain=True)
     overview = call("--help", plain=True)
     assert b"NAME TOOL --property VALUE" in overview
@@ -74,9 +74,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert values(prefix) == ["--json", *actions]
         assert values(prefix + "--json ") == actions
         assert values(prefix + "sc") == ["schema"]
-        for tail in ("tools ", "schema notes ", "call notes search "):
+        for tail in ("tools ", "schema notes ", "call notes search ", "rm notes "):
             assert not values(prefix + tail, local=True)
     assert values("mcp --he") == ["--help"]
+    assert values("mcp add notes --t") == ["--transport", "--timeout-ms"]
+    assert not values("mcp add notes -- serve --t")
     native = call("describe", "--native")
     bash = call("describe", "-c")
     assert native == call("help", "--native") and bash == call("help", "-c")

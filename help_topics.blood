@@ -259,22 +259,32 @@ as a job. Use a private session for sensitive work.\n
 """)
         help_guide(mut out, style, "Server commands", """
 
-Inside Blush each configured name is also a command on PATH.
+Call a configured name directly, as in blush notes tools. Inside Blush each
+name is also a command on PATH, so the blush prefix is optional.
   notes --help\t                       offline help
   notes tools\t                        list tools
   notes search --help\t                fetch the schema
   notes search --query release --limit 3
   printf '%s\\n' '{"query":"release"}' | notes search -
-Existing commands win. Use blush mcp call NAME TOOL to avoid a collision.\n
+Blush commands win after blush. Programs on PATH win without it. Use blush mcp call NAME TOOL to avoid a collision.\n
 """)
         help_guide(mut out, style, "Configuration", """
 
-Use a private JSON file at $$XDG_CONFIG_HOME/blush/mcp.json or, by default,
+Add or remove a server without editing a file. No server is contacted.
+  blush mcp add notes -- /opt/notes/serve --format mcp
+  blush mcp add notes --transport stdio --env 'KEY=$${NOTES_KEY}' -- serve
+  blush mcp add tracker --transport http https://tracker.example.org/mcp \\
+    --header 'Authorization: Bearer $${TRACKER_TOKEN}'
+  blush mcp rm notes
+Other options are --cwd DIR, --timeout-ms N and --protocol auto|legacy. Quote
+a reference to keep the secret itself out of the file and command history.
+
+Both commands edit $$XDG_CONFIG_HOME/blush/mcp.json or, by default,
 $$HOME/.config/blush/mcp.json. Set BLUSH_MCP_CONFIG to an absolute file
 to override it or to an empty string to disable MCP. For example,
   {"mcpServers":{"notes":{"command":"/opt/notes/serve"}}}
-Use url instead of command for a remote HTTPS server. Start a new Blush
-session to pick up new names. See skills $MCP_SKILL for an agent workflow.\n
+Use url instead of command for a remote HTTPS server. The native prompt finds
+new names at the next line. In an open Bash session use blush NAME. See skills $MCP_SKILL for an agent workflow.\n
 """)
     }
     if spec.name == "web" {

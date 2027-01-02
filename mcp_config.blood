@@ -22,6 +22,14 @@ priv fn mcp_config_path() -> str needs { std.sys.Env } fails { Problem } {
 priv fn mcp_servers() -> Vec<McpServer> needs { std.sys.Env, Native } fails { Problem } {
     let path = mcp_config_path()?
     if path.is_empty() { return [] }
+    let .Some(bytes) = mcp_config_bytes(path)? else {
+        if std.sys.Env.var("BLUSH_MCP_CONFIG").is_none() { return [] }
+        fail Problem { error: "mcp_config_missing" }
+    }
+    mcp_parse_config(bytes.view_of())?
+}
+
+priv fn mcp_config_bytes(path: str) -> Option<Vec<u8>> needs { Native } fails { Problem } {
     // Most commands have no config or only a handful of servers. Only
     // allocate the full limit when a first bounded read fills its buffer.
     let buffer = Vec.filled(4096, 0u8)
@@ -30,13 +38,20 @@ priv fn mcp_servers() -> Vec<McpServer> needs { std.sys.Env, Native } fails { Pr
         buffer = Vec.filled(MCP_CONFIG_LIMIT + 1, 0u8)
         count = Native.mcp_config("$path\x00", mut buffer.view_of_mut())
     }
-    if count == -1 {
-        if std.sys.Env.var("BLUSH_MCP_CONFIG").is_none() { return [] }
-        fail Problem { error: "mcp_config_missing" }
-    }
+    if count == -1 { return .None }
     if count < 0 { fail Problem { error: "mcp_config_unreadable" } }
     if count.to_u64() > MCP_CONFIG_LIMIT { fail Problem { error: "mcp_config_size" } }
-    mcp_parse_config(buffer[..count.to_u64()])?
+    buffer.truncate(count.to_u64())
+    .Some(move buffer)
+}
+
+priv fn mcp_server_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || !std.text.is_ascii_alpha(name.byte(0)) { return false }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        if !name_start(b) && !std.text.is_ascii_digit(b) && b != '.' && b != '-' { return false }
+    }
+    !MCP_RESERVED_NAMES.contains(std.text.ascii_lower_str(name))
 }
 
 priv fn mcp_config_check(valid: bool) fails { Problem } {
@@ -59,13 +74,7 @@ priv fn mcp_parse_config(bytes: [u8]) -> Vec<McpServer> fails { Problem } {
     let fields = servers.fields()
     while fields.next(servers) is .Some(field) {
         let name = field.key_str()
-        mcp_config_check(!name.is_empty() && name.len() <= 64 && std.text.is_ascii_alpha(name.byte(0)))?
-        for i in 1..name.len() {
-            let b = name.byte(i)
-            mcp_config_check(name_start(b) || std.text.is_ascii_digit(b) || b == '.' || b == '-')?
-        }
-        let folded = std.text.ascii_lower_str(name)
-        mcp_config_check(!MCP_RESERVED_NAMES.contains(folded) && seen.insert(move folded))?
+        mcp_config_check(mcp_server_name(name) && seen.insert(std.text.ascii_lower_str(name)))?
         result.push(mcp_parse_server(move name, field.value)?)
     }
     move result

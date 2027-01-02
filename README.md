@@ -802,18 +802,16 @@ programs still work with ordinary argv.
 ## Use an MCP server as a command
 
 This feature needs a development build after rc.8. Run `blush help mcp`
-to check your build. Give a local program or a remote endpoint a name in
-`~/.config/blush/mcp.json`. Keep this file private and use only servers you
-trust. Replace the example program with your server's executable.
+to check your build. Give a local program or a remote endpoint a name. Use only
+servers you trust. Replace the example program with your server's executable.
 
-```json
-{
-  "mcpServers": {
-    "notes": {"command": "/opt/notes/serve", "args": ["--stdio"]},
-    "tracker": {"url": "https://tracker.example.org/mcp"}
-  }
-}
+```sh
+blush mcp add notes --transport stdio -- /opt/notes/serve --stdio
+blush mcp add tracker --transport http https://tracker.example.org/mcp
 ```
+
+Blush saves these in `~/.config/blush/mcp.json`. Remove one with
+`blush mcp rm notes`. From any shell run `blush notes tools`.
 
 Start Blush or launch an agent with `blush join dev -- PROGRAM`. Any program
 that inherits its PATH can now run `notes` or `tracker`. Listing configured

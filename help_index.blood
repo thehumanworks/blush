@@ -77,7 +77,10 @@ priv fn cli_help(style: HelpStyle) -> str {
   blush mcp tools NAME\t                     list tools on one server
   blush mcp schema NAME TOOL\t               check the tool's inputSchema
   blush mcp call NAME TOOL [JSON]\t          call once. See blush help mcp for examples
-  NAME TOOL --property VALUE\t               inside Blush each server is a CLI on PATH\n
+  blush mcp add NAME URL\t                   save a remote server. See help mcp for options
+  blush mcp add NAME -- PROGRAM [ARG...]\t   save a local stdio server
+  blush mcp rm NAME\t                        forget a server
+  blush NAME TOOL --property VALUE\t         call by server name. Inside Blush omit blush\n
 """)
     help_table(mut out, style, "Cells and teams", """
   blush cell new NAME [--head]\t             start an independent checkout from HEAD

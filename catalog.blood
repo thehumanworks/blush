@@ -255,14 +255,17 @@ priv const COMMANDS: Vec<CommandSpec> = [
         input: "read OFFSET LENGTH, relative to the excerpt", output: "JSON Lines with base64 data",
         effects: ["reconcile jobs", "read capture", "serve selected bytes", "audit on stderr"], example: "blush grant %41 err 0 128 60000" },
     CommandSpec { name: "mcp", kind: "filter", options: ["--json"],
-        summary: "List configured MCP servers offline with mcp servers or just mcp. Choose a server, list its tools and check a tool's schema before calling it.",
+        summary: "List configured MCP servers offline with mcp servers or just mcp. Choose a server, list its tools and check a tool's schema before calling it. Use add and rm to change the list.",
         arguments: [ArgumentSpec { name: "action", choices: MCP_ACTIONS, required: false },
                     ArgumentSpec { name: "server", required: false }, ArgumentSpec { name: "tool", required: false }, EXTRA_ARGS],
         forms: ["mcp [--json] [servers]", "mcp [--json] tools NAME", "mcp [--json] schema NAME TOOL",
-                "mcp [--json] call NAME TOOL [JSON | - | --property VALUE ...]"],
+                "mcp [--json] call NAME TOOL [JSON | - | --property VALUE ...]",
+                "mcp [--json] add NAME [--transport http] URL [--header 'NAME: VALUE'] [--timeout-ms N] [--protocol auto|legacy]",
+                "mcp [--json] add NAME [--transport stdio] [--env NAME=VALUE] [--cwd DIR] [--timeout-ms N] [--protocol auto|legacy] -- PROGRAM [ARG...]",
+                "mcp [--json] rm NAME"],
         input: "Omit arguments for {}. Pass one JSON object, use - to read it from a pipe or file, or give property pairs. Pass strings literally and other values as JSON.",
-        output: "JSON by default. Read servers for names and transports, tools for definitions and inputSchema for arguments. Calls return the full result. Exit 1 for isError, 3 for more input.",
-        effects: ["read local configuration", "tools, schema and call contact the selected server", "call can change external state", "native jobs save arguments and output in plaintext"],
+        output: "JSON by default. Read servers for names and transports, tools for definitions and inputSchema for arguments. Calls return the full result. add and rm report status, name, transport and config. Exit 1 for isError, 3 for more input.",
+        effects: ["read local configuration", "add and rm change the user's MCP configuration and contact no server", "tools, schema and call contact the selected server", "call can change external state", "native jobs save arguments and output in plaintext"],
         example: "mcp servers" },
     CommandSpec { name: "web", kind: "filter", options: ["--json"],
         summary: "Visit Brave Search, read a page or save a PNG with Blood Browser. No API key. Use web status to check for blood-browser 0.1.14 without a network request.",
@@ -384,6 +387,12 @@ priv fn is_builtin(name: str) -> bool {
     for spec in COMMANDS {
         if spec.name == name { return spec.kind == "builtin" }
     }
+    false
+}
+
+// Host programs in the catalog are documentation, not Blush commands.
+priv fn blush_command(name: str) -> bool {
+    for spec in COMMANDS { if spec.name == name { return spec.kind != "external" } }
     false
 }
 

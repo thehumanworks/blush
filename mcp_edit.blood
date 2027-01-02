@@ -1,0 +1,177 @@
+namespace blush
+
+@derive(std.Json)
+priv struct McpChange { status: str, name: str, transport: str, config: str }
+
+priv fn mcp_url(word: str) -> bool {
+    let folded = std.text.ascii_lower_str(word)
+    folded.starts_with("https://") || folded.starts_with("http://")
+}
+
+priv fn mcp_pair(text: str, separator: str) -> str fails { Problem } {
+    let at = std.bytes.find(text, 0, text.len(), separator)
+    if at == text.len() { fail Problem { error: "mcp_server_invalid" } }
+    let value = text[at + 1..].clone()
+    // Only an HTTP header permits space around its value.
+    if separator == ":" { value = std.text.trim(value).clone() }
+    "${std.json.encode(text[..at])}:${std.json.encode(value)}"
+}
+
+// Encode one definition and give it to the config parser. Both the file and
+// the command line therefore accept the same servers, with the same limits.
+// Everything after -- is the program's own argv, never a Blush option.
+priv fn mcp_definition(words: Vec<str>) -> (str, str) fails { Problem } {
+    let name = ""
+    let url = ""
+    let transport = ""
+    let command: Vec<str> = []
+    let env: Vec<str> = []
+    let headers: Vec<str> = []
+    let fields: Vec<str> = []
+    let i = 0u64
+    while i < words.len() {
+        let word = words[i]
+        if word == "--" {
+            for j in i + 1..words.len() { command.push(std.json.encode(words[j])) }
+            if command.is_empty() { fail Problem { error: "mcp_add_usage" } }
+            break
+        }
+        if word.starts_with("-") {
+            if i + 1 == words.len() { fail Problem { error: "mcp_add_usage" } }
+            let value = words[i + 1]
+            match word {
+                "--transport" if transport.is_empty() && (value == "stdio" || value == "http") => transport = value.clone(),
+                "--env" => env.push(mcp_pair(value, "=")?),
+                "--header" => headers.push(mcp_pair(value, ":")?),
+                "--cwd" => fields.push("\"cwd\":${std.json.encode(value)}"),
+                "--protocol" => fields.push("\"protocol\":${std.json.encode(value)}"),
+                "--timeout-ms" => {
+                    let limit = mcp_property("integer", value) catch { _ => fail Problem { error: "mcp_server_invalid" } }
+                    fields.push("\"timeoutMs\":$limit")
+                }
+                _ => fail Problem { error: "mcp_add_usage" },
+            }
+            i += 2
+            continue
+        }
+        if name.is_empty() { name = word.clone() }
+        else if url.is_empty() && (mcp_url(word) || transport == "http") { url = word.clone() }
+        else { fail Problem { error: "mcp_add_usage" } }
+        i += 1
+    }
+    let kind = if command.is_empty() { "http" } else { "stdio" }
+    if name.is_empty() || command.is_empty() == url.is_empty() || (!transport.is_empty() && transport != kind) {
+        fail Problem { error: "mcp_add_usage" }
+    }
+    if !mcp_server_name(name) { fail Problem { error: "mcp_server_name" } }
+    let entry = "{\"type\":\"$kind\""
+    if url.is_empty() {
+        entry.push(",\"command\":${command[0]}")
+        let _ = command.try_remove(0)
+        if !command.is_empty() { entry.push(",\"args\":[${std.text.join(command, ",")}]") }
+    } else { entry.push(",\"url\":${std.json.encode(url)}") }
+    if !env.is_empty() { entry.push(",\"env\":{${std.text.join(env, ",")}}") }
+    if !headers.is_empty() { entry.push(",\"headers\":{${std.text.join(headers, ",")}}") }
+    for field in fields { entry.push(",$field") }
+    entry.push("}")
+    let _ = mcp_parse_config("{\"mcpServers\":{${std.json.encode(name)}:$entry}}") catch {
+        _ => fail Problem { error: "mcp_server_invalid" },
+    }
+    (move name, move entry)
+}
+
+// Keep every other definition, including its references to the environment.
+// An empty entry removes the name. Nothing is written unless the whole
+// resulting document is valid, so a damaged file is never replaced.
+priv fn mcp_edited(current: [u8], name: str, entry: str) -> (str, str) fails { Problem } {
+    let existing = mcp_parse_config(current)?
+    let transport = ""
+    let folded = std.text.ascii_lower_str(name)
+    for server in existing {
+        if !entry.is_empty() && std.text.ascii_lower_str(server.name) == folded {
+            fail Problem { error: "mcp_server_exists" }
+        }
+        if server.name == name { transport = mcp_transport(server) }
+    }
+    if entry.is_empty() && transport.is_empty() { fail Problem { error: "mcp_unknown_server" } }
+    let doc = mcp_json(current)?
+    let .Some(servers) = doc.root().get("mcpServers") else { fail Problem { error: "mcp_config_invalid" } }
+    let parts: Vec<str> = []
+    let fields = servers.fields()
+    while fields.next(servers) is .Some(field) {
+        let key = field.key_str()
+        if key != name { parts.push("${std.json.encode(key)}:${field.value.encode()}") }
+    }
+    if !entry.is_empty() { parts.push("${std.json.encode(name)}:$entry") }
+    let text = std.json.format_pretty("{\"mcpServers\":{${std.text.join(parts, ",")}}}") catch {
+        _ => fail Problem { error: "mcp_config_invalid" },
+    }
+    text.push("\n")
+    if text.len() > MCP_CONFIG_LIMIT { fail Problem { error: "mcp_config_size" } }
+    for server in mcp_parse_config(text)? { if server.name == name { transport = mcp_transport(server) } }
+    (move text, move transport)
+}
+
+// Definitions can hold credentials. The staged file is private from the
+// start, and readers see either the previous or the complete new document.
+priv fn mcp_replace_config(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (pid, seed) = std.sys.Fs.temp_seed(path)
+    let staged = "$path.$pid.$seed.tmp"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(staged), .CreateNew, 0o600)?
+    errdefer { std.sys.Fs.remove(staged) ?? () }
+    {
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, text)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.rename(staged, path)?
+}
+
+priv fn mcp_edit(request: McpRequest) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, Native } fails { Problem, std.sys.IoError } {
+    let path = mcp_config_path()?
+    if path.is_empty() { fail Problem { error: "mcp_config_disabled" } }
+    let adding = request.op == "add"
+    let transport = try {
+        let parent = std.path.parent(path) ?? "/"
+        if adding && !std.sys.Fs.exists(parent)? {
+            std.sys.Fs.make_dir_all(std.path.parent(parent) ?? "/")?
+            // Another command may create the same directory in the meantime.
+            let _ = try {
+                std.sys.Fs.create_dir_mode(parent, 0o700)?
+                true
+            } catch {
+                std.sys.IoError { kind: .Exists, .. } => false,
+                _ => ?,
+            }
+        }
+        // Without a file there is nothing to remove, or to lock.
+        if !adding && mcp_config_bytes(path)? is .None { fail Problem { error: "mcp_unknown_server" } }
+        let lock = std.sys.Fs.lock_path(path)?
+        defer std.sys.Fs.Lock.release(move lock)
+        let (text, kind) = match mcp_config_bytes(path)? {
+            .Some(current) => mcp_edited(current.view_of(), request.server, request.entry)?,
+            .None => mcp_edited("{\"mcpServers\":{}}", request.server, request.entry)?,
+        }
+        mcp_replace_config(path, text)?
+        move kind
+    } catch {
+        std.sys.IoError { .. } => fail Problem { error: "mcp_config_write" },
+        _ => ?,
+    }
+    let status = if adding { "added" } else { "removed" }
+    emit(std.json.encode(McpChange { status, name: request.server.clone(), transport, config: move path }), true)?
+    if adding && mcp_name_taken(request.server) {
+        std.sys.Stdio.eprintln("{\"warning\":\"mcp_name_taken\",\"hint\":\"A program or Blush command already has this name and keeps it. Use blush mcp call NAME TOOL.\"}")
+    }
+    0
+}
+
+priv fn mcp_name_taken(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if blush_command(name) { return true }
+    for dir in std.text.split(mcp_host_path(std.sys.Env.var("PATH") ?? "/usr/bin:/bin"), ":") {
+        if !dir.starts_with("/") { continue }
+        if (try std.sys.Fs.stat(std.path.join(dir, name))) is .Ok(st) && st.kind != .Dir && st.mode & 0o111u16 != 0 { return true }
+    }
+    false
+}

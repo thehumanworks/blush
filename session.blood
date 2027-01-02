@@ -42,7 +42,7 @@ __blush_prompt() {
 __blush_complete() {
   local -a w
   w=("${COMP_WORDS[@]}")
-  local cur=${w[COMP_CWORD]-} word m= opts= n=$COMP_CWORD at=1 arg= rows= mcp='servers tools schema call'
+  local cur=${w[COMP_CWORD]-} word m= opts= n=$COMP_CWORD at=1 arg= rows= mcp='servers tools schema call add rm'
   while (( at < n )); do
     case ${w[at]-} in
       --json|--private) ;;

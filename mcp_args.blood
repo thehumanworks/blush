@@ -36,6 +36,7 @@ priv struct McpRequest {
     op: str, server: str = "", tool: str = "",
     input: Option<mcp.JsonObject> = .None,
     flags: Vec<(str, str)> = [], stdin: bool = false,
+    entry: str = "",
 }
 
 // Only the action is syntax. Properties, server names and tools are data.
@@ -44,8 +45,14 @@ priv fn mcp_request(args: Vec<str>) -> McpRequest fails { Problem } {
     let at = filter_action(args)
     if args.len() == at { return McpRequest { op: "servers" } }
     let op = args[at]
+    if op == "add" {
+        let words: Vec<str> = []
+        for i in at + 1..args.len() { words.push(args[i].clone()) }
+        let (server, entry) = mcp_definition(words)?
+        return McpRequest { op: op.clone(), server, entry }
+    }
     let required = match op {
-        "servers" => 1u64, "tools" => 2, "schema" | "call" => 3,
+        "servers" => 1u64, "tools" | "rm" => 2, "schema" | "call" => 3,
         _ => fail Problem { error: "mcp_usage" },
     }
     let start = at + required
@@ -84,7 +91,7 @@ priv fn mcp_stdin(args: Vec<str>) -> bool {
 priv fn check_mcp(args: Vec<str>, words: Vec<WordSpan>, end: u64, last: bool, symbolic: bool) -> Option<ParseDiagnostic> {
     let op = filter_action(args)
     if op < args.len() {
-        let needed = match args[op] { "tools" => 2u64, "schema" | "call" => 3, _ => 1 }
+        let needed = match args[op] { "tools" | "rm" => 2u64, "schema" | "call" | "add" => 3, _ => 1 }
         if args.len() < op + needed {
             let at = if last { end } else { words[words.len() - 1].end }
             return .Some(ParseDiagnostic { error: "mcp_usage", start: at, end: at, incomplete: last })

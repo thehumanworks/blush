@@ -551,7 +551,16 @@ priv fn suggest(session: Session, text: str, cursor: u64, local: bool) -> Sugges
                 // Server and tool names belong to explicit discovery.
                 if args[op] == "servers" || !MCP_ACTIONS.contains(args[op]) { result.expected = "end of command" }
                 else if slot.argument == op + 1 { result.expected = "server" }
-                else if args[op] == "tools" { result.expected = "end of command" }
+                else if args[op] == "add" {
+                    let program = false
+                    for i in op + 1..slot.argument { if args[i] == "--" { program = true } }
+                    result.expected = if program { "argument" } else { "url, option or --" }
+                    if !program && !prefix.is_empty() {
+                        for flag in MCP_ADD_OPTIONS {
+                            if flag.starts_with(prefix) { offer(mut result, flag, "option", "configure the new server") }
+                        }
+                    }
+                } else if args[op] == "tools" || args[op] == "rm" { result.expected = "end of command" }
                 else if slot.argument == op + 2 { result.expected = "tool" }
                 else if args[op] != "call" { result.expected = "end of command" }
             } else if slot.argument >= op + web_arity(args[op]) { result.expected = "end of command" }
