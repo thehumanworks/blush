@@ -30,7 +30,7 @@
         dontStrip = true;
         installPhase = ''
           mkdir -p "$out/bin" "$out/libexec/blood"
-          cp -r blood blood-dev std-store share LICENSE *.txt "$out/libexec/blood/"
+          cp -r blood blood-dev std-store share LICENSE THIRD-PARTY-NOTICES.md *.txt "$out/libexec/blood/"
           ln -s "$out/libexec/blood/blood" "$out/bin/blood"
         '';
       };
@@ -128,6 +128,7 @@
           cp ${browser}/.blush-browser* "$out/bin/"
           install -Dm644 ${blood}/libexec/blood/LICENSE "$out/share/doc/blush/BLOOD-LICENSE.txt"
           install -Dm644 ${blood}/libexec/blood/UNICODE-LICENSE.txt "$out/share/doc/blush/UNICODE-LICENSE.txt"
+          install -Dm644 ${blood}/libexec/blood/THIRD-PARTY-NOTICES.md "$out/share/doc/blush/BLOOD-THIRD-PARTY-NOTICES.md"
           runHook postInstall
         '';
         doInstallCheck = true;

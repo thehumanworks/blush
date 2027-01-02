@@ -76,6 +76,8 @@ with tempfile.TemporaryDirectory() as directory:
     exe = Path(directory) / "race"
     subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-command-line-argument",
                     source, "-o", exe], check=True)
+    subprocess.run([exe, "startup"], cwd=directory, stdin=subprocess.DEVNULL, check=True, timeout=5)
+    print("Bounded Bash startup source is complete before exec and needs no temporary file.")
     subprocess.run([exe, "interrupt"], cwd=directory, stdin=subprocess.DEVNULL, check=True, timeout=5)
     root = Path(directory)
     for name in ("api", "new"):

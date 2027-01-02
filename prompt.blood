@@ -131,17 +131,92 @@ priv fn erase_prompt(mut frame: PromptFrame, ansi: bool, cols: u64) -> str requi
     out
 }
 
+// This describes the automatic capture boundary, not all possible
+// effects. A child might explicitly create new Blush jobs, and native
+// operations can update mail, storage or files without a new receipt.
+@derive(Copy, Eq)
+priv enum DraftEffect { Recorded, Private, Terminal, Bash, Operation, Unknown }
+
+priv fn capture_effect(private_prompt: bool) -> DraftEffect {
+    if private_prompt { .Private } else { .Recorded }
+}
+
+priv fn pipeline_effect(line: CommandLine, private_prompt: bool, nested: bool = false) -> DraftEffect {
+    if line.stages.is_empty() || native_help_flag(line) { return .Operation }
+    let route = line_route(line)
+    if route == .Bash { return .Bash }
+    if route is .Guest | .Terminal { return .Terminal }
+    let args = line.stages[0]
+    if route == .Cli {
+        let argv = bridge_argv(line)
+        let entry = text_entry(argv)
+        let opts = options(mut argv, entry) catch { Problem { .. } => return .Unknown }
+        if argv.is_empty() { return .Unknown }
+        if argv[0] == "run" || argv[0] == "start" { return capture_effect(opts.ephemeral) }
+        if entry == .NativeLine && !nested && argv.len() >= 3 {
+            // A value in the command-string slot is source only to the
+            // explicitly invoked child, never to the prompt predictor.
+            let words = line.words[0]
+            let offset = words.len() - argv.len()
+            if variable_word(words[offset + 2]) { return .Unknown }
+            return draft_effect(inspect_template(argv[2]), [], opts.ephemeral, true)
+        }
+        if argv[0] == "--native" && argv.len() == 1 { return .Terminal }
+        // Files, scripts and other child commands need not be opened to
+        // decide a label. They may have effects that depend on contents.
+        return .Unknown
+    }
+    let head = line.words[0][0]
+    if line.stages.len() > 1 {
+        if line.words[1][0].kind == .Peer { return .Operation }
+        return capture_effect(private_prompt)
+    }
+    if head.kind is .Saved | .Job { return .Operation }
+    if !head.quoted && is_builtin(args[0]) {
+        if args[0] == "task" && task_program(args) != 0 { return capture_effect(private_prompt) }
+        if args[0] == "cell" && launches_check(args) { return capture_effect(private_prompt) }
+        if args[0] == "batch" {
+            // The final path may be a variable; only classify a literal
+            // batch form. It can launch several rather than one job.
+            for word in line.words[0] { if variable_word(word) { return .Unknown } }
+            let form = batch_form(args) catch { Problem { .. } => return .Unknown }
+            if form.file is .Some(_) { return capture_effect(private_prompt) }
+        }
+        return .Operation
+    }
+    capture_effect(private_prompt)
+}
+
+priv fn draft_effect(parsed: LineInspection, terminal_apps: Vec<str>, private_prompt: bool, nested: bool = false) -> DraftEffect {
+    if parsed.diagnostic is .Some(_) { return .Unknown }
+    // Automatic attachment applies only at the native prompt, never to
+    // the command string of an explicitly invoked child CLI.
+    if !nested && direct_terminal(parsed, terminal_apps) { return .Terminal }
+    let effect = pipeline_effect(parsed.line, private_prompt, nested)
+    for part in parsed.following {
+        if pipeline_effect(part.line, private_prompt, nested) != effect { return .Unknown }
+    }
+    effect
+}
+
+priv fn effect_name(effect: DraftEffect) -> str {
+    match effect {
+        .Recorded => "rec", .Private => "private", .Terminal => "tty",
+        .Bash => "bash", .Operation => "op", .Unknown => "?",
+    }
+}
+
 priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols: u64, rows: u64,
                action: EditAction, mut previous: PromptFrame, badge: str = "", who: str = "", receipt: bool = false,
-               terminal_apps: Vec<str> = []) -> str
+               terminal_apps: Vec<str> = [], private_prompt: bool = false) -> str
                requires cols > 0 && rows > 0 {
     // The badge and syntax colors share one symbolic parse. Never expand
     // variables or touch the filesystem to predict a terminal handoff.
     let ink: Vec<Ink> = []
-    let direct = false
+    let effect: Option<DraftEffect> = .None
     if !edit.text.is_empty() && (color || !badge.is_empty()) {
         let parsed = inspect_template(edit.text)
-        direct = direct_terminal(parsed, terminal_apps)
+        if !badge.is_empty() { effect = .Some(draft_effect(parsed, terminal_apps, private_prompt)) }
         if color { ink = input_colors(parsed, edit.text.len()) }
     }
     let mark = if cols <= 3 { "" } else if (status == 0 && !receipt) || cols < 20 { "❯ " } else { "[$status] ❯ " }
@@ -150,8 +225,12 @@ priv fn redraw(edit: Editor, cwd: str, status: u8, color: bool, ansi: bool, cols
     let limit = cols / 2
     let label = ""
     if !badge.is_empty() && cols >= 20 {
-        label = if direct { if limit >= 11 { "native·tty " } else { "tty " } }
-            else if std.text.str_width(badge) + 1 <= limit { "$badge " } else { "native " }
+        label = if effect is .Some(mode) && mode != .Recorded {
+            let name = effect_name(mode)
+            if std.text.str_width(name) + 8 <= limit { "native·$name " } else { "$name " }
+        } else if std.text.str_width(badge) + 1 <= limit { "$badge " }
+        else if effect is .Some(.Recorded) { if limit >= 11 { "native·rec " } else { "rec " } }
+        else { "native " }
         if std.text.str_width(label) + who.len() + 2 <= limit && cwd != "[directory unavailable]" {
             label.push("@$who ")
         }

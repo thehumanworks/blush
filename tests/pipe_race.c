@@ -77,7 +77,48 @@ static int pending_interrupt(void) {
     return 0;
 }
 
+// A startup file must be fully available before Bash exists. Test the
+// advertised boundary, including the generated fd-closing prefix, without
+// a reader or a filesystem path. Repeated opens must not leak descriptors.
+static int startup_source(void) {
+    uint8_t bytes[65537];
+    for (size_t i = 0; i < sizeof bytes; ++i) bytes[i] = 'a' + i % 26;
+    int first = -1;
+    // No other descriptors should open or close during this test.
+    int open_before[256];
+    for (int fd = 0; fd < 256; ++fd) open_before[fd] = fcntl(fd, F_GETFD);
+    for (int trial = 0; trial < 8; ++trial) {
+        if (trial & 1) setenv("NOSYSBASHRC", "original", 1);
+        else unsetenv("NOSYSBASHRC");
+        size_t size = (trial & 2) ? 65536 : 4085;
+        int fd = session_source(bytes, size);
+        if (fd < 10 || (fcntl(fd, F_GETFD) & FD_CLOEXEC)) return 89;
+        if (first < 0) first = fd;
+        else if (fd != first) return 94;
+        char prefix[48];
+        int prefix_len = snprintf(prefix, sizeof prefix, "exec %d<&-\n%s", fd,
+                                  (trial & 1) ? "" : "unset NOSYSBASHRC\n");
+        size_t count = 0;
+        char part[257];
+        ssize_t got;
+        while ((got = read(fd, part, sizeof part)) > 0) {
+            for (ssize_t i = 0; i < got; ++i, ++count) {
+                if (count >= size + (size_t)prefix_len) return 90;
+                char expected = count < (size_t)prefix_len ? prefix[count] : (char)bytes[count - prefix_len];
+                if (part[i] != expected) return 91;
+            }
+        }
+        if (got < 0 || count != size + (size_t)prefix_len) return 92;
+        close(fd);
+        for (int check = 0; check < 256; ++check)
+            if (fcntl(check, F_GETFD) != open_before[check]) return 95;
+    }
+    if (session_source(bytes, 0) != -1 || session_source(bytes, sizeof bytes) != -1) return 93;
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "startup")) return startup_source();
     if (argc == 2 && !strcmp(argv[1], "swap")) return swap_checkout();
     if (argc == 2 && !strcmp(argv[1], "interrupt")) return pending_interrupt();
     if (argc != 3) return 72;

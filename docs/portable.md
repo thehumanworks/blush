@@ -7,8 +7,12 @@ its matching checksum file, run `sha256sum --check ./*.tar.gz.sha256` on
 Linux or `shasum -a 256 -c ./*.tar.gz.sha256` on macOS.
 
 Each archive contains Blush with built-in skills, Blood Browser 0.1.14,
-an optional installer and third-party notices. Check your
-archive's platform suffix before running it.
+an optional installer and upstream notices. Keep `BLOOD-LICENSE.txt`
+(the pinned compiler's `LICENSE`), `UNICODE-LICENSE.txt`,
+`BLOOD-THIRD-PARTY-NOTICES.md` (its full third-party notice file) and
+`.blush-browser-NOTICES.txt` with the distribution, including when you
+install the executable elsewhere. Check your archive's platform suffix
+before running it.
 
 - `macos-arm64` requires Apple Silicon and macOS 15 or newer. This build
   has no Developer ID signature or notarization. If macOS blocks a

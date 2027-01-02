@@ -628,7 +628,7 @@ static int check_directory(const char *cwd) {
 }
 
 static int launch(pid_t *pid, pid_t group, char **argv,
-                  int input, int output, int error, char **env, int terminal) {
+                  int input, int output, int error, char **env, int terminal, int protect_suspend) {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
     sigset_t defaults, mask;
@@ -639,7 +639,11 @@ static int launch(pid_t *pid, pid_t group, char **argv,
     sigaddset(&defaults, SIGQUIT);
     sigaddset(&defaults, SIGTTOU);
     sigaddset(&defaults, SIGTTIN);
-    sigaddset(&defaults, SIGTSTP);
+    // For captured foreground work in the native prompt, inherit the
+    // supervisor's ignored SIGTSTP. The tty still consumes its configured
+    // suspend character instead of delivering it as program input.
+    // Attached programs and detached/noninteractive work retain defaults.
+    if (!protect_suspend) sigaddset(&defaults, SIGTSTP);
     if (terminal) {
         sigaddset(&defaults, SIGHUP);
         sigaddset(&defaults, SIGTERM);
@@ -754,7 +758,7 @@ static int32_t foreground(const char *cwd, char **argv, char **env, int guest) {
     if (argv) {
         int rc = check_directory(cwd);
         if (rc) { result = rc == WRONG_DIRECTORY ? WRONG_DIRECTORY : NO_DIRECTORY; goto restore_terminal; }
-        rc = launch(&pid, 0, argv, 0, 1, 2, env, controlled);
+        rc = launch(&pid, 0, argv, 0, 1, 2, env, controlled, 0);
         // exec can fail after the spawn action has transferred the terminal.
         if (rc) { result = -rc; goto restore_terminal; }
 #ifdef __APPLE__
@@ -879,7 +883,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
     uint64_t started = now_ms();
     size_t launched = 0;
     interrupted = 0;
-    const int signals[] = {SIGINT, SIGQUIT, SIGPIPE, SIGTTOU, SIGCHLD};
+    const int signals[] = {SIGINT, SIGQUIT, SIGPIPE, SIGTTOU, SIGCHLD, SIGTSTP};
     enum { N_SIGNALS = sizeof(signals) / sizeof(signals[0]) };
     struct sigaction prior[N_SIGNALS], act = {0};
     int installed = 0, partial_line = -1;
@@ -889,6 +893,12 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         // An inherited SIG_IGN for SIGCHLD would auto-reap our children.
         act.sa_handler = sig == SIGCHLD ? SIG_DFL :
                          sig == SIGINT || sig == SIGQUIT ? interrupt : SIG_IGN;
+        if (sig == SIGTSTP && (!in_prompt || !(flags & FOREGROUND))) {
+            // Keep the previous disposition outside an interactive native
+            // pipeline. The spawn itself resets SIGTSTP for those children.
+            if (sigaction(sig, NULL, &prior[installed])) goto cleanup;
+            continue;
+        }
         if (sigaction(sig, &act, &prior[installed])) goto cleanup;
     }
     if (flags & ECHO_OUTPUT) {
@@ -983,7 +993,7 @@ int32_t blush_pipeline(const uint8_t *words, size_t len,
         int last = i + 1 == count;
         if (blush_pipe(pipes[i+1]) || (!last && blush_pipe(next))) goto cleanup;
         int rc = launch(&pids[i], pids[0], argv[i], input,
-                        last ? pipes[0][1] : next[1], pipes[i+1][1], env, 0);
+                        last ? pipes[0][1] : next[1], pipes[i+1][1], env, 0, in_prompt && tty_group > 0);
         drop(&pipes[i+1][1]);
         drop(&input);
         drop(&next[1]);

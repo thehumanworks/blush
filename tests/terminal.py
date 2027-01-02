@@ -27,11 +27,15 @@ def unstyled(output):
 
 
 class Terminal:
-    def __init__(self, env, *options, cwd=None):
+    def __init__(self, env, *options, cwd=None, suspend_key=None):
         self.pending = b""
         self.pid, self.fd = pty.fork()
         if not self.pid:
             os.chdir(cwd or env["BLUSH_HOME"])
+            if suspend_key is not None:
+                modes = termios.tcgetattr(0)
+                modes[6][termios.VSUSP] = suspend_key
+                termios.tcsetattr(0, termios.TCSANOW, modes)
             os.execve(binary, [binary, *options, "--native"], env)
         self.prompt()
 
@@ -472,6 +476,54 @@ with tempfile.TemporaryDirectory() as home:
         os.write(tty.fd, b"echo plain\r")
         assert b"\x1b[" not in tty.until(disable)
         assert b"plain\r\n" in tty.prompt()
+    finally:
+        tty.close(clean=True)
+
+# The terminal consumes its configured suspend character, but a captured
+# foreground pipeline must not be killed by the resulting SIGTSTP. A
+# program reading stdin must not see the key as an extra data byte.
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="ted", TERM="xterm", NO_COLOR="1")
+    for n, suspend in enumerate((b"\x1a", b"\x1d")):
+        tty = Terminal(env, suspend_key=suspend)
+        clean = False
+        try:
+            source = (b"python3 -c 'import sys; print(\"begin\",file=sys.stderr,flush=True); "
+                      b"value=input(); print(\"finish-\"+value,flush=True); sys.exit(23)' | cat")
+            os.write(tty.fd, source + b"\r")
+            tty.until(disable)
+            tty.until(b"begin\r\n")
+            group = os.tcgetpgrp(tty.fd)
+            assert group != tty.pid
+            assert termios.tcgetattr(tty.fd)[6][termios.VSUSP] == suspend
+            os.write(tty.fd, suspend)
+            # Allow the tty to deliver its signal before sending the real
+            # input. A wrongly stopped group should fail, not be resumed.
+            time.sleep(.08)
+            assert os.tcgetpgrp(tty.fd) == group
+            os.write(tty.fd, b"live\r")
+            assert b"finish-live\r\n" in tty.prompt()
+            jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
+            assert len(jobs) == n + 1, jobs
+            assert jobs[0]["code"] == 23 and jobs[0]["reason"] == "finished", jobs
+            job = str(jobs[0]["id"])
+            for stream, expected in (("out", b"finish-live\n"), ("err", b"begin\n")):
+                assert subprocess.check_output([binary, "output", job, stream], env=env, timeout=5) == expected
+            assert os.tcgetpgrp(tty.fd) == tty.pid
+            tty.command(b"cd .")
+            clean = True
+        finally:
+            tty.close(clean=clean)
+
+    # A deliberate process stop cannot leave the worker wedged. Normal
+    # interruption and cleanup still apply, even after a previous Ctrl-Z.
+    tty = Terminal(env)
+    try:
+        output = tty.command(b"sh -c 'kill -STOP $$; echo unexpected'")
+        assert b"interrupted" in output and b"unexpected\r\n" not in output
+        jobs = json.loads(subprocess.check_output([binary, "--json", "jobs"], env=env, timeout=5))
+        assert jobs[0]["code"] == 130 and jobs[0]["reason"] == "interrupted", jobs
+        assert b"ready\r\n" in tty.command(b"echo ready")
     finally:
         tty.close(clean=True)
 

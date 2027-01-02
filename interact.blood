@@ -13,7 +13,7 @@ priv const TERMINAL_APPS: Vec<str> = [
 
 priv fn direct_terminal(parsed: LineInspection, extra: Vec<str>) -> bool {
     let line = parsed.line
-    if parsed.diagnostic is .Some(_) || !parsed.following.is_empty() ||
+    if parsed.diagnostic is .Some(_) || native_help_flag(line) || !parsed.following.is_empty() ||
        line.stages.len() != 1 || line.background || !line.targets.is_empty() ||
        line.job_binding is .Some(_) || line.request is .Some(_) || line.bridge is .Some(_) { return false }
     let head = line.words[0][0]

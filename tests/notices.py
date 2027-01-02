@@ -260,6 +260,103 @@ with tempfile.TemporaryDirectory() as home:
     finally:
         term.close()
 
+# Rejected text never becomes a history entry, but a blank sentinel
+# prevents the common Up/Enter repair gesture from replaying older effects.
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="reader", NO_COLOR="1", TERM="xterm")
+    term = Prompt()
+    try:
+        term.prompt()
+        effects = Path(home) / "effects"
+        command = b"sh -c 'echo plus >> effects'"
+
+        def untouched():
+            assert effects.read_bytes() == b"plus\n"
+            term.send(b"\x1b[A")
+            term.until(mark)
+            term.send(b"\r")
+            term.until(disable)
+            term.prompt()
+            assert effects.read_bytes() == b"plus\n"
+
+        term.submit(command)
+        term.submit(b"printf '%s' *.txt")
+        untouched()
+        # A bracketed multiline rejection keeps an older draft on-screen,
+        # but does not let Up replay the last accepted command.
+        term.send(b"echo draft")
+        term.until(mark + b"echo draft")
+        term.send(begin + b"touch discarded\nexit" + end + b"\r")
+        term.until(b"Paste discarded.")
+        term.until(mark + b"echo draft")
+        untouched()
+        # Ctrl-C coalesced with the rejected paste is also safe.
+        term.send(begin + b"touch cancelled\nexit" + end + b"\x03")
+        term.until(b"^C")
+        term.prompt()
+        untouched()
+        # Raw input must be explicitly reset; then the history boundary
+        # still applies even across a fresh prompt.
+        term.send(b"touch first\rtouch second\r")
+        term.paused()
+        term.send(b"\x03")
+        term.prompt()
+        untouched()
+        # An intentional second Up may recall a previous accepted line.
+        term.send(b"\x1b[A")
+        term.until(mark)
+        term.send(b"\x1b[A")
+        term.until(mark + command)
+        term.send(b"\r")
+        term.until(disable)
+        term.prompt()
+        assert effects.read_bytes() == b"plus\nplus\n"
+        assert b"ready\r\n" in term.submit(b"echo ready")
+        for name in ("discarded", "cancelled", "first", "second"):
+            assert not (Path(home) / name).exists(), name
+        jobs = request("reader", "jobs")
+        assert len(jobs) == 3, jobs
+    finally:
+        term.close()
+
+# A no-color prompt predicts the actual automatic capture route before
+# Enter, while the durable receipts and in-memory history distinguish them.
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, BLUSH_HOME=home, BLUSH_AS="reader", NO_COLOR="1", TERM="xterm")
+    term = Prompt()
+    try:
+        term.prompt()
+
+        def route(line, badge):
+            term.send(line)
+            display = term.until(mark + line)
+            assert b"native\xc2\xb7" + badge in display, (line, display)
+            term.send(b"\r")
+            term.until(disable)
+            return term.prompt()
+
+        for prefix in (b"", b"b ", b"blush "):
+            assert b"one" in route(prefix + b"bash -c 'printf one'", b"bash")
+        for prefix in (b"b ", b"blush "):
+            assert b"two" in route(prefix + b"-c 'printf two'", b"bash")
+        assert b"three" in route(b"b --private run -- printf three", b"private")
+        assert b"four" in route(b"interact printf four", b"tty")
+        assert request("reader", "jobs") == []
+        assert b"five" in route(b"'bash' -c 'printf five'", b"rec")
+        assert b"six" in route(b"b --native -c 'printf six'", b"rec")
+        assert b"seven" in route(b"blush run -- bash -c 'printf seven'", b"rec")
+        assert b"-c" in route(b"echo -c", b"rec")
+        rejected = route(b"bash -c 'printf secret' | cat", b"?")
+        assert b"without an automatic Blush job" in rejected
+        assert b"'bash' -c 'printf hello' | cat" in rejected
+        assert b"secret" not in rejected
+        jobs = request("reader", "jobs")
+        assert len(jobs) == 4, jobs
+        for job, expected in zip(jobs, (b"-c\n", b"seven", b"six", b"five")):
+            assert subprocess.check_output([binary, "output", str(job["id"])], env=env, timeout=5) == expected
+    finally:
+        term.close()
+
 # A private prompt has no live notices. On Ctrl-D the enclosing shell
 # must read only the line sent after it reports that it is ready.
 with tempfile.TemporaryDirectory() as home:

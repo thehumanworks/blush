@@ -128,10 +128,17 @@ To look up a public source or inspect a local preview, use [`help web`](#search-
 Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
 Only run trusted programs and keep secrets out of saved commands and output.
 
-Type `codex` to open the agent in this terminal. The prompt changes from
-`native·rec` to `native·tty` for a [direct terminal app](#give-a-program-the-terminal).
-Blush skips recording and prompt history for that invocation. Run
-`interact PROGRAM` to give any other app the same treatment.
+Before Enter, the prompt predicts the automatic capture route: `native·rec`
+for a recorded pipeline or task, `native·private` for an explicit private
+run, `native·tty` for a terminal handoff, `native·bash` for Bash, `native·op`
+for a native operation without a new automatic job, and `native·?` for an
+incomplete or uncertain draft. A child can create its own jobs. Native
+operations can write mail, files or state; these labels are not privacy or
+security guarantees.
+
+Type `codex` to open the agent in this terminal. Blush skips recording and
+prompt history for a [direct terminal app](#give-a-program-the-terminal).
+Run `interact PROGRAM` to give any other app the same treatment.
 
 A detached task can outlive a terminal. In a short-lived agent tool,
 [wait in the same call](#run-a-check-from-an-agent-tool). Rejoin the same home and
@@ -881,6 +888,14 @@ can still write files, use the network and maintain its own history.
 | `b run -- codex exec "check formatting"` | Record a one-shot invocation and its output. |
 | `codex exec "check formatting" \| cat` | The pipeline runs as an ordinary recorded job. |
 
+Captured foreground pipelines at the native prompt ignore the terminal's
+suspend signal by default, so Ctrl-Z (or a remapped suspend key) does
+not cancel a build. The key is still consumed by the terminal; Ctrl-C
+interrupts the pipeline. A program that deliberately changes signal
+handling or truly stops itself is still subject to bounded interrupted-job
+cleanup. Use `interact PROGRAM` or enter Bash for ordinary suspend/resume
+and job control.
+
 The automatic rule matches one foreground command by executable basename,
 including quoted paths and **all** arguments. Even `codex exec` alone runs
 unsaved. Pipes, redirects, `&&`, `||`, background work, tasks, scripts and
@@ -1056,12 +1071,18 @@ LF, CR or CRLF is fine. Wait for the editable draft and press Enter to
 submit it. Blush ignores Return queued with the paste. You can insert a
 fragment into an existing draft if it has no line ending. Multiline input,
 controls and pastes over 64 KiB including the ending leave the draft intact.
+After a rejected command or discarded paste, Up first recalls a blank
+entry rather than repeating an older accepted command. Press Up again
+only if you intend to recall the earlier command. Rejected text never
+becomes a history entry. Enter `bash` for a Bash recipe or use
+`b script FILE` for a reviewed native Blush script.
 
 When [driving a terminal from an agent](#keep-a-terminal-across-tool-calls),
 use one writer. Raw multiline or unsafe input can trigger `Input paused.`
 in the native editor. Ordinary text and Return cannot resume it.
 After the write and any paste frame have finished, Ctrl-C (byte `03`)
-alone restores the prompt. Ctrl-D (byte `04`) exits instead. Both keys
+alone restores the prompt, with the same blank history boundary. Ctrl-D
+(byte `04`) exits instead. Both keys
 are inert inside a paste frame. `TERM=dumb` disables bracketed paste.
 
 A raw terminal stream has no message boundaries. The first line can

@@ -37,6 +37,28 @@ test "browsing history restores the draft and its cursor without submitting" {
     assert keys(mut edit, [], "\x15\x04") == .Eof
 }
 
+test "rejection inserts an inert history boundary without storing the rejected draft" {
+    let history: Vec<str> = ["echo first", "echo last"]
+    let edit = Editor {}
+    assert keys(mut edit, history, "\x1b[A") == .Editing
+    assert edit.text == "echo last"
+    reject_history(mut edit, mut history)
+    assert edit.text == "echo last" && edit.back == 0
+    assert keys(mut edit, history, "\x1b[A\r") == .Submit
+    assert edit.text.is_empty()
+    assert history == ["echo first", "echo last", ""]
+    assert keys(mut edit, history, "\x1b[A") == .Editing
+    assert edit.text == "echo last"
+    assert keys(mut edit, history, "\x1b[B\x1b[B") == .Editing
+    assert edit.text == "echo last"
+    reject_history(mut edit, mut history)
+    assert history.len() == 3
+    remember_history(mut history, "echo new")
+    let next = Editor {}
+    assert keys(mut next, history, "\x10") == .Editing
+    assert next.text == "echo new"
+}
+
 test "a copied line loses only its final ending and waits for Enter at every byte split" {
     let line = "  echo '雪 é'  "
     for ending in ["", "\r", "\n", "\r\n"] {
@@ -172,6 +194,58 @@ test "highlighting follows the parser and wraps at display cell boundaries" {
     let plain = redraw(edit, "/long/path", 0, false, true, 8, 20, .Editing, mut previous)
     assert plain == "\r❯ abcde\r\n雪\r"
     assert previous.widths.len() == 2 && previous.row == 1
+}
+
+test "prompt effects distinguish automatic recording from explicit guest and private routes" {
+    assert draft_effect(inspect_template("bash -c 'echo secret'"), [], false) == .Bash
+    assert draft_effect(inspect_template("b -c 'echo secret'"), [], false) == .Bash
+    assert draft_effect(inspect_template("blush -l -c 'echo secret'"), [], false) == .Bash
+    assert draft_effect(inspect_template("'bash' -c 'echo recorded'"), [], false) == .Recorded
+    assert draft_effect(inspect_template("b --native -c 'echo recorded'"), [], false) == .Recorded
+    assert draft_effect(inspect_template("b --native -c 'vim'"), [], false) == .Recorded
+    assert draft_effect(inspect_template("blush --private --native -c 'echo private'"), [], false) == .Private
+    assert draft_effect(inspect_template("b --private run -- echo private"), [], false) == .Private
+    assert draft_effect(inspect_template("b run -- bash -c 'echo recorded'"), [], false) == .Recorded
+    assert draft_effect(inspect_template("printf -c"), [], false) == .Recorded
+    assert draft_effect(inspect_template("interact echo attached"), [], false) == .Terminal
+    assert draft_effect(inspect_template("vim"), [], false) == .Terminal
+    assert draft_effect(inspect_template("vim | cat"), [], false) == .Recorded
+    assert draft_effect(inspect_template("vim > file"), [], false) == .Recorded
+    assert draft_effect(inspect_template("true && echo hello"), [], false) == .Recorded
+    assert draft_effect(inspect_template("echo hello && cd ."), [], false) == .Unknown
+    assert draft_effect(inspect_template("task ci -- echo hello"), [], false) == .Recorded
+    assert draft_effect(inspect_template("task ci wait"), [], false) == .Operation
+    assert draft_effect(inspect_template("batch builds layout.json"), [], false) == .Recorded
+    assert draft_effect(inspect_template("batch builds $$file"), [], false) == .Unknown
+    assert draft_effect(inspect_template("%41.err | @lin"), [], false) == .Operation
+    assert draft_effect(inspect_template("jobs | records count"), [], false) == .Recorded
+    assert draft_effect(inspect_template("help bash"), [], false) == .Operation
+    assert draft_effect(inspect_template("bash --help"), [], false) == .Bash
+    assert draft_effect(inspect_template("b --native -c $$code"), [], false) == .Unknown
+    assert draft_effect(inspect_template("b script file"), [], false) == .Unknown
+    assert draft_effect(inspect_template("bash -c 'echo bad' | cat"), [], false) == .Unknown
+    assert draft_effect(inspect_template("echo '"), [], false) == .Unknown
+    assert draft_effect(inspect_template("python3"), ["python3"], false) == .Terminal
+    assert draft_effect(inspect_template("python3 | cat"), ["python3"], false) == .Recorded
+    assert draft_effect(inspect_template("echo private"), [], true) == .Private
+    assert remember_line(parse_line("'bash' -c 'echo recorded'")?)
+    assert !remember_line(parse_line("bash -c 'echo unrecorded'")?)
+    assert !remember_line(parse_line("b --private run -- echo private")?)
+}
+
+test "bound argument contents do not choose the prompt capture route" {
+    verify.property(seed: 172, trials: 256) { mut t =>
+        let parts: Vec<str> = ["", " ", "雪", "b --private run", "bash -c", " && ", "'\"'", "|", ">", "%41.err", "@lin"]
+        let value = ""
+        for _ in 0..t.pick(12) { value.push(parts[t.pick(parts.len())]) }
+        let scope = arguments(["parse", "", value.clone()])
+        let line = "printf %s $$1"
+        let draft = inspect_template(line)
+        let actual = inspect_bound(line, mut scope)
+        draft_effect(draft, [], false) == .Recorded && draft_effect(actual, [], false) == .Recorded &&
+            actual.diagnostic is .None && actual.line.stages == [["printf", "%s", value.clone()]] &&
+            remember_line(actual.line)
+    }
 }
 
 test "a margin cursor gets its own row until Enter" {

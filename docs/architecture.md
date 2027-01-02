@@ -1313,7 +1313,7 @@ even when the original span points to the end of the line.
 
 On x86-64 Linux with Nix, flakes and Node on PATH, serve a staging directory
 outside the checkout. The build compares the module with the native binary,
-checks its imports and limits, and installs the Blood and Unicode notices
+checks its imports and limits, and installs the Blood license, Unicode license and complete upstream third-party notices
 beside `engine.wasm`.
 
 ```sh
