@@ -173,7 +173,7 @@ int32_t blush_prepare(const uint8_t *words, size_t len) {
     return session_environment(binary, home, who);
 }
 
-// Blood 0.0.28 fills closed standard descriptors with /dev/null and
+// Blood 0.0.30 fills closed standard descriptors with /dev/null and
 // installs crash handlers. Remember just the inherited state which exec
 // would otherwise lose. Never alter it for a managed session or a job.
 static unsigned closed_streams;

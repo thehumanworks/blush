@@ -1,6 +1,6 @@
 namespace blush
 
-// Blood KV 0.0.28 has no read-only open. Restrict the entire snapshot,
+// Blood KV 0.0.30 has no read-only open. Restrict the entire snapshot,
 // including both locks, recovery attempts and close. Do not forward
 // unspecified operations or expose a native descriptor. Recheck this
 // allowlist and the no-write traces when updating the storage dependency.

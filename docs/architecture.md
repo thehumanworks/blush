@@ -53,7 +53,7 @@ Only the managed prompt gets
 the Blush startup file. A missing Bash fails the call. Neither engine
 reinterprets a failed line using the other.
 
-Blood 0.0.28 [reserves closed standard descriptors](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/compiler/llvm/llvm_crash_unwind.blood#L298-L309)
+Blood 0.0.30 [reserves closed standard descriptors](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/compiler/llvm/llvm_crash_unwind.blood#L304-L315)
 and installs crash handlers at startup. The adapter remembers which streams
 were closed and which of those signals the caller ignored. It restores that
 state for ordinary Bash before exec. Linux uses an early constructor. On
@@ -214,7 +214,7 @@ own argv.
 
 On Linux both workers and filters execute [`/proc/self/exe`](https://man7.org/linux/man-pages/man5/proc_pid_exe.5.html)
 directly. This keeps an open shell on its running image across an atomic
-replacement. [Reading the link as text](https://github.com/anomalyco/blood/blob/v0.0.28/std/sys/fs/os.blood#L1115-L1135)
+replacement. [Reading the link as text](https://github.com/anomalyco/blood/blob/v0.0.30/std/sys/fs/os.blood#L1117-L1134)
 can return a name ending in ` (deleted)` after replacement. Resolving that
 name can fail after a request key has already been admitted. On macOS
 Blood resolves the executable path at launch. A replacement at that
@@ -1082,7 +1082,7 @@ when the create comparison or the lost-confirmation rule is removed.
 
 ## Evidence and boundaries
 
-[Blood verify](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/verify)
+[Blood verify](https://github.com/anomalyco/blood/tree/v0.0.30/pkg/verify)
 explores finite models. Tests require an exhaustive verdict and compare
 each reachable decision with production code.
 

@@ -429,7 +429,7 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, mut history: Vec
 }
 
 priv fn edit_line(session: Session, mut history: Vec<str>, status: u8, mut notices: ChangeReader) -> Option<str>
-    needs { std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
+    needs { std.os.Libc, std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, Native } fails { std.sys.IoError } {
     let cwd = session.cwd ?? "[directory unavailable]"
     let home = std.sys.Env.var("HOME") ?? ""
     let cell = if active_team(session.home).is_empty() { "" } else { std.sys.Env.var("BLUSH_CELL_ROOT") ?? "" }

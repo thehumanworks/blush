@@ -6,7 +6,7 @@ Package {
         linux: Link { c_sources: ["native/pipeline.c"] }
         macos: Link { c_sources: ["native/pipeline.c", "native/entry.m"], libs: ["objc"] }
     }
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [
         Dep { name: "kv", source: .Blood, caps: [.Fs] }
         Dep { name: "mcp", source: .Blood }

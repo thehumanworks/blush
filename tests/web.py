@@ -2,7 +2,8 @@
 executable to include rendering against two temporary loopback origins.
 Only the explicit --search QUERY option sends a public query to Brave.
 """
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from loopback_http import ThreadingLoopbackHTTPServer
 import json
 import os
 from pathlib import Path
@@ -155,8 +156,8 @@ with tempfile.TemporaryDirectory() as directory:
     helper.symlink_to(Path(browser).resolve(strict=True))
     assert call("web", "status")["browser"] == "ready"
     stop, release = threading.Event(), threading.Event()
-    with ThreadingHTTPServer(("127.0.0.1", 0), Preview) as site, \
-            ThreadingHTTPServer(("127.0.0.1", 0), Preview) as second:
+    with ThreadingLoopbackHTTPServer(("127.0.0.1", 0), Preview) as site, \
+            ThreadingLoopbackHTTPServer(("127.0.0.1", 0), Preview) as second:
         origin, other = serve(site), serve(second)
         try:
             start = origin + "/start"

@@ -5,7 +5,8 @@ The installer leaves your login shell and startup files alone.
 For **0.1.0-rc.8**, [download an archive](#download-an-archive),
 [build from source](#build-the-reviewed-source) or [install with Nix](#install-from-github).
 The [release record](release.md) distinguishes tested builds from published
-downloads. The rc.1 prerelease was Linux-only.
+downloads. The rc.1 prerelease was Linux-only. To build with Blood 0.0.30,
+use the [development checkout](#build-with-blood-0030); rc.8 predates the upgrade.
 
 **Update command strings before upgrading.** Through rc.7, `-c` runs native
 Blush. On rc.8, use [`--native -c`](../README.md#a-shell-you-can-script)
@@ -71,10 +72,23 @@ cd blush-rc8 &&
 git checkout --detach refs/tags/v0.1.0-rc.8
 ```
 
+## Build with Blood 0.0.30
+
+The published rc.8 source pins Blood 0.0.28. For the newer compiler, clone
+current development into a fresh directory and record its exact revision:
+
+```sh
+git clone --branch main https://github.com/thehumanworks/blush.git blush-current &&
+cd blush-current &&
+git rev-parse HEAD &&
+grep 'toolchain:' package.blood
+```
+
 ## Apple Silicon on macOS
 
-Use macOS 15 or newer and Xcode Command Line Tools. From the
-[reviewed checkout](#build-the-reviewed-source), run the following commands.
+Use macOS 15 or newer and Xcode Command Line Tools with Apple Clang 17 or newer
+(or upstream Clang 18+). From the
+[development checkout](#build-with-blood-0030), run the following commands.
 
 ```sh
 ./scripts/build-macos
@@ -84,11 +98,13 @@ Use macOS 15 or newer and Xcode Command Line Tools. From the
 "$HOME/.local/bin/blush" --private --native -c 'printf hello'
 ```
 
-The build downloads the pinned [Blood compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
+On this checkout the build downloads the pinned [Blood compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.30)
 for arm64, checks its SHA-256 digest and runs it from a temporary directory.
 It fetches the locked packages, builds `./blush` and removes the temporary
 toolchain. The resulting shell runs without Blood or Nix. Intel Macs are
-outside this build.
+outside this build. Only the upgrade/rollback **tests** use an older
+compiler in a separate directory to rebuild original Blush fixtures.
+The distributed shell contains neither compiler.
 
 Run `./scripts/install --prefix "$HOME/tools"` to choose another location.
 Use the same prefix for later operations. To upgrade, build the next

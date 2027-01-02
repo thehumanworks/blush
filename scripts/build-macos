@@ -42,6 +42,8 @@ build_dir=$(cd "$build_dir" && pwd -P)
 export TMPDIR="$build_dir"
 export MACOSX_DEPLOYMENT_TARGET=15.0
 toolchain="$build_dir/blood"
+export BLOOD_PKG_CACHE="$build_dir/packages"
+unset BLOOD_TOOLCHAIN
 ./scripts/fetch-blood-macos "$toolchain"
 ./scripts/install-browser --prefix "$build_dir/browser"
 mv "$build_dir/browser/bin/blood-browser" "$build_dir/.blush-browser"
@@ -82,8 +84,8 @@ cmp "$binary" "$build_dir/$bundle/blush"
 ./scripts/bench-candidate "$build_dir/$bundle/blush"
 
 build_previous() {
-    # Use the pinned compiler for both generations. Keep the old checkout
-    # outside the build of the current shell, even with a local TMPDIR.
+    # Build the untouched historical manifest and lock with their original
+    # compiler, never by relaxing the current compiler's checkout-pin floor.
     source_dir="$build_dir/$2"
     git archive --format=tar -o "$build_dir/base.tar" "$1"
     mkdir "$source_dir"
@@ -96,10 +98,14 @@ build_previous() {
         sed -i '' 's/pipe2(/blush_legacy_pipe2(/g' "$source_dir/native/macos.h" \
             "$source_dir/native/pipeline.c"
     fi
-    (cd "$source_dir" && ./scripts/with-source blood --frozen build -o "$source_dir/blush")
+    (cd "$source_dir" && PATH="$legacy_toolchain:$original_path" BLOOD_PKG_CACHE="$build_dir/legacy-packages" \
+        ./scripts/with-source blood --frozen build -o "$source_dir/blush")
 }
 
 if [ "$upgrade" = yes ]; then
+    legacy_toolchain="$build_dir/legacy-blood"
+    git show "$rc8:scripts/fetch-blood-macos" > "$build_dir/fetch-legacy"
+    sh "$build_dir/fetch-legacy" "$legacy_toolchain"
     build_previous "$rc3" 0.1.0-rc.3
     build_previous "$rc6" 0.1.0-rc.6
     build_previous "$rc7" 0.1.0-rc.7
@@ -112,6 +118,7 @@ fi
 # Exercise the installed distribution after removing the build toolchain.
 export PATH="$original_path"
 rm -r "$toolchain"
+if [ "$upgrade" = yes ]; then rm -r "$legacy_toolchain"; fi
 ./scripts/check-portable "$build_dir/$bundle"
 if [ "$upgrade" = yes ]; then
     for previous in 0.1.0-rc.3 0.1.0-rc.6 0.1.0-rc.7 0.1.0-rc.8; do

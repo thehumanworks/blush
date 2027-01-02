@@ -67,7 +67,7 @@ priv fn should_run(kind: SyntaxKind, status: u8) -> bool {
 // Builtin failures can take a recovery branch. Infrastructure errors (in
 // particular a lost commit acknowledgement) must escape the chain.
 priv fn execute_branch(mut session: Session, opts: Options, line: CommandLine) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     try {
         if session.who.is_empty() {
@@ -104,7 +104,7 @@ priv fn stop_chain(status: u8, suspended: bool) -> bool {
 }
 
 priv fn execute_chain(mut session: Session, opts: Options, parsed: LineInspection) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, std.sys.IoError, Problem } {
     if opts.script_errors { session.failure = ScriptFailure { branch: .Some(1) } }
     if parsed.following.is_empty() { return execute_line(mut session, opts, parsed.line, true)? }

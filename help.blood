@@ -5,7 +5,7 @@ namespace blush
 @derive(Copy)
 priv struct HelpStyle { cols: u64 = 0, color: bool = false }
 
-priv fn help_style() -> HelpStyle needs { std.sys.Stdio, std.sys.Env, std.sys.Tty } {
+priv fn help_style() -> HelpStyle needs { std.os.Libc, std.sys.Stdio, std.sys.Env, std.sys.Tty } {
     if !std.sys.Stdio.is_tty(1) { return HelpStyle {} }
     let fd = std.os.from_raw(1)
     defer { let _ = std.os.into_raw(move fd) }

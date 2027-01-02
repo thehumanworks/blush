@@ -16,7 +16,7 @@ if [ -z "${BLOOD_WASM_LD:-}" ]; then
     BLOOD_WASM_LD="$lld/bin/wasm-ld"
 fi
 export PLAYGROUND_LD="$BLOOD_WASM_LD"
-# Blood 0.0.28 accepts a custom linker, but not --max-memory in package.blood.
+# Blood 0.0.30 accepts a custom linker, but not --max-memory in package.blood.
 cat > "$build/wasm-ld" <<'LINK'
 #!/bin/sh
 exec "$PLAYGROUND_LD" --max-memory=67108864 "$@"
