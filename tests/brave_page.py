@@ -1,5 +1,6 @@
 """Replay the actual search projection in Blood Browser without public network access."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+from loopback_http import LoopbackHTTPServer
 import json
 from pathlib import Path
 import subprocess
@@ -79,7 +80,7 @@ class Redirect(BaseHTTPRequestHandler):
 
 # Use separate loopback ports so an off-origin request is observable.
 hits = []
-with HTTPServer(("127.0.0.1", 0), Redirect) as first, HTTPServer(("127.0.0.1", 0), Redirect) as second:
+with LoopbackHTTPServer(("127.0.0.1", 0), Redirect) as first, LoopbackHTTPServer(("127.0.0.1", 0), Redirect) as second:
     origin = f"http://127.0.0.1:{first.server_port}"
     target = f"http://127.0.0.1:{second.server_port}"
     for server in (first, second):

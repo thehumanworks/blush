@@ -17,24 +17,7 @@ verify = ("web --json read $1 | records match /url $2 | records match /status 20
           " | records match /title_truncated false | records match /title $3 | grep .")
 
 
-# The assertion is about the cell's live output, not the Python CLI's banner.
-# The actual bound server publishes its own unbuffered, stable readiness record.
-serve = """import sys
-import os
-def note(state):
-    with open(sys.argv[2], "a") as trace:
-        print(state, file=trace)
-note("started pid=" + str(os.getpid()))
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-note("imported")
-with ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])),
-                         partial(SimpleHTTPRequestHandler, directory="public")) as server:
-    note("bound port=" + str(server.server_port))
-    print("BLUSH_PREVIEW_READY", server.server_port, flush=True)
-    note("flushed")
-    server.serve_forever()
-"""
+server_script = Path(__file__).with_name("loopback_http.py").resolve(strict=True)
 
 
 def run(*args, code=0):
@@ -48,7 +31,7 @@ def call(cell, *args, code=0):
 
 
 def start(cell, key="site", port="0"):
-    return call(cell, "--timeout-ms", "60000", "task", key, "--", sys.executable, "-c", serve, port,
+    return call(cell, "--timeout-ms", "60000", "task", key, "--", sys.executable, server_script, port,
                 str(root / f"{cell}-{key}.startup"))
 
 
