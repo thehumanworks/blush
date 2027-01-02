@@ -2,13 +2,6 @@
   description = "Blush shell and Blood development environment";
   inputs.nixpkgs.url = "nixpkgs";
 
-  # devtools
-  inputs.bloodier.url = "github:thehumanworks/bloodier";
-  inputs.bloodier.inputs.nixpkgs.follows = "nixpkgs";
-
-  inputs.blood-language-server.url = "github:thehumanworks/blood-language-server";
-  inputs.blood-language-server.inputs.nixpkgs.follows = "nixpkgs";
-
   outputs =
     { nixpkgs, ... }:
     let
@@ -17,11 +10,15 @@
       blood = pkgs.stdenvNoCC.mkDerivation rec {
         pname = "blood";
         allowSubstitutes = false;
-        version = "0.0.28";
+        # The manifest selects the compiler; a version change also needs the
+        # matching release archive digest and package-cache hash below.
+        version = builtins.head (
+          builtins.match ''.*toolchain: "([0-9]+[.][0-9]+[.][0-9]+)".*'' (builtins.readFile ./package.blood)
+        );
         src =
           (pkgs.fetchurl {
             url = "https://github.com/anomalyco/blood/releases/download/v${version}/blood-${version}-linux-x86_64.tar.gz";
-            sha256 = "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b";
+            sha256 = "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab";
           }).overrideAttrs
             { allowSubstitutes = false; };
         sourceRoot = ".";
@@ -77,7 +74,7 @@
               pkgs.cacert
             ];
             outputHashMode = "recursive";
-            outputHash = "sha256-TlKrqfygZIHko0OyfRkxNVgNhLWqgsOyqmFK4vngN10=";
+            outputHash = "sha256-nOp1tg3dS4coEXOoX7WT/hp6qlSEzAXBY+347XAcRHs=";
           }
           ''
             export HOME="$TMPDIR/home" BLOOD_PKG_CACHE="$TMPDIR/pkgs"

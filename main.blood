@@ -356,7 +356,7 @@ priv fn check_launch_text(args: Vec<str>, offset: u64) needs { std.sys.Env } fai
 }
 
 priv fn cli(entry: Entry) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Tty, Native }
     fails { kv.Error, Problem, std.sys.IoError } {
     if mcp_invoked_alias() is .Some(alias) {
         return mcp_alias_command(alias, Options {}, std.os.args(), 0)?
@@ -529,7 +529,7 @@ priv fn cli(entry: Entry) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Native } {
+    provide { std.sys.Host, std.os.Libc, Native } {
         cli(os_entry()) catch {
             Problem { error, command, line, byte, hint } => report(cli_problem(Problem { error, command, line, byte, hint })),
             kv.Error.CommitUnknown => report(Problem { error: "commit_unknown" }),

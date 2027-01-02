@@ -1,8 +1,10 @@
 #!/bin/sh
 # Unpack the pinned Apple Silicon compiler into a new directory.
 set -eu
+version=$(sed -n 's/^ *toolchain: "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "$(dirname "$0")/../package.blood")
+[ -n "$version" ] || { echo "Missing Blood compiler pin in package.blood" >&2; exit 1; }
 mkdir "${1:?Pass a new toolchain directory}"
 cd "$1"
-curl -fLsS --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz
-echo '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  blood.tar.gz' | shasum -a 256 -c -
+curl -fLsS --retry 3 -o blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-macos-arm64.tar.gz"
+echo '302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed  blood.tar.gz' | shasum -a 256 -c -
 tar -xzf blood.tar.gz

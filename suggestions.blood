@@ -764,7 +764,7 @@ priv fn discovery_command(name: str) -> bool {
 }
 
 priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
-    needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Tty } fails { kv.Error, Problem, std.sys.IoError } {
+    needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Tty } fails { kv.Error, Problem, std.sys.IoError } {
     if !opts.key.is_empty() { fail Problem { error: "job_options_only" } }
     if args[0] == "skills" {
         show_skills(args, opts.json)?
@@ -800,7 +800,7 @@ priv fn discover(session: Session, opts: Options, args: Vec<str>) -> u8
 }
 
 priv fn discover_cli(opts: Options, args: Vec<str>) -> u8
-    needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Tty } fails { kv.Error, Problem, std.sys.IoError } {
+    needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Tty } fails { kv.Error, Problem, std.sys.IoError } {
     let local = args[0] == "complete" && args.len() == 3 && args[1] == "--local"
     let home = if local && !opts.ephemeral { state_path()? } else { "" }
     let who = if local && !opts.ephemeral { label(std.sys.Env.var("BLUSH_AS") ?? "local")? } else { "" }

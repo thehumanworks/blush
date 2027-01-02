@@ -45,7 +45,7 @@ jobs:
           if git diff --quiet "$BEFORE" HEAD -- scripts/bench-viewer scripts/fetch-blood-macos .github/workflows/check.yml; then
             exit 0
           fi
-          revision=c3b7430d145ebedb7248e0b92a86780d14c8c211
+          revision=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
           source_dir="$RUNNER_TEMP/viewer-source"
           git init -q "$source_dir"
           git -C "$source_dir" fetch --depth=1 https://github.com/anomalyco/blood.git "$revision"

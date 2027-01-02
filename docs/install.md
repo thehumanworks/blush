@@ -73,7 +73,8 @@ git checkout --detach refs/tags/v0.1.0-rc.8
 
 ## Apple Silicon on macOS
 
-Use macOS 15 or newer and Xcode Command Line Tools. From the
+Use macOS 15 or newer and Xcode Command Line Tools with Apple Clang 17 or newer
+(or upstream Clang 18+). From the
 [reviewed checkout](#build-the-reviewed-source), run the following commands.
 
 ```sh
@@ -84,11 +85,13 @@ Use macOS 15 or newer and Xcode Command Line Tools. From the
 "$HOME/.local/bin/blush" --private --native -c 'printf hello'
 ```
 
-The build downloads the pinned [Blood compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
+The build downloads the pinned [Blood compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.30)
 for arm64, checks its SHA-256 digest and runs it from a temporary directory.
 It fetches the locked packages, builds `./blush` and removes the temporary
 toolchain. The resulting shell runs without Blood or Nix. Intel Macs are
-outside this build.
+outside this build. Only the upgrade/rollback **tests** use an older
+compiler in a separate directory to rebuild original Blush fixtures.
+The distributed shell contains neither compiler.
 
 Run `./scripts/install --prefix "$HOME/tools"` to choose another location.
 Use the same prefix for later operations. To upgrade, build the next

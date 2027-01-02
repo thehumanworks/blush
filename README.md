@@ -637,7 +637,7 @@ installation and removal.
 On x86-64 Linux with Nix and flakes enabled, try
 `nix run 'github:thehumanworks/blush#blush'` or [install a profile](docs/install.md#install-from-github).
 To follow the examples below, build from a checkout. The flake pins Blood
-0.0.28 and supplies Clang and Python. You can also
+0.0.30 and supplies Clang and Python. You can also
 [build a small archive](docs/install.md#run-on-a-machine-without-nix)
 for x86-64 Linux agents with glibc 2.39 or newer. A
 [Mac archive](docs/install.md#move-a-tested-mac-build-to-another-machine)
@@ -922,7 +922,7 @@ background execution.
 
 ### Read highlighted source
 
-With [Blood’s optional bbat](https://github.com/anomalyco/blood/tree/v0.0.28/apps/bbat)
+With [Blood’s optional bbat](https://github.com/anomalyco/blood/tree/v0.0.30/apps/bbat)
 on PATH, give it the terminal to highlight a Blood file or page through
 a shell script. Press `/` to search in `less` and `q` to quit.
 

@@ -352,7 +352,7 @@ printf 'lines counted\n' &gt;&gt; line-count.txt</code></pre>
       <p>Blush needs foreground ownership on all three standard streams. A tool PTY without job control can still enter <code>bash</code> with limited signal support. <code>interact</code> rejects JSON, deadlines, request keys, pipes and background execution.</p>
 
       <h3 id="source">Read highlighted source</h3>
-      <p>With Blood’s optional <a href="https://github.com/anomalyco/blood/tree/v0.0.28/apps/bbat">bbat</a> on your PATH, display a Blood file directly or page through a shell script with Bash highlighting in <code>less</code>. Press <kbd>q</kbd> to leave the pager.</p>
+      <p>With Blood’s optional <a href="https://github.com/anomalyco/blood/tree/v0.0.30/apps/bbat">bbat</a> on your PATH, display a Blood file directly or page through a shell script with Bash highlighting in <code>less</code>. Press <kbd>q</kbd> to leave the pager.</p>
       <pre><code>./blush interact -- bbat -p --paging=never -- main.blood
 ./blush interact -- bbat -p -l bash --paging=always --pager 'less -R' -- scripts/build-macos</code></pre>
       <p>In <code>less</code>, press <kbd>/</kbd> to search. Add <code>-A</code> to <code>bbat</code> to make control characters visible. Set <code>NO_COLOR=1</code> to disable automatic color.</p>

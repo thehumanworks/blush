@@ -35,9 +35,13 @@ if [ "${1-}" = --portable ]; then
     ./scripts/bench-candidate "$portable/blush"
 fi
 build_script="$PWD/scripts/build.blush"
-export BLOOD_OFFLINE=1 BLOOD_PKG_CACHE="$dir/pkgs"
-cp -r "$BLUSH_BLOOD_DEPS" "$BLOOD_PKG_CACHE"
-chmod -R u+w "$BLOOD_PKG_CACHE"
+# Keep fixture generations genuine: all these old manifests pin the compiler
+# and dependency trees shipped in rc.8. Only the writer/rollback executables
+# use this shell. Build and package the current reader above, outside it.
+legacy_env="$dir/legacy-environment"
+mkdir "$legacy_env"
+git archive --format=tar -o "$dir/base.tar" "$rc8"
+tar -xf "$dir/base.tar" -C "$legacy_env"
 
 check_upgrade() {
     source_dir="$dir/$2"
@@ -46,9 +50,16 @@ check_upgrade() {
     tar -xf "$dir/base.tar" -C "$source_dir"
     (
         cd "$source_dir"
-        # Bound Blood's checkout search even when TMPDIR is under another repo.
         git init -q
-        "$dir/current/bin/blush" --private script "$build_script" "$source_dir/blush"
+        nix develop "path:$legacy_env" -c sh -eu -c '
+            export BLOOD_OFFLINE=1 BLOOD_PKG_CACHE="$1/legacy-pkgs"
+            unset BLOOD_TOOLCHAIN
+            if [ ! -d "$BLOOD_PKG_CACHE" ]; then
+                cp -r "$BLUSH_BLOOD_DEPS" "$BLOOD_PKG_CACHE"
+                chmod -R u+w "$BLOOD_PKG_CACHE"
+            fi
+            exec "$1/current/bin/blush" --private script "$2" "$3/blush"
+        ' build "$dir" "$build_script" "$source_dir"
     )
     python3 tests/upgrade.py "$source_dir/blush" "$dir/current/bin/blush" "$2"
     if [ -n "$portable" ]; then
