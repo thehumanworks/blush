@@ -140,9 +140,10 @@ static int session_source(const uint8_t *init, size_t size) {
                      getenv("NOSYSBASHRC") ? "" : "unset NOSYSBASHRC\n");
     if (source < 0 || n < 0 || (size_t)n >= sizeof reset) { drop(&source); close(fd); return -1; }
 #ifdef __APPLE__
-    if (setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) ||
-        send(fd, reset, (size_t)n, MSG_DONTWAIT) != n ||
-        send(fd, init, size, MSG_DONTWAIT) != (ssize_t)size)
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) ||
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK) ||
+        write_all(fd, reset, (size_t)n) || write_all(fd, (const char *)init, size))
         drop(&source);
 #else
     if (write_all(fd, reset, (size_t)n) || write_all(fd, (const char *)init, size) || lseek(fd, 0, SEEK_SET) < 0)
