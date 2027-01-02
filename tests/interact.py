@@ -85,7 +85,9 @@ class Terminal:
         end = time.monotonic() + 5
         while needle not in self.pending:
             assert select.select([self.fd], [], [], max(0, end - time.monotonic()))[0], self.pending[-500:]
-            self.pending += os.read(self.fd, 8192)
+            chunk = os.read(self.fd, 8192)
+            assert chunk, self.pending[-500:]
+            self.pending += chunk
         result, self.pending = self.pending.split(needle, 1)
         return result
 
@@ -137,7 +139,7 @@ class Terminal:
 
 binary = str(Path(sys.argv[1]).resolve())
 with tempfile.TemporaryDirectory() as directory:
-    root = Path(directory)
+    root = Path(directory).resolve()
     work = root / "work"
     work.mkdir()
     (work / "probe.py").symlink_to(Path(__file__).resolve())

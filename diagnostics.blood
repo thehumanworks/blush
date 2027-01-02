@@ -393,6 +393,13 @@ priv fn syntax_problem(parsed: LineInspection, d: ParseDiagnostic) -> Problem {
     let hint = punctuation_hint(error)
     if !hint.is_empty() { return Problem { error: error.clone(), byte: .Some(d.start), hint } }
     let issue = Problem { error: error.clone() }
+    if error == "guest_standalone" {
+        let line = pipeline_at(parsed, parsed.following.len())
+        if !line.stages.is_empty() && line_route(line) == .Bash {
+            return Problem { error: error.clone(), command: "bash", byte: .Some(d.start),
+                hint: "Run a Bash pipeline without an automatic Blush job: bash -c 'printf hello | cat'. To record it, quote the program name: 'bash' -c 'printf hello' | cat. This line was not run." }
+        }
+    }
     if error == "jobs_requires_records" || error == "foreground_jobs_query" {
         issue.command = "jobs"
         issue.byte = .Some(d.start)

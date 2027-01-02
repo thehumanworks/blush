@@ -128,10 +128,17 @@ To look up a public source or inspect a local preview, use [`help web`](#search-
 Type `b --private run -- PROGRAM ARG...` for an unrecorded foreground command.
 Only run trusted programs and keep secrets out of saved commands and output.
 
-Type `codex` to open the agent in this terminal. The prompt changes from
-`native·rec` to `native·tty` for a [direct terminal app](#give-a-program-the-terminal).
-Blush skips recording and prompt history for that invocation. Run
-`interact PROGRAM` to give any other app the same treatment.
+Before Enter, the prompt predicts the automatic capture route: `native·rec`
+for a recorded pipeline or task, `native·private` for an explicit private
+run, `native·tty` for a terminal handoff, `native·bash` for Bash, `native·op`
+for a native operation without a new automatic job, and `native·?` for an
+incomplete or uncertain draft. A child can create its own jobs. Native
+operations can write mail, files or state; these labels are not privacy or
+security guarantees.
+
+Type `codex` to open the agent in this terminal. Blush skips recording and
+prompt history for a [direct terminal app](#give-a-program-the-terminal).
+Run `interact PROGRAM` to give any other app the same treatment.
 
 A detached task can outlive a terminal. In a short-lived agent tool,
 [wait in the same call](#run-a-check-from-an-agent-tool). Rejoin the same home and
@@ -880,6 +887,14 @@ can still write files, use the network and maintain its own history.
 | `interact my-editor README.md` | Attach any executable explicitly. |
 | `b run -- codex exec "check formatting"` | Record a one-shot invocation and its output. |
 | `codex exec "check formatting" \| cat` | The pipeline runs as an ordinary recorded job. |
+
+Captured foreground pipelines at the native prompt ignore the terminal's
+suspend signal by default, so Ctrl-Z (or a remapped suspend key) does
+not cancel a build. The key is still consumed by the terminal; Ctrl-C
+interrupts the pipeline. A program that deliberately changes signal
+handling or truly stops itself is still subject to bounded interrupted-job
+cleanup. Use `interact PROGRAM` or enter Bash for ordinary suspend/resume
+and job control.
 
 The automatic rule matches one foreground command by executable basename,
 including quoted paths and **all** arguments. Even `codex exec` alone runs

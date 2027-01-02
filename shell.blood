@@ -206,6 +206,7 @@ priv fn repl(mut session: Session, opts: Options) -> u8
         std.sys.Stdio.eprintln("Blush native  ·  run programs directly  ·  one line per prompt  ·  help")
         std.sys.Stdio.eprintln("Jobs save arguments and output in plaintext. The next prompt shows %job and [exit code].")
         std.sys.Stdio.eprintln("codex, vim and other terminal apps run unsaved · help interact")
+        std.sys.Stdio.eprintln("Captured foreground jobs ignore suspend by default. Ctrl-C interrupts; use interact or Bash to suspend.")
         std.sys.Stdio.eprintln("home --resume  ·  task KEY -- PROGRAM  ·  tasks  ·  $peers  ·  %1.err")
         std.sys.Stdio.eprintln("For private work use b --private run -- PROGRAM. Enter bash for unrecorded Bash syntax.")
     }

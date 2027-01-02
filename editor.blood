@@ -340,7 +340,7 @@ priv fn read_command(fd: std.os.Fd, session: Session, cwd: str, mut history: Vec
         if !draining {
             if !paused {
                 let screen = redraw(edit, cwd, status, color, ansi, cols, rows, action, mut previous,
-                                    badge, session.who, session.receipt is .Some(_), session.terminal_apps)
+                                    badge, session.who, session.receipt is .Some(_), session.terminal_apps, session.home.is_empty())
                 std.sys.Stdio.write_out(screen)?
             }
             match action {

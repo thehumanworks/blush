@@ -13,9 +13,27 @@ priv fn cli_only(name: str) -> bool {
     false
 }
 
+// Classify the validated source rather than program names in isolation.
+// Quoting a native builtin's head chooses an external executable.
+@derive(Copy, Eq)
+priv enum LineRoute { Native, Bash, Guest, Terminal, Cli }
+
+priv fn line_route(line: CommandLine) -> LineRoute {
+    if line.stages.is_empty() || native_help_flag(line) { return .Native }
+    let args = line.stages[0]
+    if cli_entry(line) {
+        if text_entry(bridge_argv(line)) == .Bash { return .Bash }
+        return .Cli
+    }
+    if line.words[0][0].quoted { return .Native }
+    if terminal_command(args[0]) { return .Terminal }
+    if args[0] == "bash" { return .Bash }
+    if guest_command(args) { return .Guest }
+    .Native
+}
+
 priv fn remember_line(line: CommandLine) -> bool {
-    !line.stages.is_empty() && !cli_entry(line) && !terminal_command(line.stages[0][0]) &&
-        !guest_command(line.stages[0])
+    !line.stages.is_empty() && line_route(line) == .Native
 }
 
 priv fn check_cli_mode(opts: Options, verb: str = "") fails { Problem } {
