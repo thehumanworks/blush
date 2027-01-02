@@ -19,6 +19,7 @@ files = {
     "README.md": (guide, 0o644),
     "BLOOD-LICENSE.txt": (Path(blood) / "LICENSE", 0o644),
     "UNICODE-LICENSE.txt": (Path(blood) / "UNICODE-LICENSE.txt", 0o644),
+    "BLOOD-THIRD-PARTY-NOTICES.md": (Path(blood) / "THIRD-PARTY-NOTICES.md", 0o644),
 }
 archive = Path(destination) / (bundle + ".tar.gz")
 with archive.open("xb") as out, gzip.GzipFile(filename="", fileobj=out, mode="wb", mtime=0) as gz:

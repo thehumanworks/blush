@@ -10,6 +10,7 @@ test -s "$dir/.blush-browser-NOTICES.txt"
 test -s "$dir/README.md"
 test -s "$dir/BLOOD-LICENSE.txt"
 test -s "$dir/UNICODE-LICENSE.txt"
+test -s "$dir/BLOOD-THIRD-PARTY-NOTICES.md"
 cmp scripts/install "$dir/install"
 cmp docs/portable.md "$dir/README.md"
 if [ "$(uname -s)" = Darwin ]; then
